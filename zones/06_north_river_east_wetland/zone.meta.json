@@ -1,0 +1,77 @@
+{
+  "id": "06_north_river_east_wetland",
+  "num": 6,
+  "name": "北岸ひかり川・沿河公路・钢桁架桥・西北里山・东岸湿地与3号脱轨车",
+  "bounds": {
+    "x": [
+      -19.25,
+      35.5
+    ],
+    "z": [
+      -34.75,
+      -7.25
+    ],
+    "baseY": -4.75,
+    "streetY": 0.055,
+    "waterY": -2.15
+  },
+  "uses": [
+    "water_spec",
+    "wildlife_kit"
+  ],
+  "defaultCamera": {
+    "pos": [
+      9.5,
+      29.5,
+      -66.0
+    ],
+    "target": [
+      4.5,
+      0.8,
+      -14.5
+    ],
+    "zoom": 0.95
+  },
+  "seams": {
+    "south_west": {
+      "neighbor": "05_west_shrine",
+      "edgeZ": -7.25,
+      "elevation": 0.055
+    },
+    "south_mid": {
+      "neighbor": "01_core_street",
+      "edgeZ": -7.25,
+      "elevation": 0.055
+    },
+    "south_east": {
+      "neighbor": "07_east_school",
+      "edgeZ": -7.25,
+      "elevation": 0.055
+    }
+  },
+  "color": "#6ba8c9",
+  "status": "committed",
+  "assetsDir": "assets/",
+  "assetsManifest": "assets.manifest.json",
+  "entry": "layout.js",
+  "wildlifeSpawns": [
+    "duck",
+    "duckling",
+    "egret",
+    "kingfisher",
+    "river_fish"
+  ],
+  "spawnPoint": {
+    "x": 2.0,
+    "y": 0.08,
+    "z": -10.0,
+    "yaw": 0.0
+  },
+  "propPacks": [
+    "foliage_erosion",
+    "street_municipal",
+    "containers_debris",
+    "vehicles_mobility",
+    "industrial_infra"
+  ]
+}

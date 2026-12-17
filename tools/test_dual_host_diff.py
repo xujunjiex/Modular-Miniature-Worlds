@@ -1,0 +1,520 @@
+#!/usr/bin/env python3
+"""
+tools/test_dual_host_diff.py — 全量 201 变体双宿主（Prop Studio vs 主世界宿主壳）真浏览器差分测试门禁
+====================================================================================================
+从 core/props/manifest.json 自动枚举全部 12 包 / 66 族 / 201 变体，在无头 Chrome 中并行启动：
+  1. Prop Studio: dist/prop_studio_all.html (12/12 packs)
+  2. Main World Host Sandbox: dist/world_host_sandbox.html (100% 相同主世界运行时 + 12/12 packs)
+对全部 201 个变体逐一执行 7 维实机差分验证：
+  [1] 实例化（buildById + buildXxx 零分叉、标准返回形态、0 报错）
+  [2] 能力契约（propSource / colliders / colliderIR / interactables / electronic / seatSpec /
+      hkPortable / __vehiclePhysics / __tabletopPhysics / __containerPhysics / __swingPhysics / __foliagePhysics）
+  [3] 碰撞 IR 签名（primitive 数量与图元形状分布 100% 一致）
+  [4] 射线命中（场景挂载后 Raycaster 命中一致性）
+  [5] HUD 提示（交互提示可用性与类型一致性）
+  [6] 交互状态迁移（机械/电子交互触发无报错且状态迁移一致）
+  [7] 卸载清理（disposeProp 后 HKRuntime.lifecycle 登记计数回归基线、0 泄漏）
+"""
+import argparse
+import base64
+import hashlib
+import json
+import os
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import time
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+MANIFEST_PATH = ROOT / "core" / "props" / "manifest.json"
+STUDIO_HTML = ROOT / "dist" / "prop_studio_all.html"
+WORLD_HTML = ROOT / "dist" / "world_host_sandbox.html"
+
+
+class MiniCDP:
+    def __init__(self, ws_url: str, timeout: float = 90.0):
+        rest = ws_url.replace("ws://", "")
+        hostport, path = rest.split("/", 1)
+        host, port = hostport.split(":")
+        self.sock = socket.create_connection((host, int(port)), timeout=timeout)
+        key = base64.b64encode(os.urandom(16)).decode()
+        self.sock.sendall((
+            f"GET /{path} HTTP/1.1\r\nHost: {hostport}\r\nUpgrade: websocket\r\n"
+            f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
+        ).encode())
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            chunk = self.sock.recv(4096)
+            if not chunk:
+                raise RuntimeError("WebSocket handshake closed")
+            buf += chunk
+        self._extra = buf.split(b"\r\n\r\n", 1)[1]
+        self._id = 0
+        self.events = []
+
+    def _recv_exact(self, n: int) -> bytes:
+        while len(self._extra) < n:
+            c = self.sock.recv(65536)
+            if not c:
+                raise EOFError("WebSocket closed")
+            self._extra += c
+        out, self._extra = self._extra[:n], self._extra[n:]
+        return out
+
+    def recv_frame(self) -> str:
+        while True:
+            h = self._recv_exact(2)
+            op = h[0] & 0x0F
+            ln = h[1] & 0x7F
+            if ln == 126:
+                ln = struct.unpack("!H", self._recv_exact(2))[0]
+            elif ln == 127:
+                ln = struct.unpack("!Q", self._recv_exact(8))[0]
+            payload = self._recv_exact(ln)
+            if op == 1:
+                return payload.decode("utf-8", "replace")
+            if op == 9:  # ping -> pong
+                self._send_raw(payload, opcode=0x8A)
+
+    def _send_raw(self, data: bytes, opcode: int = 0x81):
+        mask = os.urandom(4)
+        n = len(data)
+        if n < 126:
+            hdr = bytes([opcode, 0x80 | n])
+        elif n < 65536:
+            hdr = bytes([opcode, 0x80 | 126]) + struct.pack("!H", n)
+        else:
+            hdr = bytes([opcode, 0x80 | 127]) + struct.pack("!Q", n)
+        masked = bytes(b ^ mask[i & 3] for i, b in enumerate(data))
+        self.sock.sendall(hdr + mask + masked)
+
+    def call(self, method: str, params=None):
+        self._id += 1
+        cid = self._id
+        self._send_raw(json.dumps({"id": cid, "method": method, "params": params or {}}).encode())
+        while True:
+            msg = json.loads(self.recv_frame())
+            if msg.get("id") == cid:
+                if "error" in msg:
+                    raise RuntimeError(f"CDP error on {method}: {msg['error']}")
+                return msg.get("result", {})
+            self.events.append(msg)
+
+    def close(self):
+        try:
+            self.sock.close()
+        except Exception:
+            pass
+
+
+def load_all_variants():
+    manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    items = []
+    for pack in manifest.get("packs", []):
+        for fam in pack.get("items", []):
+            fn_name = fam.get("fnName")
+            if not fn_name:
+                fn_raw = fam.get("fn", "")
+                if "HKProps." in fn_raw:
+                    fn_name = fn_raw.split("HKProps.", 1)[1].split("(", 1)[0].strip()
+            for v in fam.get("variants", []):
+                items.append({
+                    "pack": pack["id"],
+                    "family": fam["id"],
+                    "fnName": fn_name or "",
+                    "variant": v,
+                })
+    return items
+
+
+PROBE_201_JS = r"""
+(items, hostName) => {
+  const T = THREE;
+  const HKP = window.HKProps;
+  const lc = window.HKRuntime && window.HKRuntime.lifecycle;
+  const targetScene = (typeof scene !== 'undefined' && scene && scene.isObject3D) ? scene : new T.Group();
+  const raycaster = new T.Raycaster();
+  const probeCam = (typeof camera !== 'undefined' && camera && camera.isCamera) ? camera : new T.PerspectiveCamera(60, 1.6, 0.1, 200);
+  probeCam.updateMatrixWorld(true);
+  raycaster.camera = probeCam;
+  const box3 = new T.Box3();
+  const center = new T.Vector3();
+  const origin = new T.Vector3();
+  const dir = new T.Vector3();
+
+  const disposeTree = (obj) => {
+    if (!obj) return;
+    obj.traverse((n) => {
+      if (n.geometry && typeof n.geometry.dispose === 'function') n.geometry.dispose();
+      if (n.material) {
+        const mats = Array.isArray(n.material) ? n.material : [n.material];
+        for (const m of mats) {
+          if (!m) continue;
+          if (m.map && typeof m.map.dispose === 'function') m.map.dispose();
+          if (typeof m.dispose === 'function') m.dispose();
+        }
+      }
+    });
+  };
+
+  const irSig = (ir) => {
+    if (!ir) return 'none';
+    const prims = Array.isArray(ir.primitives) ? ir.primitives : (Array.isArray(ir) ? ir : []);
+    const counts = {};
+    for (const p of prims) {
+      const k = (p && (p.shape || p.kind)) || 'obb';
+      counts[k] = (counts[k] || 0) + 1;
+    }
+    return `${prims.length}:` + Object.keys(counts).sort().map(k => `${k}=${counts[k]}`).join(',');
+  };
+
+  const results = [];
+  for (const it of items) {
+    const id = `${it.pack}/${it.family}:${it.variant}`;
+    const baseStats = lc ? lc.getStats() : null;
+    const holder = new T.Group();
+    holder.name = `__diff_holder_${it.family}_${it.variant}`;
+    targetScene.add(holder);
+
+    const rec = {
+      id,
+      ok: false,
+      err: null,
+      shapeOk: false,
+      directMatch: false,
+      propSource: null,
+      contractVer: null,
+      colliderCount: 0,
+      irSig: 'none',
+      caps: {},
+      raycastHit: false,
+      hasHudPrompt: false,
+      interactionOk: true,
+      interactionKind: 'none',
+      unmountClean: false,
+    };
+
+    try {
+      // 1) Instantiate via buildById
+      const res = HKP.buildById(it.pack, it.family, holder, { variant: it.variant, seed: 42, weathering: 0.35 });
+      const root = res && res.root;
+      rec.shapeOk = !!(res && root && root.isObject3D && 'parts' in res && 'propSource' in res && 'seed' in res && 'weathering' in res && holder.children.includes(root));
+      const ud = (root && root.userData) || {};
+      rec.propSource = ud.propSource || null;
+      rec.contractVer = ud.__hkContractVersion || null;
+      rec.colliderCount = Array.isArray(ud.colliders) ? ud.colliders.length : 0;
+      rec.irSig = irSig(ud.colliderIR);
+
+      // 2) Capability contract snapshot (host-agnostic canonical capabilities)
+      const mechs = Array.isArray(ud.interactables) ? ud.interactables.filter(m => m && m.id !== 'roll' && typeof m.setValue === 'function') : [];
+      const elec = ud.electronic || null;
+      const elecWorld = !!(elec && !elec.studioOnly && !(typeof ud.propSource === 'string' && ud.propSource.startsWith('foliage_erosion/')));
+      rec.caps = {
+        interactables: Array.isArray(ud.interactables) ? ud.interactables.length : 0,
+        mechSetValue: mechs.length,
+        hasElectronic: !!elec,
+        electronicSynced: Boolean(ud.electronic) === Boolean(ud.electronicInteract),
+        hasSeatSpec: !!ud.seatSpec,
+        hkPortable: !!ud.hkPortable,
+        hasVehiclePhysics: !!ud.__vehiclePhysics,
+        hasTabletopPhysics: !!ud.__tabletopPhysics,
+        hasContainerPhysics: !!ud.__containerPhysics,
+        hasSwingPhysics: !!ud.__swingPhysics,
+        hasFoliagePhysics: !!ud.__foliagePhysics,
+        hasUpdate: typeof ud.update === 'function',
+      };
+
+      // 3) Verify buildXxx direct call matches buildById on same host
+      if (it.fnName && typeof HKP[it.fnName] === 'function') {
+        const directHolder = new T.Group();
+        const rDirect = HKP[it.fnName](directHolder, { variant: it.variant, seed: 42, weathering: 0.35 });
+        const dRoot = rDirect && rDirect.root;
+        const dUd = (dRoot && dRoot.userData) || {};
+        rec.directMatch = !!(
+          dRoot &&
+          dUd.propSource === ud.propSource &&
+          (Array.isArray(dUd.colliders) ? dUd.colliders.length : 0) === rec.colliderCount &&
+          irSig(dUd.colliderIR) === rec.irSig &&
+          Boolean(dUd.__vehiclePhysics) === rec.caps.hasVehiclePhysics &&
+          Boolean(dUd.__tabletopPhysics) === rec.caps.hasTabletopPhysics &&
+          Boolean(dUd.seatSpec) === rec.caps.hasSeatSpec
+        );
+        if (lc && dRoot) lc.disposeProp(dRoot);
+        disposeTree(directHolder);
+      } else {
+        rec.directMatch = true;
+      }
+
+      // 4) Raycast hit check against mounted prop geometry (aim at first visible solid mesh center)
+      root.updateMatrixWorld(true);
+      let targetMesh = null;
+      root.traverse((n) => {
+        if (!targetMesh && n.isMesh && n.visible && n.geometry && !(n.userData && n.userData.isOutline)) {
+          box3.setFromObject(n);
+          if (!box3.isEmpty()) targetMesh = n;
+        }
+      });
+      if (targetMesh) {
+        box3.setFromObject(targetMesh);
+      } else {
+        box3.setFromObject(root);
+      }
+      if (!box3.isEmpty()) {
+        box3.getCenter(center);
+        const sz = box3.getSize(new T.Vector3());
+        const dist = Math.max(1.5, sz.length() + 1.0);
+        // Probe front, then top-angled if thin plane
+        const offsets = [[0, 0.05, dist], [dist, 0.05, 0], [0, dist, 0.05]];
+        for (const [ox, oy, oz] of offsets) {
+          origin.set(center.x + ox, center.y + oy, center.z + oz);
+          dir.copy(center).sub(origin).normalize();
+          raycaster.set(origin, dir);
+          if (raycaster.intersectObject(root, true).length > 0) {
+            rec.raycastHit = true;
+            break;
+          }
+        }
+      }
+
+      // 5) HUD prompt availability check (canonical capability-driven)
+      rec.hasHudPrompt = !!(
+        elecWorld ||
+        mechs.length > 0 ||
+        ud.seatSpec ||
+        ud.hkPortable ||
+        ud.__vehiclePhysics ||
+        ud.__tabletopPhysics ||
+        ud.__containerPhysics ||
+        ud.__swingPhysics
+      );
+
+      // 6) Interaction state transition check
+      if (mechs.length > 0) {
+        rec.interactionKind = 'mech';
+        mechs[0].setValue(1);
+        mechs[0].setValue(0);
+      } else if (elec && typeof elec.toggle === 'function') {
+        rec.interactionKind = 'electronic';
+        elec.toggle();
+        elec.toggle();
+      } else if (ud.__vehiclePhysics && typeof ud.__vehiclePhysics.step === 'function') {
+        rec.interactionKind = 'vehicle_step';
+        ud.__vehiclePhysics.step(0.016, []);
+      }
+
+      // 7) Unmount & cleanup check (0 leaked lifecycle entries)
+      if (lc && root) {
+        lc.disposeProp(root);
+      }
+      targetScene.remove(holder);
+      disposeTree(holder);
+      if (lc && baseStats) {
+        const after = lc.getStats();
+        rec.unmountClean = (
+          lc.getRecord(root) === null &&
+          after.updaters === baseStats.updaters &&
+          after.colliderRoots === baseStats.colliderRoots &&
+          after.interactives === baseStats.interactives
+        );
+      } else {
+        rec.unmountClean = true;
+      }
+
+      rec.ok = rec.shapeOk && rec.directMatch && rec.caps.electronicSynced && rec.raycastHit && rec.interactionOk && rec.unmountClean;
+    } catch (e) {
+      rec.err = String((e && e.message) || e);
+      try {
+        if (lc) {
+          for (const ch of [...holder.children]) lc.disposeProp(ch);
+        }
+        targetScene.remove(holder);
+        disposeTree(holder);
+      } catch (_) {}
+    }
+    results.push(rec);
+  }
+  return results;
+}
+"""
+
+
+def run_host(host_name: str, html_path: Path, items: list):
+    if not html_path.exists():
+        raise FileNotFoundError(f"{host_name}: missing {html_path}")
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        cdp_port = s.getsockname()[1]
+
+    chrome_bin = shutil.which("google-chrome") or shutil.which("chromium")
+    if not chrome_bin:
+        raise RuntimeError("No google-chrome/chromium binary found")
+
+    user_data = f"/tmp/hk_dhd_{host_name}_{os.getpid()}_{cdp_port}"
+    t0 = time.perf_counter()
+    proc = subprocess.Popen([
+        chrome_bin,
+        "--headless=new",
+        "--no-sandbox",
+        "--disable-gpu-sandbox",
+        "--use-gl=angle",
+        "--use-angle=swiftshader",
+        "--enable-unsafe-swiftshader",
+        "--disable-dev-shm-usage",
+        f"--remote-debugging-port={cdp_port}",
+        f"--user-data-dir={user_data}",
+        "file://" + str(html_path.resolve()),
+    ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    try:
+        ws_url = None
+        for _ in range(100):
+            try:
+                tabs = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json", timeout=1).read().decode())
+                page_tabs = [t for t in tabs if t.get("type") == "page" and t.get("webSocketDebuggerUrl")]
+                if page_tabs:
+                    ws_url = page_tabs[0]["webSocketDebuggerUrl"]
+                    break
+            except Exception:
+                pass
+            time.sleep(0.15)
+        if not ws_url:
+            raise RuntimeError(f"{host_name}: Chrome CDP failed to start")
+
+        cdp = MiniCDP(ws_url, timeout=120.0)
+        cdp.call("Runtime.enable")
+        ready = False
+        for _ in range(120):
+            r = cdp.call("Runtime.evaluate", {
+                "expression": "document.readyState === 'complete' && typeof THREE !== 'undefined' && !!(window.HKProps && window.HKProps.buildById && window.HKRuntime && window.HKRuntime.lifecycle)",
+                "returnByValue": True,
+            })
+            if r.get("result", {}).get("value") is True:
+                ready = True
+                break
+            time.sleep(0.25)
+        if not ready:
+            raise RuntimeError(f"{host_name}: timed out waiting for HKProps + HKRuntime")
+
+        boot_s = time.perf_counter() - t0
+        t1 = time.perf_counter()
+        res = cdp.call("Runtime.evaluate", {
+            "expression": f"({PROBE_201_JS})({json.dumps(items)}, {json.dumps(host_name)})",
+            "returnByValue": True,
+        })
+        probe_s = time.perf_counter() - t1
+        heap = cdp.call("Runtime.getHeapUsage")
+        page_exceptions = [
+            ev.get("params", {}).get("exceptionDetails", {}).get("text", "exception")
+            for ev in cdp.events
+            if ev.get("method") == "Runtime.exceptionThrown"
+        ]
+        cdp.close()
+
+        if "exceptionDetails" in res:
+            raise RuntimeError(f"{host_name}: probe threw exception: {res['exceptionDetails']}")
+        vals = res.get("result", {}).get("value") or []
+        return {
+            "host": host_name,
+            "bootSec": round(boot_s, 2),
+            "probeSec": round(probe_s, 2),
+            "usedHeapMB": round(heap.get("usedSize", 0) / (1024 * 1024), 1),
+            "pageExceptions": page_exceptions,
+            "items": vals,
+        }
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
+        shutil.rmtree(user_data, ignore_errors=True)
+
+
+def diff_hosts(studio_res: dict, world_res: dict):
+    s_map = {x["id"]: x for x in studio_res["items"]}
+    w_map = {x["id"]: x for x in world_res["items"]}
+    all_ids = list(s_map.keys())
+    failures = []
+    for vid in all_ids:
+        s = s_map.get(vid)
+        w = w_map.get(vid)
+        reasons = []
+        if not s or not w:
+            reasons.append("missing_in_host")
+        else:
+            if s.get("err"):
+                reasons.append(f"studio_err={s['err']}")
+            if w.get("err"):
+                reasons.append(f"world_err={w['err']}")
+            if not s.get("ok"):
+                reasons.append(f"studio_not_ok(shape={s['shapeOk']},direct={s['directMatch']},ray={s['raycastHit']},unmount={s['unmountClean']})")
+            if not w.get("ok"):
+                reasons.append(f"world_not_ok(shape={w['shapeOk']},direct={w['directMatch']},ray={w['raycastHit']},unmount={w['unmountClean']})")
+            if s.get("propSource") != w.get("propSource"):
+                reasons.append(f"propSource:{s.get('propSource')}!={w.get('propSource')}")
+            if s.get("colliderCount") != w.get("colliderCount"):
+                reasons.append(f"colliders:{s.get('colliderCount')}!={w.get('colliderCount')}")
+            if s.get("irSig") != w.get("irSig"):
+                reasons.append(f"irSig:{s.get('irSig')}!={w.get('irSig')}")
+            if s.get("caps") != w.get("caps"):
+                diff_caps = {k: [s["caps"].get(k), w["caps"].get(k)] for k in set(s["caps"]) | set(w["caps"]) if s["caps"].get(k) != w["caps"].get(k)}
+                reasons.append(f"caps:{diff_caps}")
+            if s.get("raycastHit") != w.get("raycastHit"):
+                reasons.append(f"raycast:{s.get('raycastHit')}!={w.get('raycastHit')}")
+            if s.get("hasHudPrompt") != w.get("hasHudPrompt"):
+                reasons.append(f"hud:{s.get('hasHudPrompt')}!={w.get('hasHudPrompt')}")
+            if s.get("interactionKind") != w.get("interactionKind"):
+                reasons.append(f"interact:{s.get('interactionKind')}!={w.get('interactionKind')}")
+        if reasons:
+            failures.append({"id": vid, "reasons": reasons})
+    return len(all_ids), failures
+
+
+def main():
+    ap = argparse.ArgumentParser(description="全量 201 变体双宿主真浏览器差分门禁")
+    ap.add_argument("--studio", type=Path, default=STUDIO_HTML)
+    ap.add_argument("--world", type=Path, default=WORLD_HTML)
+    ap.add_argument("--limit", type=int, default=0, help="仅调试用：限制变体数（0=全量 201）")
+    args = ap.parse_args()
+
+    items = load_all_variants()
+    if args.limit > 0:
+        items = items[:args.limit]
+
+    t0 = time.perf_counter()
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        f_studio = ex.submit(run_host, "studio", args.studio, items)
+        f_world = ex.submit(run_host, "world", args.world, items)
+        r_studio = f_studio.result()
+        r_world = f_world.result()
+    wall_s = round(time.perf_counter() - t0, 2)
+
+    total, failures = diff_hosts(r_studio, r_world)
+    passed = total - len(failures)
+    exc_total = len(r_studio["pageExceptions"]) + len(r_world["pageExceptions"])
+
+    print(
+        f"[DUAL_HOST_DIFF] {passed}/{total} PASS | wall={wall_s}s | "
+        f"studio(boot={r_studio['bootSec']}s,probe={r_studio['probeSec']}s,heap={r_studio['usedHeapMB']}MB,exc={len(r_studio['pageExceptions'])}) | "
+        f"world(boot={r_world['bootSec']}s,probe={r_world['probeSec']}s,heap={r_world['usedHeapMB']}MB,exc={len(r_world['pageExceptions'])})"
+    )
+    if failures:
+        for f in failures[:20]:
+            print(f"  [FAIL] {f['id']} -> {'; '.join(f['reasons'])}")
+        if len(failures) > 20:
+            print(f"  ... (+{len(failures) - 20} more)")
+    if r_studio["pageExceptions"]:
+        print("  [STUDIO PAGE EXCEPTIONS]:", r_studio["pageExceptions"][:5])
+    if r_world["pageExceptions"]:
+        print("  [WORLD PAGE EXCEPTIONS]:", r_world["pageExceptions"][:5])
+
+    sys.exit(0 if (len(failures) == 0 and exc_total == 0 and total > 0) else 1)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,574 @@
+{
+  "schemaVersion": "3.1",
+  "worldName": "光坂町 (Hikarizaka) — 昭和废土微缩世界",
+  "sourceMainScene": "hikarizaka_main_wildlife_v3.5.html",
+  "worldviewRedLines": [
+    "严格保持日式昭和废土二次元三渲二（toon() + 墨线描边）统一画风，保持末日荒废破败感",
+    "受控物理灯光统一遵循 docs/specs/05_SPECIAL_LIGHTING_SPEC.md：T0–T2 通电灯具允许受控 PointLight/SpotLight（decay>=1.5，严禁假光锥与 RectAreaLight）；T3 废土态（weathering>=0.80）默认断电熄灯，夜晚以银蓝月光与生物荧光为主",
+    "主街道统一标高 streetY = 0.055，微缩剖面基底统一 baseY = -4.75，ひかり川水面 waterY = -2.15",
+    "所有区块代码必须包裹在独立 IIFE 内，严禁在顶层声明裸 const/let/var/function 污染全局作用域",
+    "物理碰撞与移动统一接入 core/hk_physics_kernel.js（1/120s 固定步长 + Collide-and-Slide KCC + Swept CCD + 各向异性摩擦）；新增静止/可交互建筑与道具必须通过 HikarizakaZoneAPI.registerStaticBoxes(...) 注册，室内屋檐下调用 registerSnowShelter(...) 并对室内材质设 noSnow: true",
+    "公共资产库（core/props/ · 12包/60族/184变体）通过 tools/props_studio.py 双向导出与门禁合入；每个区块独立维护自己的 assets/ 与 assets.manifest.json，外部网页端严禁修改内核与参考邻区"
+  ],
+  "coreModules": [
+    "core/shell_head.html",
+    "core/three_bundle.js",
+    "core/engine_core.js",
+    "core/optional/water_spec.js",
+    "core/optional/wildlife_kit.js",
+    "core/batch_static.js",
+    "core/hk_physics_kernel.js",
+    "core/systems_core.js",
+    "core/hk_world_unifier.js",
+    "core/render_loop.js",
+    "core/wildlife_engine.js"
+  ],
+  "optionalSpecs": {
+    "water_spec": "core/optional/water_spec.js",
+    "wildlife_kit": "core/optional/wildlife_kit.js"
+  },
+  "zones": [
+    {
+      "id": "01_core_street",
+      "num": 1,
+      "name": "核心老街（巨榕・みずき商店・旧红车・陨石水坑）",
+      "path": "zones/01_core_street",
+      "bounds": {
+        "x": [
+          -7.25,
+          7.25
+        ],
+        "z": [
+          -7.25,
+          7.25
+        ],
+        "baseY": -4.75,
+        "streetY": 0.055
+      },
+      "uses": [
+        "water_spec",
+        "wildlife_kit"
+      ],
+      "propPacks": [
+        "foliage_erosion",
+        "street_municipal",
+        "containers_debris",
+        "vehicles_mobility",
+        "interior_furnishings",
+        "industrial_infra"
+      ],
+      "defaultCamera": {
+        "pos": [
+          0.4,
+          21.0,
+          56.5
+        ],
+        "target": [
+          0.2,
+          2.0,
+          5.2
+        ],
+        "zoom": 1.15
+      },
+      "seams": {
+        "north": {
+          "neighbor": "06_north_river_east_wetland",
+          "edgeZ": -7.25,
+          "elevation": 0.055
+        },
+        "east": {
+          "neighbor": "02_east_shops",
+          "edgeX": 7.25,
+          "elevation": 0.055
+        },
+        "south": {
+          "neighbor": "04_south_park_subway",
+          "edgeZ": 7.25,
+          "elevation": 0.055
+        },
+        "west": {
+          "neighbor": "05_west_shrine",
+          "edgeX": -7.25,
+          "elevation": 0.055
+        }
+      },
+      "color": "#7ec88b",
+      "status": "committed",
+      "spawnPoint": {
+        "x": 4.2,
+        "y": 0.08,
+        "z": 4.8,
+        "yaw": 2.35
+      }
+    },
+    {
+      "id": "02_east_shops",
+      "num": 2,
+      "name": "东侧商铺（純喫茶「ひかり」& 古書「ひかり堂」）",
+      "path": "zones/02_east_shops",
+      "bounds": {
+        "x": [
+          7.25,
+          14.8
+        ],
+        "z": [
+          -7.25,
+          7.25
+        ],
+        "baseY": -4.75,
+        "streetY": 0.055
+      },
+      "uses": [],
+      "propPacks": [
+        "foliage_erosion",
+        "street_municipal",
+        "containers_debris",
+        "interior_furnishings",
+        "industrial_infra"
+      ],
+      "defaultCamera": {
+        "pos": [
+          10.8,
+          8.6,
+          22.0
+        ],
+        "target": [
+          10.6,
+          3.3,
+          -3.0
+        ],
+        "zoom": 1.95
+      },
+      "seams": {
+        "west": {
+          "neighbor": "01_core_street",
+          "edgeX": 7.25,
+          "elevation": 0.055
+        },
+        "east": {
+          "neighbor": "03_viaduct_rail",
+          "edgeX": 14.8,
+          "elevation": 0.055
+        },
+        "north": {
+          "neighbor": "06_north_river_east_wetland",
+          "edgeZ": -7.25,
+          "elevation": 0.055
+        },
+        "south": {
+          "neighbor": "04_south_park_subway",
+          "edgeZ": 7.25,
+          "elevation": 0.055
+        }
+      },
+      "color": "#e6b87d",
+      "status": "committed",
+      "spawnPoint": {
+        "x": 11.2,
+        "y": 0.08,
+        "z": 3.5,
+        "yaw": 0.0
+      }
+    },
+    {
+      "id": "03_viaduct_rail",
+      "num": 3,
+      "name": "纵贯高架铁路、双断桥与悬空电车",
+      "path": "zones/03_viaduct_rail",
+      "bounds": {
+        "x": [
+          14.8,
+          19.5
+        ],
+        "z": [
+          -7.25,
+          18.0
+        ],
+        "baseY": -4.75,
+        "streetY": 0.055,
+        "railY": 5.3
+      },
+      "uses": [
+        "water_spec"
+      ],
+      "propPacks": [
+        "foliage_erosion",
+        "street_municipal",
+        "containers_debris",
+        "vehicles_mobility",
+        "interior_furnishings",
+        "industrial_infra"
+      ],
+      "defaultCamera": {
+        "pos": [
+          29.5,
+          13.5,
+          24.5
+        ],
+        "target": [
+          16.9,
+          4.2,
+          6.8
+        ],
+        "zoom": 1.55
+      },
+      "seams": {
+        "west": {
+          "neighbor": "02_east_shops",
+          "edgeX": 14.8,
+          "elevation": 0.055
+        },
+        "east": {
+          "neighbor": "07_east_school",
+          "edgeX": 19.5,
+          "elevation": 0.055
+        },
+        "north": {
+          "neighbor": "06_north_river_east_wetland",
+          "edgeZ": -7.25,
+          "elevation": 5.3
+        }
+      },
+      "color": "#c98a7c",
+      "status": "committed",
+      "spawnPoint": {
+        "x": 16.5,
+        "y": 0.08,
+        "z": 4.0,
+        "yaw": 0.0
+      }
+    },
+    {
+      "id": "04_south_park_subway",
+      "num": 4,
+      "name": "南侧破败口袋公园・地铁南口・地下站台与溶洞剖面",
+      "path": "zones/04_south_park_subway",
+      "bounds": {
+        "x": [
+          -7.25,
+          14.8
+        ],
+        "z": [
+          7.25,
+          18.0
+        ],
+        "baseY": -4.75,
+        "streetY": 0.055
+      },
+      "uses": [
+        "water_spec"
+      ],
+      "propPacks": [
+        "foliage_erosion",
+        "street_municipal",
+        "containers_debris",
+        "industrial_infra"
+      ],
+      "defaultCamera": {
+        "pos": [
+          2.2,
+          11.2,
+          34.0
+        ],
+        "target": [
+          3.5,
+          0.9,
+          13.0
+        ],
+        "zoom": 1.65
+      },
+      "seams": {
+        "north": {
+          "neighbor": "01_core_street",
+          "edgeZ": 7.25,
+          "elevation": 0.055
+        },
+        "east": {
+          "neighbor": "03_viaduct_rail",
+          "edgeX": 14.8,
+          "elevation": 0.055
+        },
+        "west": {
+          "neighbor": "05_west_shrine",
+          "edgeX": -7.25,
+          "elevation": 0.055
+        }
+      },
+      "color": "#89c2a3",
+      "status": "committed",
+      "spawnPoint": {
+        "x": 1.5,
+        "y": 0.12,
+        "z": 12.0,
+        "yaw": 0.0
+      }
+    },
+    {
+      "id": "05_west_shrine",
+      "num": 5,
+      "name": "西山神社「ひかり稲荷」・鸟居石阶・观景台・防空洞",
+      "path": "zones/05_west_shrine",
+      "bounds": {
+        "x": [
+          -19.25,
+          -7.25
+        ],
+        "z": [
+          -7.25,
+          18.0
+        ],
+        "baseY": -4.75,
+        "streetY": 0.055
+      },
+      "uses": [
+        "wildlife_kit"
+      ],
+      "propPacks": [
+        "foliage_erosion",
+        "street_municipal",
+        "containers_debris",
+        "interior_furnishings",
+        "industrial_infra",
+        "shrine_heritage",
+        "water_facilities"
+      ],
+      "defaultCamera": {
+        "pos": [
+          1.8,
+          18.8,
+          29.0
+        ],
+        "target": [
+          -12.8,
+          2.0,
+          4.2
+        ],
+        "zoom": 1.35
+      },
+      "seams": {
+        "east": {
+          "neighbor": "01_core_street",
+          "edgeX": -7.25,
+          "elevation": 0.055
+        },
+        "north": {
+          "neighbor": "06_north_river_east_wetland",
+          "edgeZ": -7.25,
+          "elevation": 0.055
+        }
+      },
+      "color": "#d9a95b",
+      "status": "committed",
+      "spawnPoint": {
+        "x": -8.3,
+        "y": 0.12,
+        "z": 5.15,
+        "yaw": 1.48
+      }
+    },
+    {
+      "id": "06_north_river_east_wetland",
+      "num": 6,
+      "name": "北岸ひかり川・沿河公路・钢桁架桥・西北里山・东岸湿地与3号脱轨车",
+      "path": "zones/06_north_river_east_wetland",
+      "bounds": {
+        "x": [
+          -19.25,
+          35.5
+        ],
+        "z": [
+          -34.75,
+          -7.25
+        ],
+        "baseY": -4.75,
+        "streetY": 0.055,
+        "waterY": -2.15
+      },
+      "uses": [
+        "water_spec",
+        "wildlife_kit"
+      ],
+      "propPacks": [
+        "foliage_erosion",
+        "street_municipal",
+        "containers_debris",
+        "vehicles_mobility",
+        "industrial_infra"
+      ],
+      "defaultCamera": {
+        "pos": [
+          9.5,
+          29.5,
+          -66.0
+        ],
+        "target": [
+          4.5,
+          0.8,
+          -14.5
+        ],
+        "zoom": 0.95
+      },
+      "seams": {
+        "south_west": {
+          "neighbor": "05_west_shrine",
+          "edgeZ": -7.25,
+          "elevation": 0.055
+        },
+        "south_mid": {
+          "neighbor": "01_core_street",
+          "edgeZ": -7.25,
+          "elevation": 0.055
+        },
+        "south_east": {
+          "neighbor": "07_east_school",
+          "edgeZ": -7.25,
+          "elevation": 0.055
+        }
+      },
+      "color": "#6ba8c9",
+      "status": "committed",
+      "spawnPoint": {
+        "x": 2.0,
+        "y": 0.08,
+        "z": -10.0,
+        "yaw": 0.0
+      }
+    },
+    {
+      "id": "07_east_school",
+      "num": 7,
+      "name": "东侧废弃昭和小学・操场・L型校舍与兔笼",
+      "path": "zones/07_east_school",
+      "bounds": {
+        "x": [
+          19.5,
+          35.5
+        ],
+        "z": [
+          -7.25,
+          25.5
+        ],
+        "baseY": -4.75,
+        "streetY": 0.055
+      },
+      "uses": [
+        "wildlife_kit"
+      ],
+      "propPacks": [
+        "foliage_erosion",
+        "street_municipal",
+        "containers_debris",
+        "vehicles_mobility",
+        "interior_furnishings",
+        "industrial_infra",
+        "station_campus",
+        "composite_assemblies"
+      ],
+      "defaultCamera": {
+        "pos": [
+          44.5,
+          16.5,
+          22.5
+        ],
+        "target": [
+          26.8,
+          1.8,
+          9.5
+        ],
+        "zoom": 1.6
+      },
+      "seams": {
+        "west": {
+          "neighbor": "03_viaduct_rail",
+          "edgeX": 19.5,
+          "elevation": 0.055
+        },
+        "north": {
+          "neighbor": "06_north_river_east_wetland",
+          "edgeZ": -7.25,
+          "elevation": 0.055
+        }
+      },
+      "color": "#c996b8",
+      "status": "committed",
+      "spawnPoint": {
+        "x": 28.2,
+        "y": 0.1,
+        "z": 6.8,
+        "yaw": 1.15
+      }
+    },
+    {
+      "id": "08_south_canal",
+      "num": 8,
+      "name": "南侧运河废墟",
+      "path": "zones/08_south_canal",
+      "bounds": {
+        "x": [
+          -7.25,
+          19.5
+        ],
+        "z": [
+          18.0,
+          32.0
+        ],
+        "baseY": -4.75,
+        "streetY": 0.055
+      },
+      "uses": [
+        "water_spec"
+      ],
+      "propPacks": [],
+      "defaultCamera": {
+        "pos": [
+          28.12,
+          18.0,
+          51.0
+        ],
+        "target": [
+          6.12,
+          1.5,
+          25.0
+        ],
+        "zoom": 1.45
+      },
+      "seams": {
+        "north": {
+          "neighbor": "03_viaduct_rail",
+          "edgeZ": 18.0,
+          "elevation": 0.055
+        },
+        "east": {
+          "neighbor": "07_east_school",
+          "edgeX": 19.5,
+          "elevation": 0.055
+        }
+      },
+      "color": "#a8d8b9",
+      "status": "draft",
+      "spawnPoint": {
+        "x": 6.12,
+        "y": 0.1,
+        "z": 25.0,
+        "yaw": 0.0
+      }
+    }
+  ],
+  "physicsKernel": "core/hk_physics_kernel.js",
+  "propLibrary": {
+    "manifest": "core/props/manifest.json",
+    "packs": 12,
+    "families": 60,
+    "variants": 184
+  },
+  "specDocs": [
+    "SPEC_V2.md",
+    "docs/specs/00_GLOBAL_SPEC.md",
+    "docs/specs/01_SPECIAL_WATER_SPEC.md",
+    "docs/specs/02_SPECIAL_FOLIAGE_SPEC.md",
+    "docs/specs/03_SPECIAL_STREET_INDUSTRIAL_SPEC.md",
+    "docs/specs/04_SPECIAL_INTERACTION_SPEC.md",
+    "docs/specs/05_SPECIAL_LIGHTING_SPEC.md"
+  ],
+  "worldUnifier": "core/hk_world_unifier.js"
+}

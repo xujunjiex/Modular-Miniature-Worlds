@@ -1,0 +1,2512 @@
+// core/props/station_campus.js — Pack 10: 车站与校园设施单体包 (v3.1 Standalone)
+(function registerStationCampusPack() {
+  'use strict';
+  const HKP = window.HKProps;
+  if (!HKP) return;
+  const {
+    _wbRng,
+    _psRng, _psMetalTex, _psSteelSlideTex, _psWoodTex, _psStoneTex, _psLeafyVine, _psBindColliders, _psTag,
+    _slRng, _slMetalTex, _slWoodTex, _slLacquerTex, _slStoneTex, _slLeafyVine, _slGlowSprite, _slBindColliders, _slTag,
+    _iwRng, _iwPlankTex, _iwMetalTex, _iwBindColliders, _iwTag,
+    _aRng, _toonMat, buildMilkBottle,
+    _createBarrelMeshRig, buildCellarOakBarrel, _COFFEE_ORIGINS, _createSculptedBurlapSack, buildCoffeeBurlapSack,
+  } = window._HKPackHelpers || {};
+  function _makePaPoleTex(seed, tier) {
+    const c = document.createElement('canvas'); c.width = 256; c.height = 512;
+    const ctx = c.getContext('2d');
+    const r = _wbRng(seed * 41 + tier * 131 + 7);
+    // 连续竖向镀锌钢渐变（底部略深潮气污渍，顶部稍浅，杜绝硬截断分色）
+    const g = ctx.createLinearGradient(0, 512, 0, 0);
+    g.addColorStop(0.00, tier >= 2 ? '#594b40' : '#737978');
+    g.addColorStop(0.28, tier >= 3 ? '#6d645b' : '#8d9697');
+    g.addColorStop(0.65, tier >= 3 ? '#838785' : '#9aa4a6');
+    g.addColorStop(1.00, '#a3acad');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, 256, 512);
+
+    // 细微镀锌金属竖向拉丝与雨痕
+    for (let i = 0; i < 90; i++) {
+      const x = r() * 256, y = r() * 512, h = 24 + r() * 90;
+      ctx.fillStyle = r() > 0.5 ? 'rgba(255,255,255,0.06)' : 'rgba(25,30,32,0.08)';
+      ctx.fillRect(x, y, 1 + r() * 2.5, h);
+    }
+    // 按 tier 叠加螺栓/接缝向下重力锈流与剥漆锈岛（不整块刷成棕色）
+    const rustPatches = tier === 0 ? 4 : tier === 1 ? 18 : tier === 2 ? 42 : 76;
+    for (let i = 0; i < rustPatches; i++) {
+      const x = r() * 256;
+      // 越靠近底部/接缝越密集
+      const biasY = Math.pow(r(), tier >= 2 ? 0.62 : 0.85);
+      const y = 512 - biasY * 490;
+      const rw = 4 + r() * (tier >= 3 ? 22 : 13);
+      const rh = 6 + r() * (tier >= 3 ? 34 : 18);
+      ctx.fillStyle = r() > 0.35 ? `rgba(116,60,31,${0.28 + r() * 0.42})` : `rgba(82,42,24,${0.32 + r() * 0.40})`;
+      ctx.beginPath(); ctx.ellipse(x, y, rw * 0.5, rh * 0.5, (r() - 0.5) * 0.4, 0, Math.PI * 2); ctx.fill();
+      // 向下重力锈流拖尾
+      const dripH = 12 + r() * (tier * 24 + 14);
+      const dg = ctx.createLinearGradient(x, y, x, y + dripH);
+      dg.addColorStop(0, `rgba(108,54,28,${0.35 + tier * 0.1})`);
+      dg.addColorStop(1, 'rgba(108,54,28,0)');
+      ctx.fillStyle = dg;
+      ctx.fillRect(x - 1.5, y, 2.5 + r() * 2.5, dripH);
+    }
+    // T2/T3 底部青苔暗斑
+    if (tier >= 2) {
+      const mCnt = tier === 2 ? 12 : 28;
+      for (let i = 0; i < mCnt; i++) {
+        ctx.fillStyle = `rgba(58,82,44,${0.22 + r() * 0.32})`;
+        ctx.beginPath();
+        ctx.ellipse(r() * 256, 430 + r() * 82, 6 + r() * 14, 4 + r() * 10, r(), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    const tex = new T.CanvasTexture(c);
+    tex.wrapS = tex.wrapT = T.RepeatWrapping;
+    tex.colorSpace = T.SRGBColorSpace;
+    return tex;
+  }
+
+  function _makePaHornTex(seed, tier, isFallen) {
+    const c = document.createElement('canvas'); c.width = 256; c.height = 256;
+    const ctx = c.getContext('2d');
+    const r = _wbRng(seed * 53 + tier * 173 + (isFallen ? 99 : 11));
+    // 昭和米白烤漆底色（随 tier 泛黄灰化）
+    const baseCols = ['#e2decb', '#d7d1ba', '#c8c0a6', '#b6ad92'];
+    ctx.fillStyle = baseCols[tier] || baseCols[2];
+    ctx.fillRect(0, 0, 256, 256);
+
+    // 喇叭口边缘崩漆与暗纹（UV 顶部/边缘）
+    const chipCnt = tier === 0 ? 2 : tier === 1 ? 14 : tier === 2 ? 32 : 58;
+    for (let i = 0; i < chipCnt; i++) {
+      const x = r() * 256;
+      const nearLip = r() > 0.35;
+      const y = nearLip ? (175 + r() * 81) : (r() * 180);
+      ctx.fillStyle = r() > 0.4 ? `rgba(112,58,30,${0.26 + r() * 0.42})` : `rgba(68,64,58,${0.24 + r() * 0.35})`;
+      ctx.beginPath(); ctx.ellipse(x, y, 3 + r() * 10, 2 + r() * 8, r(), 0, Math.PI * 2); ctx.fill();
+    }
+    // 细微雨水流挂污痕
+    if (tier >= 1) {
+      for (let i = 0; i < 12 + tier * 10; i++) {
+        const x = r() * 256;
+        ctx.fillStyle = `rgba(74,62,48,${0.08 + tier * 0.05})`;
+        ctx.fillRect(x, 0, 1.5 + r() * 3, 120 + r() * 136);
+      }
+    }
+    // 落地残骸额外叠加泥土灰尘斑点
+    if (isFallen) {
+      for (let i = 0; i < 48; i++) {
+        ctx.fillStyle = `rgba(92,78,56,${0.28 + r() * 0.38})`;
+        ctx.beginPath(); ctx.ellipse(r() * 256, r() * 256, 5 + r() * 16, 4 + r() * 12, r(), 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    const tex = new T.CanvasTexture(c);
+    tex.wrapS = tex.wrapT = T.RepeatWrapping;
+    tex.colorSpace = T.SRGBColorSpace;
+    return tex;
+  }
+
+  function _makePaMetalTex(seed, tier, baseHex) {
+    const c = document.createElement('canvas'); c.width = 128; c.height = 128;
+    const ctx = c.getContext('2d');
+    const r = _wbRng(seed * 67 + tier * 83 + baseHex);
+    const col = new T.Color(baseHex);
+    ctx.fillStyle = '#' + col.getHexString();
+    ctx.fillRect(0, 0, 128, 128);
+    // 边缘磨损与零星锈斑（保持原金属底色识别，杜绝整块变大便棕）
+    const n = tier === 0 ? 3 : tier === 1 ? 12 : tier === 2 ? 26 : 44;
+    for (let i = 0; i < n; i++) {
+      const x = r() * 128, y = r() * 128;
+      ctx.fillStyle = r() > 0.3 ? `rgba(122,60,30,${0.25 + r() * 0.48})` : `rgba(54,48,44,${0.25 + r() * 0.35})`;
+      ctx.beginPath(); ctx.ellipse(x, y, 2 + r() * 9, 2 + r() * 7, r(), 0, Math.PI * 2); ctx.fill();
+      if (tier >= 2 && r() > 0.45) {
+        ctx.fillStyle = `rgba(104,48,24,${0.22 + r() * 0.25})`;
+        ctx.fillRect(x - 1, y, 2, 10 + r() * 26);
+      }
+    }
+    const tex = new T.CanvasTexture(c);
+    tex.wrapS = tex.wrapT = T.RepeatWrapping;
+    tex.colorSpace = T.SRGBColorSpace;
+    return tex;
+  }
+
+  function _makePaNoticeTex(seed, tier) {
+    const c = document.createElement('canvas'); c.width = 192; c.height = 128;
+    const ctx = c.getContext('2d');
+    const r = _wbRng(seed * 29 + tier * 59);
+    ctx.fillStyle = tier >= 3 ? '#c6bba0' : tier === 2 ? '#d6ccb4' : '#e8e0c8';
+    ctx.fillRect(0, 0, 192, 128);
+    ctx.strokeStyle = '#3b4346'; ctx.lineWidth = 4; ctx.strokeRect(8, 8, 176, 112);
+    ctx.fillStyle = tier >= 3 ? '#5a4e42' : '#263033';
+    ctx.font = 'bold 26px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('防災行政無線', 96, 56);
+    ctx.font = 'bold 17px sans-serif';
+    ctx.fillText('光坂町 · 第04号局', 96, 92);
+    // 四角铆钉向下锈流
+    if (tier >= 1) {
+      for (const [rx, ry] of [[16, 16], [176, 16], [16, 112], [176, 112]]) {
+        ctx.fillStyle = `rgba(118,56,28,${0.25 + tier * 0.18})`;
+        ctx.beginPath(); ctx.arc(rx, ry, 4 + tier * 1.5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillRect(rx - 2, ry, 4, 8 + tier * 10);
+      }
+      for (let i = 0; i < tier * 10; i++) {
+        ctx.fillStyle = `rgba(104,64,38,${0.14 + r() * 0.24})`;
+        ctx.fillRect(r() * 192, r() * 128, 4 + r() * 18, 3 + r() * 10);
+      }
+    }
+    const tex = new T.CanvasTexture(c);
+    tex.colorSpace = T.SRGBColorSpace;
+    return tex;
+  }
+
+  function _makePaSolarTex(seed, tier) {
+    const c = document.createElement('canvas'); c.width = 256; c.height = 192;
+    const ctx = c.getContext('2d');
+    const r = _wbRng(seed * 73 + tier * 109);
+    ctx.fillStyle = '#1b2c40'; ctx.fillRect(0, 0, 256, 192);
+    // 光伏硅片电池网格 + 银色汇流条
+    for (let gx = 0; gx < 6; gx++) for (let gy = 0; gy < 4; gy++) {
+      ctx.fillStyle = (gx + gy) % 2 === 0 ? '#20364f' : '#1a2f46';
+      ctx.fillRect(6 + gx * 41, 6 + gy * 46, 38, 42);
+    }
+    ctx.strokeStyle = 'rgba(185,205,220,0.45)'; ctx.lineWidth = 1.5;
+    for (let gx = 1; gx < 6; gx++) { ctx.beginPath(); ctx.moveTo(4 + gx * 41, 4); ctx.lineTo(4 + gx * 41, 188); ctx.stroke(); }
+    for (let gy = 1; gy < 4; gy++) { ctx.beginPath(); ctx.moveTo(4, 4 + gy * 46); ctx.lineTo(252, 4 + gy * 46); ctx.stroke(); }
+    // T2/T3 边角积灰与水渍
+    if (tier >= 2) {
+      for (let i = 0; i < tier * 14; i++) {
+        ctx.fillStyle = `rgba(138,128,104,${0.16 + r() * 0.22})`;
+        ctx.beginPath(); ctx.ellipse(r() * 256, r() * 192, 8 + r() * 22, 6 + r() * 16, r(), 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    // T3 多边形折光玻璃碎裂与暗斑死区（复用 HKP.drawShatteredGlass）
+    if (tier >= 3) {
+      ctx.fillStyle = 'rgba(16,20,24,0.55)';
+      ctx.beginPath(); ctx.arc(178, 58, 22, 0, Math.PI * 2); ctx.fill();
+      HKP.drawShatteredGlass(ctx, 256, 192, { seed: seed + 177, cx: 0.69, cy: 0.30, radiusScale: 0.52, spokes: 9, rings: 4 });
+    }
+    const tex = new T.CanvasTexture(c);
+    tex.colorSpace = T.SRGBColorSpace;
+    return tex;
+  }
+
+  // 1. 昭和广播号角与防灾电线杆（paHornSpeaker · v3.0 破损工艺达标版：保留原版造型，程序化锈流纹理/防穿模限位/双点接地残骸/有叶藤蔓/真凹腔控制箱）
+  function buildPaHornSpeaker(parent, opts = {}) {
+    const seed = opts.seed ?? 101;
+    const weathering = opts.weathering ?? 0.35;
+    const variant = opts.variant || 'wallHorn';
+    const tier = HKP.getWearTier(weathering);
+    const rnd = _wbRng(seed * 31 + tier * 97 + (variant === 'parkPole' ? 17 : 3));
+    const root = HKP.createPropRoot(parent, opts, `prop_pahorn_${variant}_t${tier}`);
+
+    const baseG       = group(root, 0, 0, 0, 'base');
+    const poleG       = group(root, 0, 0, 0, 'pole');
+    const controlBoxG = group(root, 0, 0, 0, 'controlBox');
+    const solarGWrap  = group(root, 0, 0, 0, 'solar');
+    const hornsG      = group(root, 0, 0, 0, 'horns');
+
+    // 程序化材质（统一做旧语言，零硬截断色块）
+    const poleTex     = _makePaPoleTex(seed, tier);
+    const hornTex     = _makePaHornTex(seed, tier, false);
+    const fallenTex   = _makePaHornTex(seed + 7, 3, true);
+    const metalDarkTex= _makePaMetalTex(seed + 3, tier, 0x353c40);
+    const boxTex      = _makePaMetalTex(seed + 9, tier, 0x8b9698);
+    const noticeTex   = _makePaNoticeTex(seed, tier);
+    const solarTex    = _makePaSolarTex(seed, tier);
+
+    const poleMat      = new T.MeshToonMaterial({ map: poleTex, color: 0xffffff });
+    const hornOuterMat = new T.MeshToonMaterial({ map: hornTex, color: 0xffffff, side: T.DoubleSide });
+    const fallenHornMat= new T.MeshToonMaterial({ map: fallenTex, color: 0xffffff, side: T.DoubleSide });
+    const hornInnerMat = toon(tier >= 2 ? 0x3e4744 : 0x46524e, { side: T.DoubleSide });
+    const darkMetalMat = new T.MeshToonMaterial({ map: metalDarkTex, color: 0xffffff });
+    const boxSteelMat  = new T.MeshToonMaterial({ map: boxTex, color: 0xffffff });
+    const noticeMat    = new T.MeshToonMaterial({ map: noticeTex, color: 0xffffff });
+    const solarCellMat = new T.MeshToonMaterial({ map: solarTex, color: 0xffffff });
+    const concMat      = new T.MeshToonMaterial({ map: _makePaMetalTex(seed + 19, Math.min(tier, 2), 0x949288), color: 0xffffff });
+    const rustBoltMat  = toon(tier >= 2 ? 0x764126 : 0x5c4738);
+
+    const waveSources = [];
+    let ledMat = null;
+    let doorPivot = null;
+    let doorBaseRotY = 0;
+    const danglingWires = [];
+    const activeHorns = [];
+    let sparkOrigin = new T.Vector3(0, 1.40, 0.24);
+    let sparkParent = root;
+    const colliders = [];
+
+    function tagSub(obj, tag) {
+      obj.traverse(c => { if (c.isMesh) c.userData.interactTag = tag; });
+    }
+
+    if (variant === 'parkPole') {
+      // ===== 单一真源锚点（底座锁死 y=0.000，上部倾角从 y=0.32 起转） =====
+      const FOOT_H = 0.32;
+      const tiltMag = tier === 0 ? 0 : tier === 1 ? (0.006 + rnd() * 0.006) : tier === 2 ? (0.022 + rnd() * 0.012) : (0.042 + rnd() * 0.018);
+      const tiltDir = rnd() * Math.PI * 2;
+      const tiltX = Math.cos(tiltDir) * tiltMag;
+      const tiltZ = Math.sin(tiltDir) * tiltMag;
+
+      // 1) baseG: 水泥基座 + 法兰 + 4 螺栓 + T3 底座边角青苔簇
+      box(baseG, concMat, 0, 0.16, 0, 0.50, FOOT_H, 0.50, true);
+      cylinder(baseG, darkMetalMat, [0, FOOT_H, 0], [0, FOOT_H + 0.06, 0], 0.14, 12);
+      for (let b = 0; b < 4; b++) {
+        const ang = b * Math.PI / 2 + Math.PI / 4;
+        box(baseG, rustBoltMat, Math.cos(ang) * 0.17, FOOT_H + 0.015, Math.sin(ang) * 0.17, 0.032, 0.03, 0.032);
+      }
+      if (tier >= 3) {
+        const mossCols = [0x3d5c32, 0x4b6d3c, 0x344e2b];
+        for (let m = 0; m < 5; m++) {
+          const ma = m * 1.25 + rnd() * 0.4;
+          const mx = Math.cos(ma) * 0.24, mz = Math.sin(ma) * 0.24;
+          const tuft = ellipsoid(baseG, toon(mossCols[m % 3]), mx, 0.028, mz, 0.06 + rnd() * 0.04, 0.028, 0.05 + rnd() * 0.04);
+          tuft.rotation.y = rnd() * Math.PI;
+        }
+      }
+      colliders.push({ type: 'box', tag: 'trunk', center: [0, 0.16, 0], size: [0.50, FOOT_H, 0.50] });
+
+      const mkUpper = (p) => {
+        const g = group(p, 0, FOOT_H, 0);
+        g.rotation.set(tiltX, 0, tiltZ);
+        g.updateMatrix();
+        return g;
+      };
+      const poleUp  = mkUpper(poleG);
+      const ctrlUp  = mkUpper(controlBoxG);
+      const solarUp = mkUpper(solarGWrap);
+      const hornsUp = mkUpper(hornsG);
+      const upMat   = poleUp.matrix;
+      const toRoot  = (x, y, z) => {
+        const v = new T.Vector3(x, y - FOOT_H, z).applyMatrix4(upMat);
+        return [v.x, v.y, v.z];
+      };
+
+      // 2) poleG: 连续程序化做旧三段阶梯铁杆（零纯色硬截断）+ 抱箍 + 脚钉 + 天线 + T3 带茂密叶片的有机藤蔓
+      cylinder(poleUp, poleMat, [0, 0.06, 0], [0, 0.73, 0], 0.082, 12);
+      cylinder(poleUp, poleMat, [0, 0.73, 0], [0, 2.43, 0], 0.072, 12);
+      cylinder(poleUp, poleMat, [0, 2.43, 0], [0, 3.86, 0], 0.058, 12);
+      // 段间法兰环与走线管卡箍
+      for (const cy of [0.73, 2.43]) cylinder(poleUp, darkMetalMat, [0, cy - 0.02, 0], [0, cy + 0.02, 0], 0.088, 12);
+      for (const cy of [1.65, 2.55, 3.35]) torus(poleUp, darkMetalMat, 0, cy, 0, 0.078, 0.010, 12).rotation.x = Math.PI / 2;
+
+      for (let s = 0; s < 5; s++) {
+        if (tier >= 3 && s === 1) continue;
+        const side = s % 2 === 0 ? 1 : -1;
+        const pegY = 1.53 + s * 0.38;
+        const droop = tier >= 2 ? (rnd() * 0.024) : 0;
+        cylinder(poleUp, darkMetalMat, [side * 0.06, pegY, 0], [side * 0.18, pegY - droop, 0], 0.012, 6);
+      }
+      const antBend = tier >= 3 ? (0.14 + rnd() * 0.08) : tier === 2 ? 0.05 : 0;
+      const antG = group(poleUp, 0, 3.86, 0);
+      antG.rotation.z = antBend;
+      cylinder(antG, poleMat, [0, 0, 0], [0, 0.60, 0], 0.012, 6);
+      cylinder(antG, poleMat, [-0.22, 0.24, 0], [0.22, 0.24, 0], 0.008, 5);
+
+      // T3 有机藤蔓：木质主茎 + 42 片多朝向实体叶片簇（杜绝裸绿面条！）
+      if (tier >= 3) {
+        const stemMat = toon(0x4b4a2f);
+        const leafMats = [toon(0x3f6433, { side: T.DoubleSide }), toon(0x527a3f, { side: T.DoubleSide }), toon(0x314f28, { side: T.DoubleSide })];
+        const leafShape = new T.Shape();
+        leafShape.moveTo(0, 0); leafShape.quadraticCurveTo(0.028, 0.028, 0, 0.072);
+        leafShape.quadraticCurveTo(-0.028, 0.028, 0, 0);
+        const leafGeo = new T.ShapeGeometry(leafShape, 4);
+        const vPts = [];
+        for (let k = 0; k <= 16; k++) {
+          const t = k / 16;
+          const a = t * 10.5 + rnd() * 0.12;
+          const r = 0.088 - t * 0.014;
+          const vy = 0.04 + t * 2.15;
+          vPts.push([Math.cos(a) * r, vy, Math.sin(a) * r]);
+          if (k > 0) {
+            const lfCount = k < 14 ? 3 : 2;
+            for (let l = 0; l < lfCount; l++) {
+              const la = a + (l - 1) * 0.55;
+              const lm = mesh(leafGeo, leafMats[(k + l) % 3], poleUp, true, false);
+              lm.position.set(Math.cos(a) * (r + 0.008), vy + (l - 1) * 0.025, Math.sin(a) * (r + 0.008));
+              lm.rotation.set(0.55 + rnd() * 0.45, -la + Math.PI / 2, (rnd() - 0.5) * 0.7);
+              const sc = 0.85 + rnd() * 0.55;
+              lm.scale.set(sc, sc, sc);
+            }
+          }
+        }
+        curve(poleUp, stemMat, vPts, 0.011, 22, 6);
+      }
+      colliders.push(
+        { type: 'cylinder', tag: 'trunk',  a: [0, 0, 0], b: [0, 3.82, 0], radius: 0.076, radialSegs: 14, bindTo: poleUp },
+        { type: 'cylinder', tag: 'branch', a: [0, 3.82, 0], b: [-Math.sin(antBend) * 0.60, 3.82 + Math.cos(antBend) * 0.60, 0], radius: 0.016, radialSegs: 8, bindTo: poleUp }
+      );
+      for (let s = 0; s < 4; s++) {
+        if (tier >= 3 && s === 1) continue;
+        const side = s % 2 === 0 ? 1 : -1;
+        const pegY = 1.85 + s * 0.38 - FOOT_H;
+        const droop = tier >= 3 ? (s === 2 ? 0.035 : 0.014) : 0;
+        colliders.push({ type: 'cylinder', tag: 'bough', a: [side * 0.055, pegY, 0], b: [side * 0.185, pegY - droop, 0], radius: 0.018, radialSegs: 6, bindTo: poleUp });
+      }
+
+      // 3) controlBoxG: 真凹腔防災行政無線控制箱 + 导轨断路器 + 紧贴管卡的走线管
+      const CB_Y = 1.40 - FOOT_H;
+      if (tier >= 2) {
+        // 真 5 壁凹腔结构（背板 + 上下左右壁），开门可见真实立体内部
+        box(ctrlUp, boxSteelMat, 0, CB_Y, 0.06, 0.30, 0.44, 0.025, true);
+        box(ctrlUp, boxSteelMat, -0.14, CB_Y, 0.135, 0.022, 0.44, 0.15, true);
+        box(ctrlUp, boxSteelMat,  0.14, CB_Y, 0.135, 0.022, 0.44, 0.15, true);
+        box(ctrlUp, boxSteelMat, 0, CB_Y + 0.21, 0.135, 0.30, 0.022, 0.15, true);
+        box(ctrlUp, boxSteelMat, 0, CB_Y - 0.21, 0.135, 0.30, 0.022, 0.15, true);
+        // 内部深色衬底 + 银色 DIN 导轨 + 2 枚断路器开关 + 端子排
+        box(ctrlUp, toon(0x242a2d), 0, CB_Y, 0.078, 0.25, 0.39, 0.012);
+        box(ctrlUp, toon(0xa6b0b2), 0, CB_Y + 0.05, 0.092, 0.22, 0.026, 0.014);
+        box(ctrlUp, toon(0xd0c6ae), -0.055, CB_Y + 0.05, 0.115, 0.055, 0.095, 0.042);
+        box(ctrlUp, toon(0xb83a2a), -0.055, CB_Y + 0.05, 0.140, 0.022, 0.018, 0.016);
+        box(ctrlUp, toon(0x3a484c),  0.045, CB_Y + 0.05, 0.115, 0.065, 0.095, 0.042);
+        box(ctrlUp, toon(0x202528),  0.045, CB_Y + 0.05, 0.140, 0.026, 0.018, 0.016);
+        box(ctrlUp, toon(0x7c786a), 0, CB_Y - 0.10, 0.100, 0.18, 0.036, 0.028);
+      } else {
+        box(ctrlUp, boxSteelMat, 0, CB_Y, 0.125, 0.30, 0.44, 0.16, true);
+      }
+      box(ctrlUp, darkMetalMat, 0, CB_Y + 0.23, 0.14, 0.33, 0.03, 0.21, true);
+
+      doorPivot = group(ctrlUp, -0.145, CB_Y, 0.21);
+      doorBaseRotY = tier <= 1 ? 0 : tier === 2 ? -(0.32 + rnd() * 0.16) : -(1.12 + rnd() * 0.22);
+      doorPivot.rotation.y = doorBaseRotY;
+      box(doorPivot, boxSteelMat, 0.145, 0, 0.01, 0.29, 0.41, 0.02, true);
+      box(doorPivot, noticeMat, 0.145, 0.075, 0.022, 0.21, 0.13, 0.008);
+      const initLedHex = tier === 0 ? 0x45e87a : tier === 1 ? 0xf2b84b : tier === 2 ? 0xff7a22 : 0x382a24;
+      ledMat = new T.MeshBasicMaterial({ color: initLedHex });
+      const ledMesh = mesh(new T.BoxGeometry(0.030, 0.030, 0.014), ledMat, doorPivot, false, false);
+      ledMesh.position.set(0.235, -0.12, 0.022);
+
+      // 紧贴立杆与管卡的走线管（T3 在中段管卡处折断下垂，不悬空横甩！）
+      if (tier >= 3) {
+        curve(ctrlUp, darkMetalMat, [
+          [0.05, CB_Y + 0.24, 0.10], [0.078, 1.65, 0.02], [0.078, 2.38, 0.02]
+        ], 0.013, 10, 6);
+        // 上段断开后沿杆身重力下垂一小段
+        const brokenC = group(ctrlUp, 0.072, 3.35, 0.02);
+        curve(brokenC, darkMetalMat, [[0, 0.22, 0], [0, 0, 0], [0.03, -0.35, 0.04], [0.04, -0.72, 0.05]], 0.012, 10, 6);
+        danglingWires.push({ obj: brokenC, phase: 0.7 });
+      } else {
+        curve(ctrlUp, darkMetalMat, [
+          [0.05, CB_Y + 0.24, 0.10], [0.078, 1.65, 0.02], [0.078, 2.55, 0.02], [0.070, 3.35, 0.02], [0.04, 3.55, 0.02]
+        ], 0.013, 14, 6);
+      }
+
+      if (tier >= 3) {
+        const wireCols = [0xc93b2b, 0xd8a82e, 0x2d68a8];
+        for (let w = 0; w < 3; w++) {
+          const wp = group(ctrlUp, -0.05 + w * 0.052, CB_Y - 0.08, 0.12);
+          curve(wp, toon(wireCols[w]), [[0, 0, 0], [0.015, -0.08, 0.09], [0.005, -0.22 - w * 0.025, 0.11]], 0.006, 8, 5);
+          danglingWires.push({ obj: wp, phase: w * 1.9 + rnd() * 2 });
+        }
+      }
+      tagSub(controlBoxG, 'controlBox');
+      sparkOrigin = new T.Vector3(0.02, CB_Y, 0.18);
+      sparkParent = ctrlUp;
+      colliders.push(
+        { type: 'box', tag: 'bough',  center: [0, CB_Y, 0.125], size: [0.32, 0.46, 0.19], bindTo: ctrlUp },
+        { type: 'box', tag: 'branch', center: [0.145, 0, 0.010], size: [0.29, 0.41, 0.024], bindTo: doorPivot }
+      );
+      // 柔性残损线缆不设碰撞体
+
+      // 4) solarGWrap: 带光伏网格/T3蛛网裂纹的太阳能板（带实体支臂与接线）
+      const solYaw = 0.35 + (rnd() - 0.5) * 0.14;
+      const solPitch = 0.42 + (tier >= 2 ? 0.12 * (tier - 1) : 0);
+      const solRoll = tier >= 3 ? (rnd() > 0.5 ? 0.18 : -0.18) : tier === 2 ? 0.06 : 0;
+      const solarG = group(solarUp, 0.20, 3.32 - FOOT_H, 0.14);
+      solarG.rotation.set(solPitch, solYaw, solRoll);
+      cylinder(solarUp, darkMetalMat, [0.05, 3.24 - FOOT_H, 0.04], [0.19, 3.31 - FOOT_H, 0.13], 0.016, 6);
+      box(solarG, boxSteelMat, 0, 0, 0, 0.42, 0.03, 0.30, true);
+      box(solarG, solarCellMat, 0, 0.018, 0, 0.37, 0.01, 0.25);
+      colliders.push(
+        { type: 'cylinder', tag: 'bough', a: [0.05, 3.24 - FOOT_H, 0.04], b: [0.19, 3.31 - FOOT_H, 0.13], radius: 0.018, radialSegs: 8, bindTo: solarUp },
+        { type: 'box',      tag: 'bough', center: [0, 0.004, 0], size: [0.42, 0.036, 0.30], bindTo: solarG }
+      );
+
+      // 5) hornsG: 3 支 LatheGeometry 指数号角（保留原版剖面 + 程序化锈渍纹理；T3 脱落号角双点稳态接地 + 切向绝对避障）
+      const hornProfile = [
+        new T.Vector2(0.038, 0.00), new T.Vector2(0.046, 0.07), new T.Vector2(0.068, 0.15),
+        new T.Vector2(0.112, 0.23), new T.Vector2(0.178, 0.30), new T.Vector2(0.215, 0.33),
+        new T.Vector2(0.222, 0.34), new T.Vector2(0.205, 0.34), new T.Vector2(0.165, 0.29),
+        new T.Vector2(0.062, 0.14), new T.Vector2(0.036, 0.02),
+      ];
+      const hornGeo = new T.LatheGeometry(hornProfile, 16);
+      cylinder(hornsUp, darkMetalMat, [0, 3.80 - FOOT_H, 0], [0, 3.92 - FOOT_H, 0], 0.088, 12);
+
+      const hornSpecs = [
+        { yaw: 0.15 + (rnd() - 0.5) * 0.20, pitch: -0.18 + (rnd() - 0.5) * 0.06, yH: 3.88 },
+        { yaw: 2.25 + (rnd() - 0.5) * 0.20, pitch: -0.16 + (rnd() - 0.5) * 0.06, yH: 3.88 },
+        { yaw: -1.95 + (rnd() - 0.5) * 0.20, pitch: -0.16 + (rnd() - 0.5) * 0.06, yH: 3.88 },
+      ];
+      const fallenIdx = tier >= 3 ? Math.floor(rnd() * 3) : -1;
+
+      hornSpecs.forEach((hs, idx) => {
+        const hg = group(hornsUp, 0, hs.yH - FOOT_H, 0);
+        hg.rotation.y = hs.yaw;
+        cylinder(hg, darkMetalMat, [0.06, 0, 0], [0.24, 0, 0], 0.020, 8);
+        box(hg, darkMetalMat, 0.24, 0.03, 0, 0.04, 0.14, 0.16, true);
+
+        if (idx === fallenIdx) {
+          // 双点稳态接地数学解算：R_bell=0.214 @ x=0.34, R_drv=0.056 @ x=-0.105, L=0.445
+          const restPitch = Math.atan2(0.214 - 0.056, 0.445); // ~0.341 rad
+          const restY = 0.214 * Math.cos(restPitch) - 0.34 * Math.sin(restPitch); // ~0.088m (两端同步贴地 y=0.000!)
+          // 切向绝对避障排布：距基座中心 r=0.52m（> 0.354m 半对角线 + 0.16m 净空），切向朝向杜绝任何种子下穿插底座
+          const fAng = 0.65 + (rnd() - 0.5) * 0.6;
+          const fx = Math.cos(fAng) * 0.52;
+          const fz = Math.sin(fAng) * 0.52;
+          const fgYaw = -fAng + Math.PI * 0.5 + (rnd() - 0.5) * 0.22;
+          const fg = group(hornsG, fx, restY, fz);
+          fg.rotation.order = 'YXZ';
+          fg.rotation.set(0, fgYaw, restPitch);
+          const drv = mesh(new T.CylinderGeometry(0.056, 0.052, 0.13, 12), darkMetalMat, fg, true, true);
+          drv.rotation.z = Math.PI / 2; drv.position.set(-0.04, 0, 0);
+          const bell = mesh(hornGeo, fallenHornMat, fg, true, true);
+          bell.rotation.z = -Math.PI / 2; bell.position.set(0.01, 0, 0);
+          outline(bell, lineInk, 26);
+          const plug = mesh(new T.ConeGeometry(0.044, 0.16, 10), hornInnerMat, fg, false, false);
+          plug.rotation.z = Math.PI / 2; plug.position.set(0.18, 0, 0);
+          torus(fg, darkMetalMat, 0.34, 0, 0, 0.214, 0.012, 16).rotation.y = Math.PI / 2;
+          colliders.push(
+            { type: 'cylinder', tag: 'bough',  a: [0.06, 0, 0],   b: [0.24, 0, 0],  radius: 0.022, radialSegs: 8,  bindTo: hg },
+            { type: 'box',      tag: 'bough',  center: [0.24, 0.03, 0], size: [0.044, 0.145, 0.165], bindTo: hg },
+            { type: 'cylinder', tag: 'branch', a: [-0.105, 0, 0], b: [0.025, 0, 0], radius: 0.056, radialSegs: 12, bindTo: fg },
+            { type: 'cylinder', tag: 'branch', a: [-0.08, -0.06, 0], b: [-0.08, 0.02, 0], radius: 0.022, radialSegs: 8, bindTo: fg },
+            { type: 'frustum',  tag: 'branch', a: [0.01, 0, 0],   b: [0.23, 0, 0],  rA: 0.042, rB: 0.116, radialSegs: 16, bindTo: fg },
+            { type: 'frustum',  tag: 'branch', a: [0.23, 0, 0],   b: [0.35, 0, 0],  rA: 0.116, rB: 0.222, radialSegs: 16, bindTo: fg }
+          );
+          return;
+        }
+
+        const extraDroop = (tier === 2 && idx === 1) ? -0.18 : (tier >= 3 ? -0.14 - rnd() * 0.08 : 0);
+        const body = group(hg, 0.26, 0.05, 0);
+        body.rotation.z = hs.pitch + extraDroop;
+        const drv = mesh(new T.CylinderGeometry(0.056, 0.052, 0.13, 12), darkMetalMat, body, true, true);
+        drv.rotation.z = Math.PI / 2; drv.position.set(-0.02, 0, 0);
+        const bell = mesh(hornGeo, hornOuterMat, body, true, true);
+        bell.rotation.z = -Math.PI / 2; bell.position.set(0.03, 0, 0);
+        outline(bell, lineInk, 26);
+        const plug = mesh(new T.ConeGeometry(0.044, 0.16, 10), hornInnerMat, body, false, false);
+        plug.rotation.z = Math.PI / 2; plug.position.set(0.20, 0, 0);
+        torus(body, darkMetalMat, 0.36, 0, 0, 0.214, 0.012, 16).rotation.y = Math.PI / 2;
+        activeHorns.push({ body, basePitch: body.rotation.z });
+        waveSources.push({ parent: body, localPos: new T.Vector3(0.38, 0, 0) });
+
+        colliders.push(
+          { type: 'cylinder', tag: 'bough',  a: [0.06, 0, 0],   b: [0.24, 0, 0],  radius: 0.022, radialSegs: 8,  bindTo: hg },
+          { type: 'box',      tag: 'bough',  center: [0.24, 0.03, 0], size: [0.044, 0.145, 0.165], bindTo: hg },
+          { type: 'cylinder', tag: 'branch', a: [-0.085, 0, 0], b: [0.045, 0, 0], radius: 0.056, radialSegs: 12, bindTo: body },
+          { type: 'frustum',  tag: 'branch', a: [0.03, 0, 0],   b: [0.25, 0, 0],  rA: 0.042, rB: 0.116, radialSegs: 16, bindTo: body },
+          { type: 'frustum',  tag: 'branch', a: [0.25, 0, 0],   b: [0.37, 0, 0],  rA: 0.116, rB: 0.222, radialSegs: 16, bindTo: body }
+        );
+      });
+      tagSub(hornsG, 'horns');
+
+    } else {
+      // ===== wallHorn：昭和校舍壁挂 PA 扩音号角喇叭（v3.0 机械限位零穿模 + 安全离地高度 y>=0.14m + 程序化做旧） =====
+      root.userData.mountType = 'wall';
+      const MOUNT_Y = 0.50;
+      const armSag = tier >= 3 ? 0.028 : tier === 2 ? 0.012 : 0;
+      // 机械安全限位角：铰链前置 + 双耳 U 型叉，最大下垂 -0.48 rad，绝不扎穿支架且喇叭口离地 > 0.14m
+      const droopAngle = tier === 0 ? -0.28 : tier === 1 ? -0.32 - rnd() * 0.03 : tier === 2 ? -0.39 - rnd() * 0.04 : -0.46 - rnd() * 0.05;
+      const yawJitter  = (rnd() - 0.5) * (tier >= 2 ? 0.16 : 0.06);
+
+      // 1) baseG: 墙面安装钢板 + 4 颗锈螺栓
+      box(baseG, darkMetalMat, 0.015, MOUNT_Y, 0, 0.025, 0.18, 0.11, true);
+      for (const by of [MOUNT_Y - 0.065, MOUNT_Y + 0.065]) for (const bz of [-0.034, 0.034]) {
+        box(baseG, rustBoltMat, 0.030, by, bz, 0.012, 0.014, 0.014);
+      }
+      colliders.push({ type: 'box', tag: 'trunk', center: [0.015, MOUNT_Y, 0], size: [0.036, 0.19, 0.12] });
+
+      // 2) poleG: 悬挑支臂 + 真开口双耳 U 型抱箍（左右双耳包夹转轴，绝不实心堵背穿模）
+      const yokeY = MOUNT_Y - 0.03 - armSag;
+      cylinder(poleG, darkMetalMat, [0.02, MOUNT_Y, 0], [0.20, yokeY, 0], 0.018, 8);
+      // U 型架背板在 x=0.20，左右双耳向前伸出至 x=0.265 夹住号角转轴
+      box(poleG, darkMetalMat, 0.20, yokeY, 0, 0.022, 0.075, 0.135, true);
+      box(poleG, darkMetalMat, 0.238, yokeY, -0.062, 0.078, 0.055, 0.016, true);
+      box(poleG, darkMetalMat, 0.238, yokeY,  0.062, 0.078, 0.055, 0.016, true);
+      cylinder(poleG, rustBoltMat, [0.262, yokeY, -0.074], [0.262, yokeY, 0.074], 0.010, 8);
+      colliders.push(
+        { type: 'cylinder', tag: 'bough', a: [0.02, MOUNT_Y, 0], b: [0.20, yokeY, 0], radius: 0.020, radialSegs: 8 },
+        { type: 'box',      tag: 'bough', center: [0.23, yokeY, 0], size: [0.09, 0.08, 0.14] }
+      );
+
+      // 3) controlBoxG: 壁面防雨接线盒 + 橡胶防水接头 + 电源软线（T3 从底口断开垂落露铜芯）
+      const jbY = MOUNT_Y - 0.18;
+      box(controlBoxG, boxSteelMat, 0.030, jbY, 0.015, 0.048, 0.082, 0.068, true);
+      cylinder(controlBoxG, darkMetalMat, [0.032, jbY - 0.041, 0.015], [0.032, jbY - 0.056, 0.015], 0.012, 8);
+      const wLedHex = tier === 0 ? 0x45e87a : tier === 1 ? 0xf2b84b : tier === 2 ? 0xff7a22 : 0x382a24;
+      ledMat = new T.MeshBasicMaterial({ color: wLedHex });
+      const ledMesh = mesh(new T.BoxGeometry(0.012, 0.012, 0.012), ledMat, controlBoxG, false, false);
+      ledMesh.position.set(0.055, jbY + 0.020, 0.015);
+      if (tier >= 3) {
+        // 断开后的垂落电线 + 末端裸露铜芯（最低点约 y=0.14m，安全离地）
+        const wp = group(controlBoxG, 0.032, jbY - 0.054, 0.015);
+        curve(wp, darkMetalMat, [[0, 0, 0], [0.025, -0.065, 0.012], [0.018, -0.145, -0.005]], 0.007, 8, 6);
+        cylinder(wp, toon(0xd68438), [0.018, -0.145, -0.005], [0.022, -0.168, -0.008], 0.003, 5);
+        danglingWires.push({ obj: wp, phase: rnd() * 3 });
+      } else {
+        const sagY = tier === 2 ? jbY - 0.05 : jbY + 0.01;
+        curve(controlBoxG, darkMetalMat, [[0.23, yokeY - 0.03, 0.02], [0.13, sagY, 0.03], [0.045, jbY, 0.018]], 0.007, 10, 6);
+      }
+      tagSub(controlBoxG, 'controlBox');
+      sparkOrigin = new T.Vector3(0.056, jbY, 0.015);
+      sparkParent = controlBoxG;
+      colliders.push({ type: 'box', tag: 'bough', center: [0.030, jbY, 0.015], size: [0.054, 0.095, 0.074] });
+      if (tier >= 3) {
+        // 柔性垂线不设碰撞体
+      } else {
+        const sagY = Math.min(yokeY, jbY) - 0.055;
+        // 柔性接线不设碰撞体
+      }
+
+      // 5) hornsG: 绕真实前置销轴 (0.262, yokeY, 0) 旋转，后端距背板有净空零穿模
+      const hornPivot = group(hornsG, 0.262, yokeY, 0);
+      hornPivot.rotation.set(0, yawJitter, droopAngle);
+      const drv = mesh(new T.CylinderGeometry(0.048, 0.044, 0.095, 12), darkMetalMat, hornPivot, true, true);
+      drv.rotation.z = Math.PI / 2; drv.position.set(0.005, 0, 0);
+      const hornPts = [
+        new T.Vector2(0.036, 0.00), new T.Vector2(0.044, 0.05), new T.Vector2(0.068, 0.11),
+        new T.Vector2(0.112, 0.17), new T.Vector2(0.158, 0.22), new T.Vector2(0.166, 0.232),
+        new T.Vector2(0.154, 0.232), new T.Vector2(0.104, 0.165), new T.Vector2(0.038, 0.02)
+      ];
+      const hornM = mesh(new T.LatheGeometry(hornPts, 16), hornOuterMat, hornPivot, true, true);
+      hornM.rotation.z = -Math.PI / 2; hornM.position.set(0.045, 0, 0);
+      outline(hornM, lineInk, 38);
+      const plugM = mesh(new T.CylinderGeometry(0.012, 0.032, 0.11, 10), darkMetalMat, hornPivot, true, true);
+      plugM.rotation.z = -Math.PI / 2; plugM.position.set(0.145, 0, 0);
+      activeHorns.push({ body: hornPivot, basePitch: droopAngle });
+      waveSources.push({ parent: hornPivot, localPos: new T.Vector3(0.285, 0, 0) });
+      tagSub(hornsG, 'horns');
+
+      colliders.push(
+        { type: 'cylinder', tag: 'branch', a: [-0.056, 0, 0], b: [0.035, 0, 0], radius: 0.046, radialSegs: 12, bindTo: hornPivot },
+        { type: 'frustum',  tag: 'branch', a: [0.030, 0, 0],  b: [0.185, 0, 0], rA: 0.036, rB: 0.096, radialSegs: 16, bindTo: hornPivot },
+        { type: 'frustum',  tag: 'branch', a: [0.185, 0, 0],  b: [0.282, 0, 0], rA: 0.096, rB: 0.148, radialSegs: 16, bindTo: hornPivot }
+      );
+    }
+
+    // ===== T2/T3 克制局部短路电火花池（细小短促火花丝 + 柔和箱内微闪，拒绝烟花式狂喷） =====
+    const sparks = [];
+    const sparkGeo = new T.BoxGeometry(0.0045, 0.0045, 0.018);
+    const sparkMat = new T.MeshBasicMaterial({ color: 0xffd27a });
+    let sparkLight = null;
+    if (tier >= 2) {
+      sparkLight = new T.PointLight(0xff9a44, 0, 0.85);
+      sparkLight.position.copy(sparkOrigin);
+      sparkParent.add(sparkLight);
+    }
+    function spawnSparkBurst(count) {
+      for (let i = 0; i < count; i++) {
+        if (sparks.length >= 7) { const old = sparks.shift(); old.mesh.parent && old.mesh.parent.remove(old.mesh); }
+        const sm = new T.Mesh(sparkGeo, sparkMat);
+        sm.position.copy(sparkOrigin);
+        sparkParent.add(sm);
+        sparks.push({
+          mesh: sm,
+          vx: (Math.random() - 0.5) * 0.52,
+          vy: 0.18 + Math.random() * 0.48,
+          vz: 0.16 + Math.random() * 0.44,
+          age: 0,
+          maxAge: 0.18 + Math.random() * 0.18,
+        });
+      }
+    }
+
+    let broadcastTimer = 0;
+    let burstTimer = 0;
+    let doorKnockVel = 0;
+    let doorKnockOff = 0;
+
+    const quickButtons = tier === 0
+      ? [{ label: '📢 试播报时', tag: 'horns' }, { label: '🟢 检视控制箱', tag: 'controlBox' }]
+      : tier === 1
+      ? [{ label: '📢 老化试播', tag: 'horns' }, { label: '🟡 拍打箱门', tag: 'controlBox' }]
+      : tier === 2
+      ? [{ label: '📡 杂音广播', tag: 'horns' }, { label: '🔧 敲击箱门', tag: 'controlBox' }]
+      : [{ label: '⚡ 短路打火', tag: 'controlBox' }, { label: '🔇 强行通电', tag: 'horns' }];
+
+    HKP.attachElectronicFX(root, {
+      id: `paHornSpeaker_${variant}`,
+      label: variant === 'parkPole' ? '防灾广播电线杆' : '壁挂PA号角',
+      quickButtons,
+      onInteract: (hitCtx) => {
+        const tag = (hitCtx && hitCtx.tag) || 'horns';
+        if (tier === 0) {
+          broadcastTimer = 2.4;
+        } else if (tier === 1) {
+          broadcastTimer = 2.0; doorKnockVel = 1.6;
+        } else if (tier === 2) {
+          broadcastTimer = 1.8; burstTimer = 0.42; doorKnockVel = tag === 'controlBox' ? 2.6 : 1.3;
+          spawnSparkBurst(3);
+        } else {
+          burstTimer = 0.72; broadcastTimer = 0.9; doorKnockVel = 3.2;
+          spawnSparkBurst(5);
+        }
+      },
+      onUpdate: (dt, elapsed) => {
+        const cdt = Math.min(0.05, Math.max(0.001, dt || 0.016));
+        const t = (typeof elapsed === 'number' ? elapsed : performance.now() * 0.001);
+        if (broadcastTimer > 0) {
+          broadcastTimer = Math.max(0, broadcastTimer - cdt);
+          const vib = Math.sin(t * 48) * (tier >= 2 ? 0.022 : 0.010);
+          for (const h of activeHorns) h.body.rotation.z = h.basePitch + vib;
+        } else {
+          for (const h of activeHorns) h.body.rotation.z = h.basePitch;
+        }
+        if (burstTimer > 0) {
+          burstTimer = Math.max(0, burstTimer - cdt);
+          if (Math.random() < cdt * (tier >= 3 ? 4.5 : 2.5)) spawnSparkBurst(1);
+          if (sparkLight) sparkLight.intensity = Math.random() > 0.45 ? (0.30 + Math.random() * 0.50) : 0.08;
+        } else if (sparkLight) { sparkLight.intensity = 0; }
+        for (let i = sparks.length - 1; i >= 0; i--) {
+          const sp = sparks[i];
+          sp.age += cdt;
+          if (sp.age >= sp.maxAge) { sp.mesh.parent && sp.mesh.parent.remove(sp.mesh); sparks.splice(i, 1); continue; }
+          sp.vy -= 6.8 * cdt;
+          sp.mesh.position.x += sp.vx * cdt; sp.mesh.position.y += sp.vy * cdt; sp.mesh.position.z += sp.vz * cdt;
+          const life = 1 - sp.age / sp.maxAge;
+          sp.mesh.scale.setScalar(Math.max(0.15, life));
+          sp.mesh.rotation.x += 10 * cdt; sp.mesh.rotation.y += 8 * cdt;
+        }
+        if (ledMat) {
+          if (tier === 0) ledMat.color.setHex(broadcastTimer > 0 ? (Math.sin(t * 14) > 0 ? 0x6dff9e : 0x2ec964) : 0x45e87a);
+          else if (tier === 1) ledMat.color.setHex(Math.sin(t * 4.5) > -0.3 ? 0xf2b84b : 0x7c5c22);
+          else if (tier === 2) ledMat.color.setHex((Math.sin(t * 11) > 0.1 || burstTimer > 0) ? 0xff7a22 : 0x4a2510);
+          else ledMat.color.setHex(burstTimer > 0 && Math.random() > 0.35 ? 0xff9a3c : 0x261d19);
+        }
+        if (doorPivot) {
+          const breeze = tier >= 2 ? Math.sin(t * 1.9) * (tier >= 3 ? 0.055 : 0.030) : 0;
+          const shake = burstTimer > 0 ? (Math.random() - 0.5) * 0.08 : 0;
+          doorKnockVel += (-18 * doorKnockOff - 4.5 * doorKnockVel) * cdt;
+          doorKnockOff += doorKnockVel * cdt;
+          doorPivot.rotation.y = doorBaseRotY + breeze + doorKnockOff + shake;
+        }
+        for (const dw of danglingWires) {
+          const amp = burstTimer > 0 ? 0.18 : 0.065;
+          dw.obj.rotation.z = Math.sin(t * 2.6 + dw.phase) * amp;
+          dw.obj.rotation.x = Math.cos(t * 2.1 + dw.phase) * amp * 0.6;
+        }
+      },
+    });
+
+    // ===== v50 原生贴面 3D 碰撞体注册 =====
+    HKP.bindColliders(root, colliders);
+
+    return HKP.finalizeProp(root, {
+      base: baseG,
+      pole: poleG,
+      controlBox: controlBoxG,
+      solar: solarGWrap,
+      horns: hornsG,
+    }, 'school_campus/paHornSpeaker', seed, weathering);
+  }
+
+  // 5. 精修版 4 龙头瓷砖户外洗手池（schoolWashbasin · v2.1 真实物理水滴 + 逐龙头独立交互 + 8独立部件 + 15精准混合碰撞体）
+  function buildNoticeBoard(parent, opts = {}) {
+    const seed = opts.seed ?? 101;
+    const weathering = opts.weathering ?? 0.35;
+    const variant = opts.variant || 'school';
+    const tier = HKP.getWearTier(weathering);
+    const rnd = _slRng(seed * 43 + tier * 101 + (variant === 'town' ? 19 : 3));
+    const root = HKP.createPropRoot(parent, opts, `prop_noticeboard_${variant}_t${tier}`);
+
+    const baseG    = group(root, 0, 0, 0, 'base');
+    const postsG   = group(root, 0, 0, 0, 'posts');
+    const boardG   = group(root, 0, 0, 0, 'board');
+    const roofG    = group(root, 0, 0, 0, 'roof');
+    const noticesG = group(root, 0, 0, 0, 'notices');
+
+    const concMat  = new T.MeshToonMaterial({ map: _slStoneTex(seed, tier, 0x8f9088), color: 0xffffff });
+    const woodMat  = new T.MeshToonMaterial({ map: _slWoodTex(seed + 5, tier, 0x624632, true), color: 0xffffff });
+    const tinMat   = new T.MeshToonMaterial({ map: _slMetalTex(seed + 11, tier, 0x45695b), color: 0xffffff });
+    const ridgeMat = new T.MeshToonMaterial({ map: _slMetalTex(seed + 17, Math.min(3, tier + 1), 0x6c4c38), color: 0xffffff });
+    const colliders = [];
+
+    const leanZ = tier <= 1 ? 0 : tier === 2 ? 0.022 : 0.052;
+    const mkUp = (p) => { const g = group(p, 0, 0.16, 0); g.rotation.z = leanZ; g.updateMatrix(); return g; };
+    const postUp = mkUp(postsG);
+    const brdUp  = mkUp(boardG);
+    const roofUp = mkUp(roofG);
+    const noteUp = mkUp(noticesG);
+
+    // 1) baseG: 双混凝土柱础（锁死 y=0）
+    for (const px of [-0.66, 0.66]) {
+      box(baseG, concMat, px, 0.09, 0, 0.22, 0.18, 0.22, true);
+      if (tier >= 3) ellipsoid(baseG, toon(0x3f5f32), px + (px > 0 ? 0.08 : -0.08), 0.024, 0.09, 0.055, 0.024, 0.045);
+      colliders.push({ type: 'box', tag: 'trunk', center: [px, 0.09, 0], size: [0.22, 0.18, 0.22] });
+    }
+
+    // 2) postsG: 双杉木立柱（下延 -0.10 深嵌混凝土础，上延至 1.91 顶入屋脊）+ 紧嵌檐底斜撑 + T3 有叶藤蔓
+    for (const px of [-0.66, 0.66]) {
+      box(postUp, woodMat, px, 0.905, 0, 0.10, 2.01, 0.10, true);
+      cylinder(postUp, woodMat, [px, 1.44, 0], [px, 1.845,  0.21], 0.026, 6);
+      cylinder(postUp, woodMat, [px, 1.44, 0], [px, 1.845, -0.21], 0.026, 6);
+      colliders.push({ type: 'box', tag: 'trunk', center: [px, 0.95, 0], size: [0.11, 1.90, 0.11], bindTo: postUp });
+      colliders.push(
+        { type: 'cylinder', tag: 'bough', a: [px, 1.44, 0], b: [px, 1.845, -0.21], radius: 0.028, radialSegs: 8, bindTo: postUp },
+        { type: 'cylinder', tag: 'bough', a: [px, 1.44, 0], b: [px, 1.845,  0.21], radius: 0.028, radialSegs: 8, bindTo: postUp }
+      );
+    }
+    if (tier >= 3) {
+      _slLeafyVine(postUp, [[-0.72, 0.04, 0.06], [-0.73, 0.44, -0.05], [-0.71, 0.92, 0.06], [-0.68, 1.38, -0.04]], rnd, 0.80);
+    }
+
+    // 3) boardG: 木框公告板 + 高清昭和海报纹理（768x480，零文字溢出、自然水渍泛黄）
+    box(brdUp, woodMat, 0, 1.18, 0, 1.44, 0.92, 0.09, true);
+    const posterSets = variant === 'town'
+      ? [
+          {
+            lTitle: '光坂町 町内会', lSub: '夏祭り盆踊り大会', lLines: ['日時：八月十五日 18:00', '会場：光坂神社 境内', '雨天時は公民館にて開催'], lStamp: '町会',
+            rTitle: '防火・防犯巡回', rSub: '夜九時より実施', rFoot: '光坂町役場'
+          },
+          {
+            lTitle: 'ゴミ収集日案内', lSub: '分別にご協力ください', lLines: ['燃えるゴミ：火・金 朝八時', '不燃ゴミ：第二水曜日', '資源回収：毎月第一日曜'], lStamp: '衛生',
+            rTitle: '資源回収の注意', rSub: '新聞・雑誌は紐で束ねる', rFoot: '光坂町役場'
+          },
+          {
+            lTitle: '光坂町 掲示板', lSub: '旧国鉄支線 運休のお知らせ', lLines: ['区間：光坂〜霧ヶ峰駅間', '代行バスを一日三便運行', '復旧時期は追って掲示'], lStamp: '町役',
+            rTitle: '防災無線 試験', rSub: '毎日17時チャイム放送', rFoot: '防災課'
+          },
+        ]
+      : [
+          {
+            lTitle: '遠足のお知らせ', lSub: '光坂渓谷 ハイキング', lLines: ['日時：五月十五日 8:30', '集合：ひかり坂分校 校庭', '持ち物：水筒・弁当・帽子'], lStamp: '分校',
+            rTitle: 'ひかり坂分校', rSub: '休校・臨時案内', rFoot: '職員室より'
+          },
+          {
+            lTitle: '運動会プログラム', lSub: '秋季大運動会のご案内', lLines: ['一、徒競走・玉入れ', '二、紅白対抗リレー', '三、昼食・地域交流演目'], lStamp: '学校',
+            rTitle: '保護者席のご案内', rSub: '東側テントをご利用下さい', rFoot: 'PTA役員会'
+          },
+          {
+            lTitle: '夏休みの注意', lSub: '安全に楽しく過ごそう', lLines: ['川遊びは必ず大人と一緒', 'ラジオ体操：毎朝 6:30', '登校日：八月二十日 午前'], lStamp: '生活',
+            rTitle: 'ラジオ体操会', rSub: '校庭にて毎朝 6:30開始', rFoot: '光坂育成会'
+          },
+        ];
+    let posterIdx = 0;
+    const boardCanvas = document.createElement('canvas'); boardCanvas.width = 768; boardCanvas.height = 480;
+    const bCtx = boardCanvas.getContext('2d');
+    const boardTex = new T.CanvasTexture(boardCanvas); boardTex.colorSpace = T.SRGBColorSpace;
+    boardTex.anisotropy = 4;
+
+    function _drawOrganicStains(ctx, w, h, sSeed, level) {
+      if (level < 2) return;
+      const sr = _slRng(sSeed);
+      // 1) 柔和径向渐变水渍晕环（替代硬边矩形块）
+      const ringCount = level === 2 ? 4 : 8;
+      for (let i = 0; i < ringCount; i++) {
+        const cx = sr() * w, cy = sr() * h;
+        const rad = 24 + sr() * (level >= 3 ? 66 : 42);
+        const g = ctx.createRadialGradient(cx, cy, rad * 0.12, cx, cy, rad);
+        const alpha = level >= 3 ? (0.14 + sr() * 0.12) : (0.07 + sr() * 0.06);
+        g.addColorStop(0, `rgba(92,70,42,${(alpha * 0.45).toFixed(3)})`);
+        g.addColorStop(0.72, `rgba(76,56,34,${alpha.toFixed(3)})`);
+        g.addColorStop(1, 'rgba(76,56,34,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.ellipse(cx, cy, rad, rad * (0.7 + sr() * 0.45), sr() * Math.PI, 0, Math.PI * 2); ctx.fill();
+      }
+      // 2) 细微霉斑点（foxing speckles）
+      const dotCount = level === 2 ? 24 : 58;
+      for (let i = 0; i < dotCount; i++) {
+        ctx.fillStyle = `rgba(82,62,38,${(0.06 + sr() * 0.12).toFixed(3)})`;
+        ctx.beginPath(); ctx.arc(sr() * w, sr() * h, 1.2 + sr() * 3.0, 0, Math.PI * 2); ctx.fill();
+      }
+      // 3) 纸张边缘泛黄暗角
+      const edgeGrad = ctx.createRadialGradient(w * 0.5, h * 0.5, Math.min(w, h) * 0.30, w * 0.5, h * 0.5, Math.max(w, h) * 0.68);
+      edgeGrad.addColorStop(0, 'rgba(90,68,38,0)');
+      edgeGrad.addColorStop(1, `rgba(68,50,28,${level >= 3 ? 0.30 : 0.14})`);
+      ctx.fillStyle = edgeGrad;
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    function _drawHanko(ctx, x, y, r, label) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(176,46,38,0.78)';
+      ctx.fillStyle = 'rgba(176,46,38,0.78)';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
+      ctx.font = `bold ${Math.round(r * 0.72)}px serif`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(label.slice(0, 2), x, y + 1);
+      ctx.restore();
+    }
+
+    function drawPoster(idx) {
+      const ps = posterSets[idx % posterSets.length];
+      // 软木/老杉木底板质感
+      bCtx.fillStyle = tier >= 3 ? '#4a3928' : '#634b33';
+      bCtx.fillRect(0, 0, 768, 480);
+      const bgRng = _slRng(seed * 17 + 7);
+      for (let y = 0; y < 480; y += 6) {
+        bCtx.fillStyle = y % 12 === 0 ? 'rgba(32,20,10,0.08)' : 'rgba(255,235,200,0.03)';
+        bCtx.fillRect(0, y, 768, 3);
+      }
+      for (let i = 0; i < 420; i++) {
+        bCtx.fillStyle = i % 2 ? 'rgba(28,18,10,0.10)' : 'rgba(210,180,140,0.06)';
+        bCtx.fillRect(bgRng() * 768, bgRng() * 480, 4 + bgRng() * 14, 2);
+      }
+      // 木板内框阴影
+      const frameVignette = bCtx.createLinearGradient(0, 0, 0, 480);
+      frameVignette.addColorStop(0, 'rgba(18,12,6,0.34)');
+      frameVignette.addColorStop(0.12, 'rgba(18,12,6,0)');
+      frameVignette.addColorStop(0.90, 'rgba(18,12,6,0)');
+      frameVignette.addColorStop(1, 'rgba(18,12,6,0.28)');
+      bCtx.fillStyle = frameVignette; bCtx.fillRect(0, 0, 768, 480);
+
+      // ---- 左张主通知单（x: 34..376, y: 34..438）----
+      bCtx.save();
+      bCtx.translate(205, 236);
+      bCtx.rotate(tier >= 3 ? -0.022 : -0.008);
+      // 柔和投影
+      bCtx.fillStyle = 'rgba(20,14,8,0.28)'; bCtx.fillRect(-165, -196, 342, 404);
+      // 纸底
+      bCtx.fillStyle = tier >= 3 ? '#cfc3a2' : tier === 2 ? '#e0d6b8' : '#efe7ce';
+      bCtx.fillRect(-171, -202, 342, 404);
+      // 昭和双线边框
+      bCtx.strokeStyle = tier >= 3 ? '#6d5e48' : '#7b684f';
+      bCtx.lineWidth = 2.5; bCtx.strokeRect(-156, -184, 312, 368);
+      bCtx.lineWidth = 1;   bCtx.strokeRect(-150, -178, 300, 356);
+      // 标题栏（带 maxWidth 严格防溢出）
+      bCtx.fillStyle = tier >= 3 ? '#3b3024' : '#261f19';
+      bCtx.textAlign = 'center'; bCtx.textBaseline = 'alphabetic';
+      bCtx.font = 'bold 31px serif';
+      bCtx.fillText(ps.lTitle, 0, -118, 276);
+      // 红色装饰分隔线
+      bCtx.fillStyle = tier >= 3 ? '#864236' : '#a83c30';
+      bCtx.fillRect(-132, -104, 264, 3);
+      // 副标题
+      bCtx.fillStyle = tier >= 3 ? '#5a4432' : '#7d3428';
+      bCtx.font = 'bold 20px serif';
+      bCtx.fillText(ps.lSub, 0, -72, 272);
+      // 正文条目 + 细横线
+      bCtx.textAlign = 'left';
+      bCtx.fillStyle = tier >= 3 ? '#40362a' : '#302921';
+      bCtx.font = '19px serif';
+      ps.lLines.forEach((line, li) => {
+        const ly = -22 + li * 48;
+        bCtx.fillText(line, -132, ly, 264);
+        bCtx.fillStyle = 'rgba(110,92,68,0.22)';
+        bCtx.fillRect(-132, ly + 12, 264, 1.5);
+        bCtx.fillStyle = tier >= 3 ? '#40362a' : '#302921';
+      });
+      // 右下角朱红印章
+      _drawHanko(bCtx, 108, 138, 22, ps.lStamp);
+      // 轻微纸张折痕
+      bCtx.strokeStyle = 'rgba(92,74,50,0.16)'; bCtx.lineWidth = 1.5;
+      bCtx.beginPath(); bCtx.moveTo(-171, 8); bCtx.lineTo(171, 4); bCtx.stroke();
+      // 自然水渍做旧（仅裁剪在纸内）
+      bCtx.beginPath(); bCtx.rect(-171, -202, 342, 404); bCtx.clip();
+      _drawOrganicStains(bCtx, 342, 404, seed * 31 + idx * 13 + 1, tier);
+      bCtx.restore();
+
+      // ---- 右张副公告单（中心 564, 212，微斜）----
+      bCtx.save();
+      bCtx.translate(564, 212);
+      bCtx.rotate(tier >= 2 ? 0.085 : 0.032);
+      bCtx.fillStyle = 'rgba(20,14,8,0.26)'; bCtx.fillRect(-144, -138, 298, 286);
+      bCtx.fillStyle = tier >= 3 ? '#c8bca0' : tier === 2 ? '#dad0b4' : '#e8dec4';
+      bCtx.fillRect(-149, -143, 298, 286);
+      // 顶部红褐色饰带
+      bCtx.fillStyle = tier >= 3 ? '#7c463a' : '#9c3a2e';
+      bCtx.fillRect(-149, -143, 298, 12);
+      bCtx.strokeStyle = 'rgba(110,88,62,0.45)'; bCtx.lineWidth = 1.5;
+      bCtx.strokeRect(-135, -118, 270, 246);
+      bCtx.textAlign = 'center'; bCtx.textBaseline = 'alphabetic';
+      bCtx.fillStyle = tier >= 3 ? '#6b382e' : '#8d3026';
+      bCtx.font = 'bold 28px serif';
+      bCtx.fillText(ps.rTitle, 0, -56, 246);
+      bCtx.fillStyle = 'rgba(120,90,60,0.35)'; bCtx.fillRect(-108, -40, 216, 2);
+      bCtx.fillStyle = tier >= 3 ? '#463c30' : '#352e25';
+      bCtx.font = '20px serif';
+      bCtx.fillText(ps.rSub, 0, 6, 246);
+      bCtx.fillStyle = tier >= 3 ? '#5c5042' : '#584e40';
+      bCtx.font = '17px serif';
+      bCtx.fillText(ps.rFoot, 0, 74, 240);
+      bCtx.beginPath(); bCtx.rect(-149, -143, 298, 286); bCtx.clip();
+      _drawOrganicStains(bCtx, 298, 286, seed * 53 + idx * 19 + 5, tier);
+      bCtx.restore();
+
+      boardTex.needsUpdate = true;
+    }
+    drawPoster(0);
+    const faceMat = new T.MeshToonMaterial({ map: boardTex, color: 0xffffff });
+    box(brdUp, faceMat, 0, 1.18,  0.048, 1.32, 0.80, 0.008);
+    box(brdUp, faceMat, 0, 1.18, -0.048, 1.32, 0.80, 0.008);
+    const bc = new T.Vector3(0, 1.18, 0).applyMatrix4(postUp.matrix);
+    colliders.push({ type: 'box', tag: 'bough', center: [bc.x, bc.y, bc.z], size: [1.46, 0.94, 0.12], rotation: [0, 0, leanZ] });
+
+    // 4) roofG: 人字压型铁皮小顶棚 + 脊瓦压条
+    const rfF = box(roofUp, tinMat, 0, 1.84,  0.19, 1.72, 0.045, 0.44, true); rfF.rotation.x =  0.34;
+    const rfB = box(roofUp, tinMat, 0, 1.84, -0.19, 1.72, 0.045, 0.44, true); rfB.rotation.x = -0.34;
+    if (tier >= 3) rfF.rotation.z = 0.018;
+    box(roofUp, ridgeMat, 0, 1.93, 0, 1.76, 0.06, 0.10, true);
+    const rcF = new T.Vector3(0, 1.84,  0.19).applyMatrix4(postUp.matrix);
+    const rcB = new T.Vector3(0, 1.84, -0.19).applyMatrix4(postUp.matrix);
+    colliders.push(
+      { type: 'box', tag: 'bough', center: [rcF.x, rcF.y, rcF.z], size: [1.72, 0.055, 0.44], rotation: [ 0.34, 0, leanZ] },
+      { type: 'box', tag: 'bough', center: [rcB.x, rcB.y, rcB.z], size: [1.72, 0.055, 0.44], rotation: [-0.34, 0, leanZ] }
+    );
+    const rgc = new T.Vector3(0, 1.93, 0).applyMatrix4(postUp.matrix);
+    colliders.push({ type: 'box', tag: 'branch', center: [rgc.x, rgc.y, rgc.z], size: [1.76, 0.08, 0.12], rotation: [0, 0, leanZ] });
+    // 石础已在 baseG 精准覆盖，不再重复叠加错位碰撞盒
+
+    // 5) noticesG: 精工扁头图钉 + 带印刷字迹与微卷曲面的半垂便笺（T3 额外一张印刷传单落于地面）
+    const makeThumbtack = (parentG, px, py, pz, headColor) => {
+      const tg = group(parentG, px, py, pz);
+      const head = mesh(new T.CylinderGeometry(0.013, 0.014, 0.005, 12), toon(headColor), tg, true, false);
+      head.rotation.x = Math.PI / 2; head.position.z = 0.004;
+      const cap = mesh(new T.CylinderGeometry(0.009, 0.011, 0.003, 12), toon(0xe6d4b2), tg, false, false);
+      cap.rotation.x = Math.PI / 2; cap.position.z = 0.006;
+      return tg;
+    };
+    // 精准对齐左/右海报顶端居中位置（左海报中心 x≈-0.31, 右海报中心 x≈0.31）
+    makeThumbtack(noteUp, -0.31, 1.505, 0.053, 0xb8382c);
+    makeThumbtack(noteUp,  0.32, 1.455, 0.053, 0x3b6e8c);
+
+    // 独立生成带印刷字迹与泛黄纹理的 3D 便笺材质
+    const makeMemoMat = (title, lines, stampTxt, mSeed) => {
+      const c = document.createElement('canvas'); c.width = 256; c.height = 288;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = tier >= 3 ? '#cdc1a1' : tier === 2 ? '#e2d8bc' : '#f1ead3';
+      ctx.fillRect(0, 0, 256, 288);
+      // 横格便笺底纹
+      ctx.strokeStyle = 'rgba(120,104,80,0.22)'; ctx.lineWidth = 1.5;
+      for (let y = 78; y < 268; y += 28) {
+        ctx.beginPath(); ctx.moveTo(18, y); ctx.lineTo(238, y); ctx.stroke();
+      }
+      ctx.strokeStyle = tier >= 3 ? '#7c5244' : '#a83c30'; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.moveTo(18, 62); ctx.lineTo(238, 62); ctx.stroke();
+      ctx.fillStyle = tier >= 3 ? '#3b3024' : '#2a221b';
+      ctx.font = 'bold 26px serif'; ctx.textAlign = 'center';
+      ctx.fillText(title, 128, 48, 212);
+      ctx.textAlign = 'left'; ctx.font = '18px serif';
+      lines.forEach((ln, i) => ctx.fillText(ln, 22, 98 + i * 28, 210));
+      _drawHanko(ctx, 206, 244, 18, stampTxt);
+      _drawOrganicStains(ctx, 256, 288, mSeed, tier);
+      const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace;
+      return new T.MeshToonMaterial({ map: t, color: 0xffffff, side: T.DoubleSide });
+    };
+    const memoMat = makeMemoMat(
+      variant === 'town' ? '町内連絡メモ' : '落とし物連絡',
+      variant === 'town'
+        ? ['・集会所の鍵は', '  自治会長宅まで', '・回覧板は週末', '  までに次戸へ']
+        : ['・赤い上履き片方', '  昇降口にて保管', '・心当たりの方は', '  職員室まで'],
+      variant === 'town' ? '町内' : '保管',
+      seed * 71 + 9
+    );
+    const tornPivot = group(noteUp, 0.42, 1.10, 0.056);
+    // 顶部图钉固定点
+    makeThumbtack(tornPivot, 0, -0.008, 0.002, 0xc28a2e);
+    // 微卷纸页曲面（替代生硬空白方块）
+    const sheetGeo = new T.PlaneGeometry(0.22, 0.25, 4, 8);
+    const sPos = sheetGeo.attributes.position;
+    for (let i = 0; i < sPos.count; i++) {
+      const sy = sPos.getY(i); // +0.125 (top) -> -0.125 (bottom)
+      const tDown = (0.125 - sy) / 0.25;
+      const sx = sPos.getX(i);
+      const curlZ = 0.004 + tDown * tDown * (tier >= 2 ? 0.024 : 0.012) + Math.abs(sx) * tDown * 0.04;
+      sPos.setZ(i, curlZ);
+    }
+    sheetGeo.computeVertexNormals();
+    const tornSheet = mesh(sheetGeo, memoMat, tornPivot, true, true);
+    tornSheet.position.set(0, -0.125, 0.002);
+    tornSheet.rotation.z = tier >= 2 ? -0.14 : -0.04;
+    colliders.push({ type: 'box', tag: 'pickup', center: [0, -0.125, 0.010], size: [0.22, 0.25, 0.024], bindTo: tornPivot });
+    root.userData.pickupables = [{ id: 'notice_torn_sheet', label: '半垂废纸通知单', mesh: tornPivot, partKey: 'notices', action: 'pickup', supportedActions: ['pickup', 'inspect', 'return'] }];
+    if (tier >= 3) {
+      const groundMat = makeMemoMat('分校 連絡網', ['光坂町 各家庭へ', '緊急休校の際の', '連絡手順について', '（保存版）'], '分校', seed * 89 + 3);
+      const gGeo = new T.PlaneGeometry(0.24, 0.28, 6, 6);
+      gGeo.rotateX(-Math.PI / 2);
+      const gp = gGeo.attributes.position;
+      for (let i = 0; i < gp.count; i++) {
+        const gx = gp.getX(i), gz = gp.getZ(i);
+        gp.setY(i, 0.004 + Math.sin(gx * 18) * 0.003 + Math.cos(gz * 14) * 0.0025 + (gx * gx + gz * gz) * 0.14);
+      }
+      gGeo.computeVertexNormals();
+      const groundNote = mesh(gGeo, groundMat, noticesG, false, true);
+      groundNote.position.set(0.24, 0.002, 0.36);
+      groundNote.rotation.y = 0.48;
+      colliders.push({ type: 'box', tag: 'pickup', center: [0, 0.008, 0], size: [0.25, 0.022, 0.29], bindTo: groundNote });
+      root.userData.pickupables.push({ id: 'notice_ground_sheet', label: '散落旧校规传单', mesh: groundNote, partKey: 'notices', action: 'pickup', supportedActions: ['pickup', 'inspect', 'return'] });
+    }
+
+    _slTag(boardG, 'poster');
+    _slTag(noticesG, 'flutter');
+
+    let flutterTimer = 0, localT = 0;
+    HKP.attachElectronicFX(root, {
+      id: `noticeBoard_${variant}`,
+      label: variant === 'town' ? '町内木质公告栏' : '分校木质公告栏',
+      initialStatus: '点击切换昭和公告海报或触发微风轻拂纸页',
+      quickButtons: [
+        { label: '📌 切换公告内容', tag: 'poster' },
+        { label: '🌬️ 轻拂通知单', tag: 'flutter' },
+      ],
+      onTrigger(api, hitCtx) {
+        const tag = (hitCtx && hitCtx.tag) || 'poster';
+        if (tag === 'poster') {
+          posterIdx = (posterIdx + 1) % posterSets.length;
+          drawPoster(posterIdx);
+          flutterTimer = 1.4;
+          api.statusText = `已切换公告：${posterSets[posterIdx].lTitle}`;
+        } else {
+          flutterTimer = 2.4;
+          api.statusText = '微风拂过木框，半垂的通知单哗啦轻颤…';
+        }
+      },
+      onReset(api) { posterIdx = 0; drawPoster(0); flutterTimer = 0; api.statusText = '已复位'; },
+      onUpdate(dt) {
+        const cdt = Math.min(0.05, Math.max(0.001, dt || 0.016));
+        localT += cdt;
+        if (flutterTimer > 0) flutterTimer = Math.max(0, flutterTimer - cdt);
+        const env = flutterTimer > 0 ? Math.sin((flutterTimer / 2.4) * Math.PI) : 0;
+        tornPivot.rotation.x = -(0.12 + Math.sin(localT * 2.2) * 0.05 + env * (0.42 + Math.sin(localT * 11) * 0.16));
+      },
+    });
+
+    _slBindColliders(root, colliders);
+    return HKP.finalizeProp(root, {
+      base: baseG, posts: postsG, board: boardG, roof: roofG, notices: noticesG,
+    }, 'scene_landmarks/noticeBoard', seed, weathering);
+  }
+
+  // ==========================================================================
+  // 3. 昭和校庭双面机械时钟塔（schoolClockTower · v1.0 精修版：八角石座 / 实时 3D 指针 / T3 碎玻璃停摆）
+  // ==========================================================================
+  function buildSchoolClockTower(parent, opts = {}) {
+    const seed = opts.seed ?? 101;
+    const weathering = opts.weathering ?? 0.35;
+    const variant = opts.variant || 'campusClock';
+    const tier = HKP.getWearTier(weathering);
+    const rnd = _slRng(seed * 59 + tier * 113);
+    const root = HKP.createPropRoot(parent, opts, `prop_clocktower_${variant}_t${tier}`);
+
+    const plinthG  = group(root, 0, 0, 0, 'plinth');
+    const columnG  = group(root, 0, 0, 0, 'column');
+    const housingG = group(root, 0, 0, 0, 'housing');
+    const dialsG   = group(root, 0, 0, 0, 'dials');
+    const glassG   = group(root, 0, 0, 0, 'glass');
+
+    const stone1Mat = new T.MeshToonMaterial({ map: _slStoneTex(seed, tier, 0x8a8c84), color: 0xffffff });
+    const stone2Mat = new T.MeshToonMaterial({ map: _slStoneTex(seed + 5, tier, 0xa2a298), color: 0xffffff });
+    const woodDark  = new T.MeshToonMaterial({ map: _slWoodTex(seed + 11, tier, 0x523b2a, true), color: 0xffffff });
+    const woodTrim  = new T.MeshToonMaterial({ map: _slWoodTex(seed + 17, tier, 0x7a593e, false), color: 0xffffff });
+    const tinGreen  = new T.MeshToonMaterial({ map: _slMetalTex(seed + 23, tier, 0x456e5f), color: 0xffffff });
+    const ironDark  = new T.MeshToonMaterial({ map: _slMetalTex(seed + 29, tier, 0x30363a), color: 0xffffff });
+    const dialMat   = toon(tier >= 3 ? 0xd2cab4 : 0xf4eee0);
+    const colliders = [];
+
+    // 1) plinthG: 八角双阶渐收石砌台座（锁死 y=0）
+    const p1 = mesh(new T.CylinderGeometry(0.36, 0.44, 0.24, 8), stone1Mat, plinthG, true, true);
+    p1.position.y = 0.12; outline(p1, lineInk, 30);
+    const p2 = mesh(new T.CylinderGeometry(0.24, 0.34, 0.16, 8), stone2Mat, plinthG, true, true);
+    p2.position.y = 0.32; outline(p2, lineInk, 30);
+    if (tier >= 3) {
+      for (let m = 0; m < 4; m++) {
+        const a = m * 1.55 + rnd() * 0.4;
+        ellipsoid(plinthG, toon(0x3e5e32), Math.cos(a) * 0.42, 0.025, Math.sin(a) * 0.42, 0.06, 0.026, 0.055);
+      }
+    }
+    colliders.push(
+      { type: 'frustum', tag: 'trunk', a: [0, 0, 0], b: [0, 0.24, 0], rA: 0.44, rB: 0.36, radialSegs: 8 },
+      { type: 'frustum', tag: 'trunk', a: [0, 0.24, 0], b: [0, 0.40, 0], rA: 0.34, rB: 0.24, radialSegs: 8 }
+    );
+
+    // 2) columnG: 杉木方柱 + 绿锈寄赠铜牌 + 左右斜托臂 + T3 有叶藤蔓
+    box(columnG, woodDark, 0, 1.62, 0, 0.22, 2.48, 0.22, true);
+    box(columnG, woodDark, 0, 2.84, 0, 0.98, 0.10, 0.36, true);
+    for (const sx of [-1, 1]) cylinder(columnG, woodDark, [sx * 0.09, 2.34, 0], [sx * 0.40, 2.80, 0], 0.046, 6);
+    const dnC = document.createElement('canvas'); dnC.width = 96; dnC.height = 144;
+    const dnX = dnC.getContext('2d');
+    dnX.fillStyle = tier >= 2 ? '#5c7569' : '#789688'; dnX.fillRect(0, 0, 96, 144);
+    dnX.strokeStyle = '#2d3b35'; dnX.lineWidth = 4; dnX.strokeRect(6, 6, 84, 132);
+    dnX.fillStyle = '#232e29'; dnX.font = 'bold 20px serif'; dnX.textAlign = 'center';
+    dnX.fillText('寄 贈', 48, 44);
+    dnX.font = 'bold 14px serif';
+    dnX.fillText('昭和五十二年', 48, 86);
+    dnX.fillText('卒業生一同', 48, 114);
+    const dnTex = new T.CanvasTexture(dnC); dnTex.colorSpace = T.SRGBColorSpace;
+    box(columnG, new T.MeshToonMaterial({ map: dnTex, color: 0xffffff }), 0, 1.50, 0.116, 0.18, 0.28, 0.01);
+    if (tier >= 3) {
+      _slLeafyVine(columnG, [[0.36, 0.04, 0.16], [0.22, 0.42, 0.14], [0.13, 1.05, 0.13], [0.12, 1.72, -0.02]], rnd, 0.85);
+    }
+    colliders.push(
+      { type: 'box', tag: 'trunk', center: [0, 1.62, 0], size: [0.23, 2.48, 0.23] },
+      { type: 'box', tag: 'bough', center: [0, 2.84, 0], size: [0.98, 0.10, 0.36] },
+      { type: 'cylinder', tag: 'bough', a: [-0.09, 2.34, 0], b: [-0.40, 2.80, 0], radius: 0.050, radialSegs: 8 },
+      { type: 'cylinder', tag: 'bough', a: [ 0.09, 2.34, 0], b: [ 0.40, 2.80, 0], radius: 0.050, radialSegs: 8 }
+    );
+    if (tier >= 3) {
+      // 柔性藤蔓不设碰撞体
+    }
+
+    // 3) housingG: 立体时钟木箱体 + 上下檐口 + 完整封闭三角山花 + 铜绿雨帽与脊瓦
+    box(housingG, woodDark, 0, 3.36, 0, 0.98, 0.98, 0.30, true);
+    box(housingG, woodTrim, 0, 2.88, 0, 1.06, 0.07, 0.34, true);
+    box(housingG, woodTrim, 0, 3.84, 0, 1.06, 0.07, 0.34, true);
+    const gabSh = new T.Shape();
+    gabSh.moveTo(-0.50, 3.84); gabSh.lineTo(0.50, 3.84); gabSh.lineTo(0, 4.16); gabSh.closePath();
+    const gabM = mesh(new T.ExtrudeGeometry(gabSh, { depth: 0.30, bevelEnabled: false }), woodDark, housingG, true, true);
+    gabM.position.z = -0.15;
+    const capL = box(housingG, tinGreen, -0.34, 4.00, 0, 0.76, 0.06, 0.54, true); capL.rotation.z =  0.42;
+    const capR = box(housingG, tinGreen,  0.34, 4.00, 0, 0.76, 0.06, 0.54, true); capR.rotation.z = -0.42;
+    box(housingG, ironDark, 0, 4.18, 0, 0.14, 0.09, 0.58, true);
+    colliders.push(
+      { type: 'box', tag: 'bough',  center: [0, 3.36, 0], size: [1.02, 0.98, 0.32] },
+      { type: 'box', tag: 'bough',  center: [-0.34, 4.00, 0], size: [0.76, 0.065, 0.54], rotation: [0, 0,  0.42] },
+      { type: 'box', tag: 'bough',  center: [ 0.34, 4.00, 0], size: [0.76, 0.065, 0.54], rotation: [0, 0, -0.42] },
+      { type: 'box', tag: 'branch', center: [0, 4.18, 0], size: [0.14, 0.09, 0.58] },
+      { type: 'box', tag: 'branch', center: [0, 3.36,  0.17], size: [0.76, 0.76, 0.05] },
+      { type: 'box', tag: 'branch', center: [0, 3.36, -0.17], size: [0.76, 0.76, 0.05] }
+    );
+
+    // 4) dialsG + 5) glassG: 双面 3D 机械表盘 + 真实指针 + 表蒙玻璃（T3 碎裂）
+    const handPivots = [];
+    const makeGlassMat = (shattered) => {
+      const gc = document.createElement('canvas'); gc.width = 256; gc.height = 256;
+      const gx = gc.getContext('2d');
+      gx.clearRect(0, 0, 256, 256);
+      gx.save();
+      gx.beginPath(); gx.arc(128, 128, 124, 0, Math.PI * 2); gx.clip();
+      // 柔和二次元表蒙玻璃渐变与高光反光带
+      const bg = gx.createLinearGradient(0, 0, 256, 256);
+      bg.addColorStop(0, shattered ? 'rgba(220,238,245,0.18)' : 'rgba(232,248,255,0.16)');
+      bg.addColorStop(0.5, 'rgba(215,235,245,0.05)');
+      bg.addColorStop(1, 'rgba(180,208,220,0.14)');
+      gx.fillStyle = bg; gx.fillRect(0, 0, 256, 256);
+      // 柔和斜向玻璃高光条
+      gx.fillStyle = 'rgba(255,255,255,0.22)';
+      gx.beginPath(); gx.moveTo(46, 0); gx.lineTo(94, 0); gx.lineTo(18, 256); gx.lineTo(-10, 256); gx.closePath(); gx.fill();
+      gx.fillStyle = 'rgba(255,255,255,0.11)';
+      gx.beginPath(); gx.moveTo(108, 0); gx.lineTo(124, 0); gx.lineTo(48, 256); gx.lineTo(34, 256); gx.closePath(); gx.fill();
+      if (shattered) {
+        HKP.drawShatteredGlass(gx, 256, 256, { seed: seed + 55, cx: 0.36, cy: 0.40, radiusScale: 0.52, spokes: 10, rings: 4 });
+      }
+      // 边缘玻璃折光细环
+      gx.strokeStyle = 'rgba(245,252,255,0.34)'; gx.lineWidth = 3;
+      gx.beginPath(); gx.arc(128, 128, 122, 0, Math.PI * 2); gx.stroke();
+      gx.restore();
+      const gt = new T.CanvasTexture(gc); gt.colorSpace = T.SRGBColorSpace;
+      return new T.MeshBasicMaterial({ map: gt, transparent: true, depthWrite: false, side: T.DoubleSide });
+    };
+    const glassFrontMat = makeGlassMat(tier >= 3);
+    const glassBackMat  = makeGlassMat(false);
+
+    const handDark = toon(0x232629);
+    const handRed  = toon(tier >= 3 ? 0x8c3a32 : 0xc8382c);
+    const brassMat = toon(tier >= 2 ? 0x866d3c : 0xd4b054);
+    for (const side of [1, -1]) {
+      const fG = group(dialsG, 0, 3.36, side * 0.155);
+      if (side < 0) fG.rotation.y = Math.PI;
+      const dial = mesh(new T.CylinderGeometry(0.40, 0.40, 0.02, 28), dialMat, fG, false, true);
+      dial.rotation.x = Math.PI / 2;
+      const bezel = mesh(new T.TorusGeometry(0.405, 0.032, 10, 28), ironDark, fG, true, true);
+      bezel.position.z = 0.015;
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2, major = i % 3 === 0;
+        const tk = box(fG, handDark, Math.sin(a) * 0.33, Math.cos(a) * 0.33, 0.016, major ? 0.026 : 0.013, major ? 0.070 : 0.044, 0.014);
+        tk.rotation.z = -a;
+      }
+      const hPiv = group(fG, 0, 0, 0.024); box(hPiv, handDark, 0, 0.105, 0, 0.032, 0.22, 0.012);
+      const mPiv = group(fG, 0, 0, 0.034); box(mPiv, handDark, 0, 0.145, 0, 0.022, 0.30, 0.010);
+      const sPiv = group(fG, 0, 0, 0.043); box(sPiv, handRed,  0, 0.140, 0, 0.010, 0.32, 0.008);
+      const cap = mesh(new T.CylinderGeometry(0.028, 0.028, 0.036, 12), brassMat, fG, false, false);
+      cap.rotation.x = Math.PI / 2; cap.position.z = 0.038;
+      handPivots.push({ hPiv, mPiv, sPiv });
+
+      const glG = group(glassG, 0, 3.36, side * 0.208);
+      if (side < 0) glG.rotation.y = Math.PI;
+      mesh(new T.CircleGeometry(0.395, 24), side > 0 ? glassFrontMat : glassBackMat, glG, false, false);
+    }
+
+    colliders.push(
+      { type: 'cylinder', tag: 'branch', a: [0, 3.36, 0.155], b: [0, 3.36, 0.215], radius: 0.42, radialSegs: 16 },
+      { type: 'cylinder', tag: 'branch', a: [0, 3.36, -0.215], b: [0, 3.36, -0.155], radius: 0.42, radialSegs: 16 }
+    );
+    const { sprite: chimeGlow, mat: chimeGlowMat } = _slGlowSprite(0xffe090, 1.35);
+    chimeGlow.position.set(0, 3.36, 0.24);
+    housingG.add(chimeGlow);
+
+    _slTag(dialsG, 'fastForward');
+    _slTag(housingG, 'chime');
+
+    let simSeconds = (17 * 3600) + (25 * 60); // 默认 17:25 夕阳放学时刻
+    let fastTimer = 0, chimeTimer = 0, stutterTimer = 0, localT = 0;
+
+    HKP.attachElectronicFX(root, {
+      id: 'schoolClockTower',
+      label: '校庭双面机械时钟塔',
+      initialStatus: tier >= 3 ? '废土停摆：正面表蒙蛛网碎裂，机芯锈死卡滞' : '实时机械走时（一格一跳红秒针），支持拨快校时与整点报时',
+      quickButtons: [
+        { label: tier >= 3 ? '🔧 轻敲锈死机芯' : '⏰ 拨快校对时间', tag: 'fastForward' },
+        { label: '🔔 触发整点报时', tag: 'chime' },
+      ],
+      onTrigger(api, hitCtx) {
+        const tag = (hitCtx && hitCtx.tag) || 'fastForward';
+        if (tier >= 3) {
+          stutterTimer = 1.1; chimeTimer = 0.7;
+          api.statusText = '生锈齿轮发出沉闷咔哒声，指针轻微抖动后停住…';
+          return;
+        }
+        if (tag === 'chime') {
+          chimeTimer = 2.4;
+          api.statusText = '铛——校庭整点报时钟声回荡在放学后的操场…';
+        } else {
+          fastTimer = 2.2;
+          api.statusText = '快速拨动机械分针与时针校准时间…';
+        }
+      },
+      onReset(api) {
+        simSeconds = (17 * 3600) + (25 * 60);
+        fastTimer = 0; chimeTimer = 0; stutterTimer = 0;
+        api.statusText = '已复位至 17:25';
+      },
+      onUpdate(dt) {
+        const cdt = Math.min(0.05, Math.max(0.001, dt || 0.016));
+        localT += cdt;
+        if (chimeTimer > 0) chimeTimer = Math.max(0, chimeTimer - cdt);
+        if (stutterTimer > 0) stutterTimer = Math.max(0, stutterTimer - cdt);
+        if (tier < 3) {
+          if (fastTimer > 0) { fastTimer = Math.max(0, fastTimer - cdt); simSeconds += cdt * 1800; }
+          else simSeconds += cdt;
+        }
+        const hrs = (simSeconds / 3600) % 12;
+        const mins = (simSeconds / 60) % 60;
+        const secs = Math.floor(simSeconds % 60);
+        const jitter = stutterTimer > 0 ? Math.sin(localT * 38) * 0.08 * stutterTimer : 0;
+        for (const p of handPivots) {
+          p.hPiv.rotation.z = -(hrs / 12) * Math.PI * 2 + jitter * 0.3;
+          p.mPiv.rotation.z = -(mins / 60) * Math.PI * 2 + jitter;
+          p.sPiv.rotation.z = -(secs / 60) * Math.PI * 2 + jitter * 1.5;
+        }
+        chimeGlowMat.opacity = chimeTimer > 0 ? Math.sin((chimeTimer / 2.4) * Math.PI) * (tier >= 3 ? 0.25 : 0.65) : 0;
+      },
+    });
+
+    _slBindColliders(root, colliders);
+    return HKP.finalizeProp(root, {
+      plinth: plinthG, column: columnG, housing: housingG, dials: dialsG, glass: glassG,
+    }, 'scene_landmarks/schoolClockTower', seed, weathering);
+  }
+
+  // ==========================================================================
+  // 4. 昭和地下铁改札闸机与售票机（stationGateAndTicket · v1.0 精修版：ticketGate / ticketMachine 双变体）
+  // ==========================================================================
+  function buildStationGateAndTicket(parent, opts = {}) {
+    const seed = opts.seed ?? 101;
+    const weathering = opts.weathering ?? 0.35;
+    const variant = opts.variant || 'ticketGate';
+    const tier = HKP.getWearTier(weathering);
+    const rnd = _slRng(seed * 61 + tier * 127 + (variant === 'ticketMachine' ? 31 : 7));
+    const root = HKP.createPropRoot(parent, opts, `prop_station_${variant}_t${tier}`);
+
+    const steelMat = new T.MeshToonMaterial({ map: _slMetalTex(seed, tier, 0x9aa4a8), color: 0xffffff });
+    const tealMat  = new T.MeshToonMaterial({ map: _slMetalTex(seed + 7, tier, 0x3b6c61), color: 0xffffff });
+    const darkMat  = new T.MeshToonMaterial({ map: _slMetalTex(seed + 13, tier, 0x2d3438), color: 0xffffff });
+    const flapMat  = new T.MeshToonMaterial({ color: tier >= 3 ? 0x823630 : 0xc8382e, transparent: true, opacity: 0.88 });
+    const colliders = [];
+
+    if (variant === 'ticketMachine') {
+      const baseG      = group(root, 0, 0, 0, 'base');
+      const chassisG   = group(root, 0, 0, 0, 'chassis');
+      const screenG    = group(root, 0, 0, 0, 'screen');
+      const controlsG  = group(root, 0, 0, 0, 'controls');
+      const dispenserG = group(root, 0, 0, 0, 'dispenser');
+
+      // 1) baseG
+      box(baseG, darkMat, 0, 0.03, 0, 0.72, 0.06, 0.50, true);
+      // 2) chassisG: 售票机主体 + 顶部运价表灯箱
+      rounded(chassisG, steelMat, 0, 0.76, 0, 0.70, 1.40, 0.46, 0.025);
+      box(chassisG, tealMat, 0, 1.38, 0.01, 0.72, 0.24, 0.48, true);
+      const hdC = document.createElement('canvas'); hdC.width = 256; hdC.height = 72;
+      const hdX = hdC.getContext('2d');
+      hdX.fillStyle = tier >= 3 ? '#2e423d' : '#2d5c50'; hdX.fillRect(0, 0, 256, 72);
+      hdX.fillStyle = tier >= 3 ? '#c2b898' : '#f4ecd0';
+      hdX.font = 'bold 24px sans-serif'; hdX.textAlign = 'center';
+      hdX.fillText('切 符 う り ば', 128, 34);
+      hdX.font = 'bold 14px sans-serif';
+      hdX.fillText('ひかり坂駅 · 180円 / 240円 / 320円', 128, 58);
+      const hdTex = new T.CanvasTexture(hdC); hdTex.colorSpace = T.SRGBColorSpace;
+      box(chassisG, new T.MeshToonMaterial({ map: hdTex, color: 0xffffff }), 0, 1.38, 0.252, 0.64, 0.18, 0.01);
+
+      // 3) screenG: 复古 CRT 票价屏幕（T3 蛛网碎裂）
+      box(screenG, darkMat, -0.04, 1.00, 0.228, 0.46, 0.34, 0.025);
+      const scC = document.createElement('canvas'); scC.width = 192; scC.height = 144;
+      const scX = scC.getContext('2d');
+      let screenOn = tier <= 2;
+      const scTex = new T.CanvasTexture(scC); scTex.colorSpace = T.SRGBColorSpace;
+      function drawScreen(on) {
+        scX.fillStyle = !on || tier >= 3 ? '#182220' : '#1b473e';
+        scX.fillRect(0, 0, 192, 144);
+        if (on && tier < 3) {
+          scX.fillStyle = '#9ef2d2'; scX.font = 'bold 16px sans-serif'; scX.fillText('運賃をお選び下さい', 22, 34);
+          for (let b = 0; b < 3; b++) {
+            scX.fillStyle = '#2d7a68'; scX.fillRect(16 + b * 56, 56, 48, 36);
+            scX.fillStyle = '#f2f8f4'; scX.font = 'bold 15px sans-serif'; scX.fillText(['180円', '240円', '320円'][b], 20 + b * 56, 80);
+          }
+          scX.fillStyle = '#f0d884'; scX.font = '12px sans-serif'; scX.fillText('10円 · 50円 · 100円 · 1000円', 16, 122);
+        }
+        if (tier >= 3) {
+          HKP.drawShatteredGlass(scX, 192, 144, { seed: seed + 77, cx: 0.44, cy: 0.46, radiusScale: 0.56, spokes: 8, rings: 3 });
+        }
+        scTex.needsUpdate = true;
+      }
+      drawScreen(screenOn);
+      box(screenG, new T.MeshBasicMaterial({ map: scTex }), -0.04, 1.00, 0.244, 0.41, 0.29, 0.008);
+
+      // 4) controlsG: 投币口 + 纸币口 + 实体按钮排
+      box(controlsG, darkMat, 0.25, 1.02, 0.236, 0.08, 0.14, 0.02);
+      box(controlsG, toon(0xd4b054), 0.25, 1.05, 0.248, 0.022, 0.045, 0.008);
+      for (let i = 0; i < 4; i++) {
+        box(controlsG, i === 0 ? toon(0xc83a2e) : toon(0x528878), -0.18 + i * 0.11, 0.76, 0.238, 0.075, 0.042, 0.022);
+      }
+
+      // 5) dispenserG: 取票槽 + 动画弹出的纸质车票
+      box(dispenserG, darkMat, 0, 0.54, 0.228, 0.46, 0.16, 0.03);
+      const ticketMesh = box(dispenserG, toon(0xe6c89a), -0.06, 0.54, 0.22, 0.09, 0.006, 0.058);
+      ticketMesh.visible = false;
+
+      colliders.push({ type: 'box', tag: 'trunk', center: [0, 0.65, 0], size: [0.72, 1.24, 0.48] });
+      colliders.push({ type: 'box', tag: 'trunk', center: [0, 1.38, 0.01], size: [0.72, 0.24, 0.48] });
+      colliders.push({ type: 'box', tag: 'bough', center: [0, 0.03, 0], size: [0.72, 0.06, 0.50] });
+      colliders.push({ type: 'box', tag: 'bough', center: [0, 0.54, 0.23], size: [0.46, 0.16, 0.06] });
+      colliders.push({ type: 'box', tag: 'branch', center: [-0.04, 1.00, 0.23], size: [0.46, 0.34, 0.04] });
+      colliders.push(
+        { type: 'box', tag: 'branch', center: [ 0.25, 1.02, 0.24], size: [0.09, 0.15, 0.04] },
+        { type: 'box', tag: 'pickup', center: [0, 0, 0], size: [0.095, 0.016, 0.064], bindTo: ticketMesh }
+      );
+      root.userData.pickupables = [{ id: 'station_ticket', label: '光坂电车硬纸车票', mesh: ticketMesh, partKey: 'dispenser', action: 'pickup', supportedActions: ['pickup', 'inspect', 'return'] }];
+      _slTag(dispenserG, 'buy'); _slTag(screenG, 'power');
+
+      let ticketTimer = 0;
+      HKP.attachElectronicFX(root, {
+        id: 'stationTicketMachine',
+        label: '昭和切符自动售票机',
+        initialStatus: tier >= 3 ? '屏幕碎裂断电，投币与出票机构彻底卡死' : '点击购买车票（动画吐票）或切换屏幕供电',
+        quickButtons: [
+          { label: tier >= 3 ? '🚫 出票口锈死' : '🎟️ 购买车票', tag: 'buy' },
+          { label: '💡 切换屏幕供电', tag: 'power' },
+        ],
+        onTrigger(api, hitCtx) {
+          const tag = (hitCtx && hitCtx.tag) || 'buy';
+          if (tier >= 3) {
+            api.statusText = '售票机屏幕碎裂断电，投币口与出票机构均已锈死';
+            return;
+          }
+          if (tag === 'power') {
+            screenOn = !screenOn; drawScreen(screenOn);
+            api.statusText = screenOn ? '售票机 CRT 屏幕已点亮' : '售票机已断电待机';
+            return;
+          }
+          if (!screenOn) { screenOn = true; drawScreen(true); }
+          ticketTimer = 2.6; ticketMesh.visible = true;
+          api.statusText = tier === 2 ? '咔哒卡顿两声后勉强吐出一张 180 円车票…' : '咔嚓！已打印并吐出一张「ひかり坂 180円」硬质车票';
+        },
+        onReset(api) { ticketTimer = 0; ticketMesh.visible = false; screenOn = tier <= 2; drawScreen(screenOn); api.statusText = '已复位'; },
+        onUpdate(dt) {
+          const cdt = Math.min(0.05, Math.max(0.001, dt || 0.016));
+          if (ticketTimer > 0) {
+            ticketTimer = Math.max(0, ticketTimer - cdt);
+            const p = 1 - ticketTimer / 2.6;
+            const slide = p < 0.25 ? p / 0.25 : p > 0.85 ? (1 - p) / 0.15 : 1;
+            ticketMesh.position.z = 0.21 + slide * 0.065;
+            ticketMesh.visible = ticketTimer > 0.02;
+          }
+        },
+      });
+
+      _slBindColliders(root, colliders);
+      return HKP.finalizeProp(root, {
+        base: baseG, chassis: chassisG, screen: screenG, controls: controlsG, dispenser: dispenserG,
+      }, 'scene_landmarks/stationGateAndTicket', seed, weathering);
+    }
+
+    // ===== 变体 A：ticketGate（双机位单通道昭和自动改札机） =====
+    const baseG      = group(root, 0, 0, 0, 'base');
+    const chassisG   = group(root, 0, 0, 0, 'chassis');
+    const topPanelG  = group(root, 0, 0, 0, 'topPanel');
+    const flapsG     = group(root, 0, 0, 0, 'flaps');
+    const indicatorG = group(root, 0, 0, 0, 'indicator');
+
+    box(baseG, darkMat, 0, 0.015, 0, 1.28, 0.03, 1.24, true);
+    const readerC = document.createElement('canvas'); readerC.width = 128; readerC.height = 128;
+    const rX = readerC.getContext('2d');
+    rX.fillStyle = '#243034'; rX.fillRect(0, 0, 128, 128);
+    rX.fillStyle = '#2e7d62'; rX.fillRect(14, 14, 100, 52);
+    rX.fillStyle = '#f2f8f4'; rX.font = 'bold 20px sans-serif'; rX.textAlign = 'center'; rX.fillText('IC / 切符', 64, 48);
+    rX.fillStyle = '#c8d2d6'; rX.fillRect(28, 86, 72, 16);
+    const readerTex = new T.CanvasTexture(readerC); readerTex.colorSpace = T.SRGBColorSpace;
+    const readerMat = new T.MeshToonMaterial({ map: readerTex, color: 0xffffff });
+
+    const ledMats = [];
+    // 宽通道无障碍自动改札机（双机箱内壁净宽 0.78m > 玩家胶囊直径 0.60m + 18cm 余量，开门即可丝滑通过）
+    for (const side of [-1, 1]) {
+      const gx = side * 0.50;
+      rounded(chassisG, steelMat, gx, 0.48, 0, 0.22, 0.90, 1.20, 0.025);
+      box(chassisG, tealMat, gx, 0.24, 0, 0.23, 0.16, 1.16);
+      box(topPanelG, darkMat, gx, 0.94, 0, 0.20, 0.036, 1.12);
+      const rPad = box(topPanelG, readerMat, gx, 0.96, 0.38, 0.14, 0.016, 0.18);
+      rPad.rotation.x = 0.18;
+      const lm = new T.MeshBasicMaterial({ color: tier >= 3 ? 0x52201c : tier === 2 ? 0xe0a238 : 0x3ae28c });
+      box(indicatorG, lm, gx, 0.95, 0.54, 0.11, 0.04, 0.08);
+      ledMats.push(lm);
+      colliders.push({ type: 'box', tag: 'trunk', center: [gx, 0.48, 0], size: [0.22, 0.94, 1.20] });
+      colliders.push({ type: 'box', tag: 'bough', center: [gx, 0.95, 0], size: [0.21, 0.05, 1.14] });
+      colliders.push({ type: 'box', tag: 'branch', center: [gx, 0.96, 0.46], size: [0.15, 0.05, 0.28] });
+    }
+
+    // 双侧内壁凹槽闸门收纳口 + 金属转轴立柱 + 警示条纹半透亚克力红翼闸门
+    const makeFlapTex = (isLeft) => {
+      const fc = document.createElement('canvas'); fc.width = 256; fc.height = 256;
+      const fx = fc.getContext('2d');
+      const fg = fx.createLinearGradient(0, 0, 256, 256);
+      fg.addColorStop(0, tier >= 3 ? '#9a433b' : '#dc4638');
+      fg.addColorStop(1, tier >= 3 ? '#6d2d27' : '#a82820');
+      fx.fillStyle = fg; fx.fillRect(0, 0, 256, 256);
+      // 亚克力高光斜带
+      fx.fillStyle = 'rgba(255,255,255,0.16)';
+      fx.beginPath(); fx.moveTo(40, 0); fx.lineTo(100, 0); fx.lineTo(30, 256); fx.lineTo(-10, 256); fx.closePath(); fx.fill();
+      // 前沿白色安全警示竖条与圆角亮边
+      const stripeX = isLeft ? 216 : 22;
+      fx.fillStyle = tier >= 3 ? 'rgba(224,218,202,0.72)' : 'rgba(255,252,246,0.92)';
+      fx.fillRect(stripeX, 18, 18, 220);
+      fx.strokeStyle = 'rgba(255,235,230,0.45)'; fx.lineWidth = 6;
+      fx.strokeRect(3, 3, 250, 250);
+      const ft = new T.CanvasTexture(fc); ft.colorSpace = T.SRGBColorSpace;
+      return new T.MeshToonMaterial({ map: ft, color: 0xffffff, transparent: true, opacity: 0.90 });
+    };
+    const flapTexL = makeFlapTex(true);
+    const flapTexR = makeFlapTex(false);
+    for (const side of [-1, 1]) {
+      // 机箱内壁伸缩门垂直收纳窄槽（无外凸转轴，门扇沿 X 轴水平双节缩入机箱内腔）
+      box(chassisG, darkMat,  side * 0.391, 0.46, 0, 0.024, 0.49, 0.064);
+      box(chassisG, steelMat, side * 0.388, 0.46, -0.036, 0.014, 0.50, 0.012);
+      box(chassisG, steelMat, side * 0.388, 0.46,  0.036, 0.014, 0.50, 0.012);
+    }
+    // 双节水平伸缩推拉红翼闸门（机箱宽 0.22m: |x|∈[0.39,0.61]，每侧两节嵌套伸缩，全开时完全藏入机箱且距外壁留 ≥19mm 余量，0 旋转穿模、0 外壁透出！）
+    const leaf1L = group(flapsG, -0.290, 0.46, 0); // 外节滑套：闭合 [-0.385, -0.195]，全开 [-0.585, -0.395]
+    box(leaf1L, darkMat,  -0.082, 0, 0, 0.026, 0.445, 0.032, true);
+    box(leaf1L, flapTexL,  0.008, 0, 0, 0.168, 0.435, 0.028);
+    const leaf2L = group(flapsG, -0.1055, 0.46, 0); // 内节伸缩翼：闭合 [-0.203, -0.008]，全开 [-0.591, -0.396]
+    box(leaf2L, flapTexL,  0, 0, 0, 0.195, 0.405, 0.018);
+
+    const leaf1R = group(flapsG,  0.290, 0.46, 0); // 外节滑套：闭合 [+0.195, +0.385]，全开 [+0.395, +0.585]
+    box(leaf1R, darkMat,   0.082, 0, 0, 0.026, 0.445, 0.032, true);
+    box(leaf1R, flapTexR, -0.008, 0, 0, 0.168, 0.435, 0.028);
+    const leaf2R = group(flapsG,  0.1055, 0.46, 0); // 内节伸缩翼：闭合 [+0.008, +0.203]，全开 [+0.396, +0.591]
+    box(leaf2R, flapTexR,  0, 0, 0, 0.195, 0.405, 0.018);
+
+    if (tier >= 3) {
+      // 断电锈死态：伸缩导轨卡死在半缩歪斜位置（绝不沿 Y 轴穿模旋转）
+      leaf1L.position.x = -0.312; leaf2L.position.x = -0.148; leaf2L.rotation.z = -0.032;
+      leaf1R.position.x =  0.306; leaf2R.position.x =  0.136; leaf2R.rotation.z =  0.024;
+    }
+    root.userData.__gateOpenRatio = 0;
+    colliders.push({ type: 'box', tag: 'trunk', center: [0, 0.015, 0], size: [1.28, 0.03, 1.24] });
+    colliders.push({ id: 'gate_flap_L1', kind: 'door', type: 'box', tag: 'branch', center: [0, 0, 0], size: [0.190, 0.445, 0.034], bindTo: leaf1L });
+    colliders.push({ id: 'gate_flap_L2', kind: 'door', type: 'box', tag: 'branch', center: [0, 0, 0], size: [0.195, 0.410, 0.022], bindTo: leaf2L });
+    colliders.push({ id: 'gate_flap_R1', kind: 'door', type: 'box', tag: 'branch', center: [0, 0, 0], size: [0.190, 0.445, 0.034], bindTo: leaf1R });
+    colliders.push({ id: 'gate_flap_R2', kind: 'door', type: 'box', tag: 'branch', center: [0, 0, 0], size: [0.195, 0.410, 0.022], bindTo: leaf2R });
+
+    const { sprite: gateGlow, mat: gateGlowMat } = _slGlowSprite(0x42f098, 0.72);
+    gateGlow.position.set(0, 0.98, 0.52);
+    indicatorG.add(gateGlow);
+
+    _slTag(flapsG, 'pass'); _slTag(topPanelG, 'pass'); _slTag(indicatorG, 'mode');
+
+    let openTimer = 0, gateOpen = false, blockedMode = false, localT = 0, openRatio = 0;
+    HKP.attachElectronicFX(root, {
+      id: 'stationTicketGate',
+      label: '昭和自动检票闸机',
+      initialStatus: tier >= 3 ? '断电锈死：红翼闸门歪斜卡死无法开启' : '点击刷票通行（红翼闸门开合 + 绿灯提示）',
+      quickButtons: [
+        { label: tier >= 3 ? '🚫 闸门断电卡死' : '🎫 刷票通行', tag: 'pass' },
+        { label: '🚦 切换通行状态', tag: 'mode' },
+      ],
+      onTrigger(api, hitCtx) {
+        const tag = (hitCtx && hitCtx.tag) || 'pass';
+        if (tier >= 3) {
+          openTimer = 0.6;
+          api.statusText = '改札机已断电，锈死闸门仅轻微颤动无法打开';
+          return;
+        }
+        if (tag === 'mode') {
+          blockedMode = !blockedMode;
+          ledMats.forEach(m => m.color.setHex(blockedMode ? 0xe04438 : 0x3ae28c));
+          api.statusText = blockedMode ? '通道已切换为「禁止通行（红灯）」' : '通道已恢复「可刷票通行（绿灯）」';
+          return;
+        }
+        if (blockedMode) {
+          api.statusText = '当前通道禁止通行，请先切换为通行状态';
+          return;
+        }
+        openTimer = tier === 2 ? 3.6 : 4.8;
+        gateOpen = true;
+        api.statusText = tier === 2 ? '滴！残电闸门咔哒卡顿半开，请侧身快速通过…' : '滴！刷票成功，双侧红翼闸门自动打开放行…';
+      },
+      onReset(api) {
+        openTimer = 0; gateOpen = false; blockedMode = false; openRatio = 0;
+        root.userData.__gateOpenRatio = 0;
+        ledMats.forEach(m => m.color.setHex(tier >= 3 ? 0x52201c : tier === 2 ? 0xe0a238 : 0x3ae28c));
+        api.statusText = '已复位';
+      },
+      onUpdate(dt) {
+        const cdt = Math.min(0.05, Math.max(0.001, dt || 0.016));
+        localT += cdt;
+        if (openTimer > 0) {
+          openTimer = Math.max(0, openTimer - cdt);
+          if (openTimer === 0) gateOpen = false;
+        }
+        if (tier >= 3) {
+          const jx = openTimer > 0 ? Math.sin(localT * 42) * 0.007 : 0;
+          leaf1L.position.x = -0.312 - jx * 0.5; leaf2L.position.x = -0.148 - jx;
+          leaf1R.position.x =  0.306 + jx * 0.5; leaf2R.position.x =  0.136 + jx;
+          root.userData.__gateOpenRatio = 0;
+          gateGlowMat.opacity = 0;
+        } else {
+          const target = gateOpen ? (tier === 2 ? 0.88 : 1.0) : 0.0;
+          const k = Math.min(1, cdt * 11);
+          openRatio += (target - openRatio) * k;
+          // 双节同步水平缩回机箱内腔：外节移 0.200m，内节移 0.388m（全开完全缩入 |x|∈[0.395,0.591]）
+          leaf1L.position.x = -0.290  - openRatio * 0.200;
+          leaf2L.position.x = -0.1055 - openRatio * 0.388;
+          leaf1R.position.x =  0.290  + openRatio * 0.200;
+          leaf2R.position.x =  0.1055 + openRatio * 0.388;
+          root.userData.__gateOpenRatio = openRatio;
+          gateGlowMat.opacity = gateOpen ? 0.55 : (blockedMode ? 0 : 0.18);
+        }
+      },
+    });
+
+    _slBindColliders(root, colliders);
+    return HKP.finalizeProp(root, {
+      base: baseG, chassis: chassisG, topPanel: topPanelG, flaps: flapsG, indicator: indicatorG,
+    }, 'scene_landmarks/stationGateAndTicket', seed, weathering);
+  }
+
+  // ==========================================================================
+  // 5. 昭和纯喫茶玻璃甜品展示柜（cafeShowcase · v1.0 精修版：5 部件 / 焦糖布丁+草莓蛋糕+厚吐司 / 推拉后门）
+  // ==========================================================================
+  function buildTrainControlDesk(parent, opts = {}) {
+    const seed = opts.seed ?? 101;
+    const weathering = opts.weathering ?? 0.35;
+    const variant = opts.variant || 'subwayCab';
+    const tier = HKP.getWearTier(weathering);
+    const rnd = _iwRng(seed * 59 + tier * 117);
+    const root = HKP.createPropRoot(parent, opts, `prop_traindesk_${variant}_t${tier}`);
+
+    const consoleG  = group(root, 0, 0, 0, 'console');
+    const gaugesG   = group(root, 0, 0, 0, 'gauges');
+    const throttleG = group(root, 0, 0, 0, 'throttle');
+    const brakeG    = group(root, 0, 0, 0, 'brake');
+    const stoolG    = group(root, 0, 0, 0, 'stool');
+
+    const tealSteel = new T.MeshToonMaterial({ map: _iwMetalTex(seed, tier, 0x315652), color: 0xffffff });
+    const darkSteel = new T.MeshToonMaterial({ map: _iwMetalTex(seed + 7, tier, 0x252c30), color: 0xffffff });
+    const brassMat  = new T.MeshToonMaterial({ map: _iwMetalTex(seed + 13, tier, 0xc49c48), color: 0xffffff });
+    const chromeMat = new T.MeshToonMaterial({ map: _iwMetalTex(seed + 19, tier, 0xb2bcc0), color: 0xffffff });
+    const copperMat = toon(0xb46234);
+    const colliders = [];
+
+    // 1) consoleG: 阶梯式深青钢制操纵台 + 前部膝部凹槽与踏板 + 铝制车辆铭牌 + T3 弹开检修门露线束
+    box(consoleG, darkSteel, 0, 0.035, -0.04, 0.98, 0.07, 0.48, true);
+    rounded(consoleG, tealSteel, 0, 0.40, -0.04, 0.96, 0.66, 0.46, 0.018);
+    // 前下方检修门（T0~T2 闭合带锁扣；T3 弹开露出真 5 壁内凹工业配电检修腔：DIN 导轨 + 断路器组 + 铜接线排 + 工业扎带线束！）
+    if (tier >= 3) {
+      const cabG = group(consoleG, 0, 0.34, 0.195, 'maintenanceCabinet');
+      const cabBackMat = new T.MeshToonMaterial({ map: _iwMetalTex(seed + 41, tier, 0x2a3136), color: 0xffffff });
+      const dinRailMat = new T.MeshToonMaterial({ map: _iwMetalTex(seed + 43, Math.max(0, tier - 1), 0x8e969a), color: 0xffffff });
+      const breakerBodyMat = new T.MeshToonMaterial({ color: 0x343a40 });
+      const bakeliteMat = new T.MeshToonMaterial({ color: 0x4e3528 });
+      // 外框翻边 + 真 5 壁深凹金属箱腔（突出表面 10mm 外框 + 内部实体四壁与背板，彻底告别纯黑平贴片！）
+      box(cabG, darkSteel,  0,     0.172, 0.008, 0.46, 0.018, 0.028, true); // 上边框
+      box(cabG, darkSteel,  0,    -0.172, 0.008, 0.46, 0.018, 0.028, true); // 下边框
+      box(cabG, darkSteel, -0.222, 0,     0.008, 0.018, 0.36, 0.028, true); // 左边框
+      box(cabG, darkSteel,  0.222, 0,     0.008, 0.018, 0.36, 0.028, true); // 右边框
+      box(cabG, cabBackMat, 0,     0,    -0.012, 0.43, 0.33,  0.012, false); // 深灰防锈钢背板
+      // 上下两条镀锌 DIN 安装导轨 + 固定螺钉
+      for (const ry of [0.075, -0.025]) {
+        box(cabG, dinRailMat, 0, ry, -0.002, 0.38, 0.022, 0.010, false);
+        for (const sx of [-0.175, 0.175]) {
+          cylinder(cabG, chromeMat, [sx, ry, -0.005], [sx, ry, 0.006], 0.005, 6);
+        }
+      }
+      // 上排：4 组工业空气开关模块（灰壳 + 铭牌条 + 拨动黑/红手柄 + 上下压线铜螺钉）
+      for (let bi = 0; bi < 4; bi++) {
+        const bx = -0.135 + bi * 0.072;
+        box(cabG, breakerBodyMat, bx, 0.075, 0.012, 0.056, 0.074, 0.026, true);
+        box(cabG, chromeMat, bx, 0.098, 0.026, 0.044, 0.012, 0.004, false);
+        const tog = box(cabG, bi === 2 ? toon(0x9e342a) : darkSteel, bx, 0.068, 0.030, 0.030, 0.014, 0.016, false);
+        tog.rotation.x = bi === 1 ? 0.45 : -0.35; // 跳闸/闭合错落态
+        cylinder(cabG, brassMat, [bx - 0.012, 0.114, 0.010], [bx - 0.012, 0.114, 0.024], 0.004, 6);
+        cylinder(cabG, brassMat, [bx + 0.012, 0.036, 0.010], [bx + 0.012, 0.036, 0.024], 0.004, 6);
+      }
+      // 右上：圆柱形昭和金属延时继电器罐
+      cylinder(cabG, dinRailMat, [0.145, 0.075, -0.004], [0.145, 0.075, 0.034], 0.028, 12);
+      cylinder(cabG, brassMat,   [0.145, 0.075,  0.034], [0.145, 0.075, 0.040], 0.012, 10);
+      // 中排：电木绝缘接线端子排（8 颗黄铜接线柱 + 分隔挡片）
+      box(cabG, bakeliteMat, -0.02, -0.025, 0.008, 0.30, 0.036, 0.018, true);
+      for (let ti = 0; ti < 8; ti++) {
+        const tx = -0.148 + ti * 0.036;
+        cylinder(cabG, brassMat, [tx, -0.025, 0.014], [tx, -0.025, 0.024], 0.0055, 6);
+        if (ti < 7) box(cabG, darkSteel, tx + 0.018, -0.025, 0.016, 0.003, 0.034, 0.012, false);
+      }
+      // 底部深灰穿线槽 + 橡皮过线护圈
+      box(cabG, darkSteel, 0, -0.115, 0.006, 0.38, 0.028, 0.022, true);
+      for (const gx of [-0.11, 0.02, 0.13]) {
+        cylinder(cabG, toon(0x181b1d), [gx, -0.115, 0.016], [gx, -0.115, 0.022], 0.012, 10);
+      }
+      // 工业低饱和多股线束（暗炭黑/铁锈红/旧黄褐/暗蓝灰）从断路器规整走线至端子排与底槽，带黑色尼龙扎带箍与垂落断线铜芯
+      const wirePalette = [0x2a2e32, 0x7c342b, 0x8f7236, 0x354d5c, 0x3b443c];
+      for (let wi = 0; wi < 5; wi++) {
+        const sx = -0.135 + (wi % 4) * 0.072;
+        const tx = -0.148 + wi * 0.056;
+        curve(cabG, toon(wirePalette[wi]), [
+          [sx, 0.036, 0.018],
+          [sx * 0.6 + tx * 0.4, 0.005, 0.028 + (wi % 2) * 0.006],
+          [tx, -0.025, 0.020],
+          [tx, -0.082, 0.024],
+          [tx * 0.85, -0.115, 0.018],
+        ], 0.0038, 12, 6);
+      }
+      // 1 根 T3 折断微垂的铜芯线（从右侧继电器垂下，端头露暗铜芯）
+      curve(cabG, toon(0x7c342b), [[0.145, 0.048, 0.018], [0.165, -0.035, 0.042], [0.140, -0.105, 0.052]], 0.0042, 10, 6);
+      cylinder(cabG, copperMat, [0.140, -0.105, 0.052], [0.135, -0.118, 0.054], 0.0022, 6);
+
+      // 弹开歪斜的钢制检修门（带门框加强筋、合页与内侧昭和日文电路铭牌）
+      const openDoorG = group(consoleG, -0.222, 0.34, 0.205, 'openDoorPivot');
+      openDoorG.rotation.set(0.06, -1.16, -0.08);
+      box(openDoorG, tealSteel, 0.22, 0, 0, 0.44, 0.34, 0.014, true);
+      // 门内侧加强边框 + 电路铭牌贴图
+      const schC = document.createElement('canvas'); schC.width = 160; schC.height = 110;
+      const schX = schC.getContext('2d');
+      schX.fillStyle = '#c8c2b0'; schX.fillRect(0, 0, 160, 110);
+      schX.strokeStyle = '#343a3e'; schX.lineWidth = 3; schX.strokeRect(5, 5, 150, 100);
+      schX.fillStyle = '#2a3034'; schX.font = 'bold 13px sans-serif'; schX.fillText('主制御電気回路図', 18, 24);
+      schX.lineWidth = 2;
+      for (let ly = 38; ly <= 88; ly += 16) {
+        schX.beginPath(); schX.moveTo(16, ly); schX.lineTo(144, ly); schX.stroke();
+        schX.strokeRect(42 + (ly % 3) * 18, ly - 5, 22, 10);
+      }
+      const schTex = new T.CanvasTexture(schC);
+      const schPlaque = new T.Mesh(new T.PlaneGeometry(0.24, 0.16), new T.MeshToonMaterial({ map: schTex }));
+      schPlaque.position.set(0.22, 0.01, -0.0085);
+      schPlaque.rotation.y = Math.PI;
+      openDoorG.add(schPlaque);
+      var _tdOpenDoor = openDoorG;
+    } else {
+      box(consoleG, tealSteel, 0, 0.34, 0.195, 0.44, 0.34, 0.014, true);
+      box(consoleG, chromeMat, 0.17, 0.34, 0.205, 0.022, 0.065, 0.012);
+    }
+    // 脚踏防滑橡胶垫 + 驾驶室脚踏死人开关踏板
+    box(consoleG, darkSteel, 0, 0.012, 0.26, 0.44, 0.024, 0.16, true);
+    const pedal = box(consoleG, chromeMat, -0.10, 0.045, 0.26, 0.10, 0.018, 0.12, true);
+    pedal.rotation.x = 0.28;
+
+    // 梯形倾斜仪表罩（面板朝向驾驶员上方）+ 内嵌深色防反光仪表底板
+    const hoodSh = new T.Shape();
+    hoodSh.moveTo(-0.26, 0.72); hoodSh.lineTo(0.04, 0.72);
+    hoodSh.lineTo(-0.08, 0.98); hoodSh.lineTo(-0.26, 0.98); hoodSh.closePath();
+    const hoodGeo = new T.ExtrudeGeometry(hoodSh, { depth: 0.94, bevelEnabled: false });
+    hoodGeo.rotateY(-Math.PI / 2); hoodGeo.translate(0.47, 0, 0);
+    const hoodM = mesh(hoodGeo, tealSteel, consoleG, true, true);
+    outline(hoodM, lineInk, 34);
+    const panelTilt = -Math.atan2(0.12, 0.26);
+    const facePlate = box(consoleG, darkSteel, 0, 0.85, -0.018, 0.86, 0.24, 0.016);
+    facePlate.rotation.x = panelTilt;
+    // 下层水平操作台面板 + 铝制车辆铭牌
+    box(consoleG, darkSteel, 0, 0.735, 0.14, 0.92, 0.036, 0.24, true);
+    const npC = document.createElement('canvas'); npC.width = 160; npC.height = 48;
+    const npX = npC.getContext('2d');
+    npX.fillStyle = '#22282c'; npX.fillRect(0, 0, 160, 48);
+    npX.strokeStyle = '#c8d0d4'; npX.lineWidth = 3; npX.strokeRect(4, 4, 152, 40);
+    npX.fillStyle = '#e6ecee'; npX.font = 'bold 14px serif'; npX.textAlign = 'center';
+    npX.fillText('昭和47年 光坂車両', 80, 29);
+    const npTex = new T.CanvasTexture(npC); npTex.colorSpace = T.SRGBColorSpace;
+    box(consoleG, new T.MeshToonMaterial({ map: npTex, color: 0xffffff }), 0, 0.755, 0.235, 0.16, 0.008, 0.044);
+
+    // 2) gaugesG: 正向高清 CircleGeometry 双圆表盘（速度計 / 双针圧力計）+ 镀铬带铭牌指示灯
+    const makeDialMat = (title, unit, ticks) => {
+      const dc = document.createElement('canvas'); dc.width = 256; dc.height = 256;
+      const dx = dc.getContext('2d');
+      dx.fillStyle = tier >= 3 ? '#c6bea6' : '#f4edd8';
+      dx.beginPath(); dx.arc(128, 128, 124, 0, Math.PI * 2); dx.fill();
+      dx.strokeStyle = '#24292d'; dx.lineWidth = 4;
+      for (let i = 0; i <= 10; i++) {
+        const a = Math.PI * 0.78 + (i / 10) * Math.PI * 1.44;
+        const inner = i % 2 === 0 ? 82 : 94;
+        dx.beginPath();
+        dx.moveTo(128 + Math.cos(a) * inner, 128 + Math.sin(a) * inner);
+        dx.lineTo(128 + Math.cos(a) * 110, 128 + Math.sin(a) * 110);
+        dx.stroke();
+      }
+      dx.fillStyle = '#22272b'; dx.font = 'bold 16px monospace'; dx.textAlign = 'center'; dx.textBaseline = 'middle';
+      ticks.forEach((lbl, idx) => {
+        const a = Math.PI * 0.78 + (idx / (ticks.length - 1)) * Math.PI * 1.44;
+        dx.fillText(lbl, 128 + Math.cos(a) * 64, 128 + Math.sin(a) * 64);
+      });
+      dx.font = 'bold 20px sans-serif'; dx.fillText(title, 128, 96);
+      dx.font = 'bold 16px monospace'; dx.fillText(unit, 128, 174);
+      const dt = new T.CanvasTexture(dc); dt.colorSpace = T.SRGBColorSpace;
+      return new T.MeshToonMaterial({ map: dt, color: 0xffffff });
+    };
+    const makeGaugeGlass = (shattered) => {
+      const gc = document.createElement('canvas'); gc.width = 256; gc.height = 256;
+      const gx = gc.getContext('2d');
+      gx.clearRect(0, 0, 256, 256);
+      gx.save(); gx.beginPath(); gx.arc(128, 128, 122, 0, Math.PI * 2); gx.clip();
+      gx.fillStyle = 'rgba(225,244,252,0.14)'; gx.fillRect(0, 0, 256, 256);
+      gx.fillStyle = 'rgba(255,255,255,0.22)';
+      gx.beginPath(); gx.moveTo(46, 0); gx.lineTo(90, 0); gx.lineTo(18, 256); gx.lineTo(-10, 256); gx.closePath(); gx.fill();
+      if (shattered) {
+        HKP.drawShatteredGlass(gx, 256, 256, { seed: seed + 83, cx: 0.40, cy: 0.44, radiusScale: 0.54, spokes: 9, rings: 3 });
+      }
+      gx.restore();
+      const gt = new T.CanvasTexture(gc); gt.colorSpace = T.SRGBColorSpace;
+      return new T.MeshBasicMaterial({ map: gt, transparent: true, depthWrite: false, side: T.DoubleSide });
+    };
+    const gaugeGlass = makeGaugeGlass(tier >= 3);
+    const dialPivots = [];
+    const dialSpecs = [
+      { x: -0.21, title: '速度計', unit: 'km/h', ticks: ['0', '20', '40', '60', '80', '100'], dual: false },
+      { x:  0.07, title: '圧力計', unit: 'kPa',  ticks: ['0', '200', '400', '600', '800'],      dual: true },
+    ];
+    for (const sp of dialSpecs) {
+      const dg = group(gaugesG, sp.x, 0.855, -0.008);
+      dg.rotation.x = panelTilt;
+      // 直接使用正向 CircleGeometry 贴图，100% 正立无 90° 偏转！
+      mesh(new T.CircleGeometry(0.088, 28), makeDialMat(sp.title, sp.unit, sp.ticks), dg, false, true).position.z = 0.008;
+      mesh(new T.TorusGeometry(0.090, 0.011, 10, 28), brassMat, dg, true, false).position.z = 0.009;
+      if (sp.dual) {
+        const subPiv = group(dg, 0, 0, 0.012);
+        box(subPiv, toon(0x22262a), 0, 0.028, 0, 0.006, 0.060, 0.004);
+        subPiv.rotation.z = 0.6;
+      }
+      const nPiv = group(dg, 0, 0, 0.015);
+      box(nPiv, toon(0xc83228), 0, 0.032, 0, 0.007, 0.068, 0.004);
+      mesh(new T.SphereGeometry(0.011, 8, 6), brassMat, dg, false, false).position.z = 0.017;
+      mesh(new T.CircleGeometry(0.088, 24), gaugeGlass, dg, false, false).position.z = 0.022;
+      dialPivots.push(nPiv);
+    }
+    // 镀铬外圈指示灯 + 拨动开关组（带日文标签条）
+    const lampColors = [0x3ce088, 0xeab63e, 0xdc3e32];
+    const pilotMats = [];
+    for (let i = 0; i < 3; i++) {
+      const f = 0.24 + i * 0.26;
+      const py = 0.98 - f * 0.26, pz = -0.08 + f * 0.12 + 0.010;
+      const lg = group(gaugesG, 0.30, py, pz); lg.rotation.x = panelTilt;
+      mesh(new T.TorusGeometry(0.017, 0.0045, 8, 16), chromeMat, lg, true, false);
+      const pm = new T.MeshBasicMaterial({ color: tier >= 3 ? 0x3a3834 : (i === 0 ? lampColors[0] : 0x3a3834) });
+      mesh(new T.SphereGeometry(0.014, 10, 8), pm, lg, false, false).position.z = 0.004;
+      pilotMats.push(pm);
+    }
+    // 3 枚镀铬拨动开关 + 铜钥匙孔
+    for (let i = 0; i < 3; i++) {
+      const swx = -0.10 + i * 0.055;
+      cylinder(gaugesG, chromeMat, [swx, 0.752, 0.12], [swx, 0.764, 0.12], 0.009, 8);
+      cylinder(gaugesG, chromeMat, [swx, 0.764, 0.12], [swx, 0.790, 0.11], 0.004, 6);
+    }
+
+    // 3) throttleG: 真实昭和主控器（铸铁底座 + 弧形黄铜 5 档开槽扇形板 + 穿过槽口的电木 T 字手柄）
+    box(throttleG, darkSteel, -0.32, 0.77, 0.14, 0.11, 0.045, 0.19, true);
+    const quadGeo = new T.CylinderGeometry(0.072, 0.072, 0.036, 16, 1, false, -Math.PI * 0.42, Math.PI * 0.84);
+    quadGeo.rotateZ(Math.PI / 2);
+    const quadM = mesh(quadGeo, brassMat, throttleG, true, true);
+    quadM.position.set(-0.32, 0.79, 0.16);
+    const thPiv = group(throttleG, -0.32, 0.79, 0.16);
+    thPiv.rotation.x = -0.10;
+    cylinder(thPiv, chromeMat, [0, 0, 0], [0, 0.165, 0], 0.011, 8);
+    cylinder(thPiv, toon(0x282220), [-0.052, 0.170, 0], [0.052, 0.170, 0], 0.016, 10);
+    cylinder(thPiv, toon(0xc83228), [0, 0.184, 0], [0, 0.194, 0], 0.010, 8); // 手柄顶死人安全按钮
+
+    // 4) brakeG: 铸铜制动阀 + 阶梯档位盘 + 垂直铜气管 + 弯曲制动柄 + 红色紧急制动蘑菇头（前移避开仪表板并向前+Z拉动，零穿模）
+    cylinder(brakeG, brassMat, [0.32, 0.75, 0.165], [0.32, 0.81, 0.165], 0.044, 14);
+    cylinder(brakeG, darkSteel, [0.32, 0.81, 0.165], [0.32, 0.822, 0.165], 0.038, 14);
+    cylinder(brakeG, copperMat, [0.36, 0.62, 0.165], [0.36, 0.76, 0.165], 0.012, 8); // 竖向铜气压管
+    const brkPiv = group(brakeG, 0.32, 0.82, 0.165);
+    brkPiv.rotation.y = -0.22;
+    cylinder(brkPiv, brassMat, [0, 0, 0], [0.115, 0.028, 0], 0.010, 8);
+    ellipsoid(brkPiv, toon(0x262220), 0.125, 0.034, 0, 0.022, 0.026, 0.022);
+    // 红色紧急制动蘑菇头（带黄黑警示护圈）
+    cylinder(brakeG, toon(0xdcb432), [0.10, 0.75, 0.16], [0.10, 0.77, 0.16], 0.036, 14);
+    const eBtn = mesh(new T.CylinderGeometry(0.026, 0.020, 0.026, 14), toon(0xd43228), brakeG, true, false);
+    eBtn.position.set(0.10, 0.786, 0.16);
+
+    // 5) stoolG: 四腿严密落地的昭和钢管司机圆凳
+    const stG = group(stoolG, 0.02, 0, 0.58);
+    if (tier >= 3) { stG.rotation.y = 0.44; stG.position.x = 0.10; }
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+      cylinder(stG, chromeMat, [Math.cos(a) * 0.19, 0, Math.sin(a) * 0.19], [Math.cos(a) * 0.12, 0.48, Math.sin(a) * 0.12], 0.014, 8);
+    }
+    const footRing = mesh(new T.TorusGeometry(0.165, 0.010, 8, 18), chromeMat, stG, true, false);
+    footRing.rotation.x = Math.PI / 2; footRing.position.y = 0.18;
+    const cushion = mesh(new T.CylinderGeometry(0.175, 0.175, 0.068, 18), toon(tier >= 3 ? 0x3b4d42 : 0x2c664e), stG, true, true);
+    cushion.position.y = 0.51; if (tier >= 3) cushion.rotation.z = 0.08; outline(cushion, lineInk, 34);
+
+    // 完整贴面碰撞体（下柜体/上梯形斜面仪表罩贴面分段/台面 + 司机圆凳精确绑定 stG/cushion + T3 弹开检修门绑定 _tdOpenDoor）
+    colliders.push({ type: 'box', tag: 'trunk', center: [0, 0.36, -0.04], size: [0.98, 0.72, 0.48] });
+    colliders.push({ type: 'box', tag: 'trunk', center: [0, 0.85, -0.17], size: [0.94, 0.26, 0.18] });
+    colliders.push({ type: 'box', tag: 'trunk', center: [0, 0, 0], size: [0.94, 0.28, 0.048], bindTo: facePlate });
+    colliders.push({ type: 'box', tag: 'trunk', center: [0, 0.735, 0.14], size: [0.92, 0.044, 0.24] });
+    colliders.push({ type: 'cylinder', tag: 'bough', a: [0, -0.035, 0], b: [0, 0.035, 0], radius: 0.178, radialSegs: 16, bindTo: cushion });
+    colliders.push({ type: 'cylinder', tag: 'bough', a: [0, 0.17, 0], b: [0, 0.19, 0], radius: 0.172, radialSegs: 14, bindTo: stG });
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+      colliders.push({ type: 'cylinder', tag: 'bough', a: [Math.cos(a) * 0.19, 0, Math.sin(a) * 0.19], b: [Math.cos(a) * 0.12, 0.48, Math.sin(a) * 0.12], radius: 0.016, radialSegs: 6, bindTo: stG });
+    }
+    colliders.push({ type: 'box', tag: 'bough', center: [0, 0.028, 0.26], size: [0.44, 0.056, 0.16] });
+    if (tier >= 3 && typeof _tdOpenDoor !== 'undefined' && _tdOpenDoor) {
+      colliders.push({ type: 'box', tag: 'bough', center: [0, 0, 0], size: [0.44, 0.34, 0.024], bindTo: _tdOpenDoor });
+    }
+    colliders.push(
+      { type: 'cylinder', tag: 'branch', a: [0, 0, 0], b: [0, 0.185, 0], radius: 0.024, radialSegs: 8, bindTo: thPiv },
+      { type: 'cylinder', tag: 'branch', a: [-0.055, 0.17, 0], b: [0.055, 0.17, 0], radius: 0.018, radialSegs: 8, bindTo: thPiv },
+      { type: 'cylinder', tag: 'branch', a: [0, 0, 0], b: [0.13, 0.032, 0], radius: 0.022, radialSegs: 8, bindTo: brkPiv },
+      { type: 'cylinder', tag: 'branch', a: [0.10, 0.76, 0.16], b: [0.10, 0.79, 0.16], radius: 0.026, radialSegs: 12 }
+    );
+    _iwTag(throttleG, 'throttle'); _iwTag(brakeG, 'ebrake'); _iwTag(gaugesG, 'throttle');
+
+    let notch = 0, speed = 0, pressure = 0.35, ebrakeTimer = 0;
+    HKP.attachElectronicFX(root, {
+      id: 'trainControlDesk',
+      label: '昭和地下铁驾驶操纵台',
+      initialStatus: tier >= 3 ? '废土锈死：双表玻璃发丝级碎裂、检修门弹开露线束、拉杆卡死' : '支持推进 5 档黄铜主控手柄提速与拍下紧急制动',
+      quickButtons: [
+        { label: tier >= 3 ? '🚫 拉杆锈死卡滞' : '🚂 推进牵引手柄', tag: 'throttle' },
+        { label: '🛑 紧急制动按钮', tag: 'ebrake' },
+      ],
+      onTrigger(api, hitCtx) {
+        const tag = (hitCtx && hitCtx.tag) || 'throttle';
+        if (tier >= 3) { ebrakeTimer = 0.6; api.statusText = '操纵台已彻底断电锈死，拉杆仅发出轻微咔哒声…'; return; }
+        if (tag === 'ebrake') {
+          notch = 0; ebrakeTimer = 1.6;
+          pilotMats[0].color.setHex(0x3a3834); pilotMats[2].color.setHex(0xdc3e32);
+          api.statusText = '嗤——！拍下紧急制动蘑菇头，气压表飙升、列车紧急制动！';
+        } else {
+          notch = (notch + 1) % 5;
+          pilotMats[0].color.setHex(0x3ce088); pilotMats[2].color.setHex(0x3a3834);
+          api.statusText = notch === 0 ? '主控手柄退回空挡（N），列车滑行减速…' : `推进至 P${notch} 牵引档位，速度表指针平稳攀升…`;
+        }
+      },
+      onReset(api) { notch = 0; speed = 0; ebrakeTimer = 0; api.statusText = '已复位至空挡'; },
+      onUpdate(dt) {
+        const cdt = Math.min(0.05, Math.max(0.001, dt || 0.016));
+        if (ebrakeTimer > 0) ebrakeTimer = Math.max(0, ebrakeTimer - cdt);
+        const targetSpd = tier >= 3 ? 0 : (notch / 4) * 0.82;
+        speed += (targetSpd - speed) * Math.min(1, cdt * (ebrakeTimer > 0 ? 5.5 : 2.2));
+        const targetPres = tier >= 3 ? 0 : (ebrakeTimer > 0 ? 0.92 : 0.32 + notch * 0.08);
+        pressure += (targetPres - pressure) * Math.min(1, cdt * 5.0);
+        const targetTh = -0.10 + (notch / 4) * 0.68;
+        thPiv.rotation.x += (targetTh - thPiv.rotation.x) * Math.min(1, cdt * 8);
+        const targetBrk = ebrakeTimer > 0 ? -0.95 : -0.22;
+        brkPiv.rotation.y += (targetBrk - brkPiv.rotation.y) * Math.min(1, cdt * 9);
+        eBtn.position.y = ebrakeTimer > 0 ? 0.774 : 0.786;
+        dialPivots[0].rotation.z = 2.2 - speed * 4.4;
+        dialPivots[1].rotation.z = 2.2 - pressure * 4.4;
+      },
+    });
+
+    _iwBindColliders(root, colliders);
+    return HKP.finalizeProp(root, {
+      console: consoleG, gauges: gaugesG, throttle: throttleG, brake: brakeG, stool: stoolG,
+    }, 'station_campus/trainControlDesk', seed, weathering);
+  }
+
+  // =========================================================================
+  // 6) buildCampusStationery — 昭和教职员室与教室便携文具餐具组 (5 款 · hkPortable)
+  // =========================================================================
+  function buildCampusStationery(parent, opts = {}) {
+    const seed = opts.seed ?? 701;
+    const weathering = opts.weathering ?? 0.45;
+    const variant = opts.variant || 'teacupSaucer';
+    const tier = HKP.getWearTier(weathering);
+    const labelMap = {
+      teacupSaucer: '陶瓷茶杯与茶托',
+      penCup: '铁质笔筒与文具',
+      deskCalendar: '昭和复古台历',
+      lessonLedger: '教案册与钢笔',
+      schoolTextbook: '昭和小学课本',
+    };
+    const root = HKP.createPropRoot(parent, opts, opts.name || labelMap[variant] || `prop_stationery_${variant}`);
+    root.userData.hkPortable = true;
+    root.userData.muStatic = 0.46;
+    root.userData.muKinetic = 0.30;
+    root.userData.noMerge = true;
+
+    const bodyG = group(root, 0, 0, 0, 'body');
+    const detailG = group(root, 0, 0, 0, 'detail');
+    const colliders = [];
+
+    const paperMat = toon(tier >= 2 ? 0xe4dcc4 : 0xf2ecda, { paint: 'rough', noSnow: true });
+    const creamMat = toon(tier >= 2 ? 0xe0d8c2 : 0xf4eee0, { paint: 'rough', noSnow: true });
+    const woodDark = new T.MeshToonMaterial({ map: _slWoodTex(seed + 3, tier, 0x563d28, false), color: 0xffffff });
+    const woodLite = new T.MeshToonMaterial({ map: _slWoodTex(seed + 7, tier, 0x9c7a4c, false), color: 0xffffff });
+    const ironDark = new T.MeshToonMaterial({ map: _slMetalTex(seed + 11, tier, 0x2f3438), color: 0xffffff });
+    const brassMat = toon(0xb89642, { paint: 'rough', noSnow: true });
+    const bookColors = [0x3b6382, 0xb85d3b, 0x4b7454, 0x8a6b48, 0xc8a45c];
+
+    if (variant === 'teacupSaucer') {
+      const saucerPts = [
+        new T.Vector2(0.0, 0.0), new T.Vector2(0.044, 0.0), new T.Vector2(0.056, 0.005),
+        new T.Vector2(0.074, 0.015), new T.Vector2(0.072, 0.018), new T.Vector2(0.050, 0.009),
+        new T.Vector2(0.036, 0.007), new T.Vector2(0.0, 0.007),
+      ];
+      const saucerM = mesh(new T.LatheGeometry(saucerPts, 18), creamMat, bodyG, true, true);
+      outline(saucerM, lineInk, 34);
+      const cupMat = toon(tier >= 2 ? 0x527d6e : 0x5d8d7c, { side: T.DoubleSide, noSnow: true });
+      const cupPts = [
+        new T.Vector2(0.0, 0.008), new T.Vector2(0.032, 0.008), new T.Vector2(0.038, 0.028),
+        new T.Vector2(0.043, 0.078), new T.Vector2(0.044, 0.082), new T.Vector2(0.039, 0.082),
+        new T.Vector2(0.036, 0.030), new T.Vector2(0.028, 0.013), new T.Vector2(0.0, 0.013),
+      ];
+      const cupM = mesh(new T.LatheGeometry(cupPts, 18), cupMat, bodyG, true, true);
+      outline(cupM, lineInk, 34);
+      const teaM = mesh(new T.CylinderGeometry(0.037, 0.037, 0.004, 14), toon(0x7c5b2e, { noSnow: true }), detailG, false, false);
+      teaM.position.y = 0.068;
+      const handleM = torus(detailG, cupMat, 0.046, 0.048, 0, 0.020, 0.0055, 10);
+      outline(handleM, lineInk, 36);
+      colliders.push(
+        HKP.colliderCylinder('saucer', [0, 0.0, 0], [0, 0.018, 0], 0.074),
+        HKP.colliderCylinder('cup', [0, 0.014, 0], [0, 0.084, 0], 0.044)
+      );
+    } else if (variant === 'penCup') {
+      const cupBody = mesh(new T.CylinderGeometry(0.042, 0.038, 0.105, 14, 1, true), ironDark, bodyG, true, true);
+      cupBody.position.y = 0.053;
+      outline(cupBody, lineInk, 34);
+      const cupBase = mesh(new T.CylinderGeometry(0.038, 0.039, 0.008, 14), ironDark, bodyG, true, true);
+      cupBase.position.y = 0.004;
+      const rim = torus(bodyG, ironDark, 0, 0.105, 0, 0.042, 0.0035, 14);
+      rim.rotation.x = Math.PI / 2;
+      cylinder(detailG, toon(0xdcb448, { noSnow: true }), [-0.010, 0.020, 0.002], [-0.024, 0.162, 0.010], 0.0048, 6);
+      const tipY = mesh(new T.ConeGeometry(0.0048, 0.018, 6), woodLite, detailG, false, false);
+      tipY.position.set(-0.025, 0.171, 0.011); tipY.rotation.z = 0.10;
+      cylinder(detailG, toon(0xb84238, { noSnow: true }), [0.011, 0.020, -0.008], [0.026, 0.155, -0.018], 0.0048, 6);
+      const tipR = mesh(new T.ConeGeometry(0.0048, 0.016, 6), woodLite, detailG, false, false);
+      tipR.position.set(0.027, 0.163, -0.019); tipR.rotation.z = -0.11;
+      const ruler = box(detailG, woodLite, 0.005, 0.095, 0.012, 0.024, 0.165, 0.0045, true);
+      ruler.rotation.z = 0.15;
+      outline(ruler, lineInk, 38);
+      colliders.push(HKP.colliderCylinder('pencup', [0, 0, 0], [0, 0.165, 0], 0.044));
+    } else if (variant === 'deskCalendar') {
+      const baseM = box(bodyG, woodDark, 0, 0.010, 0, 0.136, 0.020, 0.082, true);
+      outline(baseM, lineInk, 34);
+      const calTex = imageTexture(128, 128, (g, w, h) => {
+        g.fillStyle = '#f2ead6'; g.fillRect(0, 0, w, h);
+        g.fillStyle = '#a83c32'; g.fillRect(0, 0, w, 28);
+        g.fillStyle = '#fff9eb'; g.font = 'bold 16px serif'; g.fillText('五月', 44, 20);
+        g.fillStyle = '#2d2824'; g.font = 'bold 46px serif'; g.fillText('15', 38, 86);
+        g.fillStyle = '#7c7060'; g.font = '12px sans-serif'; g.fillText('日 月 火 水 木 金 土', 10, 114);
+      });
+      const pageMat = new T.MeshToonMaterial({ map: calTex, color: 0xffffff });
+      const pageM = box(detailG, pageMat, 0, 0.068, -0.006, 0.118, 0.108, 0.012, true);
+      pageM.rotation.x = -0.24;
+      outline(pageM, lineInk, 34);
+      for (const rx of [-0.036, 0.036]) {
+        const ring = torus(detailG, brassMat, rx, 0.118, -0.018, 0.009, 0.0025, 10);
+        ring.rotation.y = Math.PI / 2;
+      }
+      colliders.push({ id: 'calendar', shape: 'obb', kind: 'solid', center: [0, 0.062, 0], size: [0.138, 0.124, 0.086] });
+    } else if (variant === 'lessonLedger') {
+      const covA = toon(bookColors[0], { paint: 'rough', noSnow: true });
+      const covB = toon(bookColors[3], { paint: 'rough', noSnow: true });
+      const b1 = box(bodyG, covA, 0, 0.012, 0, 0.30, 0.024, 0.22, true); outline(b1, lineInk, 36);
+      box(bodyG, paperMat, 0.005, 0.012, 0, 0.29, 0.016, 0.210, false);
+      const topG = group(detailG, 0.018, 0.024, -0.008);
+      topG.rotation.y = -0.18;
+      const b2 = box(topG, covB, 0, 0.010, 0, 0.26, 0.019, 0.19, true); outline(b2, lineInk, 36);
+      box(topG, paperMat, 0.004, 0.010, 0, 0.25, 0.012, 0.182, false);
+      box(topG, creamMat, 0.01, 0.0205, -0.02, 0.10, 0.002, 0.042, false);
+      cylinder(detailG, ironDark, [-0.10, 0.049, 0.048], [0.065, 0.049, 0.078], 0.0052, 8);
+      cylinder(detailG, brassMat, [-0.03, 0.053, 0.061], [0.02, 0.053, 0.070], 0.002, 6);
+      colliders.push({ id: 'ledger', shape: 'obb', kind: 'solid', center: [0, 0.026, 0], size: [0.30, 0.052, 0.22] });
+    } else {
+      const style = opts.bookStyle ?? (seed % 4);
+      const colIdx = opts.colorIndex ?? (seed % bookColors.length);
+      const cm = toon(bookColors[colIdx % bookColors.length], { paint: 'rough', noSnow: true });
+      const cm2 = toon(bookColors[(colIdx + 2) % bookColors.length], { paint: 'rough', noSnow: true });
+      if (style === 0) {
+        const bot = box(bodyG, cm, 0, 0.004, 0, 0.21, 0.006, 0.155, true); outline(bot, lineInk, 36);
+        box(bodyG, paperMat, 0.004, 0.017, 0, 0.198, 0.022, 0.146, false);
+        const top = box(bodyG, cm, 0, 0.030, 0, 0.21, 0.006, 0.155, true); outline(top, lineInk, 36);
+        box(bodyG, cm, -0.102, 0.017, 0, 0.010, 0.032, 0.155, false);
+        box(detailG, creamMat, 0.015, 0.034, -0.02, 0.11, 0.003, 0.045, false);
+        colliders.push({ id: 'book', shape: 'obb', kind: 'solid', center: [0, 0.018, 0], size: [0.21, 0.036, 0.155] });
+      } else if (style === 1) {
+        const cov = box(bodyG, cm, 0, 0.004, 0, 0.30, 0.007, 0.195, true); outline(cov, lineInk, 36);
+        const pL = box(detailG, paperMat, -0.070, 0.015, 0, 0.135, 0.012, 0.184, false); pL.rotation.z = -0.08;
+        const pR = box(detailG, paperMat,  0.070, 0.015, 0, 0.135, 0.012, 0.184, false); pR.rotation.z =  0.08;
+        box(detailG, woodDark, 0, 0.012, 0, 0.008, 0.010, 0.186, false);
+        colliders.push({ id: 'open_book', shape: 'obb', kind: 'solid', center: [0, 0.014, 0], size: [0.30, 0.028, 0.195] });
+      } else if (style === 2) {
+        const b1 = box(bodyG, cm, 0, 0.011, 0, 0.20, 0.020, 0.15, true); outline(b1, lineInk, 36);
+        box(bodyG, paperMat, 0.004, 0.011, 0, 0.192, 0.014, 0.144, false);
+        const topB = group(detailG, 0.01, 0.022, -0.005); topB.rotation.y = 0.26;
+        const b2 = box(topB, cm2, 0, 0.009, 0, 0.18, 0.016, 0.135, true); outline(b2, lineInk, 36);
+        box(topB, creamMat, 0, 0.018, 0, 0.08, 0.003, 0.036, false);
+        colliders.push({ id: 'book_stack', shape: 'obb', kind: 'solid', center: [0, 0.021, 0], size: [0.22, 0.042, 0.17] });
+      } else {
+        const nb = box(bodyG, cm, 0, 0.008, 0, 0.19, 0.014, 0.14, true); outline(nb, lineInk, 36);
+        box(bodyG, paperMat, 0.003, 0.008, 0, 0.182, 0.009, 0.134, false);
+        box(detailG, creamMat, 0.01, 0.016, 0.02, 0.085, 0.003, 0.032, false);
+        cylinder(detailG, toon(0xdcb448, { noSnow: true }), [-0.06, 0.020, -0.02], [0.08, 0.020, 0.04], 0.005, 6);
+        box(detailG, creamMat, 0.075, 0.021, -0.04, 0.034, 0.012, 0.020, false);
+        colliders.push({ id: 'notebook', shape: 'obb', kind: 'solid', center: [0, 0.014, 0], size: [0.20, 0.028, 0.15] });
+      }
+    }
+
+    _slBindColliders(root, colliders);
+    _slTag(root, 'campusStationery', variant, tier, { seed, weathering, portable: true });
+    return HKP.finalizeProp(root, { body: bodyG, detail: detailG }, 'station_campus/campusStationery', seed, weathering);
+  }
+
+  // =========================================================================
+  // 7) buildUwabakiShoes — 高精日式校园室内鞋（上履き · hkPortable）
+  // =========================================================================
+  function buildUwabakiShoes(parent, opts = {}) {
+    const seed = opts.seed ?? 711;
+    const weathering = opts.weathering ?? 0.45;
+    const variant = opts.variant || 'redToe';
+    const tier = HKP.getWearTier(weathering);
+    const root = HKP.createPropRoot(parent, opts, opts.name || '日式室内鞋（上履き）');
+    root.userData.hkPortable = true;
+    root.userData.muStatic = 0.55;
+    root.userData.muKinetic = 0.38;
+    root.userData.noMerge = true;
+
+    const soleG = group(root, 0, 0, 0, 'sole');
+    const upperG = group(root, 0, 0, 0, 'upper');
+    const strapG = group(root, 0, 0, 0, 'strap');
+
+    const toeHex = variant === 'blueToe' ? 0x3b678f : 0xb83c34;
+    const canvasMat = toon(tier >= 2 ? 0xe0d9c6 : 0xf2eee4, { paint: 'rough', noSnow: true });
+    const soleMat = toon(tier >= 2 ? 0xa89f8c : 0xc4bca8, { paint: 'rough', noSnow: true });
+    const accentMat = toon(toeHex, { paint: 'rough', noSnow: true });
+    const innerMat = toon(0x2a2d32, { paint: 'rough', noSnow: true });
+
+    const shoeShape = new T.Shape();
+    shoeShape.moveTo(-0.030, -0.095);
+    shoeShape.quadraticCurveTo(0.0, -0.106, 0.030, -0.095);
+    shoeShape.bezierCurveTo(0.036, -0.055, 0.033, 0.005, 0.039, 0.048);
+    shoeShape.quadraticCurveTo(0.041, 0.095, 0.0, 0.104);
+    shoeShape.quadraticCurveTo(-0.041, 0.095, -0.039, 0.048);
+    shoeShape.bezierCurveTo(-0.033, 0.005, -0.036, -0.055, -0.030, -0.095);
+
+    const soleGeo = new T.ExtrudeGeometry(shoeShape, { depth: 0.011, bevelEnabled: true, bevelThickness: 0.002, bevelSize: 0.002, bevelSegments: 2 });
+    soleGeo.rotateX(Math.PI / 2);
+    const soleM = mesh(soleGeo, soleMat, soleG, true, true);
+    soleM.position.y = 0.013;
+    outline(soleM, lineInk, 34);
+    const foxGeo = new T.ExtrudeGeometry(shoeShape, { depth: 0.006, bevelEnabled: false });
+    foxGeo.rotateX(Math.PI / 2);
+    const foxM = mesh(foxGeo, accentMat, soleG, false, false);
+    foxM.position.y = 0.018;
+    foxM.scale.set(1.02, 1.0, 1.02);
+
+    const vampGeo = new T.ExtrudeGeometry(shoeShape, { depth: 0.028, bevelEnabled: true, bevelThickness: 0.004, bevelSize: 0.003, bevelSegments: 2 });
+    vampGeo.rotateX(Math.PI / 2);
+    const vampM = mesh(vampGeo, canvasMat, upperG, true, true);
+    vampM.position.y = 0.042;
+    vampM.scale.set(0.94, 1.0, 0.94);
+    outline(vampM, lineInk, 34);
+
+    const toeCap = mesh(new T.SphereGeometry(0.036, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), accentMat, upperG, true, true);
+    toeCap.scale.set(1.02, 0.82, 1.22);
+    toeCap.position.set(0, 0.018, 0.058);
+    outline(toeCap, lineInk, 36);
+
+    const cav = mesh(new T.CylinderGeometry(0.025, 0.022, 0.016, 12), innerMat, upperG, false, false);
+    cav.scale.set(1.0, 1.0, 1.85);
+    cav.position.set(0, 0.042, -0.028);
+
+    const strapCurve = new T.CatmullRomCurve3([
+      new T.Vector3(-0.035, 0.030, 0.022),
+      new T.Vector3(-0.022, 0.049, 0.026),
+      new T.Vector3( 0.000, 0.054, 0.028),
+      new T.Vector3( 0.022, 0.049, 0.026),
+      new T.Vector3( 0.035, 0.030, 0.022),
+    ]);
+    const strapM = mesh(new T.TubeGeometry(strapCurve, 12, 0.0065, 6, false), accentMat, strapG, true, false);
+    strapM.scale.set(1.0, 0.55, 1.45);
+    outline(strapM, lineInk, 36);
+    const tabM = box(strapG, accentMat, 0, 0.046, -0.095, 0.014, 0.024, 0.008, false);
+    tabM.rotation.x = -0.22;
+
+    const colliders = [
+      { id: 'uwabaki_body', shape: 'obb', kind: 'solid', center: [0, 0.028, 0], size: [0.084, 0.056, 0.210] }
+    ];
+    _slBindColliders(root, colliders);
+    _slTag(root, 'uwabakiShoes', variant, tier, { seed, weathering, portable: true });
+    return HKP.finalizeProp(root, { sole: soleG, upper: upperG, strap: strapG }, 'station_campus/uwabakiShoes', seed, weathering);
+  }
+
+  // =========================================================================
+  // 8) buildSportsEquipmentBox — 真中空可交互开合昭和小学体育用具收纳箱
+  // =========================================================================
+  function buildSportsEquipmentBox(parent, opts = {}) {
+    const seed = opts.seed ?? 730;
+    const weathering = opts.weathering ?? 0.55;
+    const variant = opts.variant || 'schoolChest';
+    const tier = HKP.getWearTier(weathering);
+    const root = HKP.createPropRoot(parent, opts, opts.name || '体育用具箱');
+    root.userData.noMerge = true;
+
+    const hullG = group(root, 0, 0, 0, 'hull');
+    const hardwareG = group(root, 0, 0, 0, 'hardware');
+    const contentsG = group(root, 0, 0, 0, 'contents');
+    const lidPivot = group(root, 0, 0.70, -0.32, 'lid');
+    lidPivot.userData.noMerge = true;
+
+    const woodDark = new T.MeshToonMaterial({ map: _slWoodTex(seed + 1, tier, 0x563c27, true), color: 0xffffff });
+    const woodMid  = new T.MeshToonMaterial({ map: _slWoodTex(seed + 5, tier, 0x875f3c, true), color: 0xffffff });
+    const woodLite = new T.MeshToonMaterial({ map: _slWoodTex(seed + 9, tier, 0xa2774c, false), color: 0xffffff });
+    const innerMat = toon(0x4a3826, { paint: 'rough', noSnow: true });
+    const ironDark = new T.MeshToonMaterial({ map: _slMetalTex(seed + 13, tier, 0x2d3236), color: 0xffffff });
+    const rustMat  = new T.MeshToonMaterial({ map: _slMetalTex(seed + 17, Math.min(3, tier + 1), 0x8a482c), color: 0xffffff });
+    const redMat   = toon(0xb84238, { paint: 'rough', noSnow: true });
+    const blueMat  = toon(0x3f698c, { paint: 'rough', noSnow: true });
+    const creamMat = toon(0xefe8d4, { paint: 'rough', noSnow: true });
+    const yelMat   = toon(0xdcb448, { paint: 'rough', noSnow: true });
+
+    for (const fx of [-0.46, 0.46]) box(hullG, woodDark, fx, 0.035, 0, 0.09, 0.07, 0.64, true);
+    box(hullG, innerMat, 0, 0.085, 0, 1.10, 0.035, 0.60, true);
+    box(hullG, innerMat, 0, 0.38,  0.285, 1.08, 0.56, 0.022, false);
+    box(hullG, innerMat, 0, 0.38, -0.285, 1.08, 0.56, 0.022, false);
+    box(hullG, innerMat, -0.535, 0.38, 0, 0.022, 0.56, 0.58, false);
+    box(hullG, innerMat,  0.535, 0.38, 0, 0.022, 0.56, 0.58, false);
+    for (let r = 0; r < 4; r++) {
+      const py = 0.145 + r * 0.148;
+      const pm = r % 2 === 0 ? woodMid : woodLite;
+      const fP = box(hullG, pm, 0, py,  0.308, 1.12, 0.132, 0.028, true); outline(fP, lineInk, 38);
+      const bP = box(hullG, pm, 0, py, -0.308, 1.12, 0.132, 0.028, true); outline(bP, lineInk, 38);
+      const lP = box(hullG, pm, -0.556, py, 0, 0.028, 0.132, 0.62, true); outline(lP, lineInk, 38);
+      const rP = box(hullG, pm,  0.556, py, 0, 0.028, 0.132, 0.62, true); outline(rP, lineInk, 38);
+    }
+    for (const cx of [-0.56, 0.56]) for (const cz of [-0.31, 0.31]) {
+      const post = box(hardwareG, woodDark, cx, 0.38, cz, 0.068, 0.64, 0.068, true); outline(post, lineInk, 36);
+      box(hardwareG, ironDark, cx, 0.11, cz, 0.078, 0.06, 0.078, false);
+      box(hardwareG, ironDark, cx, 0.65, cz, 0.078, 0.06, 0.078, false);
+    }
+    box(hardwareG, rustMat, 0, 0.62, 0.335, 0.10, 0.14, 0.025, false);
+    box(hardwareG, ironDark, 0, 0.59, 0.352, 0.04, 0.05, 0.022, false);
+    for (const sx of [-0.59, 0.59]) {
+      box(hardwareG, ironDark, sx, 0.44, 0, 0.024, 0.06, 0.22, false);
+      cylinder(hardwareG, rustMat, [sx + Math.sign(sx) * 0.025, 0.42, -0.08], [sx + Math.sign(sx) * 0.025, 0.42, 0.08], 0.012, 6);
+    }
+
+    for (const [cx, cz, cy] of [[-0.32, -0.10, 0.10], [-0.32, -0.10, 0.19]]) {
+      box(contentsG, redMat, cx, cy + 0.012, cz, 0.22, 0.024, 0.22, false);
+      const cn = mesh(new T.ConeGeometry(0.078, 0.28, 10), redMat, contentsG, true, false);
+      cn.position.set(cx, cy + 0.16, cz);
+      const st = mesh(new T.CylinderGeometry(0.036, 0.052, 0.06, 10), creamMat, contentsG, false, false);
+      st.position.set(cx, cy + 0.18, cz);
+    }
+    mesh(new T.SphereGeometry(0.128, 14, 10), toon(0xc8642c, { paint: 'rough' }), contentsG, true, false).position.set(0.02, 0.23, -0.06);
+    mesh(new T.SphereGeometry(0.115, 14, 10), creamMat, contentsG, true, false).position.set(-0.08, 0.22, 0.15);
+    for (const ry of [0.14, 0.185]) torus(contentsG, yelMat, 0.30, ry, -0.08, 0.11, 0.016, 14).rotation.x = Math.PI / 2;
+    cylinder(contentsG, woodLite, [0.22, 0.20, -0.18], [0.34, 0.22, -0.16], 0.018, 6);
+    cylinder(contentsG, woodLite, [0.24, 0.20,  0.02], [0.36, 0.22,  0.04], 0.018, 6);
+    cylinder(contentsG, redMat,  [0.14, 0.14, 0.16], [0.46, 0.42, 0.14], 0.018, 8);
+    cylinder(contentsG, blueMat, [0.18, 0.14, 0.20], [0.48, 0.38, 0.18], 0.018, 8);
+    box(contentsG, redMat,   -0.28, 0.14, 0.14, 0.26, 0.045, 0.20, false);
+    box(contentsG, creamMat, -0.27, 0.185, 0.14, 0.24, 0.04, 0.18, false);
+
+    lidPivot.rotation.set(-0.05, 0, 0);
+    const lidFrame = box(lidPivot, woodDark, 0, 0.025, 0.33, 1.24, 0.048, 0.70, true); outline(lidFrame, lineInk, 34);
+    for (let sIdx = -2; sIdx <= 2; sIdx++) {
+      box(lidPivot, sIdx % 2 === 0 ? woodLite : woodMid, 0, 0.056, 0.33 + sIdx * 0.132, 1.22, 0.022, 0.122, true);
+    }
+    for (const hx of [-0.36, 0.36]) box(lidPivot, ironDark, hx, 0.02, 0.01, 0.06, 0.05, 0.08, false);
+
+    const lidState = { open: false, angle: -0.05, target: -0.05 };
+    const toggleLid = () => {
+      lidState.open = !lidState.open;
+      lidState.target = lidState.open ? -1.72 : -0.05;
+      if (typeof window !== 'undefined' && typeof window.showToast === 'function') {
+        window.showToast(lidState.open ? '打开了体育用具箱（内有锥筒、篮球、跳绳与接力棒）' : '合上了体育用具箱盖');
+      }
+      return lidState.open;
+    };
+    const updateLid = (dt) => {
+      const sDt = Math.min(0.08, Math.max(0.004, dt || 0.016));
+      lidState.angle += (lidState.target - lidState.angle) * Math.min(1, sDt * 8.0);
+      lidPivot.rotation.x = lidState.angle;
+      lidPivot.updateMatrixWorld(true);
+    };
+
+    root.userData.interactables = [{
+      id: 'chest_lid',
+      label: '体育用具箱盖',
+      node: lidPivot,
+      type: 'hinge_lid',
+      axis: 'x',
+      closedAngle: -0.05,
+      openAngle: -1.72,
+      state: lidState,
+      value: 0,
+      setValue: (v) => {
+        const wantOpen = Number(v) > 0.5;
+        if (lidState.open !== wantOpen) toggleLid();
+      },
+      toggle: toggleLid,
+      update: updateLid,
+      getPrompt: () => lidState.open ? '[E] 合上：体育用具箱' : '[E] 打开：体育用具箱',
+    }];
+    root.userData.update = (dt) => updateLid(dt);
+    root.userData.lidState = lidState;
+    root.userData.toggleLid = toggleLid;
+    root.userData.updateLid = updateLid;
+
+    const colliders = [
+      ...HKP.colliderHollowBox('chest_hull', -0.58, 0.58, 0.0, 0.70, -0.33, 0.33, { wallT: 0.05, openTop: true }),
+      { id: 'chest_lid', shape: 'obb', kind: 'climbable', node: lidPivot, center: [0, 0.036, 0.33], size: [1.24, 0.068, 0.70] },
+    ];
+    _slBindColliders(root, colliders);
+    _slTag(root, 'sportsEquipmentBox', variant, tier, { seed, weathering, hollow: true });
+    return HKP.finalizeProp(root, { hull: hullG, hardware: hardwareG, contents: contentsG, lid: lidPivot }, 'station_campus/sportsEquipmentBox', seed, weathering);
+  }
+
+  // =========================================================================
+  // 9) buildCampusSportsGear — 操场石灰划线车 / 18片排球 / 运动接力棒
+  // =========================================================================
+  function buildCampusSportsGear(parent, opts = {}) {
+    const seed = opts.seed ?? 740;
+    const weathering = opts.weathering ?? 0.50;
+    const variant = opts.variant || 'chalkLineCart';
+    const tier = HKP.getWearTier(weathering);
+    const labelMap = {
+      chalkLineCart: '操场石灰划线车',
+      volleyball: '操场排球',
+      relayBaton: '运动接力棒',
+    };
+    const root = HKP.createPropRoot(parent, opts, opts.name || labelMap[variant] || `prop_sports_${variant}`);
+    root.userData.noMerge = true;
+
+    const mainG = group(root, 0, 0, 0, 'main');
+    const detailG = group(root, 0, 0, 0, 'detail');
+    const colliders = [];
+
+    if (variant === 'chalkLineCart') {
+      const mBody = new T.MeshToonMaterial({ map: _slMetalTex(seed + 1, tier, 0x3b607e), color: 0xffffff });
+      const mRim  = new T.MeshToonMaterial({ map: _slMetalTex(seed + 5, tier, 0x8b9496), color: 0xffffff });
+      const mIron = new T.MeshToonMaterial({ map: _slMetalTex(seed + 9, tier, 0x2c3135), color: 0xffffff });
+      const mRust = new T.MeshToonMaterial({ map: _slMetalTex(seed + 13, Math.min(3, tier + 1), 0x8c4728), color: 0xffffff });
+      const mTire = toon(0x282d2b, { paint: 'rough', noSnow: true });
+      const mChalk = toon(0xf1efe6, { paint: 'rough', noSnow: true });
+      const wy = 0.125;
+      cylinder(mainG, mRim, [0, wy, -0.22], [0, wy, 0.22], 0.015, 8);
+      for (const wz of [-0.21, 0.21]) {
+        const wg = group(mainG, 0, wy, wz);
+        const tire = torus(wg, mTire, 0, 0, 0, 0.102, 0.024, 16); outline(tire, lineInk, 38);
+        cylinder(wg, mRim, [0, 0, -0.018], [0, 0, 0.018], 0.026, 8);
+        for (let sp = 0; sp < 4; sp++) {
+          const a = (sp / 4) * Math.PI;
+          cylinder(wg, mRim, [-Math.cos(a) * 0.092, -Math.sin(a) * 0.092, 0], [Math.cos(a) * 0.092, Math.sin(a) * 0.092, 0], 0.007, 5);
+        }
+      }
+      box(mainG, mIron, 0, 0.12, 0, 0.16, 0.06, 0.24, true);
+      const hopperGeo = new T.CylinderGeometry(0.22, 0.10, 0.34, 4);
+      hopperGeo.rotateY(Math.PI / 4);
+      const hopper = mesh(hopperGeo, mBody, mainG, true, true);
+      hopper.position.set(0, 0.31, 0);
+      hopper.scale.set(1.15, 1.0, 0.96);
+      outline(hopper, lineInk, 34);
+      box(mainG, mRim, 0, 0.485, 0, 0.36, 0.022, 0.30, true);
+      const chalkM = mesh(new T.SphereGeometry(0.11, 12, 8), mChalk, detailG, false, false);
+      chalkM.scale.set(1.15, 0.32, 0.90);
+      chalkM.position.set(0, 0.47, 0);
+      const lid = box(detailG, mBody, -0.15, 0.56, 0, 0.34, 0.018, 0.28, true);
+      lid.rotation.z = 0.58; outline(lid, lineInk, 36);
+      for (const fz of [-0.10, 0.10]) cylinder(detailG, mIron, [0.12, 0.20, fz], [0.22, 0.01, fz], 0.011, 6);
+      cylinder(detailG, mIron, [0.22, 0.01, -0.11], [0.22, 0.01, 0.11], 0.012, 6);
+      for (const hz of [-0.14, 0.14]) {
+        curve(detailG, mRust, [[-0.04, 0.28, hz], [-0.36, 0.52, hz], [-0.66, 0.84, hz]], 0.014, 10, 6);
+      }
+      cylinder(detailG, mTire, [-0.66, 0.84, -0.15], [-0.66, 0.84, 0.15], 0.019, 8);
+      colliders.push(
+        { id: 'hopper', shape: 'obb', kind: 'solid', center: [0, 0.28, 0], size: [0.42, 0.56, 0.48] },
+        HKP.colliderCapsule('handle_L', [-0.04, 0.28, -0.14], [-0.66, 0.84, -0.14], 0.022),
+        HKP.colliderCapsule('handle_R', [-0.04, 0.28,  0.14], [-0.66, 0.84,  0.14], 0.022),
+        HKP.colliderCapsule('grip', [-0.66, 0.84, -0.15], [-0.66, 0.84, 0.15], 0.024)
+      );
+    } else if (variant === 'volleyball') {
+      root.userData.hkPortable = true;
+      root.userData.muStatic = 0.22;
+      root.userData.muKinetic = 0.12;
+      const vbTex = imageTexture(256, 128, (g, w, h) => {
+        g.fillStyle = '#efe9d8'; g.fillRect(0, 0, w, h);
+        g.fillStyle = '#486b8a'; g.fillRect(0, h * 0.22, w, h * 0.18);
+        g.fillStyle = '#e2be58'; g.fillRect(0, h * 0.60, w, h * 0.18);
+        g.strokeStyle = '#6c685c'; g.lineWidth = 3;
+        for (const y of [h * 0.22, h * 0.40, h * 0.60, h * 0.78]) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
+        for (let x = 0; x <= w; x += w / 6) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); }
+        g.fillStyle = 'rgba(130,108,78,0.18)'; g.fillRect(0, 0, w, h);
+      });
+      const ball = mesh(new T.SphereGeometry(0.135, 18, 14), new T.MeshToonMaterial({ map: vbTex, color: 0xffffff }), mainG, true, true);
+      ball.position.y = 0.135;
+      outline(ball, lineInk, 34);
+      colliders.push(HKP.colliderSphere('volleyball', [0, 0.135, 0], 0.135));
+    } else {
+      root.userData.hkPortable = true;
+      root.userData.muStatic = 0.35;
+      root.userData.muKinetic = 0.22;
+      const colHex = opts.batonColor === 'yellow' ? 0xdcb448 : (opts.batonColor === 'blue' ? 0x3b6b92 : 0xc44234);
+      const bMat = toon(colHex, { paint: 'rough', noSnow: true });
+      const gripMat = toon(0x282c30, { paint: 'rough', noSnow: true });
+      const tube = mesh(new T.CylinderGeometry(0.019, 0.019, 0.30, 12), bMat, mainG, true, true);
+      tube.rotation.z = Math.PI / 2;
+      tube.position.y = 0.019;
+      outline(tube, lineInk, 36);
+      const grip = mesh(new T.CylinderGeometry(0.0205, 0.0205, 0.095, 12), gripMat, detailG, false, false);
+      grip.rotation.z = Math.PI / 2;
+      grip.position.y = 0.019;
+      colliders.push(HKP.colliderCapsule('baton', [-0.15, 0.019, 0], [0.15, 0.019, 0], 0.021));
+    }
+
+    _slBindColliders(root, colliders);
+    _slTag(root, 'campusSportsGear', variant, tier, { seed, weathering, portable: !!root.userData.hkPortable });
+    return HKP.finalizeProp(root, { main: mainG, detail: detailG }, 'station_campus/campusSportsGear', seed, weathering);
+  }
+
+  HKP.registerPack({
+  "id": "station_campus",
+  "label": "车站与校园设施单体包",
+  "description": "车站月台与分校校园专有单体设施：校园公告栏、双面时钟塔、投币闸机与售票机、广播号角、驾驶操纵台",
+  "defaultEnabled": true,
+  "items": [
+    {
+      "id": "noticeBoard",
+      "fnName": "buildNoticeBoard",
+      "label": "昭和木质公告栏",
+      "variants": [
+        "school",
+        "town"
+      ],
+      "parts": [
+        "base",
+        "posts",
+        "board",
+        "roof",
+        "notices"
+      ]
+    },
+    {
+      "id": "schoolClockTower",
+      "fnName": "buildSchoolClockTower",
+      "label": "校庭双面机械时钟塔",
+      "variants": [
+        "campusClock"
+      ],
+      "parts": [
+        "plinth",
+        "column",
+        "housing",
+        "dials",
+        "glass"
+      ]
+    },
+    {
+      "id": "stationGateAndTicket",
+      "fnName": "buildStationGateAndTicket",
+      "label": "地下铁改札闸机与售票机",
+      "variants": [
+        "ticketGate",
+        "ticketMachine"
+      ],
+      "parts": [
+        "base",
+        "chassis",
+        "topPanel",
+        "flaps",
+        "indicator"
+      ]
+    },
+    {
+      "id": "paHornSpeaker",
+      "fnName": "buildPaHornSpeaker",
+      "label": "昭和广播号角与防灾电线杆",
+      "variants": [
+        "wallHorn",
+        "parkPole"
+      ],
+      "parts": [
+        "base",
+        "pole",
+        "controlBox",
+        "solar",
+        "horns"
+      ]
+    },
+    {
+      "id": "trainControlDesk",
+      "fnName": "buildTrainControlDesk",
+      "label": "昭和地下铁驾驶操纵台",
+      "variants": [
+        "subwayCab"
+      ],
+      "parts": [
+        "console",
+        "gauges",
+        "throttle",
+        "brake",
+        "stool"
+      ]
+    },
+    {
+      "id": "campusStationery",
+      "fnName": "buildCampusStationery",
+      "label": "教职员室与教室便携文具餐具组",
+      "variants": [
+        "teacupSaucer",
+        "penCup",
+        "deskCalendar",
+        "lessonLedger",
+        "schoolTextbook"
+      ],
+      "parts": [
+        "body",
+        "detail"
+      ]
+    },
+    {
+      "id": "uwabakiShoes",
+      "fnName": "buildUwabakiShoes",
+      "label": "高精日式校园室内鞋（上履き）",
+      "variants": [
+        "redToe",
+        "blueToe"
+      ],
+      "parts": [
+        "sole",
+        "upper",
+        "strap"
+      ]
+    },
+    {
+      "id": "sportsEquipmentBox",
+      "fnName": "buildSportsEquipmentBox",
+      "label": "真中空可开合昭和小学体育用具箱",
+      "variants": [
+        "schoolChest"
+      ],
+      "parts": [
+        "hull",
+        "hardware",
+        "contents",
+        "lid"
+      ]
+    },
+    {
+      "id": "campusSportsGear",
+      "fnName": "buildCampusSportsGear",
+      "label": "操场体育器材组（石灰划线车 / 排球 / 接力棒）",
+      "variants": [
+        "chalkLineCart",
+        "volleyball",
+        "relayBaton"
+      ],
+      "parts": [
+        "main",
+        "detail"
+      ]
+    }
+  ]
+}, {
+    buildNoticeBoard, buildSchoolClockTower, buildStationGateAndTicket, buildPaHornSpeaker, buildTrainControlDesk,
+    buildCampusStationery, buildUwabakiShoes, buildSportsEquipmentBox, buildCampusSportsGear
+  });
+})();

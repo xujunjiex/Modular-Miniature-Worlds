@@ -1,0 +1,982 @@
+'use strict';
+
+const { THREE: T, OrbitControls, RoundedBoxGeometry, mergeGeometries } = DioramaThree;
+if (window.HIKARI_LOCAL_DEV && !T.Object3D.prototype.__hikariZoneTagged) {
+  const __origAdd = T.Object3D.prototype.add;
+  T.Object3D.prototype.add = function (...objs) {
+    const zid = window.__HIKARI_BUILDING_ZONE;
+    if (zid) {
+      for (let i = 0; i < objs.length; i++) {
+        const o = objs[i];
+        if (o && o.isObject3D) {
+          o.traverse((node) => {
+            if (node.userData && !node.userData.__hikariZoneId) node.userData.__hikariZoneId = zid;
+          });
+        }
+      }
+    }
+    return __origAdd.apply(this, objs);
+  };
+  const __origClone = T.Object3D.prototype.clone;
+  T.Object3D.prototype.clone = function (recursive) {
+    const res = __origClone.call(this, recursive);
+    const zid = window.__HIKARI_BUILDING_ZONE;
+    if (res && res.isObject3D) {
+      res.traverse((node) => {
+        if (node.userData) {
+          if (zid) node.userData.__hikariZoneId = zid;
+          else delete node.userData.__hikariZoneId;
+        }
+      });
+    }
+    return res;
+  };
+  T.Object3D.prototype.__hikariZoneTagged = true;
+}
+const viewport = document.getElementById('street');
+const scene = new T.Scene();
+const world = new T.Group();
+world.name = '被自然收回的城市街角';
+scene.add(world);
+
+const TAU = Math.PI * 2;
+const UP = new T.Vector3(0, 1, 0);
+const V = (x, y, z) => new T.Vector3(x, y, z);
+const clockUniform = { value: 0 };
+const snowCoverUniform = { value: 0.0 };
+const wetnessUniform = { value: 0.0 };
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const mix = T.MathUtils.lerp;
+const clamp = T.MathUtils.clamp;
+let seed = 740321;
+function random() {
+  seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+  return seed / 4294967296;
+}
+const range = (a, b) => mix(a, b, random());
+const pick = (items) => items[Math.floor(random() * items.length)];
+
+const camera = new T.OrthographicCamera(-12, 12, 9, -9, .1, 130);
+camera.position.set(31.5, 31.5, 48.5);
+const initialTarget = V(0.2, 2.0, 5.2);
+camera.zoom = 0.84;
+camera.updateProjectionMatrix();
+camera.lookAt(initialTarget);
+
+const renderer = new T.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.65));
+renderer.setClearColor(0x000000, 0);
+renderer.outputColorSpace = T.SRGBColorSpace;
+renderer.toneMapping = T.NeutralToneMapping;
+renderer.toneMappingExposure = 1.04;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = T.PCFShadowMap;
+renderer.shadowMap.autoUpdate = false;
+renderer.domElement.setAttribute('aria-label', viewport.getAttribute('aria-label'));
+renderer.domElement.setAttribute('role', 'img');
+viewport.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.copy(initialTarget);
+controls.enableDamping = true;
+controls.dampingFactor = .095;
+controls.rotateSpeed = .6;
+controls.panSpeed = .65;
+controls.zoomSpeed = .79;
+controls.zoomToCursor = true;
+controls.minZoom = .32;
+controls.maxZoom = 5.4;
+controls.minPolarAngle = .12;
+controls.maxPolarAngle = Math.PI * .657;
+controls.update();
+controls.saveState();
+
+const sun = new T.DirectionalLight(0xffe8b6, 2.30);
+sun.position.set(-2.5, 29, 22.0);
+sun.target.position.set(0.5, 0.5, -6.0);
+Object.assign(sun.shadow.camera, { left: -48, right: 48, top: 52, bottom: -52, near: .5, far: 155 });
+// 全局天体光照与水体反射同步 Uniform（由 TimeSystem 24h 真实日出日落弧线实时驱动！）
+const globalSunDir  = { value: new T.Vector3(0.42, 0.82, 0.38).normalize() };
+const globalSunCol  = { value: new T.Color(0xffe8b6) };
+const globalSkyRefl = { value: new T.Color(0xcde2ec) };
+const globalNightK  = { value: 0.0 };
+const globalSunsetK = { value: 0.0 };
+// v3.0 公共资产库统一天气/风场/积雪桥接（与独立资产工坊 100% 同源）
+const globalSnowUniform = snowCoverUniform;
+const globalWeatherUniforms = {
+  uWindTime:     clockUniform,
+  uWindStrength: { value: 0.15 },
+  uRainLevel:    { value: 0.0 },
+  uWetness:      wetnessUniform,
+  uWindDir:      { value: new T.Vector2(0.92, 0.39) },
+  uSnowCover:    snowCoverUniform,
+  uStudioSnow:   snowCoverUniform,
+  uNightMix:     globalNightK,
+};
+window.HKWeatherUniforms = globalWeatherUniforms;
+const HK_SNOW_SOLID_PARAMS   = { value: new T.Vector3(0.42, 0.95, 0.30) };
+const HK_SNOW_FOLIAGE_PARAMS = { value: new T.Vector3(0.56, 0.76, 0.44) };
+function applyHKSnowV2Shader(shader, isFoliage = false, extraFragCommon = '', extraColorChunk = '') {
+  shader.uniforms.uSnowCover = globalSnowUniform;
+  shader.uniforms.uWetness = globalWeatherUniforms.uWetness;
+  shader.uniforms.uSnowParams = isFoliage ? HK_SNOW_FOLIAGE_PARAMS : HK_SNOW_SOLID_PARAMS;
+  if (!shader.vertexShader.includes('varying vec3 vWorldPos;')) {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldNorm;\nvarying vec3 vWorldPos;')
+      .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+vec3 hkWn = objectNormal;
+#ifdef USE_INSTANCING
+  hkWn = mat3(instanceMatrix) * hkWn;
+#endif
+vWorldNorm = normalize(mat3(modelMatrix) * hkWn);`)
+      .replace('#include <project_vertex>', `#include <project_vertex>
+vec4 hkWp = vec4(transformed, 1.0);
+#ifdef USE_INSTANCING
+  hkWp = instanceMatrix * hkWp;
+#endif
+vWorldPos = (modelMatrix * hkWp).xyz;`);
+  }
+  if (!shader.fragmentShader.includes('float hkSnowNoise')) {
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+uniform float uSnowCover;
+uniform float uWetness;
+uniform vec3 uSnowParams;
+varying vec3 vWorldNorm;
+varying vec3 vWorldPos;
+${extraFragCommon}
+float hkSnowNoise(vec3 p) {
+  float n1 = sin(p.x * 4.6 + sin(p.z * 4.1 + p.y * 2.4)) * cos(p.z * 4.9 - cos(p.x * 3.8));
+  float n2 = sin(p.x * 15.2 + p.z * 13.4 + p.y * 7.5) * cos(p.z * 14.8 - p.x * 12.6);
+  return (n1 * 0.62 + n2 * 0.38) * 0.5 + 0.5;
+}
+float hkSnowSparkle(vec3 p) {
+  vec3 q = floor(p * 42.0);
+  float h = fract(sin(dot(q, vec3(127.1, 311.7, 74.7))) * 43758.5453);
+  return step(0.974, h);
+}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+${extraColorChunk}
+float hkSnAmt = 0.0;
+if (uWetness > 0.01) {
+  diffuseColor.rgb *= mix(1.0, 0.78, uWetness * 0.72);
+}
+if (uSnowCover > 0.01) {
+  vec3 hkNW = normalize(vWorldNorm);
+  if (!gl_FrontFacing) hkNW = -hkNW;
+  float hkSnN = hkSnowNoise(vWorldPos);
+  float hkThresh = mix(0.84, uSnowParams.x, uSnowCover);
+  float hkSnEdge = hkNW.y + (hkSnN - 0.5) * uSnowParams.z;
+  hkSnAmt = smoothstep(hkThresh, hkThresh + 0.09, hkSnEdge) * smoothstep(0.01, 0.28, uSnowCover) * uSnowParams.y;
+  vec3 hkSnowAlbedo = mix(vec3(0.85, 0.91, 0.98), vec3(0.95, 0.98, 1.0), smoothstep(0.45, 0.95, hkNW.y));
+  diffuseColor.rgb = mix(diffuseColor.rgb, hkSnowAlbedo, hkSnAmt);
+}`)
+      .replace('#include <opaque_fragment>', `if (hkSnAmt > 0.05) {
+  float hkLum = dot(outgoingLight, vec3(0.299, 0.587, 0.114));
+  outgoingLight *= mix(vec3(1.0), vec3(0.91, 0.97, 1.07), hkSnAmt * 0.62);
+  float hkShadowBand = (1.0 - smoothstep(0.18, 0.72, hkLum)) * smoothstep(0.02, 0.22, hkLum);
+  outgoingLight += vec3(0.032, 0.068, 0.145) * hkSnAmt * hkShadowBand;
+  if (uSnowCover > 0.15 && hkSnAmt > 0.45 && hkLum > 0.32) {
+    float hkGlint = hkSnowSparkle(vWorldPos) * smoothstep(0.32, 0.85, hkLum);
+    outgoingLight += vec3(0.20, 0.29, 0.42) * hkGlint * hkSnAmt * uSnowCover;
+  }
+}
+#include <opaque_fragment>`);
+  }
+}
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.normalBias = .045;
+sun.shadow.bias = -.00013;
+sun.shadow.radius = 2;
+sun.castShadow = true;
+const sky = new T.HemisphereLight(0xeffdff, 0x89aba3, 1.55);
+const bounce = new T.DirectionalLight(0xbceaf4, .55);
+bounce.position.set(9, 8, -7);
+const roomGlow = new T.PointLight(0xffe2b0, 7.5, 5.5, 1.5);
+roomGlow.position.set(-.65, 2.05, -.15);
+scene.add(sky, sun, sun.target, bounce, roomGlow);
+
+const toonRamp = new T.DataTexture(new Uint8Array([73, 99, 143, 189, 226, 255]), 6, 1, T.RedFormat);
+toonRamp.minFilter = toonRamp.magFilter = T.NearestFilter;
+toonRamp.needsUpdate = true;
+
+const paintFunctions = `
+varying vec3 vSite;
+uniform float uTime;
+float grainHash(vec3 p) {
+  p = fract(p * .3183099 + vec3(.15, .47, .73));
+  p *= 17.0;
+  return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+float paintNoise(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(grainHash(i), grainHash(i+vec3(1,0,0)), f.x),
+                 mix(grainHash(i+vec3(0,1,0)), grainHash(i+vec3(1,1,0)), f.x), f.y),
+             mix(mix(grainHash(i+vec3(0,0,1)), grainHash(i+vec3(1,0,1)), f.x),
+                 mix(grainHash(i+vec3(0,1,1)), grainHash(i+vec3(1,1,1)), f.x), f.y), f.z);
+}
+float waterLace(vec2 p, float time) {
+  float a = sin(p.x * 3.3 + cos(p.y * 1.65 + time * .62) * 1.9);
+  float b = sin(p.y * 4.1 + sin(p.x * 1.49 - time * .49) * 2.4);
+  return pow(clamp((a + b) * .5, 0.0, 1.0), 11.0);
+}
+`;
+
+const _toonMatCache = new Map();
+const _PAINT_MODE_ID = { plain: 0, cement: 1, tile: 2, road: 3, soil: 4, rust: 5, wood: 6, canopy: 7, leaf: 8 };
+function toon(color, options = {}) {
+  const { paint = 'plain', wind = 0, vertices = false, side = T.FrontSide, noSnow = false, unique = false } = options;
+  const _tKey = !unique ? `${color}|${paint}|${wind}|${vertices?1:0}|${side}|${noSnow?1:0}` : null;
+  if (_tKey && _toonMatCache.has(_tKey)) return _toonMatCache.get(_tKey);
+  const material = new T.MeshToonMaterial({ color, gradientMap: toonRamp, vertexColors: vertices, side });
+  if (noSnow && paint === 'plain' && !wind) { if (_tKey) _toonMatCache.set(_tKey, material); return material; }
+  const paintModeVal = _PAINT_MODE_ID[paint] || 0;
+  const windAmpVal = Number(wind) || 0;
+  const noSnowVal = noSnow ? 1.0 : 0.0;
+  material.customProgramCacheKey = () => 'paint_unified_v1';
+  if (_tKey) _toonMatCache.set(_tKey, material);
+  material.onBeforeCompile = (program) => {
+    program.uniforms.uTime = clockUniform;
+    program.uniforms.uSnowCover = snowCoverUniform;
+    program.uniforms.uWetness = wetnessUniform;
+    program.uniforms.uPaintMode = { value: paintModeVal };
+    program.uniforms.uWindAmp = { value: windAmpVal };
+    program.uniforms.uNoSnow = { value: noSnowVal };
+    program.vertexShader = program.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vSite;\nvarying vec3 vWorldN;\nuniform float uTime;\nuniform float uWindAmp;')
+      .replace('#include <begin_vertex>', `
+        #include <begin_vertex>
+        vSite = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        vWorldN = normalize(mat3(modelMatrix) * objectNormal);
+        if (uWindAmp > 0.0001) {
+          float sway = sin(uTime * .96 + vSite.x * .93 + vSite.z * .74)
+                     + .45 * sin(uTime * 1.56 + vSite.y * 1.16 - vSite.z * .79);
+          float windWeight = uWindAmp > 0.04 ? smoothstep(6.4, 10.4, vSite.y) : smoothstep(0.0, .9, position.y + .16);
+          transformed.x += sway * uWindAmp * (.20 + .80 * windWeight);
+          transformed.z += sway * (uWindAmp * .53) * (.20 + .80 * windWeight);
+        }
+      `);
+    const unifiedTreatment = `
+      if (uPaintMode > 0.5 && uPaintMode < 6.5) {
+        vec3 pScale = uPaintMode > 5.5 ? vec3(7.5,.65,7.5) : (uPaintMode > 4.5 ? vec3(7.2,2.4,7.2) : vec3(1.7,2.05,1.7));
+        float paintPatch = paintNoise(vSite * pScale);
+        float stain = paintNoise(vSite * vec3(4.25,.87,4.25) + 3.7);
+        float flecks = grainHash(floor(vSite * 99.0));
+        float broad = smoothstep(.50, .72, paintPatch);
+        if (uPaintMode < 1.5) {
+          diffuseColor.rgb *= mix(vec3(1.04,1.00,.91), vec3(.68,.77,.72), broad*.74 + stain*.19);
+        } else if (uPaintMode < 2.5) {
+          diffuseColor.rgb *= mix(vec3(1.02,1.02,.97), vec3(.69,.82,.71), broad*.52);
+        } else if (uPaintMode < 3.5) {
+          diffuseColor.rgb *= (.86 + .21 * paintPatch + .08 * smoothstep(.82,1.0,flecks));
+        } else if (uPaintMode < 4.5) {
+          float sediment = .50 + .50 * sin(vSite.y * 22.0 + paintNoise(vSite * 1.8) * 3.5);
+          diffuseColor.rgb *= (.76 + .26 * paintPatch + .14 * sediment);
+        } else if (uPaintMode < 5.5) {
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb*vec3(.67,.48,.39), broad*.76 + stain*.10);
+        } else {
+          diffuseColor.rgb *= (.81 + .25 * smoothstep(.22,.71,paintPatch));
+        }
+        diffuseColor.rgb *= .965 + .071 * flecks;
+      } else if (uPaintMode > 6.5 && uPaintMode < 7.5) {
+        vec3 p = vSite * vec3(7.7, 9.6, 7.7);
+        float leafGroups = paintNoise(p) + .24 * paintNoise(p*2.33);
+        float stipple = smoothstep(.51,.69,leafGroups);
+        diffuseColor.rgb *= mix(vec3(.74,.85,.86), vec3(1.14,1.12,.98), stipple);
+      }
+    `;
+    const unifiedSnow = `
+      if (uNoSnow < 0.5) {
+        float sAbove = smoothstep(-0.22, -0.02, vSite.y);
+        float inOrigRoof = smoothstep(-5.75, -5.25, vSite.x) * (1.0 - smoothstep(0.95, 1.45, vSite.x))
+                         * smoothstep(-5.85, -5.35, vSite.z) * (1.0 - smoothstep(0.55, 1.05, vSite.z))
+                         * (1.0 - smoothstep(5.55, 6.05, vSite.y));
+        float inEastRoof = smoothstep(7.85, 8.35, vSite.x) * (1.0 - smoothstep(13.25, 13.75, vSite.x))
+                         * smoothstep(-6.05, -5.55, vSite.z) * (1.0 - smoothstep(0.65, 1.15, vSite.z))
+                         * (1.0 - smoothstep(6.25, 6.75, vSite.y));
+        float inSubCan   = smoothstep(1.60, 2.10, vSite.x) * (1.0 - smoothstep(6.10, 6.60, vSite.x))
+                         * smoothstep(8.40, 8.90, vSite.z) * (1.0 - smoothstep(11.80, 12.30, vSite.z))
+                         * (1.0 - smoothstep(1.60, 2.00, vSite.y));
+        float sShelter   = 1.0 - clamp(inOrigRoof + inEastRoof + inSubCan, 0.0, 1.0);
+        float sUnderTree = (1.0 - smoothstep(3.2, 6.8, length((vSite.xz - vec2(-1.45, -0.40)) * vec2(1.0, 0.78))))
+                         * (1.0 - smoothstep(4.6, 5.5, vSite.y));
+        float sCanopyMul = mix(1.0, 0.36, sUnderTree);
+        float sNoise     = paintNoise(vSite * 1.18);
+        float sUp        = uPaintMode > 6.5
+          ? smoothstep(0.08, 0.65, vWorldN.y + 0.34 + (sNoise - 0.5) * 0.25) * 0.76
+          : smoothstep(0.45, 0.76, vWorldN.y + (sNoise - 0.5) * 0.26);
+        float snowAmt    = clamp(uSnowCover * 1.18 * sUp * sAbove * sShelter * sCanopyMul, 0.0, 1.0);
+        diffuseColor.rgb *= mix(1.0, 0.78, uWetness * sAbove * sShelter * (1.0 - snowAmt));
+        diffuseColor.rgb  = mix(diffuseColor.rgb, vec3(0.95, 0.97, 1.00), snowAmt);
+      }
+    `;
+    const unifiedFinish = `
+      if ((uPaintMode > 0.5 && uPaintMode < 3.5) || (uPaintMode > 5.5 && uPaintMode < 6.5)) {
+        vec3 projected = vec3(vSite.x + vSite.y*.41, 2.0, vSite.z - vSite.y*.50);
+        projected.xz += .08*vec2(sin(uTime*.76 + vSite.z), cos(uTime*.63 + vSite.x));
+        float leafPatch = paintNoise(projected*1.59) + .30*paintNoise(projected*5.7);
+        float underTree = 1.0-smoothstep(3.6, 7.5, length((vSite.xz-vec2(-1.45,-.4))*vec2(1.0,.77)));
+        float dapple = smoothstep(.72,.75,leafPatch) * underTree;
+        outgoingLight += diffuseColor.rgb * vec3(.25,.189,.078) * dapple * (1.0-smoothstep(6.4,8.0,vSite.y));
+        float bounceArea = exp(-.47 * dot(vSite.xz-vec2(-.8,-.92), vSite.xz-vec2(-.8,-.92)));
+        bounceArea *= smoothstep(.34,1.3,vSite.y)*(1.0-smoothstep(2.45,2.78,vSite.y));
+        float lace = waterLace(vSite.xz*1.86 + vec2(vSite.y * 1.25,-vSite.y*.61), uTime);
+        outgoingLight += vec3(.29,.54,.39) * bounceArea * (.052 + lace*.47);
+      } else if (uPaintMode > 6.5) {
+        float rim = pow(1.0-abs(dot(normalize(vViewPosition), normal)), 2.35);
+        float translucent = (.65 + .35 * sin(vSite.x*2.4 + vSite.z*2.0));
+        outgoingLight += diffuseColor.rgb * vec3(.38,.47,.15) * (.10 + rim*.35) * translucent;
+      }
+      if (uNoSnow < 0.5 && uSnowCover > 0.15) {
+        float spH = grainHash(floor(vSite * 38.0));
+        float spGlint = smoothstep(0.965, 1.0, spH) * smoothstep(0.52, 0.82, vWorldN.y) * smoothstep(-0.20, 0.0, vSite.y);
+        outgoingLight += vec3(0.26, 0.34, 0.46) * spGlint * uSnowCover;
+      }
+    `;
+    program.fragmentShader = program.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldN;\nuniform float uSnowCover;\nuniform float uWetness;\nuniform float uPaintMode;\nuniform float uNoSnow;\n' + paintFunctions)
+      .replace('#include <color_fragment>', '#include <color_fragment>\n' + unifiedTreatment + unifiedSnow)
+      .replace('#include <opaque_fragment>', unifiedFinish + '\n#include <opaque_fragment>');
+  };
+  return material;
+}
+
+const M = {
+  slab: toon(0xc5bfaa, { paint: 'cement' }),
+  concrete: toon(0xdbd3ba, { paint: 'cement' }),
+  inside: toon(0xdce1bf, { paint: 'cement' }),
+  cold: toon(0x9fae9f, { paint: 'cement' }),
+  mortar: toon(0x92998c, { paint: 'cement' }),
+  broken: toon(0xa18d71, { paint: 'cement' }),
+  brick: toon(0xb56b50, { paint: 'cement' }),
+  asphalt: toon(0x677a78, { paint: 'road' }),
+  tar: toon(0x414e4c, { paint: 'road' }),
+  dust: toon(0x90927e, { paint: 'road' }),
+  soil: toon(0x736653, { paint: 'soil' }),
+  earth: toon(0x81724f, { paint: 'soil' }),
+  riverbed: toon(0x728e63, { paint: 'soil' }),
+  base: toon(0x53605a, { paint: 'soil' }),
+  stripe: toon(0xf1e1af, { paint: 'road', side: T.DoubleSide }),
+  yellow: toon(0xe6b86a, { paint: 'road', side: T.DoubleSide }),
+  dark: toon(0x3a5351, { paint: 'rust' }),
+  rubber: toon(0x313c3a, { paint: 'rust' }),
+  rust: toon(0x9b5338, { paint: 'rust' }),
+  steel: toon(0x738c85, { paint: 'rust' }),
+  jade: toon(0x4e8d79, { paint: 'rust' }),
+  red: toon(0xbb6551, { paint: 'rust' }),
+  coral: toon(0xe88e60, { paint: 'rust' }),
+  cream: toon(0xf0dfaf, { paint: 'tile' }),
+  wood: toon(0x795340, { paint: 'wood' }),
+  oak: toon(0xa37f55, { paint: 'wood' }),
+  root: toon(0x8a6e4d, { paint: 'wood' }),
+  rootDark: toon(0x625440, { paint: 'wood' }),
+  barkLight: toon(0xa18b61, { paint: 'wood' }),
+  paper: toon(0xeee0b6, { paint: 'tile', side: T.DoubleSide }),
+  glass: new T.MeshPhongMaterial({ color: 0x9de3da, shininess: 95, specular: 0xffffe0, transparent: true, opacity: .42, depthWrite: false, side: T.DoubleSide, forceSinglePass: true }),
+  pane: new T.MeshPhongMaterial({ color: 0x537e76, shininess: 85, specular: 0xa6c6ae }),
+};
+const tileColors = [0xcbd1ae, 0xb5c5b1, 0xd3ceb1, 0x8eb09e, 0xa1b6a3, 0xd3c7a2].map((color) => toon(color, { paint: 'tile' }));
+const rockColors = [0x9ba291, 0xb5ab91, 0x778f83, 0xb4a388, 0xd1c09a, 0x667766].map((color) => toon(color, { paint: 'cement' }));
+const lineInk = new T.LineBasicMaterial({ color: 0x384843, transparent: true, opacity: .36, depthWrite:false });
+const glassInk = new T.LineBasicMaterial({ color: 0xd3fff0, transparent: true, opacity: .63, depthWrite:false });
+const crackInk = new T.LineBasicMaterial({ color: 0x4b5950, transparent: true, opacity: .72, depthWrite:false });
+
+const cube = new T.BoxGeometry(1, 1, 1);
+const pebbleShape = new T.IcosahedronGeometry(1, 0);
+const smoothStone = new T.IcosahedronGeometry(1, 1);
+const sphere = new T.SphereGeometry(1, 14, 9);
+const ringGeometry = new Map();
+const unitCylinders = new Map();
+
+function group(parent = world, x = 0, y = 0, z = 0, name = '') {
+  const g = new T.Group();
+  g.name = name;
+  g.position.set(x, y, z);
+  parent.add(g);
+  return g;
+}
+
+function mesh(geometry, material, parent = world, cast = true, receive = true) {
+  const object = new T.Mesh(geometry, material);
+  object.castShadow = cast;
+  object.receiveShadow = receive;
+  parent.add(object);
+  return object;
+}
+
+function outline(object, material = lineInk, threshold = 27) {
+  const edges = new T.LineSegments(new T.EdgesGeometry(object.geometry, threshold), material);
+  object.add(edges);
+  return edges;
+}
+
+function box(parent, material, x, y, z, w, h, d, ink = false) {
+  const object = mesh(cube, material, parent);
+  object.position.set(x, y, z);
+  object.scale.set(w, h, d);
+  if (ink) outline(object);
+  return object;
+}
+
+function rounded(parent, material, x, y, z, w, h, d, radius = .06) {
+  const object = mesh(new RoundedBoxGeometry(w, h, d, 2, radius), material, parent);
+  object.position.set(x, y, z);
+  return object;
+}
+
+function ellipsoid(parent, material, x, y, z, w, h, d, geometry = sphere) {
+  const object = mesh(geometry, material, parent);
+  object.position.set(x, y, z);
+  object.scale.set(w, h, d);
+  return object;
+}
+
+function arbitraryGeometry(vertices, normal = null, colors = null) {
+  const geometry = new T.BufferGeometry();
+  geometry.setAttribute('position', new T.Float32BufferAttribute(vertices, 3));
+  if (normal) geometry.setAttribute('normal', new T.Float32BufferAttribute(normal, 3));
+  else geometry.computeVertexNormals();
+  if (colors) geometry.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
+  return geometry;
+}
+
+function line(parent, points, material = crackInk) {
+  const positions = [];
+  for (let index = 1; index < points.length; index++) {
+    positions.push(...points[index - 1], ...points[index]);
+  }
+  const geometry = new T.BufferGeometry();
+  geometry.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
+  const object = new T.LineSegments(geometry, material);
+  parent.add(object);
+  return object;
+}
+
+function cylinder(parent, material, from, to, radius, sides = 8) {
+  if (!unitCylinders.has(sides)) unitCylinders.set(sides, new T.CylinderGeometry(1, 1, 1, sides));
+  const a = V(...from);
+  const b = V(...to);
+  const axis = b.clone().sub(a);
+  const object = mesh(unitCylinders.get(sides), material, parent);
+  object.position.copy(a).lerp(b, .5);
+  object.quaternion.setFromUnitVectors(UP, axis.clone().normalize());
+  object.scale.set(radius, axis.length(), radius);
+  return object;
+}
+
+function torus(parent, material, x, y, z, radius, thickness, segments = 32) {
+  const key = [radius, thickness, segments].join('/');
+  if (!ringGeometry.has(key)) ringGeometry.set(key, new T.TorusGeometry(radius, thickness, 6, segments));
+  const object = mesh(ringGeometry.get(key), material, parent);
+  object.position.set(x, y, z);
+  return object;
+}
+
+// [v69] 公共双层车削中空水桶/垃圾桶构造器（杜绝单面透明桶与实心圆柱桶！）
+const _v69BucketGeoCache = new Map();
+function buildHollowBucket(parent, matOuter, opts = {}) {
+  const rBot = opts.rBot ?? 0.11;
+  const rTop = opts.rTop ?? 0.142;
+  const h = opts.h ?? 0.26;
+  const wall = opts.wall ?? 0.011;
+  const segs = opts.segs ?? 14;
+  const key = [rBot, rTop, h, wall, segs].join('/');
+  if (!_v69BucketGeoCache.has(key)) {
+    const h2 = h * 0.5;
+    const pts = [
+      new T.Vector2(0.001, -h2),
+      new T.Vector2(rBot, -h2),
+      new T.Vector2(rTop, h2 - 0.012),
+      new T.Vector2(rTop + 0.009, h2 - 0.005),
+      new T.Vector2(rTop + 0.008, h2 + 0.005),
+      new T.Vector2(rTop - wall, h2 + 0.003),
+      new T.Vector2(rBot - wall, -h2 + wall * 1.3),
+      new T.Vector2(0.001, -h2 + wall * 1.3),
+    ];
+    _v69BucketGeoCache.set(key, new T.LatheGeometry(pts, segs));
+  }
+  const body = mesh(_v69BucketGeoCache.get(key), matOuter, parent, true, true);
+  if (opts.rimMat) {
+    torus(parent, opts.rimMat, 0, h * 0.5, 0, rTop + 0.004, 0.009, 12).rotation.x = Math.PI / 2;
+  }
+  if (opts.ribs) {
+    for (const fy of [-0.28, 0.0, 0.28]) {
+      const ry = h * fy;
+      const rr = mix(rBot, rTop, fy + 0.5) + 0.004;
+      torus(parent, opts.rimMat || matOuter, 0, ry, 0, rr, 0.007, 12).rotation.x = Math.PI / 2;
+    }
+  }
+  if (opts.handle) {
+    const hm = opts.handleMat || opts.rimMat || matOuter;
+    const bailGeo = new T.TorusGeometry(rTop + 0.016, 0.0055, 5, 14, Math.PI);
+    const bail = mesh(bailGeo, hm, parent, true, false);
+    bail.position.set(0, h * 0.44, 0);
+    bail.rotation.x = opts.handleTilt ?? 0.68;
+    for (const sx of [-1, 1]) {
+      box(parent, hm, sx * (rTop + 0.006), h * 0.43, 0, 0.014, 0.026, 0.022, false);
+    }
+  }
+  return body;
+}
+
+// [v69] 公共车削收肩玻璃瓶构造器（告别细直圆柱棍！）
+const _v69BottleGeoCache = new Map();
+function buildLatheBottle(parent, matBody, x, y, z, opts = {}) {
+  const r = opts.r ?? 0.038;
+  const h = opts.h ?? 0.18;
+  const segs = opts.segs ?? 10;
+  const key = [r, h, segs].join('/');
+  if (!_v69BottleGeoCache.has(key)) {
+    const nr = r * 0.36;
+    const pts = [
+      new T.Vector2(0.001, 0),
+      new T.Vector2(r * 0.94, 0),
+      new T.Vector2(r, h * 0.06),
+      new T.Vector2(r, h * 0.56),
+      new T.Vector2(r * 0.82, h * 0.68),
+      new T.Vector2(nr * 1.12, h * 0.77),
+      new T.Vector2(nr, h * 0.93),
+      new T.Vector2(nr * 1.24, h * 0.96),
+      new T.Vector2(nr * 1.10, h),
+      new T.Vector2(0.001, h),
+    ];
+    _v69BottleGeoCache.set(key, new T.LatheGeometry(pts, segs));
+  }
+  const g = group(parent, x, y, z);
+  mesh(_v69BottleGeoCache.get(key), matBody, g, true, true);
+  if (opts.capMat) {
+    cylinder(g, opts.capMat, [0, h * 0.995, 0], [0, h * 1.085, 0], r * 0.45, 8);
+  }
+  if (opts.labelMat) {
+    const lbl = mesh(new T.CylinderGeometry(r * 1.025, r * 1.025, h * 0.28, segs, 1, true), opts.labelMat, g, false, false);
+    lbl.position.y = h * 0.34;
+  }
+  return g;
+}
+
+function curve(parent, material, points, radius, steps = 22, sides = 6) {
+  const path = new T.CatmullRomCurve3(points.map((point) => V(...point)));
+  return mesh(new T.TubeGeometry(path, steps, radius, sides, false), material, parent);
+}
+
+function taper(parent, material, points, radii, options = {}) {
+  const { sides = 10, steps = points.length * 5, rugged = .1 } = options;
+  const path = new T.CatmullRomCurve3(points.map((point) => V(...point)));
+  const frames = path.computeFrenetFrames(steps, false);
+  const vertices = [], indices = [];
+  const phase = range(0, TAU);
+  for (let step = 0; step <= steps; step++) {
+    const u = step / steps;
+    const parameter = u * (radii.length - 1);
+    const i = Math.min(radii.length - 2, Math.floor(parameter));
+    const center = path.getPoint(u);
+    const radius = mix(radii[i], radii[i + 1], parameter - i);
+    for (let edge = 0; edge < sides; edge++) {
+      const angle = edge * TAU / sides;
+      const bulge = 1 + rugged * (Math.sin(angle * 3 + phase + u * 3) + .47 * Math.cos(angle * 5 + u * 8));
+      const position = center.clone()
+        .addScaledVector(frames.normals[step], Math.cos(angle) * radius * bulge)
+        .addScaledVector(frames.binormals[step], Math.sin(angle) * radius * bulge);
+      vertices.push(position.x, position.y, position.z);
+      if (step > 0) {
+        const last = (step - 1) * sides + edge;
+        const next = (step - 1) * sides + (edge + 1) % sides;
+        indices.push(last, next, next + sides, last, next + sides, last + sides);
+      }
+    }
+  }
+  // [Class 59 水密封口] 强制封闭起点与终点端面，杜绝全 8 区任意 taper() 树枝/树根出现空心截口！
+  const pStart = path.getPoint(0);
+  const startCenterIdx = vertices.length / 3;
+  vertices.push(pStart.x, pStart.y, pStart.z);
+  for (let edge = 0; edge < sides; edge++) {
+    const next = (edge + 1) % sides;
+    indices.push(startCenterIdx, next, edge);
+  }
+  const pEnd = path.getPoint(1);
+  const endCenterIdx = vertices.length / 3;
+  vertices.push(pEnd.x, pEnd.y, pEnd.z);
+  const endBase = steps * sides;
+  for (let edge = 0; edge < sides; edge++) {
+    const next = (edge + 1) % sides;
+    indices.push(endCenterIdx, endBase + edge, endBase + next);
+  }
+  const geometry = new T.BufferGeometry();
+  geometry.setAttribute('position', new T.Float32BufferAttribute(vertices, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return mesh(geometry, material, parent);
+}
+
+function shapeGeometry(points, holes = []) {
+  if (!points || points.length < 3) return new T.BufferGeometry();
+  const shape = new T.Shape(points.map(([x, z]) => new T.Vector2(x, -z)));
+  for (const hole of holes) shape.holes.push(new T.Path(hole.map(([x,z]) => new T.Vector2(x, -z))));
+  return new T.ShapeGeometry(shape).rotateX(-Math.PI / 2);
+}
+
+function surface(parent, material, points, y, holes = [], cast = false) {
+  const object = mesh(shapeGeometry(points, holes), material, parent, cast);
+  object.position.y = y;
+  return object;
+}
+
+function underside(parent, material, points, y, holes = []) {
+  const bottom = surface(parent, material, points, y, holes, true);
+  const indices = bottom.geometry.index.array;
+  for (let i = 0; i < indices.length; i += 3) {
+    [indices[i + 1], indices[i + 2]] = [indices[i + 2], indices[i + 1]];
+  }
+  bottom.geometry.computeVertexNormals();
+}
+
+function edgeWalls(parent, material, top, bottom, yTop, yBottom, invert = false) {
+  const vertices = [];
+  for (let i = 0; i < top.length; i++) {
+    const j = (i + 1) % top.length;
+    const a = [top[i][0], typeof yTop === 'number' ? yTop : yTop[i], top[i][1]];
+    const b = [top[j][0], typeof yTop === 'number' ? yTop : yTop[j], top[j][1]];
+    const c = [bottom[j][0], typeof yBottom === 'number' ? yBottom : yBottom[j], bottom[j][1]];
+    const d = [bottom[i][0], typeof yBottom === 'number' ? yBottom : yBottom[i], bottom[i][1]];
+    if (invert) vertices.push(...a, ...d, ...b, ...b, ...d, ...c);
+    else vertices.push(...a, ...b, ...d, ...b, ...c, ...d);
+  }
+  return mesh(arbitraryGeometry(vertices), material, parent);
+}
+
+function signedArea(points) {
+  let area = 0;
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i], b = points[(i+1) % points.length];
+    area += a[0] * b[1] - a[1] * b[0];
+  }
+  return area / 2;
+}
+
+function slab(parent, points, top, depth, topMaterial = M.slab, edgeMaterial = M.broken, holes = []) {
+  surface(parent, topMaterial, points, top, holes, true);
+  underside(parent, M.cold, points, top-depth, holes);
+  edgeWalls(parent, edgeMaterial, points, points, top, top-depth, signedArea(points) < 0);
+  for (const hole of holes) edgeWalls(parent, edgeMaterial, hole, hole, top, top-depth, signedArea(hole) > 0);
+}
+
+function panel(parent, points, front, depth, material, edgeMaterial = material) {
+  const shape = new T.Shape(points.map(([x,y]) => new T.Vector2(x,y)));
+  const geometry = new T.ExtrudeGeometry(shape, { depth, bevelEnabled: false, steps: 1, curveSegments: 1 });
+  const body = mesh(geometry, [material, edgeMaterial], parent);
+  body.position.z = front-depth;
+  return body;
+}
+
+function cobble(parent, x, y, z, scale, material = pick(rockColors), flattened = .55, smooth = false) {
+  const object = ellipsoid(parent, material, x, y, z, scale * range(.82, 1.38), scale * flattened, scale * range(.62, 1.14), smooth ? smoothStone : pebbleShape);
+  object.rotation.y = range(0, TAU);
+  object.rotation.x = range(-.25,.25);
+  return object;
+}
+
+function imageTexture(width, height, draw) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext('2d');
+  draw(context, width, height);
+  const texture = new T.CanvasTexture(canvas);
+  texture.colorSpace = T.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
+
+function plaque(parent, width, height, x, y, z, texture, transparent = false) {
+  const material = new T.MeshBasicMaterial({ map: texture, transparent, depthWrite: !transparent, side: T.DoubleSide, toneMapped: false });
+  const plane = mesh(new T.PlaneGeometry(width, height), material, parent, false, false);
+  plane.position.set(x, y, z);
+  return plane;
+}
+
+function vintagePrint(title, caption, color, ink, border = false, width = 512, height = 168) {
+  return imageTexture(width, height, (g,w,h) => {
+    g.fillStyle = color;
+    g.fillRect(0,0,w,h);
+    if (border) {
+      g.strokeStyle = ink; g.lineWidth = 4;
+      g.strokeRect(10,10,w-20,h-20);
+      g.lineWidth = 1; g.strokeRect(17,17,w-34,h-34);
+    }
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillStyle = ink;
+    g.font = `700 ${Math.min(h*.45, w/(title.length+.75))}px "Yu Gothic", "Meiryo", sans-serif`;
+    g.fillText(title, w/2, h*(caption ? .40 : .52));
+    if (caption) {
+      g.font = `600 ${Math.min(h*.175,w/(caption.length+.5))}px "Yu Gothic", "Meiryo", sans-serif`;
+      g.fillText(caption,w/2,h*.75);
+    }
+    for (let i=0; i<w*.48; i++) {
+      g.globalAlpha = range(.035,.38);
+      g.fillStyle = pick([color, color, '#7c7153', '#d1b98a']);
+      g.fillRect(range(0,w),range(0,h),range(1,9),range(.5,4));
+    }
+  });
+}
+
+function inPolygon(x, z, polygon) {
+  let inside = false;
+  for (let i=0, j=polygon.length-1; i<polygon.length; j=i++) {
+    const a=polygon[i], b=polygon[j];
+    if ((a[1]>z)!==(b[1]>z) && x<(b[0]-a[0])*(z-a[1])/(b[1]-a[1])+a[0]) inside = !inside;
+  }
+  return inside;
+}
+
+function organicOutline(x, z, rx, rz, count = 24, wobble = .13) {
+  const ellipse = [];
+  const offset = range(0, TAU);
+  for (let i=0; i<count; i++) {
+    const a = i*TAU/count;
+    const factor = 1 + wobble*(.66*Math.sin(a*3+offset)+.34*Math.cos(a*7+offset*.8)) + range(-.027,.027);
+    ellipse.push([x+Math.cos(a)*rx*factor,z+Math.sin(a)*rz*factor]);
+  }
+  return ellipse;
+}
+
+const staticRoots = [];
+const animators = [];
+function moving(parent = world, x = 0, y = 0, z = 0) {
+  const object = group(parent,x,y,z);
+  object.userData.dynamic = true;
+  return object;
+}
+
+// ============================================================================
+// [HIKARIZAKA ZONE EXTENSION API v2.1]
+// 供所有区块（含外部网页端扩展区 08+）在 SLOT:TARGET_ZONE 中统一接入：
+//   - 第一人称漫游边界扩展（解除原 7 区 L 形硬编码空气墙）
+//   - 自定义地面/坡地/多层楼板/地下高度查询
+//   - 静态碰撞体（Physics3D + HK.Collide 双端自动同步）与动物圆形禁区
+//   - 室内防雨雪遮挡盒 & 自定义第一人称碰撞解析器
+//   - HK 动物引擎就绪延迟回调 onWildlifeReady(api)
+// ============================================================================
+window.HikarizakaZoneAPI = (() => {
+  const walkBounds = [];
+  const floorProviders = [];
+  const fpResolvers = [];
+  const snowShelters = [];
+  const pendingStaticBoxes = [];
+  const pendingWildlifeBoxes = [];
+  const pendingWildlifeCircles = [];
+  const wildlifeCallbacks = [];
+  const postCoreHooks = [];
+  let postCoreFlushed = false;
+  let wildlifeReadyPayload = null;
+
+  const normBox = (b) => {
+    const x0 = b.x0 !== undefined ? b.x0 : b.minX;
+    const x1 = b.x1 !== undefined ? b.x1 : b.maxX;
+    const y0 = b.y0 !== undefined ? b.y0 : (b.minY !== undefined ? b.minY : -1.0);
+    const y1 = b.y1 !== undefined ? b.y1 : (b.maxY !== undefined ? b.maxY : 4.0);
+    const z0 = b.z0 !== undefined ? b.z0 : b.minZ;
+    const z1 = b.z1 !== undefined ? b.z1 : b.maxZ;
+    if (![x0, x1, y0, y1, z0, z1].every(Number.isFinite)) return null;
+    return {
+      x0: Math.min(x0, x1), x1: Math.max(x0, x1),
+      y0: Math.min(y0, y1), y1: Math.max(y0, y1),
+      z0: Math.min(z0, z1), z1: Math.max(z0, z1),
+      aquaticPass: !!b.aquaticPass,
+    };
+  };
+
+  function expandRenderBoundsIfNeeded(x0, x1, z0, z1) {
+    const sc = sun.shadow.camera;
+    const margin = 12;
+    let changed = false;
+    if (x0 - margin < sc.left)   { sc.left   = Math.floor(x0 - margin); changed = true; }
+    if (x1 + margin > sc.right)  { sc.right  = Math.ceil(x1 + margin);  changed = true; }
+    if (-z1 - margin < sc.bottom){ sc.bottom = Math.floor(-z1 - margin); changed = true; }
+    if (-z0 + margin > sc.top)   { sc.top    = Math.ceil(-z0 + margin);  changed = true; }
+    if (changed) {
+      sc.updateProjectionMatrix();
+      renderer.shadowMap.needsUpdate = true;
+    }
+    const maxSpan = Math.max(Math.abs(x0), Math.abs(x1), Math.abs(z0), Math.abs(z1));
+    if (maxSpan * 2.8 > camera.far) {
+      camera.far = Math.ceil(maxSpan * 3.0);
+      camera.updateProjectionMatrix();
+    }
+  }
+
+  function registerWalkBounds(bounds) {
+    if (!bounds) return;
+    const x0 = Array.isArray(bounds.x) ? bounds.x[0] : bounds.x0;
+    const x1 = Array.isArray(bounds.x) ? bounds.x[1] : bounds.x1;
+    const z0 = Array.isArray(bounds.z) ? bounds.z[0] : bounds.z0;
+    const z1 = Array.isArray(bounds.z) ? bounds.z[1] : bounds.z1;
+    if (![x0, x1, z0, z1].every(Number.isFinite)) return;
+    const rec = { x0: Math.min(x0, x1), x1: Math.max(x0, x1), z0: Math.min(z0, z1), z1: Math.max(z0, z1) };
+    if (!walkBounds.some(w => w.x0 === rec.x0 && w.x1 === rec.x1 && w.z0 === rec.z0 && w.z1 === rec.z1)) {
+      walkBounds.push(rec);
+    }
+    expandRenderBoundsIfNeeded(rec.x0, rec.x1, rec.z0, rec.z1);
+  }
+
+  function registerFloorHeight(boundsOrPredicate, fn) {
+    if (typeof boundsOrPredicate === 'function' && !fn) {
+      floorProviders.push({ pred: boundsOrPredicate, fn: boundsOrPredicate });
+      return;
+    }
+    if (typeof fn !== 'function') return;
+    if (typeof boundsOrPredicate === 'function') {
+      floorProviders.push({ pred: boundsOrPredicate, fn });
+    } else if (boundsOrPredicate && boundsOrPredicate.x && boundsOrPredicate.z) {
+      const x0 = Math.min(boundsOrPredicate.x[0], boundsOrPredicate.x[1]);
+      const x1 = Math.max(boundsOrPredicate.x[0], boundsOrPredicate.x[1]);
+      const z0 = Math.min(boundsOrPredicate.z[0], boundsOrPredicate.z[1]);
+      const z1 = Math.max(boundsOrPredicate.z[0], boundsOrPredicate.z[1]);
+      floorProviders.push({ pred: (x, z) => x >= x0 && x <= x1 && z >= z0 && z <= z1, fn });
+    }
+  }
+
+  function registerFPResolver(fn) {
+    if (typeof fn === 'function') fpResolvers.push(fn);
+  }
+
+  function registerSnowShelter(boxDef) {
+    const b = normBox(boxDef);
+    if (b) snowShelters.push(b);
+  }
+
+  function registerStaticBoxes(boxes, opts = {}) {
+    if (!Array.isArray(boxes)) return;
+    const blockWildlife = opts.blockWildlife !== false;
+    const targetPhysics = (window.Hikarizaka && window.Hikarizaka.Physics3D && Array.isArray(window.Hikarizaka.Physics3D.staticBoxes))
+      ? window.Hikarizaka.Physics3D.staticBoxes : null;
+    for (const raw of boxes) {
+      const b = normBox(raw);
+      if (!b) continue;
+      if (targetPhysics) targetPhysics.push(b);
+      else pendingStaticBoxes.push(b);
+      if (blockWildlife) registerWildlifeObstacles([b]);
+    }
+  }
+
+  function registerWildlifeObstacles(items) {
+    if (!Array.isArray(items)) return;
+    const wv3 = window.__HIKARI_WILDLIFE_V3__;
+    const hkCol = (window.HK && window.HK.Collide && typeof window.HK.Collide.registerBoxes === 'function') ? window.HK.Collide : null;
+    const circlesTarget = (wv3 && Array.isArray(wv3.STATIC_OBSTACLES)) ? wv3.STATIC_OBSTACLES : null;
+    const boxesToReg = [];
+    for (const it of items) {
+      if (!it) continue;
+      if (typeof it.r === 'number' && Number.isFinite(it.x) && Number.isFinite(it.z)) {
+        const c = { x: it.x, z: it.z, r: it.r };
+        if (circlesTarget) circlesTarget.push(c);
+        else pendingWildlifeCircles.push(c);
+      } else {
+        const b = normBox(it);
+        if (b) {
+          if (hkCol) boxesToReg.push(b);
+          else pendingWildlifeBoxes.push(b);
+        }
+      }
+    }
+    if (hkCol && boxesToReg.length) hkCol.registerBoxes(boxesToReg);
+  }
+
+  function onWildlifeReady(fn) {
+    if (typeof fn !== 'function') return;
+    if (wildlifeReadyPayload) {
+      try { fn(wildlifeReadyPayload); } catch (err) { console.error('[ZoneAPI] onWildlifeReady error:', err); }
+    } else {
+      wildlifeCallbacks.push(fn);
+    }
+  }
+
+  function onPostCoreReady(zoneId, fn) {
+    if (typeof zoneId === 'function' && !fn) { fn = zoneId; zoneId = null; }
+    if (typeof fn !== 'function') return;
+    if (postCoreFlushed) {
+      const prev = window.__HIKARI_BUILDING_ZONE;
+      if (zoneId) window.__HIKARI_BUILDING_ZONE = zoneId;
+      try { fn(); } catch (err) { console.error('[ZoneAPI] onPostCoreReady error:', err); }
+      finally { window.__HIKARI_BUILDING_ZONE = prev; }
+    } else {
+      postCoreHooks.push({ zoneId, fn });
+    }
+  }
+
+  // 自动根据 WORLD_CONTEXT 或 HIKARI_WORLD_MANIFEST 登记超出原 7 区边界的新扩展区
+  const srcZones = (window.WORLD_CONTEXT && Array.isArray(window.WORLD_CONTEXT.zones) ? window.WORLD_CONTEXT.zones : null)
+    || (window.HIKARI_WORLD_MANIFEST && Array.isArray(window.HIKARI_WORLD_MANIFEST.zones) ? window.HIKARI_WORLD_MANIFEST.zones : null);
+  if (srcZones) {
+    for (const z of srcZones) {
+      if (!z || !z.bounds || !z.bounds.x || !z.bounds.z) continue;
+      const [x0, x1] = z.bounds.x, [z0, z1] = z.bounds.z;
+      const outsideLegacy = (z.num > 7) || x0 < -19.25 || x1 > 35.5 || z0 < -34.75 || z1 > 25.5 || (z1 > 18.0 && x0 < 19.5 && z0 >= 18.0);
+      if (outsideLegacy) registerWalkBounds(z.bounds);
+    }
+  }
+
+  return {
+    registerWalkBounds,
+    registerFloorHeight,
+    registerFPResolver,
+    registerSnowShelter,
+    registerStaticBoxes,
+    registerWildlifeObstacles,
+    onWildlifeReady,
+    onPostCoreReady,
+    hasExtraWalkBounds: () => walkBounds.length > 0,
+    getExtraWalkBounds: () => walkBounds,
+    queryFloorHeight: (x, z, curY) => {
+      for (let i = floorProviders.length - 1; i >= 0; i--) {
+        const p = floorProviders[i];
+        if (p.pred(x, z, curY)) {
+          const h = p.fn(x, z, curY);
+          if (typeof h === 'number' && Number.isFinite(h)) return h;
+        }
+      }
+      return null;
+    },
+    runFPResolvers: (fp, mvx, mvz, dt, t) => {
+      for (let i = 0; i < fpResolvers.length; i++) {
+        try { fpResolvers[i](fp, mvx, mvz, dt, t); } catch (_e) {}
+      }
+    },
+    isInsideSnowShelter: (x, y, z) => {
+      for (let i = 0; i < snowShelters.length; i++) {
+        const s = snowShelters[i];
+        if (x >= s.x0 && x <= s.x1 && y >= s.y0 && y <= s.y1 && z >= s.z0 && z <= s.z1) return true;
+      }
+      return false;
+    },
+    _drainStaticBoxes: (targetArr) => {
+      if (!Array.isArray(targetArr) || !pendingStaticBoxes.length) return;
+      for (const b of pendingStaticBoxes) targetArr.push(b);
+      pendingStaticBoxes.length = 0;
+    },
+    _drainWildlifeObstacles: (hkCol, staticCircles) => {
+      if (hkCol && typeof hkCol.registerBoxes === 'function' && pendingWildlifeBoxes.length) {
+        hkCol.registerBoxes(pendingWildlifeBoxes.splice(0));
+      }
+      if (Array.isArray(staticCircles) && pendingWildlifeCircles.length) {
+        for (const c of pendingWildlifeCircles.splice(0)) staticCircles.push(c);
+      }
+    },
+    _notifyWildlifeReady: (payload) => {
+      wildlifeReadyPayload = payload;
+      for (const cb of wildlifeCallbacks.splice(0)) {
+        try { cb(payload); } catch (err) { console.error('[ZoneAPI] onWildlifeReady error:', err); }
+      }
+    },
+    _flushPostCoreHooks: () => {
+      postCoreFlushed = true;
+      for (const item of postCoreHooks.splice(0)) {
+        const prev = window.__HIKARI_BUILDING_ZONE;
+        if (item.zoneId) window.__HIKARI_BUILDING_ZONE = item.zoneId;
+        try { item.fn(); } catch (err) { console.error('[ZoneAPI] onPostCoreReady error:', err); }
+        finally { window.__HIKARI_BUILDING_ZONE = prev; }
+      }
+    },
+  };
+})();

@@ -1,0 +1,30 @@
+{
+  "schemaVersion": "2.2",
+  "zoneId": "08_south_canal",
+  "ownership": "zone-private",
+  "note": "本区块独立资产库清单；在对话区新增的建筑、桌椅道具、交互体、本区专属小动物以及复用的公共资产来源(sharedPropsUsed)均需同步登记于此。",
+  "stats": {
+    "namedNodes": 1,
+    "interactables": 0,
+    "localBuilders": 1,
+    "linesOfCode": 36
+  },
+  "sharedPropsUsed": [],
+  "namedNodes": [
+    {
+      "name": "南侧运河废墟_静态",
+      "kind": "group",
+      "approxPos": [
+        "6.12",
+        "0",
+        "25.00"
+      ]
+    }
+  ],
+  "interactables": [],
+  "localBuilders": [
+    "build_08_south_canal"
+  ],
+  "localMaterialTables": [],
+  "customWildlife": []
+}

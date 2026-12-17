@@ -1,0 +1,74 @@
+{
+  "id": "02_east_shops",
+  "num": 2,
+  "name": "东侧商铺（純喫茶「ひかり」& 古書「ひかり堂」）",
+  "bounds": {
+    "x": [
+      7.25,
+      14.8
+    ],
+    "z": [
+      -7.25,
+      7.25
+    ],
+    "baseY": -4.75,
+    "streetY": 0.055
+  },
+  "uses": [],
+  "defaultCamera": {
+    "pos": [
+      10.8,
+      8.6,
+      22.0
+    ],
+    "target": [
+      10.6,
+      3.3,
+      -3.0
+    ],
+    "zoom": 1.95
+  },
+  "seams": {
+    "west": {
+      "neighbor": "01_core_street",
+      "edgeX": 7.25,
+      "elevation": 0.055
+    },
+    "east": {
+      "neighbor": "03_viaduct_rail",
+      "edgeX": 14.8,
+      "elevation": 0.055
+    },
+    "north": {
+      "neighbor": "06_north_river_east_wetland",
+      "edgeZ": -7.25,
+      "elevation": 0.055
+    },
+    "south": {
+      "neighbor": "04_south_park_subway",
+      "edgeZ": 7.25,
+      "elevation": 0.055
+    }
+  },
+  "color": "#e6b87d",
+  "status": "committed",
+  "assetsDir": "assets/",
+  "assetsManifest": "assets.manifest.json",
+  "entry": "layout.js",
+  "wildlifeSpawns": [
+    "cat_ginger"
+  ],
+  "spawnPoint": {
+    "x": 11.2,
+    "y": 0.08,
+    "z": 3.5,
+    "yaw": 0.0
+  },
+  "propPacks": [
+    "foliage_erosion",
+    "street_municipal",
+    "containers_debris",
+    "interior_furnishings",
+    "industrial_infra"
+  ]
+}

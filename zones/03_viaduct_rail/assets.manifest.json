@@ -1,0 +1,141 @@
+{
+  "schemaVersion": "2.1",
+  "zoneId": "03_viaduct_rail",
+  "ownership": "zone-private",
+  "note": "此区块独立资产库清单；任何新增/修改的道具、建筑构件、交互体与本区专属小动物均归属本区块目录。",
+  "stats": {
+    "namedNodes": 9,
+    "interactables": 0,
+    "localBuilders": 12,
+    "linesOfCode": 1204
+  },
+  "namedNodes": [
+    {
+      "name": "高架铁路地台与切面",
+      "kind": "group",
+      "approxPos": [
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    {
+      "name": "单线高架双断桥与悬空电车",
+      "kind": "group",
+      "approxPos": [
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    {
+      "name": "昭和悬空旧电车",
+      "kind": "group",
+      "approxPos": [
+        "railX",
+        "6.46",
+        "1.45"
+      ]
+    },
+    {
+      "name": "坠落高架残段",
+      "kind": "group",
+      "approxPos": [
+        "railX",
+        "0.72",
+        "6.65"
+      ]
+    },
+    {
+      "name": "高架桥墩废墟_静态",
+      "kind": "group",
+      "approxPos": [
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    {
+      "name": "桥下废弃旧自行车",
+      "kind": "group",
+      "approxPos": [
+        "16.48",
+        "0.072",
+        "10.65"
+      ]
+    },
+    {
+      "name": "废弃落叶超市手推车",
+      "kind": "group",
+      "approxPos": [
+        "17.05",
+        "0.070",
+        "14.15"
+      ]
+    },
+    {
+      "name": "工务金属工具箱",
+      "kind": "group",
+      "approxPos": [
+        "17.28",
+        "0.075",
+        "-2.55"
+      ]
+    },
+    {
+      "name": "昭和蓝折叠椅",
+      "kind": "group",
+      "approxPos": [
+        "17.15",
+        "0.075",
+        "-1.65"
+      ]
+    }
+  ],
+  "interactables": [],
+  "localBuilders": [
+    "buildViaductGround",
+    "buildViaductPier",
+    "buildCatenaryMast",
+    "buildCatenarySpan",
+    "addWeatheredNewspaper",
+    "makeMossyConcretePipeMat",
+    "addQuadMesh",
+    "buildBottleCrate",
+    "buildFaceVine",
+    "addSlenderGrassTuft",
+    "addWoodyWildShrub",
+    "addStemmedDandelion"
+  ],
+  "localMaterialTables": [],
+  "structures": [
+    "高架铁路地台与切面",
+    "高架下方地铁东延剖面",
+    "单线高架双断桥与悬空电车",
+    "昭和悬空旧电车",
+    "坠落高架残段",
+    "高架桥墩废墟_静态",
+    "桥下废弃旧自行车",
+    "废弃落叶超市手推车",
+    "工务金属工具箱",
+    "昭和蓝折叠椅"
+  ],
+  "sharedPropsUsed": [
+    {
+      "propSource": "industrial_infra/concretePipes",
+      "instances": 1
+    },
+    {
+      "propSource": "street_municipal/guardrail",
+      "instances": 1
+    },
+    {
+      "propSource": "vehicles_mobility/bicycle",
+      "instances": 1
+    },
+    {
+      "propSource": "vehicles_mobility/shoppingCart",
+      "instances": 1
+    }
+  ]
+}

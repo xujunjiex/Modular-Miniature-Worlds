@@ -1,0 +1,226 @@
+{
+  "schemaVersion": "2.0",
+  "zoneId": "07_east_school",
+  "ownership": "zone-private",
+  "note": "此区块独立资产库清单；任何新增/修改的道具、建筑构件、交互体与局部贴图均归属本区块目录，供本地Agent与对话区快速定位。",
+  "stats": {
+    "namedNodes": 10,
+    "interactables": 0,
+    "localBuilders": 12,
+    "linesOfCode": 2192,
+    "wildlifeCount": 3,
+    "sharedPropBuilders": 24,
+    "sharedPropCalls": 58
+  },
+  "namedNodes": [
+    {
+      "name": "体育用具箱",
+      "kind": "group",
+      "approxPos": [
+        "33.45",
+        "0.088",
+        "-0.15"
+      ]
+    },
+    {
+      "name": "L型ひかり坂分校校舍",
+      "kind": "group",
+      "approxPos": [
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    {
+      "name": "玄关木格拉门",
+      "kind": "group",
+      "approxPos": [
+        "25.27",
+        "flY + 0.05",
+        "12.50"
+      ]
+    },
+    {
+      "name": "日式下駄箱鞋柜",
+      "kind": "group",
+      "approxPos": [
+        "23.65",
+        "flY",
+        "10.20"
+      ]
+    },
+    {
+      "name": "昭和校舍号角喇叭",
+      "kind": "group",
+      "approxPos": [
+        "25.36",
+        "flY + 2.30",
+        "11.20"
+      ]
+    },
+    {
+      "name": "走廊倾翻蓝水桶",
+      "kind": "group",
+      "approxPos": [
+        "25.82",
+        "flY + 0.195",
+        "15.42"
+      ]
+    },
+    {
+      "name": "教员室中空书柜",
+      "kind": "group",
+      "approxPos": [
+        "22.85",
+        "flY",
+        "21.82"
+      ]
+    },
+    {
+      "name": "操场排球",
+      "kind": "group",
+      "approxPos": [
+        "31.35",
+        "0.22",
+        "-0.35"
+      ]
+    },
+    {
+      "name": "操场石灰划线车",
+      "kind": "group",
+      "approxPos": [
+        "32.35",
+        "0.088",
+        "0.62"
+      ]
+    },
+    {
+      "name": "真实3D校庭机械时钟",
+      "kind": "group",
+      "approxPos": [
+        "23.65",
+        "0.08",
+        "6.20"
+      ]
+    }
+  ],
+  "interactables": [],
+  "localBuilders": [
+    "buildPhase2Round2",
+    "buildSmoothSchoolyardGround",
+    "buildFenceRun",
+    "buildSchoolWall",
+    "addUwabaki",
+    "addRoofSlope",
+    "buildSchoolBook",
+    "buildSchoolDesk",
+    "buildAnimatedFlagRope",
+    "buildSchoolVolleyball",
+    "buildChalkLineCart",
+    "buildPhase2Round3"
+  ],
+  "localMaterialTables": [],
+  "wildlifeSpawns": [
+    "rabbit_daifuku",
+    "rabbit_kuri",
+    "rabbit_goma"
+  ],
+  "sharedPropsUsed": [
+    {
+      "propSource": "composite_assemblies/buildSchoolWashbasin",
+      "instances": 1
+    },
+    {
+      "propSource": "containers_debris/buildCleaningAndPaper",
+      "instances": 3
+    },
+    {
+      "propSource": "containers_debris/buildCratesAndBoxes",
+      "instances": 2
+    },
+    {
+      "propSource": "containers_debris/buildUtilityBins",
+      "instances": 3
+    },
+    {
+      "propSource": "foliage_erosion/buildGroundFlora",
+      "instances": 5
+    },
+    {
+      "propSource": "foliage_erosion/buildHeroTrees",
+      "instances": 3
+    },
+    {
+      "propSource": "foliage_erosion/buildLandscapeRocks",
+      "instances": 2
+    },
+    {
+      "propSource": "foliage_erosion/buildWallVinesAndIvy",
+      "instances": 4
+    },
+    {
+      "propSource": "industrial_infra/buildAcOutdoorUnit",
+      "instances": 1
+    },
+    {
+      "propSource": "industrial_infra/buildPipesAndValves",
+      "instances": 1
+    },
+    {
+      "propSource": "industrial_infra/buildWallUtilities",
+      "instances": 1
+    },
+    {
+      "propSource": "interior_furnishings/buildRetroAppliances",
+      "instances": 3
+    },
+    {
+      "propSource": "interior_furnishings/buildSeating",
+      "instances": 3
+    },
+    {
+      "propSource": "interior_furnishings/buildShelvingAndStorage",
+      "instances": 5
+    },
+    {
+      "propSource": "interior_furnishings/buildTablesAndDesks",
+      "instances": 1
+    },
+    {
+      "propSource": "station_campus/buildCampusSportsGear",
+      "instances": 5
+    },
+    {
+      "propSource": "station_campus/buildCampusStationery",
+      "instances": 6
+    },
+    {
+      "propSource": "station_campus/buildNoticeBoard",
+      "instances": 3
+    },
+    {
+      "propSource": "station_campus/buildPaHornSpeaker",
+      "instances": 1
+    },
+    {
+      "propSource": "station_campus/buildSchoolClockTower",
+      "instances": 1
+    },
+    {
+      "propSource": "station_campus/buildSportsEquipmentBox",
+      "instances": 1
+    },
+    {
+      "propSource": "station_campus/buildUwabakiShoes",
+      "instances": 1
+    },
+    {
+      "propSource": "street_municipal/buildParkBench",
+      "instances": 1
+    },
+    {
+      "propSource": "vehicles_mobility/buildBicycle",
+      "instances": 1
+    }
+  ]
+}

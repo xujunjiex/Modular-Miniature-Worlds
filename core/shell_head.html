@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <title>被自然收回的ひかり坂街区 · 北侧水岸与跨河铁桥（白模审查版）</title>
+  <style>
+    html, body, main { margin: 0; width: 100%; height: 100%; overflow: hidden; }
+    body {
+      background: radial-gradient(ellipse at 44% 35%, #fffcf0 0%, #eff2de 52%, #cbded0 100%);
+      transition: background 0.8s ease;
+    }
+    body.mood-dusk {
+      background: radial-gradient(ellipse at 32% 30%, #ffe0b5 0%, #f1b68d 48%, #8e788a 100%);
+    }
+    body.mood-night {
+      background: radial-gradient(ellipse at 42% 28%, #20394a 0%, #152635 55%, #0c1721 100%);
+    }
+    .hud {
+      position: fixed; top: 14px; right: 14px; z-index: 30;
+      display: flex; flex-direction: column; gap: 7px; align-items: flex-end;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Yu Gothic", sans-serif;
+      pointer-events: none;
+    }
+    .hud-panel, .hud-btn, .clock-readout, .env-meters, .time-tape, .hud-hint { transition: background 0.65s ease, color 0.65s ease, border-color 0.65s ease; }
+    .hud-panel {
+      display: flex; flex-wrap: wrap; gap: 5px; padding: 6px 9px;
+      background: rgba(252, 250, 240, 0.82); backdrop-filter: blur(8px);
+      border: 1px solid rgba(56, 72, 67, 0.18); border-radius: 10px;
+      box-shadow: 0 4px 14px rgba(32, 48, 43, 0.12);
+      pointer-events: auto;
+    }
+    body.mood-night .hud-panel {
+      background: rgba(18, 33, 44, 0.82);
+      border-color: rgba(164, 214, 200, 0.22);
+    }
+    .hud-btn {
+      appearance: none; border: 1px solid rgba(56, 72, 67, 0.20);
+      background: rgba(255, 255, 255, 0.72); color: #2d423b;
+      font-size: 12px; font-weight: 600; padding: 5px 10px; border-radius: 7px;
+      cursor: pointer; transition: all 0.15s ease;
+      pointer-events: auto;
+    }
+    body.mood-night .hud-btn {
+      background: rgba(34, 58, 72, 0.78); color: #d9eee7;
+      border-color: rgba(164, 214, 200, 0.24);
+    }
+    .hud-btn:hover { background: #e6f1ea; border-color: #4e8d79; }
+    body.mood-night .hud-btn:hover { background: #2c5264; border-color: #7ccab6; }
+    .hud-btn.active { background: #3f6d60; color: #fffcf0; border-color: #3f6d60; }
+    body.mood-night .hud-btn.active { background: #5ea58f; color: #0e1d24; border-color: #5ea58f; }
+    .time-panel {
+      display: flex; flex-direction: column; gap: 5px; min-width: 288px;
+    }
+    .time-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    }
+    .clock-readout {
+      font-size: 12.5px; font-weight: 700; color: #263c35; letter-spacing: 0.02em;
+      display: flex; align-items: center; gap: 6px;
+    }
+    body.mood-night .clock-readout { color: #e2f5ef; }
+    .env-meters {
+      font-size: 10.5px; color: #4c685e; display: flex; gap: 6px; font-weight: 600;
+    }
+    body.mood-night .env-meters { color: #9fc7bc; }
+    .speed-group { display: flex; gap: 3px; }
+    .speed-group .hud-btn { padding: 3px 7px; font-size: 11px; }
+    .time-tape {
+      position: relative; height: 24px; border-radius: 7px; overflow: hidden;
+      background: linear-gradient(90deg, rgba(63,109,96,0.14), rgba(63,109,96,0.06));
+      border: 1px solid rgba(56, 72, 67, 0.22);
+      cursor: ew-resize; user-select: none; touch-action: none;
+    }
+    body.mood-night .time-tape {
+      background: linear-gradient(90deg, rgba(120,200,180,0.16), rgba(30,54,68,0.45));
+      border-color: rgba(150, 224, 204, 0.26);
+    }
+    .time-tape.ratchet-lock {
+      animation: ratchetShake 0.24s ease;
+      border-color: #c96446 !important;
+    }
+    @keyframes ratchetShake {
+      0%, 100% { transform: translateX(0); }
+      30% { transform: translateX(-4px); }
+      65% { transform: translateX(3px); }
+    }
+    .time-tape-track {
+      position: absolute; inset: 0; pointer-events: none;
+    }
+    .time-tape-pointer {
+      position: absolute; left: 18px; top: 0; bottom: 0; width: 2px;
+      background: #c95d3e; box-shadow: 0 0 6px rgba(201,93,62,0.55); pointer-events: none;
+    }
+    .time-tape-label {
+      position: absolute; right: 7px; top: 50%; transform: translateY(-50%);
+      font-size: 10px; font-weight: 600; color: rgba(45, 66, 59, 0.68); pointer-events: none;
+    }
+    body.mood-night .time-tape-label { color: rgba(208, 236, 228, 0.72); }
+    .time-tick {
+      position: absolute; top: 3px; font-size: 9.5px; font-weight: 600;
+      color: #3a564d; white-space: nowrap; transform: translateX(-50%);
+    }
+    body.mood-night .time-tick { color: #b7dcd1; }
+    .hud-topbar {
+      display: flex; align-items: center; gap: 6px; padding: 5px 8px;
+      background: rgba(252, 250, 240, 0.88); border-radius: 12px;
+      border: 1px solid rgba(56, 72, 67, 0.16);
+      box-shadow: 0 4px 16px rgba(24, 40, 35, 0.12);
+      backdrop-filter: blur(8px);
+      pointer-events: auto;
+    }
+    body.mood-night .hud-topbar {
+      background: rgba(18, 33, 44, 0.88); border-color: rgba(164, 214, 200, 0.22);
+    }
+    .hud-drawer {
+      display: none; flex-direction: column; gap: 7px; max-width: 392px;
+      max-height: calc(100vh - 76px); overflow-y: auto; padding: 8px;
+      background: rgba(252, 250, 240, 0.90); border-radius: 12px;
+      border: 1px solid rgba(56, 72, 67, 0.16);
+      box-shadow: 0 8px 26px rgba(20, 36, 31, 0.16);
+      backdrop-filter: blur(10px);
+      pointer-events: auto;
+    }
+    body.mood-night .hud-drawer {
+      background: rgba(16, 30, 40, 0.90); border-color: rgba(164, 214, 200, 0.22);
+    }
+    .hud-drawer.open { display: flex; }
+    .hud-drawer .hud-panel {
+      background: rgba(255, 253, 246, 0.55); box-shadow: none; padding: 6px 8px;
+    }
+    body.mood-night .hud-drawer .hud-panel {
+      background: rgba(26, 44, 56, 0.55);
+    }
+    .hud-sec-title {
+      font-size: 10.5px; font-weight: 700; letter-spacing: 0.04em;
+      color: #46665c; margin: 2px 2px -2px;
+    }
+    body.mood-night .hud-sec-title { color: #9bc4b8; }
+    aside.hud.hud-hidden > *:not(#hudRestoreWrap) { display: none !important; }
+    #hudRestoreWrap { display: none; }
+    aside.hud.hud-hidden #hudRestoreWrap { display: flex; }
+    .hud-hint {
+      font-size: 11px; color: #475f57; padding: 4px 9px;
+      background: rgba(252, 250, 240, 0.78); border-radius: 8px;
+      border: 1px solid rgba(56, 72, 67, 0.12);
+    }
+    body.mood-night .hud-hint {
+      background: rgba(18, 33, 44, 0.78); color: #a7c9bf;
+      border-color: rgba(164, 214, 200, 0.16);
+    }
+    .fp-btn { background: #3f6d60 !important; color: #fffcf0 !important; border-color: #3f6d60 !important; }
+    .fp-btn.in-fp { background: #b8563c !important; border-color: #b8563c !important; }
+    #fpCrosshair {
+      position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+      width: 10px; height: 10px; border-radius: 50%;
+      border: 2px solid rgba(255, 252, 240, 0.92);
+      box-shadow: 0 0 6px rgba(24, 40, 35, 0.65);
+      pointer-events: none; z-index: 20; display: none;
+      transition: transform 0.12s ease, border-color 0.12s ease;
+    }
+    #fpCrosshair.hot { transform: translate(-50%, -50%) scale(1.45); border-color: #ffe28a; }
+    #fpPrompt {
+      position: fixed; left: 50%; top: calc(50% + 22px); transform: translateX(-50%);
+      padding: 6px 13px; border-radius: 20px;
+      background: rgba(24, 42, 38, 0.84); color: #fffcf0;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Yu Gothic", sans-serif;
+      font-size: 13px; font-weight: 600; letter-spacing: 0.02em;
+      pointer-events: none; z-index: 20; display: none;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+    }
+    #fpToast {
+      position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%) translateY(12px);
+      max-width: 460px; padding: 10px 18px; border-radius: 12px;
+      background: rgba(252, 248, 236, 0.93); color: #2b3f39;
+      border: 1px solid rgba(63, 109, 96, 0.28);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Yu Gothic", serif;
+      font-size: 13.5px; line-height: 1.55; text-align: center;
+      pointer-events: none; z-index: 22; opacity: 0;
+      transition: opacity 0.35s ease, transform 0.35s ease;
+      box-shadow: 0 8px 24px rgba(20, 36, 31, 0.18);
+    }
+    body.mood-night #fpToast {
+      background: rgba(18, 34, 44, 0.92); color: #def2ec;
+      border-color: rgba(140, 236, 210, 0.32);
+    }
+    #fpToast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+    #underwaterOverlay {
+      position: fixed; inset: 0; z-index: 12; pointer-events: none;
+      background: radial-gradient(circle at 50% 42%, rgba(46, 138, 146, 0.28), rgba(14, 62, 74, 0.62));
+      opacity: 0; transition: opacity 0.22s ease;
+    }
+    #fpHelp {
+      position: fixed; left: 14px; bottom: 14px; z-index: 15;
+      padding: 7px 12px; border-radius: 9px;
+      background: rgba(24, 42, 38, 0.78); color: #eef7f3;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Yu Gothic", sans-serif;
+      font-size: 12px; pointer-events: none; display: none;
+    }
+    #codexDrawer {
+      position: fixed; top: 14px; left: 14px; z-index: 25;
+      width: 310px; max-height: calc(100vh - 70px); overflow-y: auto;
+      padding: 14px 16px; border-radius: 12px;
+      background: rgba(252, 249, 239, 0.94); color: #2b3f39;
+      border: 1px solid rgba(56, 72, 67, 0.22);
+      box-shadow: 0 10px 28px rgba(20, 36, 31, 0.22);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Yu Gothic", serif;
+      display: none;
+    }
+    body.mood-night #codexDrawer {
+      background: rgba(16, 30, 40, 0.94); color: #dceee8;
+      border-color: rgba(150, 224, 204, 0.28);
+    }
+    #codexDrawer h3 { margin: 0 0 8px 0; font-size: 14px; display: flex; justify-content: space-between; align-items: center; }
+    .codex-item {
+      padding: 8px 9px; margin-bottom: 7px; border-radius: 8px;
+      background: rgba(63, 109, 96, 0.08); border-left: 3px solid #4e8d79;
+      font-size: 12px; line-height: 1.5;
+    }
+    .codex-item.locked { opacity: 0.55; border-left-color: #9aa8a3; font-style: italic; }
+    .codex-item strong { display: block; font-size: 12.5px; margin-bottom: 2px; }
+    #colliderLegend {
+      position: fixed; left: 14px; bottom: 52px; z-index: 30;
+      padding: 10px 13px; border-radius: 11px;
+      background: rgba(252, 249, 239, 0.93); color: #243832;
+      border: 1px solid rgba(56, 72, 67, 0.24);
+      box-shadow: 0 8px 24px rgba(18, 34, 29, 0.20);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Yu Gothic", sans-serif;
+      font-size: 12px; line-height: 1.65;
+      pointer-events: auto; display: none; min-width: 225px;
+      user-select: none;
+    }
+    body.mood-night #colliderLegend {
+      background: rgba(16, 30, 40, 0.92); color: #dceee8;
+      border-color: rgba(150, 224, 204, 0.28);
+    }
+    #colliderLegend .cl-title {
+      font-weight: 700; font-size: 12.5px; margin-bottom: 6px;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    #colliderLegend label {
+      display: flex; align-items: center; gap: 6px; cursor: pointer;
+      padding: 2px 0;
+    }
+    #colliderLegend .cl-dot {
+      width: 10px; height: 10px; border-radius: 3px; display: inline-block; flex-shrink: 0;
+    }
+    #colliderLegend .cl-cnt {
+      margin-left: auto; opacity: 0.72; font-variant-numeric: tabular-nums; font-size: 11px;
+    }
+    main { position: relative; isolation: isolate; }
+    canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+    canvas:active { cursor: grabbing; }
+  </style>
+</head>
+<body>
+  <main id="street" aria-label="被自然收回的ひかり坂街区。拖动旋转，滚轮缩放，右键拖动平移。"></main>
+  <aside class="hud" id="mainHudAside" aria-label="街区视角与时段控制">
+    <div id="hudRestoreWrap" class="hud-topbar">
+      <button class="hud-btn" id="hudRestoreBtn" title="显示控制栏 (H)">👁 显示界面 [H]</button>
+    </div>
+    <div class="hud-topbar">
+      <div class="clock-readout" id="clockReadout" style="font-size:11.5px;white-space:nowrap;">Day 1 · 13:30 ☀️ 白昼</div>
+      <button class="hud-btn fp-btn" id="fpToggleBtn" style="white-space:nowrap;">🚶 漫游(V)</button>
+      <button class="hud-btn" id="colliderVisBtn" style="white-space:nowrap;" title="可视化全部物体碰撞盒 (快捷键 B)">🔲 碰撞盒(B)</button>
+      <button class="hud-btn" id="hudDrawerToggle" style="white-space:nowrap;" aria-expanded="false">⚙️ 场景控制 ▾</button>
+      <button class="hud-btn" id="hudHideBtn" title="隐藏全部 UI (H)" style="padding:4px 7px;">👁</button>
+    </div>
+    <div class="hud-drawer" id="hudDrawerBody">
+      <div class="hud-sec-title">⏱️ 时间 &amp; 天气</div>
+      <div class="hud-panel time-panel" id="timeClockPanel">
+        <div class="time-row">
+          <div class="speed-group" id="speedButtons">
+            <button class="hud-btn" data-speed="0" title="暂停时间">⏸</button>
+            <button class="hud-btn active" data-speed="1" title="正常流速">1x</button>
+            <button class="hud-btn" data-speed="10" title="10倍速观察雨雪与避难">10x</button>
+            <button class="hud-btn" data-speed="60" title="60倍速延时摄影">60x</button>
+          </div>
+          <div class="env-meters" id="envMeters">💧0% ❄0% 🧊0%</div>
+        </div>
+        <div class="time-tape" id="timeTape" title="向右拖动单向推进时间（时间不可倒流）">
+          <div class="time-tape-track" id="timeTapeTrack"></div>
+          <div class="time-tape-pointer"></div>
+          <div class="time-tape-label">向右拨动推进 →</div>
+        </div>
+        <div class="time-row">
+          <div class="speed-group" id="moodButtons">
+            <button class="hud-btn" data-mood="dawn" title="快进至下一个黎明 05:30">🌅 黎明</button>
+            <button class="hud-btn active" data-mood="day" title="快进至下一个午后 13:00">☀️ 午后</button>
+            <button class="hud-btn" data-mood="dusk" title="快进至下一个黄昏 17:30">🌇 黄昏</button>
+            <button class="hud-btn" data-mood="night" title="快进至下一个深夜 22:00">🌙 深夜</button>
+          </div>
+        </div>
+      </div>
+      <div class="hud-panel" id="weatherButtons">
+        <button class="hud-btn active" data-weather="clear">☀️ 晴朗</button>
+        <button class="hud-btn" data-weather="rain">🌧️ 细雨</button>
+        <button class="hud-btn" data-weather="sunshower">🌈 太阳雨</button>
+        <button class="hud-btn" data-weather="storm">⛈️ 雷暴雨</button>
+        <button class="hud-btn" data-weather="windy">🌬️ 强风</button>
+        <button class="hud-btn" data-weather="snow">❄️ 降雪</button>
+        <button class="hud-btn" data-weather="snowAfter">⛄ 雪后初霁</button>
+      </div>
+      <div class="hud-sec-title">🌊 河道水位</div>
+      <div class="hud-panel" style="align-items:center;gap:8px;padding:5px 10px;">
+        <input type="range" id="waterLevelSlider" min="-3.50" max="-1.65" step="0.02" value="-2.15" style="flex:1;accent-color:#4b9694;cursor:pointer;" title="拖动调节ひかり川水位（漫过暗渠将倒灌入书店地下室）">
+        <span id="waterLevelLabel" style="font-size:11px;color:#3b5a57;min-width:74px;text-align:right;font-variant-numeric:tabular-nums;">平水 -2.15m</span>
+      </div>
+      <div class="hud-sec-title">🎥 场景视角</div>
+      <div class="hud-panel" id="camButtons">
+        <button class="hud-btn" data-cam="front">正视全景</button>
+        <button class="hud-btn active" data-cam="iso">等轴测全景</button>
+        <button class="hud-btn" data-cam="westHill">⛰️ 西山全景</button>
+        <button class="hud-btn" data-cam="northRiver">🌊 北岸铁桥</button>
+        <button class="hud-btn" data-cam="eastBuilding">纯喫茶&amp;旧书店</button>
+        <button class="hud-btn" data-cam="train">高架单轨电车</button>
+        <button class="hud-btn" data-cam="southPark">破败公园&amp;站口</button>
+        <button class="hud-btn" data-cam="subway">地下地铁站</button>
+        <button class="hud-btn" data-cam="underworld">北侧地下秘境</button>
+        <button class="hud-btn" data-cam="pierRuins">🏗️ 桥墩废墟</button>
+        <button class="hud-btn" data-cam="derailedCar3">🚃 脱轨3号车</button>
+        <button class="hud-btn" data-cam="schoolCampus">🏫 L型校舍</button>
+      </div>
+      <div class="hud-sec-title">📖 档案 &amp; 音效</div>
+      <div class="hud-panel">
+        <button class="hud-btn" id="codexBtn">📖 记忆档案 0/10</button>
+        <button class="hud-btn" id="audioToggleBtn">🔊 环境音</button>
+      </div>
+      <div class="hud-hint" id="hudHintText">拖动旋转 · 滚轮缩放 · 右键平移 · V 漫游 · H 隐藏界面</div>
+    </div>
+  </aside>
+  <div id="colliderLegend" aria-label="碰撞盒可视化图层控制">
+    <div class="cl-title">
+      <span>🔲 碰撞盒可视化 [B]</span>
+      <button class="hud-btn" id="colliderCloseBtn" style="padding:2px 6px;font-size:11px;">✕</button>
+    </div>
+    <label><input type="checkbox" id="clChkHK" checked><span class="cl-dot" style="background:#22ff88;"></span>动物障碍盒 (HK.Collide)<span class="cl-cnt" id="clCntHK">0</span></label>
+    <label><input type="checkbox" id="clChkRock" checked><span class="cl-dot" style="background:#c084fc;"></span>可踩踏高度场(石/木)<span class="cl-cnt" id="clCntRock">0</span></label>
+    <label><input type="checkbox" id="clChkFP" checked><span class="cl-dot" style="background:#38bdf8;"></span>地形/建筑静态盒 (FP)<span class="cl-cnt" id="clCntFP">0</span></label>
+    <label><input type="checkbox" id="clChkDyn" checked><span class="cl-dot" style="background:#ff9500;"></span>动态动物碰撞圈<span class="cl-cnt" id="clCntDyn">0</span></label>
+    <label><input type="checkbox" id="clChkHit"><span class="cl-dot" style="background:#facc15;"></span>动物点击交互球<span class="cl-cnt" id="clCntHit">0</span></label>
+  </div>
+  <script>
+    (function () {
+      const aside = document.getElementById('mainHudAside');
+      const toggleBtn = document.getElementById('hudDrawerToggle');
+      const drawer = document.getElementById('hudDrawerBody');
+      const hideBtn = document.getElementById('hudHideBtn');
+      const restoreBtn = document.getElementById('hudRestoreBtn');
+      if (toggleBtn && drawer) {
+        toggleBtn.addEventListener('click', () => {
+          const open = drawer.classList.toggle('open');
+          toggleBtn.setAttribute('aria-expanded', String(open));
+          toggleBtn.textContent = open ? '⚙️ 场景控制 ▴' : '⚙️ 场景控制 ▾';
+        });
+      }
+      const toggleHide = () => { if (aside) aside.classList.toggle('hud-hidden'); };
+      if (hideBtn) hideBtn.addEventListener('click', toggleHide);
+      if (restoreBtn) restoreBtn.addEventListener('click', toggleHide);
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'h' || e.key === 'H') {
+          if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+          toggleHide();
+        }
+      });
+    })();
+  </script>
+  <div id="fpCrosshair"></div>
+  <div id="fpPrompt"></div>
+  <div id="underwaterOverlay"></div>
+  <div id="fpToast"></div>
+  <div id="fpHelp">WASD 移动 · C 蹲伏(钻暗渠) · 水中 Space上浮 / Shift下潜 · 鼠标环顾 · E 交互/拾取 · G 抛掷 · F 手电筒 · V 返回沙盘</div>
+  <aside id="codexDrawer" aria-label="战后记忆档案"></aside>
+  <!-- Three.js and addons, distributed under the MIT License.
+The MIT License
+
+Copyright © 2010-2026 three.js authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+  -->

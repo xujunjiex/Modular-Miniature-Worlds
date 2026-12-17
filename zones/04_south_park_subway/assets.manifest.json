@@ -1,0 +1,268 @@
+{
+  "schemaVersion": "2.1",
+  "zoneId": "04_south_park_subway",
+  "ownership": "zone-private",
+  "note": "此区块独立资产库清单；任何新增/修改的道具、建筑构件、交互体与本区专属小动物均归属本区块目录。",
+  "stats": {
+    "namedNodes": 23,
+    "interactables": 0,
+    "localBuilders": 3,
+    "linesOfCode": 1307
+  },
+  "namedNodes": [
+    {
+      "name": "南侧公园地铁地台与切面",
+      "kind": "group",
+      "approxPos": [
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    {
+      "name": "西南破败口袋公园与地铁南口",
+      "kind": "group",
+      "approxPos": [
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    {
+      "name": "倒塌砖混残墙",
+      "kind": "group",
+      "approxPos": [
+        "-6.72",
+        "0.08",
+        "15.35"
+      ]
+    },
+    {
+      "name": "旧公用电话亭",
+      "kind": "group",
+      "approxPos": [
+        "-6.15",
+        "0.15",
+        "8.45"
+      ]
+    },
+    {
+      "name": "锈蚀破败儿童滑梯",
+      "kind": "group",
+      "approxPos": [
+        "-4.6",
+        "0.09",
+        "12.6"
+      ]
+    },
+    {
+      "name": "破损秋千架",
+      "kind": "group",
+      "approxPos": [
+        "0.65",
+        "0.12",
+        "14.5"
+      ]
+    },
+    {
+      "name": "侧翻公园木椅",
+      "kind": "group",
+      "approxPos": [
+        "-3.15",
+        "0.35",
+        "15.85"
+      ]
+    },
+    {
+      "name": "倾倒公园路灯",
+      "kind": "group",
+      "approxPos": [
+        "-5.95",
+        "0.10",
+        "14.35"
+      ]
+    },
+    {
+      "name": "枯死老树",
+      "kind": "group",
+      "approxPos": [
+        "-5.55",
+        "0.09",
+        "16.25"
+      ]
+    },
+    {
+      "name": "地铁南口楼梯亭",
+      "kind": "group",
+      "approxPos": [
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    {
+      "name": "地铁站口立牌",
+      "kind": "group",
+      "approxPos": [
+        "3.25",
+        "0.14",
+        "8.15"
+      ]
+    },
+    {
+      "name": "地铁通风井",
+      "kind": "group",
+      "approxPos": [
+        "6.8",
+        "0.14",
+        "14.8"
+      ]
+    },
+    {
+      "name": "地下东西向地铁站全剖面",
+      "kind": "group",
+      "approxPos": [
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    {
+      "name": "巨榕地下生态洞穴",
+      "kind": "group",
+      "approxPos": [
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    {
+      "name": "砖砌暗渠出水口",
+      "kind": "group",
+      "approxPos": [
+        "-0.52",
+        "-2.85",
+        "-4.35"
+      ]
+    },
+    {
+      "name": "书店与纯喫茶秘密地下室",
+      "kind": "group",
+      "approxPos": [
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    {
+      "name": "古书修复工作台",
+      "kind": "group",
+      "approxPos": [
+        "9.75",
+        "-4.22",
+        "-4.55"
+      ]
+    },
+    {
+      "name": "地下东西向地铁车厢",
+      "kind": "group",
+      "approxPos": [
+        "-2.9",
+        "-2.74",
+        "trackZ"
+      ]
+    },
+    {
+      "name": "昭和地铁驾驶台",
+      "kind": "group",
+      "approxPos": [
+        "2.84",
+        "-0.82",
+        "-0.18"
+      ]
+    },
+    {
+      "name": "地铁主控拉杆",
+      "kind": "group",
+      "approxPos": [
+        "-0.06",
+        "0.79",
+        "-0.34"
+      ]
+    },
+    {
+      "name": "南侧公园过渡荒地_静态",
+      "kind": "group",
+      "approxPos": [
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    {
+      "name": "倾倒铁皮垃圾桶",
+      "kind": "group",
+      "approxPos": [
+        "13.48",
+        "0.252",
+        "10.65"
+      ]
+    },
+    {
+      "name": "倒地安全锥",
+      "kind": "group",
+      "approxPos": [
+        "13.35",
+        "0.075",
+        "13.65"
+      ]
+    }
+  ],
+  "interactables": [],
+  "localBuilders": [
+    "buildSouthParkGround",
+    "addSlenderGrassTuft",
+    "addStemmedDandelion"
+  ],
+  "localMaterialTables": [],
+  "structures": [
+    "南侧公园地铁地台与切面",
+    "西南破败口袋公园与地铁南口",
+    "倒塌砖混残墙",
+    "旧公用电话亭",
+    "锈蚀破败儿童滑梯",
+    "破损秋千架",
+    "侧翻公园木椅",
+    "倾倒公园路灯",
+    "枯死老树",
+    "地铁南口楼梯亭",
+    "地铁站口立牌",
+    "地铁通风井",
+    "地下东西向地铁站主剖面",
+    "地下东西向地铁车厢",
+    "昭和地铁驾驶台",
+    "地铁主控拉杆",
+    "南侧公园过渡荒地_静态",
+    "倾倒铁皮垃圾桶",
+    "倒地安全锥"
+  ],
+  "wildlife": [],
+  "sharedPropsUsed": [
+    {
+      "propSource": "containers_debris/utilityBins",
+      "instances": 2
+    },
+    {
+      "propSource": "street_municipal/guardrail",
+      "instances": 6
+    },
+    {
+      "propSource": "street_municipal/parkBench",
+      "instances": 3
+    },
+    {
+      "propSource": "street_municipal/phoneBooth",
+      "instances": 1
+    }
+  ]
+}

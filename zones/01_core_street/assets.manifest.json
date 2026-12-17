@@ -1,0 +1,407 @@
+{
+  "schemaVersion": "2.1",
+  "zoneId": "01_core_street",
+  "ownership": "zone-private",
+  "note": "此区块独立资产库清单；任何新增/修改的道具、建筑构件、交互体与本区专属小动物均归属本区块目录。",
+  "stats": {
+    "namedNodes": 36,
+    "interactables": 0,
+    "localBuilders": 6,
+    "linesOfCode": 2831
+  },
+  "namedNodes": [
+    {
+      "name": "街道与地层",
+      "kind": "group",
+      "approxPos": [
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    {
+      "name": "沿街石阶",
+      "kind": "group",
+      "approxPos": [
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    {
+      "name": "雨水口",
+      "kind": "group",
+      "approxPos": [
+        "5.79",
+        ".066",
+        "2.45"
+      ]
+    },
+    {
+      "name": "被顶开的井盖",
+      "kind": "group",
+      "approxPos": [
+        "4.64",
+        ".069",
+        "2.65"
+      ]
+    },
+    {
+      "name": "みずき商店・建築剖面",
+      "kind": "group",
+      "approxPos": [
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    {
+      "name": "后立面",
+      "kind": "group",
+      "approxPos": [
+        "-2.28",
+        ".26",
+        "-6.045"
+      ]
+    },
+    {
+      "name": "西立面",
+      "kind": "group",
+      "approxPos": [
+        "-6.024",
+        ".26",
+        "-2.37"
+      ]
+    },
+    {
+      "name": "东立面断口",
+      "kind": "group",
+      "approxPos": [
+        "1.35",
+        "0",
+        "-6.16"
+      ]
+    },
+    {
+      "name": "零悬空藤蔓",
+      "kind": "group",
+      "approxPos": [
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    {
+      "name": "商店旧招牌",
+      "kind": "group",
+      "approxPos": [
+        "-4.88",
+        "2.58",
+        "1.286"
+      ]
+    },
+    {
+      "name": "断桥残段",
+      "kind": "group",
+      "approxPos": [
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    {
+      "name": "室内陈设",
+      "kind": "group",
+      "approxPos": [
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    {
+      "name": "锈蚀冰柜",
+      "kind": "group",
+      "approxPos": [
+        "-3.18",
+        ".365",
+        ".19"
+      ]
+    },
+    {
+      "name": "翻倒的桌椅",
+      "kind": "group",
+      "approxPos": [
+        ".49",
+        ".437",
+        "-.09"
+      ]
+    },
+    {
+      "name": "旧沙发",
+      "kind": "group",
+      "approxPos": [
+        "-4.64",
+        "2.686",
+        "-2.47"
+      ]
+    },
+    {
+      "name": "旧钢琴",
+      "kind": "group",
+      "approxPos": [
+        "-3.53",
+        "2.687",
+        "-1.39"
+      ]
+    },
+    {
+      "name": "阁楼的读书桌",
+      "kind": "group",
+      "approxPos": [
+        "-4.97",
+        "5.04",
+        "-3.40"
+      ]
+    },
+    {
+      "name": "路边物件",
+      "kind": "group",
+      "approxPos": [
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    {
+      "name": "破窗自动贩卖机",
+      "kind": "group",
+      "approxPos": [
+        "1.51",
+        ".29",
+        "1.23"
+      ]
+    },
+    {
+      "name": "被藤蔓吞没的报刊亭",
+      "kind": "group",
+      "approxPos": [
+        "-5.76",
+        ".17",
+        "2.33"
+      ]
+    },
+    {
+      "name": "半埋旧汽车",
+      "kind": "group",
+      "approxPos": [
+        "-4.42",
+        ".141",
+        "4.98"
+      ]
+    },
+    {
+      "name": "旧自行车",
+      "kind": "group",
+      "approxPos": [
+        "2.90",
+        ".270",
+        "-1.24"
+      ]
+    },
+    {
+      "name": "公交站牌",
+      "kind": "group",
+      "approxPos": [
+        "7.38",
+        ".122",
+        "-.88"
+      ]
+    },
+    {
+      "name": "歪斜信号灯",
+      "kind": "group",
+      "approxPos": [
+        "7.32",
+        ".07",
+        "1.55"
+      ]
+    },
+    {
+      "name": "倾倒路灯",
+      "kind": "group",
+      "approxPos": [
+        "-6.53",
+        ".11",
+        "3.12"
+      ]
+    },
+    {
+      "name": "倒地的霓虹招牌",
+      "kind": "group",
+      "approxPos": [
+        "-1.68",
+        ".118",
+        "3.96"
+      ]
+    },
+    {
+      "name": "折倒的立柱广告牌",
+      "kind": "group",
+      "approxPos": [
+        "6.19",
+        ".125",
+        "-5.66"
+      ]
+    },
+    {
+      "name": "翻倒路障",
+      "kind": "group",
+      "approxPos": [
+        "6.47",
+        ".188",
+        "5.407"
+      ]
+    },
+    {
+      "name": "榕树与绿植",
+      "kind": "group",
+      "approxPos": [
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    {
+      "name": "水、阳光和微风",
+      "kind": "group",
+      "approxPos": [
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    {
+      "name": "裂隙中的水流",
+      "kind": "group",
+      "approxPos": [
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    {
+      "name": "藤蔓与旧电线",
+      "kind": "group",
+      "approxPos": [
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    {
+      "name": "昆虫与小鸟",
+      "kind": "group",
+      "approxPos": [
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    {
+      "name": "街区精细扩展",
+      "kind": "group",
+      "approxPos": [
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    {
+      "name": "核心老街扩展地层与切面",
+      "kind": "group",
+      "approxPos": [
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    {
+      "name": "叶片",
+      "kind": "named_node"
+    }
+  ],
+  "interactables": [],
+  "localBuilders": [
+    "buildGroundedWallVine",
+    "buildAnimeHorizonRing",
+    "buildGuardrailUnit",
+    "buildCutWall",
+    "buildDetailedCat",
+    "buildEgretLeg"
+  ],
+  "localMaterialTables": [
+    "EM"
+  ],
+  "structures": [
+    "街道与地层",
+    "沿街石阶",
+    "雨水口",
+    "被顶开的井盖",
+    "みずき商店・建築剖面",
+    "后立面",
+    "西立面",
+    "东立面断口",
+    "零悬空藤蔓",
+    "商店旧招牌",
+    "断桥残段",
+    "室内陈设",
+    "锈蚀冰柜",
+    "翻倒的桌椅",
+    "旧沙发",
+    "旧钢琴",
+    "阁楼的读书桌",
+    "路边物件",
+    "破窗自动贩卖机",
+    "被藤蔓吞没的报刊亭",
+    "半埋旧汽车",
+    "旧自行车",
+    "公交站牌",
+    "歪斜信号灯",
+    "倾倒路灯",
+    "倒地的霓虹招牌",
+    "折倒的立柱广告牌",
+    "翻倒路障",
+    "榕树与绿植",
+    "水、阳光和微风",
+    "裂隙中的水流",
+    "藤蔓与旧电线",
+    "昆虫与小鸟",
+    "街区精细扩展",
+    "核心老街扩展地层与切面",
+    "巨榕地下生态洞穴",
+    "砖砌暗渠出水口"
+  ],
+  "wildlife": [
+    "洞穴发光小鱼",
+    "蓝斑蝾螈",
+    "洞穴小蝙蝠"
+  ],
+  "sharedPropsUsed": [
+    {
+      "propSource": "street_municipal/guardrail",
+      "instances": 2
+    },
+    {
+      "propSource": "street_municipal/streetPost",
+      "instances": 2
+    },
+    {
+      "propSource": "street_municipal/vendingMachine",
+      "instances": 1
+    },
+    {
+      "propSource": "vehicles_mobility/bicycle",
+      "instances": 1
+    }
+  ]
+}

@@ -1,0 +1,73 @@
+{
+  "id": "04_south_park_subway",
+  "num": 4,
+  "name": "南侧破败口袋公园・地铁南口・地下站台与溶洞剖面",
+  "bounds": {
+    "x": [
+      -7.25,
+      14.8
+    ],
+    "z": [
+      7.25,
+      18.0
+    ],
+    "baseY": -4.75,
+    "streetY": 0.055
+  },
+  "uses": [
+    "water_spec"
+  ],
+  "defaultCamera": {
+    "pos": [
+      2.2,
+      11.2,
+      34.0
+    ],
+    "target": [
+      3.5,
+      0.9,
+      13.0
+    ],
+    "zoom": 1.65
+  },
+  "seams": {
+    "north": {
+      "neighbor": "01_core_street",
+      "edgeZ": 7.25,
+      "elevation": 0.055
+    },
+    "east": {
+      "neighbor": "03_viaduct_rail",
+      "edgeX": 14.8,
+      "elevation": 0.055
+    },
+    "west": {
+      "neighbor": "05_west_shrine",
+      "edgeX": -7.25,
+      "elevation": 0.055
+    }
+  },
+  "color": "#89c2a3",
+  "status": "committed",
+  "assetsDir": "assets/",
+  "assetsManifest": "assets.manifest.json",
+  "entry": "layout.js",
+  "wildlifeSpawns": [
+    "butterflies",
+    "salamander",
+    "bat",
+    "underground_fish"
+  ],
+  "spawnPoint": {
+    "x": 1.5,
+    "y": 0.12,
+    "z": 12.0,
+    "yaw": 0.0
+  },
+  "propPacks": [
+    "foliage_erosion",
+    "street_municipal",
+    "containers_debris",
+    "industrial_infra"
+  ]
+}

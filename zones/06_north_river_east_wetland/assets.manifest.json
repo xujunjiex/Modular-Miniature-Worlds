@@ -1,0 +1,213 @@
+{
+  "schemaVersion": "2.1",
+  "zoneId": "06_north_river_east_wetland",
+  "ownership": "zone-private",
+  "note": "此区块独立资产库清单；任何新增/修改的道具、建筑构件、交互体与本区专属小动物均归属本区块目录。",
+  "stats": {
+    "namedNodes": 15,
+    "interactables": 5,
+    "localBuilders": 23,
+    "linesOfCode": 6164
+  },
+  "namedNodes": [
+    {
+      "name": "北侧水岸、西北里山与跨河断桥_静态",
+      "kind": "group",
+      "approxPos": [
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    {
+      "name": "北侧水岸动态、水体Shader与交互",
+      "kind": "group",
+      "approxPos": [
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    {
+      "name": "昭和铸铁井盖",
+      "kind": "group",
+      "approxPos": [
+        "mx",
+        "my",
+        "mz"
+      ]
+    },
+    {
+      "name": "掉落地下室地面的破损圆形防水盖",
+      "kind": "group",
+      "approxPos": [
+        "9.75",
+        "-4.17",
+        "-6.05"
+      ]
+    },
+    {
+      "name": "北岸码头蓝水桶",
+      "kind": "group",
+      "approxPos": [
+        "8.75",
+        "-1.14",
+        "-16.25"
+      ]
+    },
+    {
+      "name": "钢桥缓折屈曲段1",
+      "kind": "group",
+      "approxPos": [
+        "railX",
+        "4.98",
+        "-25.55"
+      ]
+    },
+    {
+      "name": "钢桥搭墩塌落段2",
+      "kind": "group",
+      "approxPos": [
+        "railX - 0.08",
+        "4.16",
+        "-28.64"
+      ]
+    },
+    {
+      "name": "坠河撕裂钢桁架架构",
+      "kind": "group",
+      "approxPos": [
+        "13.55",
+        "bedY + 0.35",
+        "-29.85"
+      ]
+    },
+    {
+      "name": "东侧扩展区_静态",
+      "kind": "group",
+      "approxPos": [
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    {
+      "name": "东侧扩展区_动态",
+      "kind": "group",
+      "approxPos": [
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    {
+      "name": "可进入折弯脱轨第3节尾车",
+      "kind": "group",
+      "approxPos": [
+        "cMid.x",
+        "cMid.y + 0.96",
+        "cMid.z"
+      ]
+    },
+    {
+      "name": "3号车独立车顶受电弓",
+      "kind": "group",
+      "approxPos": [
+        "0.02",
+        "1.19",
+        "1.10"
+      ]
+    },
+    {
+      "name": "3号车折弯前段铰点",
+      "kind": "group",
+      "approxPos": [
+        "0",
+        "-0.04",
+        "-0.55"
+      ]
+    },
+    {
+      "name": "栈道倾倒锈铁水桶",
+      "kind": "group",
+      "approxPos": [
+        "dockX + 0.54",
+        "-0.10",
+        "-17.32"
+      ]
+    },
+    {
+      "name": "北岸半浮旧自行车",
+      "kind": "named_node"
+    }
+  ],
+  "interactables": [
+    "西北石阶木栏杆",
+    "[E] 推动水面旧自行车",
+    "[E] 惊飞沙洲白鹭",
+    "[E] 观察木桩翠鸟捕鱼",
+    "[E] 检视砸落地面的圆形防水盖"
+  ],
+  "localBuilders": [
+    "buildNorthWhitebox",
+    "makeNorthSignTex",
+    "buildGuardrail",
+    "makeWeatheredWallTex",
+    "buildRiverHeadwall",
+    "buildBasementNorthWall",
+    "buildRiverBedMesh",
+    "addStrataEdge",
+    "buildSandbarDriftwood",
+    "buildNWEgretLeg",
+    "buildDetailedDuck",
+    "buildJaggedParapetBreach",
+    "buildNWMountainFinished",
+    "addStrataWall",
+    "buildNWStoneRetainingWall",
+    "addRailColliders",
+    "addNWCanopy",
+    "buildNWPine",
+    "buildPhase2Round1",
+    "buildEastBankMesh",
+    "buildV63RiverbankAndUnderwaterDecor",
+    "buildShowaCoach",
+    "buildSeamlessGangway"
+  ],
+  "localMaterialTables": [
+    "EP",
+    "WP"
+  ],
+  "structures": [
+    "北侧水岸、西北里山与跨河断桥_静态",
+    "北侧水岸动态、水体Shader与交互",
+    "昭和铸铁井盖",
+    "北岸码头蓝水桶",
+    "钢桥缓折屈曲段1",
+    "钢桥搭墩塌落段2",
+    "坠河撕裂钢桁架架构",
+    "东侧扩展区_静态",
+    "东侧扩展区_动态",
+    "可进入折弯脱轨第3节尾车",
+    "3号车独立车顶受电弓",
+    "3号车折弯前段铰点",
+    "栈道倾倒锈铁水桶"
+  ],
+  "sharedPropsUsed": [
+    {
+      "propSource": "containers_debris/utilityBins",
+      "instances": 1
+    },
+    {
+      "propSource": "street_municipal/parkBench",
+      "instances": 1
+    },
+    {
+      "propSource": "street_municipal/streetPost",
+      "instances": 2
+    },
+    {
+      "propSource": "vehicles_mobility/bicycle",
+      "instances": 1
+    }
+  ]
+}
