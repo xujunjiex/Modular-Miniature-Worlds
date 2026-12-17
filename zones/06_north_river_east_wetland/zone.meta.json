@@ -72,6 +72,7 @@
     "street_municipal",
     "containers_debris",
     "vehicles_mobility",
-    "industrial_infra"
+    "industrial_infra",
+    "shrine_heritage"
   ]
 }

@@ -91,7 +91,7 @@ def lint_repo_redlines(root: Path) -> list:
                 )
 
     # 校验构建/服务工具禁止绕过 tools/runtime_manifest.py 手写硬编码核心物理/统一层脚本路径
-    for tool_name in ("merge.py", "split.py", "dev_server.py"):
+    for tool_name in ("merge.py", "split.py", "dev_server.py", "props_studio.py"):
         tp = root / "tools" / tool_name
         if not tp.exists():
             continue
@@ -99,7 +99,7 @@ def lint_repo_redlines(root: Path) -> list:
         for forbidden in ("core/hk_physics_kernel.js", "core/hk_world_unifier.js"):
             if forbidden in t_txt:
                 violations.append(
-                    f"tools/{tool_name} 硬编码了 '{forbidden}' -> 请改用 tools/runtime_manifest.py 的 get_prop_bundle_files() / get_world_post_zone_files()"
+                    f"tools/{tool_name} 硬编码了 '{forbidden}' -> 请改用 tools/runtime_manifest.py 的 get_studio_script_groups() / get_prop_bundle_files() / get_world_post_zone_files()"
                 )
     return violations
 
@@ -211,6 +211,14 @@ def main():
     if violations:
         raise SystemExit("[FAIL] 仓库红线静态门禁未通过:\n  - " + "\n  - ".join(violations))
     print("  [PASS] Repo Redline Lint (05 lighting T/THREE, 04 raycast, collider schema, SSOT loader, manifest)")
+    # 0c2. 8 区 zone.meta.json propPacks 100% 覆盖 layout.js 中 HKProps.build* 调用门禁
+    amp_script = ROOT / "tools" / "audit_map_props.py"
+    if amp_script.exists():
+        r_amp = subprocess.run([sys.executable, str(amp_script), "--check-packs"], cwd=str(ROOT), capture_output=True, text=True)
+        if r_amp.returncode != 0:
+            raise SystemExit(f"[FAIL] audit_map_props --check-packs 未通过:\n{r_amp.stdout}\n{r_amp.stderr}")
+        amp_lines = [ln.strip() for ln in r_amp.stdout.splitlines() if ln.strip()]
+        print(f"  [PASS] {amp_lines[-1] if amp_lines else 'audit_map_props --check-packs OK'}")
     # L-SUB1 / L-SUB2: Forbid stripping child colliders or replacing cafeTable with coarse OBB
     sub_lint_errs = []
     for jsf in sorted((ROOT / "core" / "props").rglob("*.js")):

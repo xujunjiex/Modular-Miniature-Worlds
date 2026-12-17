@@ -150,6 +150,35 @@ def get_prop_bundle_files(
     return files
 
 
+def get_studio_script_groups(
+    manifest: Optional[dict] = None,
+    selected_ids: Optional[Iterable[str]] = None,
+) -> Dict[str, List[str]]:
+    """返回 Prop Studio 本地展厅与单文件导出的唯一加载清单（单一真源）。
+
+    顺序与主世界对齐：shared_props + 物理内核/统一运行时 -> runtimePre -> packs ->
+    runtimePost -> hk_world_unifier（在 runtimePost 之后、Studio UI/studioOnlyRuntime 之前）。
+    """
+    m = manifest if manifest is not None else load_prop_manifest()
+    selected_pack_entries = get_prop_pack_entries(m, selected_ids=selected_ids)
+    runtime_post = list(m.get("runtimePost", []))
+    if selected_ids is not None:
+        chosen = {p.get("id") for p in selected_pack_entries}
+        runtime_post = [
+            rf
+            for rf in runtime_post
+            if RUNTIME_POST_PACK_MAP.get(rf) is None or (RUNTIME_POST_PACK_MAP[rf] & chosen)
+        ]
+    return {
+        "core_pre": ["core/shared_props.js"] + list(CORE_PHYSICS_FILES) + list(CORE_RUNTIME_FILES),
+        "runtime_pre": list(m.get("runtimePre", [])),
+        "packs": [p["file"] for p in selected_pack_entries],
+        "runtime_post": runtime_post,
+        "post_world": ["core/hk_world_unifier.js"],
+        "studio_only": list(m.get("studioOnlyRuntime", [])),
+    }
+
+
 def get_world_post_zone_files() -> List[str]:
     """返回主世界/单区预览在区块脚本之后、wildlife_engine 之前的统一加载顺序。"""
     return list(WORLD_POST_ZONE_FILES)

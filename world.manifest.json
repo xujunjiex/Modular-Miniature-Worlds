@@ -262,7 +262,9 @@
         "foliage_erosion",
         "street_municipal",
         "containers_debris",
-        "industrial_infra"
+        "industrial_infra",
+        "park_playground",
+        "station_campus"
       ],
       "defaultCamera": {
         "pos": [
@@ -330,7 +332,10 @@
         "interior_furnishings",
         "industrial_infra",
         "shrine_heritage",
-        "water_facilities"
+        "water_facilities",
+        "atomic_food_drink",
+        "park_playground",
+        "station_campus"
       ],
       "defaultCamera": {
         "pos": [
@@ -393,7 +398,8 @@
         "street_municipal",
         "containers_debris",
         "vehicles_mobility",
-        "industrial_infra"
+        "industrial_infra",
+        "shrine_heritage"
       ],
       "defaultCamera": {
         "pos": [

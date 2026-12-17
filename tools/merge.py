@@ -328,6 +328,7 @@ def build_world_host_sandbox(out_path: Path):
         read_rel("core/systems_core.js"),
         "\n// === [CORE:world_post_zone] ===\n",
         *[read_rel(rf) for rf in get_world_post_zone_files()],
+        "\nif (window.HKRenderLoop && typeof window.HKRenderLoop.start === 'function') window.HKRenderLoop.start();\n",
         "\n</script>\n</body>\n</html>\n",
     ])
     out_path.parent.mkdir(parents=True, exist_ok=True)

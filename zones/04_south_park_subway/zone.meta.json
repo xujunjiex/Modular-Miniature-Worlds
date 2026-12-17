@@ -68,6 +68,8 @@
     "foliage_erosion",
     "street_municipal",
     "containers_debris",
-    "industrial_infra"
+    "industrial_infra",
+    "park_playground",
+    "station_campus"
   ]
 }

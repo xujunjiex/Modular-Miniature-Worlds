@@ -61,7 +61,34 @@ renderer.domElement.addEventListener('webglcontextrestored',()=>{
 renderer.shadowMap.needsUpdate=true;
 const started=performance.now();
 let lastRender=-Infinity;
+let _rafStarted = false;
+let _rafScheduled = false;
+let _rafLastNow = -1;
+function _scheduleFrame() {
+  if (_rafScheduled) return false;
+  _rafScheduled = true;
+  requestAnimationFrame(frame);
+  return true;
+}
+window.HKRenderLoop = {
+  start() {
+    if (_rafStarted || _rafScheduled) return false;
+    _rafStarted = true;
+    return _scheduleFrame();
+  },
+  isRunning() {
+    return _rafStarted;
+  },
+  getFrameCount() {
+    return window.__HIKARI_FRAME_ID || 0;
+  },
+};
 function frame(now) {
+  // Deduplicate externally queued direct requestAnimationFrame(frame) callbacks (wildlife_engine.js / split.py)
+  if (Number.isFinite(now) && now === _rafLastNow) return;
+  _rafLastNow = now;
+  _rafScheduled = false;
+  _rafStarted = true;
   if (window.__HIKARI_WORKBENCH_ACTIVE) {
     const moved = controls.update();
     const pulsed = typeof window.__hikariWorkbenchTick === 'function' ? window.__hikariWorkbenchTick(now) : false;
@@ -71,7 +98,7 @@ function frame(now) {
       lastRender = now;
       dirty = false;
     }
-    requestAnimationFrame(frame);
+    _scheduleFrame();
     return;
   }
   const inFP = (typeof fp !== 'undefined' && fp.active);
@@ -209,6 +236,6 @@ function frame(now) {
     lastRender = now;
     dirty = false;
   }
-  requestAnimationFrame(frame);
+  _scheduleFrame();
 }
 

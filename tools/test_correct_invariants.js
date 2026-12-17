@@ -1418,7 +1418,8 @@ console.log('\n[Class 37] split.py on-demand dependency pruning & studioOnlyRunt
   );
 
   const { execFileSync } = require('child_process');
-  const pyCheck = execFileSync('python3', ['-c', `
+  const pyBin = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+  const pyCheck = execFileSync(pyBin, ['-c', `
 import json, sys
 sys.path.insert(0, 'tools')
 import split, runtime_manifest

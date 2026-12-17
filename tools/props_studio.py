@@ -26,7 +26,7 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
-from runtime_manifest import CORE_RUNTIME_FILES, get_prop_bundle_files, load_prop_manifest
+from runtime_manifest import CORE_PHYSICS_FILES, CORE_RUNTIME_FILES, get_studio_script_groups, load_prop_manifest
 
 ROOT = Path(__file__).resolve().parent.parent
 PROPS_DIR = ROOT / "core" / "props"
@@ -1406,6 +1406,7 @@ STUDIO_UI_JS = r"""
   let wxClock = 0;
   let stormNextFlash = 2.6;
   function loop(now) {
+    window.__HIKARI_FRAME_ID = (window.__HIKARI_FRAME_ID || 0) + 1;
     const dt = Math.min(0.05, (now - last) * 0.001); last = now;
     wxClock += dt;
 
@@ -1595,23 +1596,24 @@ STUDIO_UI_JS = r"""
 def render_local_props_studio_html() -> str:
     """供本地 dev_server 提供的独立 60fps 公共资产库展厅页面 (/props)，直接加载磁盘 12 独立包 + 公共运行时 + Mode B 第一人称。"""
     manifest = load_manifest()
-    pre_tags = "\n".join(f'<script src="/{rf}"></script>' for rf in manifest.get("runtimePre", []))
-    pack_tags = "\n".join(f'<script src="/{p["file"]}"></script>' for p in manifest.get("packs", []))
-    post_tags = "\n".join(f'<script src="/{rf}"></script>' for rf in manifest.get("runtimePost", []))
-    studio_tags = "\n".join(f'<script src="/{rf}"></script>' for rf in manifest.get("studioOnlyRuntime", []))
+    groups = get_studio_script_groups(manifest)
+    core_pre_tags = "".join(f'<script src="/{rf}"></script>\n' for rf in groups["core_pre"])
+    pre_tags = "\n".join(f'<script src="/{rf}"></script>' for rf in groups["runtime_pre"])
+    pack_tags = "\n".join(f'<script src="/{rf}"></script>' for rf in groups["packs"])
+    post_tags = "\n".join(f'<script src="/{rf}"></script>' for rf in groups["runtime_post"])
+    post_world_tags = "\n".join(f'<script src="/{rf}"></script>' for rf in groups["post_world"])
+    studio_tags = "\n".join(f'<script src="/{rf}"></script>' for rf in groups["studio_only"])
     return (
         STUDIO_HTML_HEAD
         + '<script src="/core/three_bundle.js"></script>\n'
         + "<script>\nwindow.HIKARI_PROP_STUDIO_LOCAL = true;\n"
         + STUDIO_ENGINE_JS
         + "\n</script>\n"
-        + '<script src="/core/shared_props.js"></script>\n'
-        + '<script src="/core/hk_physics_kernel.js"></script>\n'
-        + "".join(f'<script src="/{rf}"></script>\n' for rf in CORE_RUNTIME_FILES)
-        + '<script src="/core/hk_world_unifier.js"></script>\n'
+        + core_pre_tags
         + pre_tags + "\n"
         + pack_tags + "\n"
         + post_tags + "\n"
+        + post_world_tags + "\n"
         + "<script>\n"
         + STUDIO_UI_JS
         + "\n</script>\n"
@@ -1624,11 +1626,16 @@ def export_prop_studio_html(pack_ids: list, out_path: Path) -> dict:
     all_packs = manifest.get("packs", [])
     if not pack_ids or pack_ids == ["all"]:
         selected = list(all_packs)
+        selected_ids = None
     else:
         wanted = set(pack_ids)
         selected = [p for p in all_packs if p["id"] in wanted]
         if not selected:
             raise SystemExit(f"[ERROR] 未匹配到任何资产包: {pack_ids}")
+        selected_ids = [p["id"] for p in selected]
+    groups = get_studio_script_groups(manifest, selected_ids=selected_ids)
+    file_to_pack = {p["file"]: p for p in all_packs}
+    selected = [file_to_pack[rf] for rf in groups["packs"] if rf in file_to_pack]
 
     def read_rel(rel: str) -> str:
         return (ROOT / rel).read_text(encoding="utf-8")
@@ -1658,21 +1665,21 @@ def export_prop_studio_html(pack_ids: list, out_path: Path) -> dict:
         read_rel("core/three_bundle.js"),
         "\n</script>\n<script>\n// === [STUDIO_READONLY_ENGINE] ===\n",
         STUDIO_ENGINE_JS,
-        "\n// === [CORE:shared_props] ===\n",
-        read_rel("core/shared_props.js"),
-        "\n// === [CORE:hk_physics_kernel] ===\n",
-        read_rel("core/hk_physics_kernel.js"),
-        "".join(f"\n// === [CORE:{rf}] ===\n" + read_rel(rf) for rf in CORE_RUNTIME_FILES),
-        "\n// === [CORE:hk_world_unifier] ===\n",
-        read_rel("core/hk_world_unifier.js"),
-        *[f"\n// === [PROP_RUNTIME_PRE:{rf}] ===\n" + read_rel(rf) for rf in manifest.get("runtimePre", [])],
+    ]
+    for rf in groups["core_pre"]:
+        parts.append(f"\n// === [CORE:{rf}] ===\n")
+        parts.append(read_rel(rf))
+    for rf in groups["runtime_pre"]:
+        parts.append(f"\n// === [PROP_RUNTIME_PRE:{rf}] ===\n")
+        parts.append(read_rel(rf))
+    parts.extend([
         "\n</script>\n",
         "\n<!-- === [SLOT:PROP_MANIFEST_START] === -->\n",
         '<script id="slot-prop-manifest" type="application/json">\n',
         json.dumps(selected, ensure_ascii=False, indent=2),
         "\n</script>\n",
         "<!-- === [SLOT:PROP_MANIFEST_END] === -->\n",
-    ]
+    ])
 
     for p in selected:
         code = read_rel(p["file"]).rstrip()
@@ -1692,15 +1699,18 @@ def export_prop_studio_html(pack_ids: list, out_path: Path) -> dict:
         "</script>\n"
     )
 
-    for rf in manifest.get("runtimePost", []):
+    for rf in groups["runtime_post"]:
         parts.append(f"\n<script>\n// === [PROP_RUNTIME_POST:{rf}] ===\n" + read_rel(rf).rstrip() + "\n</script>\n")
+
+    for rf in groups["post_world"]:
+        parts.append(f"\n<script>\n// === [CORE_POST_WORLD:{rf}] ===\n" + read_rel(rf).rstrip() + "\n</script>\n")
 
     parts.append(
         "\n<script>\n// === [STUDIO_READONLY_UI] ===\n"
         + STUDIO_UI_JS
         + "\n</script>\n"
     )
-    for rf in manifest.get("studioOnlyRuntime", []):
+    for rf in groups["studio_only"]:
         parts.append(f"\n<script>\n// === [STUDIO_ONLY_RUNTIME:{rf}] ===\n" + read_rel(rf).rstrip() + "\n</script>\n")
 
     body_without_hash = "".join(parts) + "</body>\n</html>\n"
@@ -1730,7 +1740,7 @@ def _check_js_syntax(code: str, label: str):
 def _run_three_smoke_gate(candidate_packs: dict, new_pack_code: str = "") -> dict:
     """门禁 2 & 3：真实 Three.js 全量构建冒烟测试 + 05_SPECIAL_LIGHTING_SPEC.md 受控物理光照门禁。"""
     manifest = load_manifest()
-    all_pack_codes = [("__hk_physics_kernel__", (ROOT / "core/hk_physics_kernel.js").read_text(encoding="utf-8"))]
+    all_pack_codes = [("__hk_physics_kernel__", (ROOT / rf).read_text(encoding="utf-8")) for rf in CORE_PHYSICS_FILES]
     for rf in manifest.get("runtimePre", []):
         all_pack_codes.append((rf, (ROOT / rf).read_text(encoding="utf-8")))
     for p in manifest.get("packs", []):
@@ -1954,7 +1964,7 @@ def ingest_prop_studio(text: str, source_name: str, verify_readonly: bool = True
 
 def main():
     ap = argparse.ArgumentParser(description="光坂町独立公共资产库工坊导出与门禁合入工具 (v1.0)")
-    ap.add_argument("--export", action="store_true", help="导出独立公共资产库工坊单 HTML")
+    ap.add_argument("--export", nargs="?", const="__ALL__", default=None, help="导出独立公共资产库工坊单 HTML（可选 all 或包 ID 逗号列表）")
     ap.add_argument("--packs", type=str, default="all", help="导出的资产包 ID，逗号分隔或 all")
     ap.add_argument("--out", type=Path, help="输出单 HTML 路径")
     ap.add_argument("--ingest", type=Path, help="交回的完整资产库工坊 HTML（带 SHA-256 验签）")
@@ -1962,8 +1972,10 @@ def main():
     ap.add_argument("--allow-core-diff", action="store_true", help="忽略只读区 SHA-256 报警（慎用）")
     args = ap.parse_args()
 
-    if args.export:
-        pids = ["all"] if args.packs.strip() == "all" else [s.strip() for s in args.packs.split(",") if s.strip()]
+    if args.export is not None:
+        export_spec = args.packs if args.export in ("__ALL__", "", "all") else args.export
+        spec = export_spec.strip()
+        pids = ["all"] if spec in ("", "all") else [s.strip() for s in spec.split(",") if s.strip()]
         tag = "all" if pids == ["all"] else ("_".join(pids) if len(pids) <= 2 else f"{len(pids)}packs")
         out_path = args.out or (ROOT / "dist" / f"prop_studio_{tag}.html")
         export_prop_studio_html(pids, out_path)

@@ -63,6 +63,9 @@
     "interior_furnishings",
     "industrial_infra",
     "shrine_heritage",
-    "water_facilities"
+    "water_facilities",
+    "atomic_food_drink",
+    "park_playground",
+    "station_campus"
   ]
 }

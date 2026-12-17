@@ -13,6 +13,7 @@ audit_map_props.py — 光坂町大地图公共资产还原自动化体检门禁
   python tools/audit_map_props.py 02_east_shops
   python tools/audit_map_props.py ALL
 """
+import argparse
 import json
 import re
 import subprocess
@@ -22,15 +23,205 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def _is_ident_char(ch: str) -> bool:
+    return bool(ch) and (ch.isalnum() or ch in "_$" or ord(ch) > 127)
+
+
+def _skip_js_quoted(text: str, i: int) -> int:
+    quote = text[i]
+    n = len(text)
+    i += 1
+    while i < n:
+        ch = text[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == quote:
+            return i + 1
+        i += 1
+    return i
+
+
+def _skip_js_comment(text: str, i: int) -> int:
+    if text.startswith("//", i):
+        j = text.find("\n", i + 2)
+        return len(text) if j == -1 else j
+    j = text.find("*/", i + 2)
+    return len(text) if j == -1 else j + 2
+
+
+def _skip_template_expr(text: str, i: int) -> int:
+    n = len(text)
+    depth = 1
+    while i < n and depth > 0:
+        ch = text[i]
+        if ch in "'\"":
+            i = _skip_js_quoted(text, i)
+        elif ch == "`":
+            i = _skip_template_literal(text, i)
+        elif ch == "/" and (text.startswith("//", i) or text.startswith("/*", i)):
+            i = _skip_js_comment(text, i)
+        elif ch == "{":
+            depth += 1
+            i += 1
+        elif ch == "}":
+            depth -= 1
+            i += 1
+        else:
+            i += 1
+    return i
+
+
+def _skip_template_literal(text: str, i: int) -> int:
+    n = len(text)
+    i += 1
+    while i < n:
+        ch = text[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == "`":
+            return i + 1
+        if ch == "$" and i + 1 < n and text[i + 1] == "{":
+            i = _skip_template_expr(text, i + 2)
+            continue
+        i += 1
+    return i
+
+
+def _try_skip_js_regex(text: str, i: int):
+    n = len(text)
+    j = i + 1
+    in_class = False
+    while j < n:
+        ch = text[j]
+        if ch == "\\":
+            j += 2
+            continue
+        if ch == "\n":
+            return None
+        if ch == "[":
+            in_class = True
+        elif ch == "]":
+            in_class = False
+        elif ch == "/" and not in_class:
+            j += 1
+            while j < n and text[j].isalpha():
+                j += 1
+            return j
+        j += 1
+    return None
+
+
+def _regex_allowed_after(text: str, i: int) -> bool:
+    j = i - 1
+    while j >= 0 and text[j].isspace():
+        j -= 1
+    if j < 0:
+        return True
+    ch = text[j]
+    if ch in "([{,;:=!&|?+-*%^~<>":
+        return True
+    if ch.isalnum() or ch in "_$":
+        k = j
+        while k >= 0 and _is_ident_char(text[k]):
+            k -= 1
+        word = text[k + 1 : j + 1]
+        return word in {"return", "throw", "case", "delete", "void", "typeof", "instanceof", "in", "of", "new", "yield", "await", "else", "do"}
+    return False
+
+
+def _skip_noncode(text: str, i: int) -> int:
+    ch = text[i]
+    if ch in "'\"":
+        return _skip_js_quoted(text, i)
+    if ch == "`":
+        return _skip_template_literal(text, i)
+    if ch == "/" and (text.startswith("//", i) or text.startswith("/*", i)):
+        return _skip_js_comment(text, i)
+    if ch == "/" and _regex_allowed_after(text, i):
+        j = _try_skip_js_regex(text, i)
+        if j is not None:
+            return j
+    return i
+
+
+def _scan_call_args(text: str, open_idx: int):
+    """Balanced scan of JS call arguments from '('; returns (close_idx, [arg_src,...])."""
+    n = len(text)
+    depth_p = 1
+    depth_b = 0
+    depth_k = 0
+    args = []
+    arg_start = open_idx + 1
+    i = open_idx + 1
+    while i < n:
+        ch = text[i]
+        if ch in "'\"`" or ch == "/":
+            j = _skip_noncode(text, i)
+            if j != i:
+                i = j
+                continue
+        if ch == "/" and _regex_allowed_after(text, i):
+            j = _try_skip_js_regex(text, i)
+            if j is not None:
+                i = j
+                continue
+        if ch == "(":
+            depth_p += 1
+        elif ch == ")":
+            depth_p -= 1
+            if depth_p == 0:
+                args.append(text[arg_start:i].strip())
+                return i, args
+        elif ch == "{":
+            depth_b += 1
+        elif ch == "}":
+            depth_b -= 1
+        elif ch == "[":
+            depth_k += 1
+        elif ch == "]":
+            depth_k -= 1
+        elif ch == "," and depth_p == 1 and depth_b == 0 and depth_k == 0:
+            args.append(text[arg_start:i].strip())
+            arg_start = i + 1
+        i += 1
+    return n - 1, args
+
+
 def parse_hkprops_calls(js_text: str):
-    """Extract HKProps.build*(parent, { ... }) calls with literal opts."""
+    """Extract HKProps.build*(...) calls via a balanced scanner respecting strings/comments/nesting.
+
+    Captures multiline/nested literal opts, variable opts, and omitted opts (rawOpts='').
+    """
     calls = []
-    pat = re.compile(r"HKProps\.(build\w+)\s*\(\s*[^,]+,\s*(\{[^;{}]*?\})\s*\)", re.S)
-    for m in pat.finditer(js_text):
-        fn_name = m.group(1)
-        raw_obj = m.group(2)
-        line_no = js_text.count("\n", 0, m.start()) + 1
-        calls.append({"fnName": fn_name, "rawOpts": raw_obj, "line": line_no})
+    text = js_text
+    n = len(text)
+    call_head = re.compile(r"HKProps\s*\.\s*(build\w*)\s*\(")
+    i = 0
+    while i < n:
+        ch = text[i]
+        if ch in "'\"`" or ch == "/":
+            j = _skip_noncode(text, i)
+            if j != i:
+                i = j
+                continue
+        if ch == "/" and _regex_allowed_after(text, i):
+            j = _try_skip_js_regex(text, i)
+            if j is not None:
+                i = j
+                continue
+        if ch == "H" and (i == 0 or not _is_ident_char(text[i - 1])):
+            m = call_head.match(text, i)
+            if m:
+                open_idx = m.end() - 1
+                close_idx, args = _scan_call_args(text, open_idx)
+                raw_opts = args[1].strip() if len(args) >= 2 else ""
+                line_no = text.count("\n", 0, m.start()) + 1
+                calls.append({"fnName": m.group(1), "rawOpts": raw_opts, "line": line_no})
+                i = close_idx + 1
+                continue
+        i += 1
     return calls
 
 
@@ -145,12 +336,15 @@ for (const z of payload.zones) {
     if (!packSet.has(meta.packId)) {
       errors.push(`[MISSING PACK] ${z.id}:L${call.line} uses ${meta.packId}/${meta.item.id} but zone.meta.json propPacks misses '${meta.packId}'`);
     }
-    let opts = null;
-    try {
-      opts = vm.runInContext(`(() => { const i = 0; return (${call.rawOpts}); })()`, sandbox);
-    } catch (e) {
-      // Loop-variable or dynamic expression; skip instantiation check cleanly
-      continue;
+    let opts = {};
+    if (call.rawOpts && String(call.rawOpts).trim()) {
+      try {
+        opts = vm.runInContext(`(() => { const i = 0; return (${call.rawOpts}); })()`, sandbox);
+      } catch (e) {
+        // Loop-variable or dynamic expression; skip instantiation check cleanly
+        continue;
+      }
+      if (!opts || typeof opts !== 'object') opts = {};
     }
     const v = opts.variant || 'default';
     if (opts.hasKeyBook === true) {
@@ -217,8 +411,62 @@ if (errors.length > 0) process.exit(1);
 """
 
 
+def run_check_packs() -> int:
+    """快速模式：仅校验全部区块 zone.meta.json 的 propPacks 是否 100% 覆盖 layout.js 中 HKProps.build* 调用。"""
+    manifest = json.loads((ROOT / "core" / "props" / "manifest.json").read_text(encoding="utf-8"))
+    fn_to_pack = {}
+    for pack in manifest.get("packs", []):
+        for item in pack.get("items", []):
+            fn = item.get("fnName") or item.get("fn", "").split("(")[0].replace("HKProps.", "").strip()
+            if fn:
+                fn_to_pack[fn] = pack["id"]
+
+    zdirs = [zd for zd in sorted((ROOT / "zones").glob("*")) if zd.is_dir() and (zd / "zone.meta.json").exists() and (zd / "layout.js").exists()]
+    ok_zones = 0
+    errors = []
+    for zd in zdirs:
+        meta = json.loads((zd / "zone.meta.json").read_text(encoding="utf-8"))
+        packs = meta.get("propPacks", [])
+        pack_set = set(packs)
+        calls = parse_hkprops_calls((zd / "layout.js").read_text(encoding="utf-8"))
+        zone_ok = True
+        for call in calls:
+            fn_name = call["fnName"]
+            pack_id = fn_to_pack.get(fn_name)
+            if pack_id is None:
+                errors.append(f"[UNKNOWN FN] {zd.name}:L{call['line']} HKProps.{fn_name}")
+                zone_ok = False
+            elif pack_id not in pack_set:
+                errors.append(
+                    f"[MISSING PACK] {zd.name}:L{call['line']} uses {pack_id} (HKProps.{fn_name}) "
+                    f"but zone.meta.json propPacks misses '{pack_id}'"
+                )
+                zone_ok = False
+        if zone_ok:
+            ok_zones += 1
+        print(f"  [CHECK_PACKS] {zd.name}: calls={len(calls)} packs={len(packs)} {'OK' if zone_ok else 'FAIL'}")
+    total = len(zdirs)
+    if errors:
+        for e in errors:
+            print("  " + e)
+        print(f"[CHECK_PACKS] FAIL | {ok_zones}/{total} zones covered")
+        return 1
+    if total == 0:
+        print("[CHECK_PACKS] FAIL | no zones found")
+        return 1
+    print(f"[CHECK_PACKS] PASS {ok_zones}/{total} zones | propPacks cover 100% of HKProps.build* calls")
+    return 0
+
+
 def main():
-    target = sys.argv[1] if len(sys.argv) > 1 else "ALL"
+    ap = argparse.ArgumentParser(description="光坂町大地图公共资产还原自动化体检门禁 (v3.2)")
+    ap.add_argument("target", nargs="?", default="ALL", help="区块 ID 或 ALL")
+    ap.add_argument("--check-packs", action="store_true", help="快速模式：仅校验 8 区 propPacks 100%% 覆盖 HKProps.build* 调用")
+    args = ap.parse_args()
+    target = args.target
+    if args.check_packs:
+        sys.exit(run_check_packs())
+
     zdirs = sorted((ROOT / "zones").glob("*"))
     zones_payload = []
     for zd in zdirs:

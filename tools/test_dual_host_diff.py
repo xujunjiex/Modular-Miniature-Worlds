@@ -2,7 +2,7 @@
 """
 tools/test_dual_host_diff.py — 全量 201 变体双宿主（Prop Studio vs 主世界宿主壳）真浏览器差分测试门禁
 ====================================================================================================
-从 core/props/manifest.json 自动枚举全部 12 包 / 66 族 / 201 变体，在无头 Chrome 中并行启动：
+从 core/props/manifest.json 自动枚举全部 12 包 / 66 族 / 201 变体，依次在无头 Chrome 中启动：
   1. Prop Studio: dist/prop_studio_all.html (12/12 packs)
   2. Main World Host Sandbox: dist/world_host_sandbox.html (100% 相同主世界运行时 + 12/12 packs)
 对全部 201 个变体逐一执行 7 维实机差分验证：
@@ -25,15 +25,35 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST_PATH = ROOT / "core" / "props" / "manifest.json"
 STUDIO_HTML = ROOT / "dist" / "prop_studio_all.html"
 WORLD_HTML = ROOT / "dist" / "world_host_sandbox.html"
+
+CHROME_CLI_NAMES = ("google-chrome", "chromium", "chrome", "msedge")
+CHROME_WINDOWS_PATHS = (
+    r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+    r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+    r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+    r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+)
+
+
+def find_chrome_binary():
+    """Cross-platform Chrome/Chromium/Edge discovery (PATH + Windows standard install paths)."""
+    for name in CHROME_CLI_NAMES:
+        found = shutil.which(name)
+        if found and os.path.isfile(found):
+            return found
+    for candidate in CHROME_WINDOWS_PATHS:
+        if os.path.isfile(candidate):
+            return candidate
+    return None
 
 
 class MiniCDP:
@@ -343,6 +363,127 @@ PROBE_201_JS = r"""
 """
 
 
+PARITY_SCORECARD_JS = r"""
+(hostName) => {
+  const T = THREE;
+  const HKP = window.HKProps;
+  const rt = window.HKRuntime || {};
+  const lc = rt.lifecycle || null;
+  const bus = rt.uniformBus || null;
+  const router = rt.interactionRouter || null;
+  const targetScene = (typeof scene !== 'undefined' && scene && scene.isObject3D) ? scene : new T.Group();
+  const toNum = (v, digits) => {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return null;
+    const f = Math.pow(10, digits == null ? 4 : digits);
+    return Math.round(n * f) / f;
+  };
+  const busState = bus && typeof bus.getState === 'function' ? bus.getState() : {};
+  const uniformBusState = {
+    timeGt0: Number(busState.time) > 0,
+    nightK: toNum(busState.nightK, 4),
+    sunsetK: toNum(busState.sunsetK, 4),
+    rainLevel: toNum(busState.rainLevel, 4),
+    windStrength: toNum(busState.windStrength, 4),
+  };
+  const errors = [];
+  const makeHolder = (tag) => {
+    const h = new T.Group();
+    h.name = `__parity_scorecard_${tag}`;
+    targetScene.add(h);
+    return h;
+  };
+  const disposeClean = (holder, root) => {
+    try {
+      if (lc && typeof lc.disposeProp === 'function' && root) lc.disposeProp(root);
+      else if (root && root.parent) root.parent.remove(root);
+    } catch (e) {
+      errors.push(`dispose:${String((e && e.message) || e)}`);
+    }
+    try { targetScene.remove(holder); } catch (_) {}
+  };
+  const litPropLights = {};
+  const litSpecs = [
+    ['street_municipal', 'streetPost'],
+    ['street_municipal', 'vendingMachine'],
+    ['shrine_heritage', 'stoneLantern'],
+  ];
+  for (const [pack, family] of litSpecs) {
+    const key = `${pack}/${family}`;
+    const holder = makeHolder(`lit_${family}`);
+    let root = null;
+    const rec = { liveLights: 0, pooledLights: 0, error: null };
+    try {
+      const res = HKP.buildById(pack, family, holder, { seed: 42, weathering: 0.35 });
+      root = res && res.root;
+      if (!root) throw new Error('missing root');
+      holder.updateMatrixWorld(true);
+      let live = 0;
+      root.traverse((n) => {
+        if (n && (n.isPointLight || n.isSpotLight)) live++;
+      });
+      rec.liveLights = live;
+      const pool = root.userData && root.userData.__hkPoolLights;
+      rec.pooledLights = Array.isArray(pool) ? pool.length : 0;
+    } catch (e) {
+      rec.error = String((e && e.message) || e);
+      errors.push(`${key}: ${rec.error}`);
+    } finally {
+      disposeClean(holder, root);
+    }
+    litPropLights[key] = rec;
+  }
+  const routerPromptParity = {};
+  const routerSpecs = [
+    ['interior_furnishings', 'cafeShowcase'],
+    ['vehicles_mobility', 'shoppingCart'],
+    ['water_facilities', 'waterPumpWell'],
+  ];
+  const pickHit = (root) => {
+    let tagged = null;
+    let firstMesh = null;
+    root.traverse((n) => {
+      if (!tagged && n && n.userData && n.userData.interactTag) tagged = n;
+      if (!firstMesh && n && n.isMesh && n.visible) firstMesh = n;
+    });
+    return tagged || firstMesh || root;
+  };
+  for (const [pack, family] of routerSpecs) {
+    const key = `${pack}/${family}`;
+    const holder = makeHolder(`router_${family}`);
+    let root = null;
+    const rec = { kind: null, label: null, prompt: '', error: null };
+    try {
+      const res = HKP.buildById(pack, family, holder, { seed: 42, weathering: 0.35 });
+      root = res && res.root;
+      if (!root) throw new Error('missing root');
+      if (!router || typeof router.classifyTarget !== 'function' || typeof router.formatPrompt !== 'function') {
+        throw new Error('missing HKRuntime.interactionRouter');
+      }
+      const hitObj = pickHit(root);
+      const cls = router.classifyTarget(root, hitObj);
+      rec.kind = cls && cls.kind != null ? cls.kind : null;
+      rec.label = cls && cls.label != null ? cls.label : null;
+      rec.prompt = router.formatPrompt(cls);
+    } catch (e) {
+      rec.error = String((e && e.message) || e);
+      errors.push(`${key}: ${rec.error}`);
+    } finally {
+      disposeClean(holder, root);
+    }
+    routerPromptParity[key] = rec;
+  }
+  return {
+    host: hostName,
+    uniformBusState,
+    litPropLights,
+    routerPromptParity,
+    errors,
+  };
+}
+"""
+
+
 def run_host(host_name: str, html_path: Path, items: list):
     if not html_path.exists():
         raise FileNotFoundError(f"{host_name}: missing {html_path}")
@@ -350,11 +491,13 @@ def run_host(host_name: str, html_path: Path, items: list):
         s.bind(("127.0.0.1", 0))
         cdp_port = s.getsockname()[1]
 
-    chrome_bin = shutil.which("google-chrome") or shutil.which("chromium")
+    chrome_bin = find_chrome_binary()
     if not chrome_bin:
-        raise RuntimeError("No google-chrome/chromium binary found")
+        raise RuntimeError(
+            "No Chrome/Chromium/Edge binary found (checked google-chrome/chromium/chrome/msedge and Windows standard paths)"
+        )
 
-    user_data = f"/tmp/hk_dhd_{host_name}_{os.getpid()}_{cdp_port}"
+    user_data = tempfile.mkdtemp(prefix=f"hk_dhd_{host_name}_")
     t0 = time.perf_counter()
     proc = subprocess.Popen([
         chrome_bin,
@@ -367,7 +510,7 @@ def run_host(host_name: str, html_path: Path, items: list):
         "--disable-dev-shm-usage",
         f"--remote-debugging-port={cdp_port}",
         f"--user-data-dir={user_data}",
-        "file://" + str(html_path.resolve()),
+        html_path.resolve().as_uri(),
     ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     try:
@@ -400,7 +543,34 @@ def run_host(host_name: str, html_path: Path, items: list):
         if not ready:
             raise RuntimeError(f"{host_name}: timed out waiting for HKProps + HKRuntime")
 
+        # Hard Gate #1 (Anti-0-Frame False Green): require real frame advancement on both hosts
+        frame_id = 0
+        frame_deadline = time.perf_counter() + 8.0
+        while True:
+            fr = cdp.call("Runtime.evaluate", {
+                "expression": "Number(window.__HIKARI_FRAME_ID || 0)",
+                "returnByValue": True,
+            })
+            frame_id = int(fr.get("result", {}).get("value") or 0)
+            if frame_id >= 3 or time.perf_counter() >= frame_deadline:
+                break
+            time.sleep(0.10)
+        if frame_id < 3:
+            print(f"[FRAME_GATE] FAIL {host_name} frames={frame_id} (required >= 3 within 8s)")
+            raise RuntimeError(f"{host_name}: REAL-FRAME HARD GATE FAILED: frames={frame_id} < 3 after 8s")
+        print(f"[FRAME_GATE] PASS {host_name} frames={frame_id}")
+
         boot_s = time.perf_counter() - t0
+        t_sc = time.perf_counter()
+        sc_res = cdp.call("Runtime.evaluate", {
+            "expression": f"({PARITY_SCORECARD_JS})({json.dumps(host_name)})",
+            "returnByValue": True,
+        })
+        scorecard_s = time.perf_counter() - t_sc
+        if "exceptionDetails" in sc_res:
+            raise RuntimeError(f"{host_name}: parity scorecard probe threw exception: {sc_res['exceptionDetails']}")
+        scorecard = sc_res.get("result", {}).get("value") or {}
+
         t1 = time.perf_counter()
         res = cdp.call("Runtime.evaluate", {
             "expression": f"({PROBE_201_JS})({json.dumps(items)}, {json.dumps(host_name)})",
@@ -420,10 +590,13 @@ def run_host(host_name: str, html_path: Path, items: list):
         vals = res.get("result", {}).get("value") or []
         return {
             "host": host_name,
+            "frames": frame_id,
             "bootSec": round(boot_s, 2),
+            "scorecardSec": round(scorecard_s, 2),
             "probeSec": round(probe_s, 2),
             "usedHeapMB": round(heap.get("usedSize", 0) / (1024 * 1024), 1),
             "pageExceptions": page_exceptions,
+            "scorecard": scorecard,
             "items": vals,
         }
     finally:
@@ -475,11 +648,60 @@ def diff_hosts(studio_res: dict, world_res: dict):
     return len(all_ids), failures
 
 
+def flatten_metrics(value, prefix=""):
+    out = {}
+    if isinstance(value, dict):
+        for k in sorted(value):
+            key = f"{prefix}.{k}" if prefix else str(k)
+            out.update(flatten_metrics(value[k], key))
+    elif isinstance(value, list):
+        for idx, item in enumerate(value):
+            out.update(flatten_metrics(item, f"{prefix}[{idx}]"))
+    else:
+        out[prefix] = value
+    return out
+
+
+def compute_parity_debt(studio_score: dict, world_score: dict):
+    sections = ("uniformBusState", "litPropLights", "routerPromptParity")
+    diffs = []
+    for sec in sections:
+        s_flat = flatten_metrics(studio_score.get(sec, {}), sec)
+        w_flat = flatten_metrics(world_score.get(sec, {}), sec)
+        for key in sorted(set(s_flat) | set(w_flat)):
+            if s_flat.get(key) != w_flat.get(key):
+                diffs.append({"metric": key, "studio": s_flat.get(key), "world": w_flat.get(key)})
+    s_errs = studio_score.get("errors") or []
+    w_errs = world_score.get("errors") or []
+    if s_errs != w_errs:
+        diffs.append({"metric": "errors", "studio": s_errs, "world": w_errs})
+    return diffs
+
+
+def print_scorecard(studio_res: dict, world_res: dict, debt: list, strict_parity: bool):
+    s_sc = studio_res.get("scorecard") or {}
+    w_sc = world_res.get("scorecard") or {}
+    print(
+        f"[PARITY_DEBT_SCORECARD] Studio vs World | parityDebt={len(debt)} | "
+        f"strict={'on' if strict_parity else 'off'}"
+    )
+    for sec in ("uniformBusState", "litPropLights", "routerPromptParity"):
+        s_txt = json.dumps(s_sc.get(sec, {}), ensure_ascii=False, sort_keys=True)
+        w_txt = json.dumps(w_sc.get(sec, {}), ensure_ascii=False, sort_keys=True)
+        print(f"  {sec}: Studio={s_txt} | World={w_txt}")
+    if debt:
+        for d in debt[:20]:
+            print(f"  [PARITY_DEBT] {d['metric']}: Studio={d['studio']!r} != World={d['world']!r}")
+        if len(debt) > 20:
+            print(f"  ... (+{len(debt) - 20} more)")
+
+
 def main():
     ap = argparse.ArgumentParser(description="全量 201 变体双宿主真浏览器差分门禁")
     ap.add_argument("--studio", type=Path, default=STUDIO_HTML)
     ap.add_argument("--world", type=Path, default=WORLD_HTML)
     ap.add_argument("--limit", type=int, default=0, help="仅调试用：限制变体数（0=全量 201）")
+    ap.add_argument("--strict-parity", action="store_true", help="将 Stage 1-3 Parity Debt Scorecard 的任意差异升级为硬失败")
     args = ap.parse_args()
 
     items = load_all_variants()
@@ -487,12 +709,22 @@ def main():
         items = items[:args.limit]
 
     t0 = time.perf_counter()
-    with ThreadPoolExecutor(max_workers=2) as ex:
-        f_studio = ex.submit(run_host, "studio", args.studio, items)
-        f_world = ex.submit(run_host, "world", args.world, items)
-        r_studio = f_studio.result()
-        r_world = f_world.result()
+    host_results = {}
+    host_errors = {}
+    # Sequential host runs keep SwiftShader frame gates free of peer-host CPU contention.
+    for host_name, html_path in (("studio", args.studio), ("world", args.world)):
+        try:
+            host_results[host_name] = run_host(host_name, html_path, items)
+        except Exception as e:
+            host_errors[host_name] = str(e)
+            break
     wall_s = round(time.perf_counter() - t0, 2)
+    if host_errors:
+        for host_name, msg in host_errors.items():
+            print(f"[DUAL_HOST_DIFF] FAIL | {host_name} host error -> {msg}")
+        sys.exit(1)
+    r_studio = host_results["studio"]
+    r_world = host_results["world"]
 
     total, failures = diff_hosts(r_studio, r_world)
     passed = total - len(failures)
@@ -500,8 +732,8 @@ def main():
 
     print(
         f"[DUAL_HOST_DIFF] {passed}/{total} PASS | wall={wall_s}s | "
-        f"studio(boot={r_studio['bootSec']}s,probe={r_studio['probeSec']}s,heap={r_studio['usedHeapMB']}MB,exc={len(r_studio['pageExceptions'])}) | "
-        f"world(boot={r_world['bootSec']}s,probe={r_world['probeSec']}s,heap={r_world['usedHeapMB']}MB,exc={len(r_world['pageExceptions'])})"
+        f"studio(boot={r_studio['bootSec']}s,frames={r_studio['frames']},probe={r_studio['probeSec']}s,heap={r_studio['usedHeapMB']}MB,exc={len(r_studio['pageExceptions'])}) | "
+        f"world(boot={r_world['bootSec']}s,frames={r_world['frames']},probe={r_world['probeSec']}s,heap={r_world['usedHeapMB']}MB,exc={len(r_world['pageExceptions'])})"
     )
     if failures:
         for f in failures[:20]:
@@ -513,7 +745,17 @@ def main():
     if r_world["pageExceptions"]:
         print("  [WORLD PAGE EXCEPTIONS]:", r_world["pageExceptions"][:5])
 
-    sys.exit(0 if (len(failures) == 0 and exc_total == 0 and total > 0) else 1)
+    debt = compute_parity_debt(r_studio.get("scorecard") or {}, r_world.get("scorecard") or {})
+    print_scorecard(r_studio, r_world, debt, args.strict_parity)
+
+    frames_ok = r_studio["frames"] >= 3 and r_world["frames"] >= 3
+    strict_fail = args.strict_parity and len(debt) > 0
+    if not frames_ok:
+        print(f"[FRAME_GATE] FAIL frames: studio={r_studio['frames']} world={r_world['frames']} (required >= 3)")
+    if strict_fail:
+        print(f"[PARITY_DEBT_SCORECARD] FAIL strict-parity debt={len(debt)} > 0")
+    ok = len(failures) == 0 and exc_total == 0 and total > 0 and frames_ok and not strict_fail
+    sys.exit(0 if ok else 1)
 
 
 if __name__ == "__main__":

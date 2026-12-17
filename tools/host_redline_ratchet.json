@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "policy": "Zero-regression ratchet: R1, direct R2, and R3 stay 0-tolerance; pre-existing [R2-bypass] and [R4-host-fork] debt may only decrease per file/category.",
+  "r2Bypass": {
+    "zones/01_core_street/layout.js": {
+      "parenthesizedAssignmentPush": 0,
+      "aliasedIdentifierPush": 0
+    },
+    "zones/02_east_shops/layout.js": {
+      "parenthesizedAssignmentPush": 0,
+      "aliasedIdentifierPush": 0
+    },
+    "zones/03_viaduct_rail/layout.js": {
+      "parenthesizedAssignmentPush": 0,
+      "aliasedIdentifierPush": 1
+    },
+    "zones/04_south_park_subway/layout.js": {
+      "parenthesizedAssignmentPush": 1,
+      "aliasedIdentifierPush": 0
+    },
+    "zones/05_west_shrine/layout.js": {
+      "parenthesizedAssignmentPush": 6,
+      "aliasedIdentifierPush": 0
+    },
+    "zones/06_north_river_east_wetland/layout.js": {
+      "parenthesizedAssignmentPush": 0,
+      "aliasedIdentifierPush": 0
+    },
+    "zones/07_east_school/layout.js": {
+      "parenthesizedAssignmentPush": 0,
+      "aliasedIdentifierPush": 0
+    },
+    "zones/08_south_canal/layout.js": {
+      "parenthesizedAssignmentPush": 0,
+      "aliasedIdentifierPush": 0
+    }
+  },
+  "r4HostFork": {
+    "core/props/runtime/container_physics.js": {
+      "__hkStudio": 0,
+      "HIKARI_PROP_STUDIO_MODE": 0,
+      "parentParentScene": 1,
+      "directRequestAnimationFrame": 2
+    },
+    "core/props/runtime/fp_containers.js": {
+      "__hkStudio": 3,
+      "HIKARI_PROP_STUDIO_MODE": 0,
+      "parentParentScene": 0,
+      "directRequestAnimationFrame": 0
+    },
+    "core/props/runtime/fp_foliage.js": {
+      "__hkStudio": 9,
+      "HIKARI_PROP_STUDIO_MODE": 0,
+      "parentParentScene": 0,
+      "directRequestAnimationFrame": 0
+    },
+    "core/props/runtime/fp_interiors_ext.js": {
+      "__hkStudio": 0,
+      "HIKARI_PROP_STUDIO_MODE": 0,
+      "parentParentScene": 0,
+      "directRequestAnimationFrame": 0
+    },
+    "core/props/runtime/fp_street_vehicles.js": {
+      "__hkStudio": 41,
+      "HIKARI_PROP_STUDIO_MODE": 1,
+      "parentParentScene": 0,
+      "directRequestAnimationFrame": 2
+    },
+    "core/props/runtime/hk_bridge_water.js": {
+      "__hkStudio": 0,
+      "HIKARI_PROP_STUDIO_MODE": 1,
+      "parentParentScene": 0,
+      "directRequestAnimationFrame": 2
+    }
+  }
+}
