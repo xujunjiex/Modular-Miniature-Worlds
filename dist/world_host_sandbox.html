@@ -4629,6 +4629,10 @@ void main() {
 window.HIKARI_WORLD_HOST_SANDBOX = true;
 'use strict';
 
+const _stageCfg = window.HIKARI_STAGE_CONFIG || { kind: 'world', viewportId: 'street' };
+const _isStudioStage = _stageCfg.kind === 'studio';
+const USE_WORLD_SHELTERS = _isStudioStage ? 0.0 : 1.0;
+
 const { THREE: T, OrbitControls, RoundedBoxGeometry, mergeGeometries } = DioramaThree;
 if (window.HIKARI_LOCAL_DEV && !T.Object3D.prototype.__hikariZoneTagged) {
   const __origAdd = T.Object3D.prototype.add;
@@ -4662,8 +4666,12 @@ if (window.HIKARI_LOCAL_DEV && !T.Object3D.prototype.__hikariZoneTagged) {
   };
   T.Object3D.prototype.__hikariZoneTagged = true;
 }
-const viewport = document.getElementById('street');
+const viewport = document.getElementById(_stageCfg.viewportId) || document.getElementById('street') || document.getElementById('viewport');
 const scene = new T.Scene();
+if (_isStudioStage) {
+  scene.background = new T.Color(0xe6e4d6);
+  scene.fog = new T.FogExp2(0xcde2ec, 0.0045);
+}
 const world = new T.Group();
 world.name = '被自然收回的城市街角';
 scene.add(world);
@@ -4685,10 +4693,15 @@ function random() {
 const range = (a, b) => mix(a, b, random());
 const pick = (items) => items[Math.floor(random() * items.length)];
 
-const camera = new T.OrthographicCamera(-12, 12, 9, -9, .1, 130);
-camera.position.set(31.5, 31.5, 48.5);
-const initialTarget = V(0.2, 2.0, 5.2);
-camera.zoom = 0.84;
+const camera = new T.OrthographicCamera(-12, 12, _isStudioStage ? 12 : 9, _isStudioStage ? -12 : -9, .1, _isStudioStage ? 200 : 130);
+const initialTarget = _isStudioStage ? new T.Vector3(0, 0.8, 0) : new T.Vector3(0.2, 2.0, 5.2);
+if (_isStudioStage) {
+  camera.position.set(5, 4, 6);
+  camera.zoom = 6.0;
+} else {
+  camera.position.set(31.5, 31.5, 48.5);
+  camera.zoom = 0.84;
+}
 camera.updateProjectionMatrix();
 camera.lookAt(initialTarget);
 
@@ -4700,7 +4713,7 @@ renderer.toneMapping = T.NeutralToneMapping;
 renderer.toneMappingExposure = 1.04;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = T.PCFShadowMap;
-renderer.shadowMap.autoUpdate = false;
+renderer.shadowMap.autoUpdate = _isStudioStage;
 renderer.domElement.setAttribute('aria-label', viewport.getAttribute('aria-label'));
 renderer.domElement.setAttribute('role', 'img');
 viewport.appendChild(renderer.domElement);
@@ -4713,17 +4726,23 @@ controls.rotateSpeed = .6;
 controls.panSpeed = .65;
 controls.zoomSpeed = .79;
 controls.zoomToCursor = true;
-controls.minZoom = .32;
-controls.maxZoom = 5.4;
-controls.minPolarAngle = .12;
-controls.maxPolarAngle = Math.PI * .657;
+controls.minZoom = _isStudioStage ? .25 : .32;
+controls.maxZoom = _isStudioStage ? 18 : 5.4;
+controls.minPolarAngle = _isStudioStage ? .02 : .12;
+controls.maxPolarAngle = _isStudioStage ? Math.PI * .495 : Math.PI * .657;
 controls.update();
 controls.saveState();
 
 const sun = new T.DirectionalLight(0xffe8b6, 2.30);
-sun.position.set(-2.5, 29, 22.0);
-sun.target.position.set(0.5, 0.5, -6.0);
-Object.assign(sun.shadow.camera, { left: -48, right: 48, top: 52, bottom: -52, near: .5, far: 155 });
+if (_isStudioStage) {
+  sun.position.set(-4, 18, 14);
+  sun.target.position.set(0, 0.4, 0);
+  Object.assign(sun.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6, near: .5, far: 50 });
+} else {
+  sun.position.set(-2.5, 29, 22.0);
+  sun.target.position.set(0.5, 0.5, -6.0);
+  Object.assign(sun.shadow.camera, { left: -48, right: 48, top: 52, bottom: -52, near: .5, far: 155 });
+}
 // 全局天体光照与水体反射同步 Uniform（由 TimeSystem 24h 真实日出日落弧线实时驱动！）
 const globalSunDir  = { value: new T.Vector3(0.42, 0.82, 0.38).normalize() };
 const globalSunCol  = { value: new T.Color(0xffe8b6) };
@@ -4821,9 +4840,23 @@ sun.castShadow = true;
 const sky = new T.HemisphereLight(0xeffdff, 0x89aba3, 1.55);
 const bounce = new T.DirectionalLight(0xbceaf4, .55);
 bounce.position.set(9, 8, -7);
-const roomGlow = new T.PointLight(0xffe2b0, 7.5, 5.5, 1.5);
-roomGlow.position.set(-.65, 2.05, -.15);
-scene.add(sky, sun, sun.target, bounce, roomGlow);
+const roomGlow = _isStudioStage ? null : new T.PointLight(0xffe2b0, 7.5, 5.5, 1.5);
+if (roomGlow) roomGlow.position.set(-.65, 2.05, -.15);
+scene.add(sky, sun, sun.target, bounce);
+if (roomGlow) scene.add(roomGlow);
+
+// Studio stage shares a minimal canonical WorldState (Main World systems_core.js owns the full one).
+if (_isStudioStage && typeof window.WorldState === 'undefined') {
+  window.WorldState = {
+    weather: 'clear',
+    rainLevel: 0.0,
+    wetness: 0.0,
+    windStrength: 0.15,
+    snowLevel: 0.0,
+    stormFlash: 0.0,
+    waterLevel: 0.24,
+  };
+}
 
 const toonRamp = new T.DataTexture(new Uint8Array([73, 99, 143, 189, 226, 255]), 6, 1, T.RedFormat);
 toonRamp.minFilter = toonRamp.magFilter = T.NearestFilter;
@@ -4855,10 +4888,21 @@ float waterLace(vec2 p, float time) {
 const _toonMatCache = new Map();
 const _PAINT_MODE_ID = { plain: 0, cement: 1, tile: 2, road: 3, soil: 4, rust: 5, wood: 6, canopy: 7, leaf: 8 };
 function toon(color, options = {}) {
-  const { paint = 'plain', wind = 0, vertices = false, side = T.FrontSide, noSnow = false, unique = false } = options;
-  const _tKey = !unique ? `${color}|${paint}|${wind}|${vertices?1:0}|${side}|${noSnow?1:0}` : null;
+  const { paint = 'plain', wind = 0, vertices = false, side = T.FrontSide, noSnow = false, unique = false, transparent = false, opacity = 1.0 } = options;
+  const _opacity = Number(opacity);
+  const _opacitySafe = Number.isFinite(_opacity) ? _opacity : 1.0;
+  const _isOpaque = !transparent && _opacitySafe >= 1.0;
+  const _alphaKey = _isOpaque ? '' : `|t${transparent ? 1 : 0}|o${_opacitySafe}`;
+  const _tKey = !unique ? `${color}|${paint}|${wind}|${vertices?1:0}|${side}|${noSnow?1:0}${_alphaKey}` : null;
   if (_tKey && _toonMatCache.has(_tKey)) return _toonMatCache.get(_tKey);
-  const material = new T.MeshToonMaterial({ color, gradientMap: toonRamp, vertexColors: vertices, side });
+  const material = new T.MeshToonMaterial({
+    color,
+    gradientMap: toonRamp,
+    vertexColors: vertices,
+    side,
+    transparent: !!transparent,
+    opacity: _opacitySafe,
+  });
   if (noSnow && paint === 'plain' && !wind) { if (_tKey) _toonMatCache.set(_tKey, material); return material; }
   const paintModeVal = _PAINT_MODE_ID[paint] || 0;
   const windAmpVal = Number(wind) || 0;
@@ -4872,6 +4916,7 @@ function toon(color, options = {}) {
     program.uniforms.uPaintMode = { value: paintModeVal };
     program.uniforms.uWindAmp = { value: windAmpVal };
     program.uniforms.uNoSnow = { value: noSnowVal };
+    program.uniforms.uUseWorldShelters = { value: USE_WORLD_SHELTERS };
     program.vertexShader = program.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vSite;\nvarying vec3 vWorldN;\nuniform float uTime;\nuniform float uWindAmp;')
       .replace('#include <begin_vertex>', `
@@ -4918,13 +4963,13 @@ function toon(color, options = {}) {
     const unifiedSnow = `
       if (uNoSnow < 0.5) {
         float sAbove = smoothstep(-0.22, -0.02, vSite.y);
-        float inOrigRoof = smoothstep(-5.75, -5.25, vSite.x) * (1.0 - smoothstep(0.95, 1.45, vSite.x))
+        float inOrigRoof = uUseWorldShelters * smoothstep(-5.75, -5.25, vSite.x) * (1.0 - smoothstep(0.95, 1.45, vSite.x))
                          * smoothstep(-5.85, -5.35, vSite.z) * (1.0 - smoothstep(0.55, 1.05, vSite.z))
                          * (1.0 - smoothstep(5.55, 6.05, vSite.y));
-        float inEastRoof = smoothstep(7.85, 8.35, vSite.x) * (1.0 - smoothstep(13.25, 13.75, vSite.x))
+        float inEastRoof = uUseWorldShelters * smoothstep(7.85, 8.35, vSite.x) * (1.0 - smoothstep(13.25, 13.75, vSite.x))
                          * smoothstep(-6.05, -5.55, vSite.z) * (1.0 - smoothstep(0.65, 1.15, vSite.z))
                          * (1.0 - smoothstep(6.25, 6.75, vSite.y));
-        float inSubCan   = smoothstep(1.60, 2.10, vSite.x) * (1.0 - smoothstep(6.10, 6.60, vSite.x))
+        float inSubCan   = uUseWorldShelters * smoothstep(1.60, 2.10, vSite.x) * (1.0 - smoothstep(6.10, 6.60, vSite.x))
                          * smoothstep(8.40, 8.90, vSite.z) * (1.0 - smoothstep(11.80, 12.30, vSite.z))
                          * (1.0 - smoothstep(1.60, 2.00, vSite.y));
         float sShelter   = 1.0 - clamp(inOrigRoof + inEastRoof + inSubCan, 0.0, 1.0);
@@ -4964,7 +5009,7 @@ function toon(color, options = {}) {
       }
     `;
     program.fragmentShader = program.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldN;\nuniform float uSnowCover;\nuniform float uWetness;\nuniform float uPaintMode;\nuniform float uNoSnow;\n' + paintFunctions)
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldN;\nuniform float uSnowCover;\nuniform float uWetness;\nuniform float uPaintMode;\nuniform float uNoSnow;\nuniform float uUseWorldShelters;\n' + paintFunctions)
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + unifiedTreatment + unifiedSnow)
       .replace('#include <opaque_fragment>', unifiedFinish + '\n#include <opaque_fragment>');
   };
@@ -5036,6 +5081,7 @@ function mesh(geometry, material, parent = world, cast = true, receive = true) {
 
 function outline(object, material = lineInk, threshold = 27) {
   const edges = new T.LineSegments(new T.EdgesGeometry(object.geometry, threshold), material);
+  edges.raycast = () => {};
   object.add(edges);
   return edges;
 }
@@ -10208,6 +10254,11 @@ window.HikarizakaZoneAPI = (() => {
     }
   }
 
+  function hasTickUpdater(root) {
+    const ud = root && root.userData;
+    return !!ud && (typeof ud.update === 'function' || typeof ud.__streetTick === 'function' || typeof ud.__tabletopExtraTick === 'function');
+  }
+
   function registerProp(root, opts) {
     if (!root || !root.userData) return null;
     const o = opts || {};
@@ -10216,7 +10267,7 @@ window.HikarizakaZoneAPI = (() => {
     const existing = registeredMap.get(root);
     if (existing) {
       // Idempotently sync protocols added by runtimePost after initial finalizeProp
-      if (typeof root.userData.update === 'function' && !updaterSet.has(root)) {
+      if (hasTickUpdater(root) && !updaterSet.has(root)) {
         updaterSet.add(root);
         updaters.push(root);
         existing.hasUpdater = true;
@@ -10276,7 +10327,7 @@ window.HikarizakaZoneAPI = (() => {
     };
     registeredMap.set(root, record);
 
-    if (typeof root.userData.update === 'function' && !updaterSet.has(root)) {
+    if (hasTickUpdater(root) && !updaterSet.has(root)) {
       updaterSet.add(root);
       updaters.push(root);
       record.hasUpdater = true;
@@ -10455,26 +10506,67 @@ window.HikarizakaZoneAPI = (() => {
     return true;
   }
 
+  function stepModeADoorAnims(dt) {
+    const anims = global.__hkModeADoorAnims;
+    if (!Array.isArray(anims) || anims.length === 0) return;
+    let finished = false;
+    for (let ai = anims.length - 1; ai >= 0; ai--) {
+      const a = anims[ai];
+      if (!a || !a.it) { anims.splice(ai, 1); continue; }
+      a.t += dt;
+      const u = Math.min(1, a.t / (a.dur || 0.48));
+      const e = u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
+      const val = a.from + (a.to - a.from) * e;
+      if (typeof a.it.setValue === 'function') a.it.setValue(val);
+      const pct = Math.round(val * 100);
+      if (a.it.id && global.document && typeof global.document.querySelector === 'function') {
+        const rng = global.document.querySelector(`.rng-it[data-id="${a.it.id}"]`);
+        if (rng) rng.value = String(pct);
+        const lbl = global.document.querySelector(`.it-pct[data-id="${a.it.id}"]`);
+        if (lbl) lbl.textContent = pct + '%';
+      }
+      if (u >= 1) {
+        a.it._targetVal = a.to;
+        anims.splice(ai, 1);
+        finished = true;
+      }
+    }
+    if (finished && global.__hkStudio && typeof global.__hkStudio.refreshColliders === 'function') {
+      try { global.__hkStudio.refreshColliders(); } catch (_) {}
+    }
+  }
+
   function tickUpdaters(dt, opts) {
     const o = opts || {};
     if (o.still) return;
     const pPos = o.playerPos || null;
     const wR = o.wakeRadius || 22;
     const sR = o.sleepRadius || 26;
+    const bus = HKRuntime.uniformBus;
+    const busTime = bus && typeof bus.getState === 'function' ? Number(bus.getState().time) : NaN;
+    const elapsed = (typeof o.elapsed === 'number' && Number.isFinite(o.elapsed))
+      ? o.elapsed
+      : (Number.isFinite(busTime) ? busTime : 0);
+    const ctx = { elapsed, playerPos: pPos, dt };
     let awake = 0;
     let sleeping = 0;
     for (let i = 0; i < updaters.length; i++) {
       const propRoot = updaters[i];
-      if (!propRoot || !propRoot.parent || !propRoot.visible || !propRoot.userData || typeof propRoot.userData.update !== 'function') continue;
+      if (!propRoot || !propRoot.parent || !propRoot.visible || !propRoot.userData) continue;
+      const ud = propRoot.userData;
+      if (typeof ud.update !== 'function' && typeof ud.__streetTick !== 'function' && typeof ud.__tabletopExtraTick !== 'function') continue;
       if (!shouldTickProp(propRoot, pPos, wR, sR)) {
         sleeping++;
         continue;
       }
       awake++;
-      propRoot.userData.update(dt);
+      if (typeof ud.update === 'function') ud.update(dt, elapsed, ctx);
+      if (typeof ud.__streetTick === 'function') ud.__streetTick(dt, elapsed);
+      if (typeof ud.__tabletopExtraTick === 'function') ud.__tabletopExtraTick(dt, elapsed);
     }
     _lastAwakeCount = awake;
     _lastSleepingCount = sleeping;
+    stepModeADoorAnims(dt);
     for (let i = 0; i < interactives.length; i++) {
       const entry = interactives[i];
       if (!entry || !entry.mechList || !entry.root || !entry.root.parent || !entry.root.visible) continue;
@@ -10542,16 +10634,24 @@ window.HikarizakaZoneAPI = (() => {
   const state = {
     time: 0,
     windStrength: 0.15,
+    windDir: { x: 0.92, y: 0.39 },
     rainLevel: 0.0,
+    wetness: 0.0,
+    snowCover: 0.0,
     nightK: 0.0,
     sunsetK: 0.0,
     season: 'summer',
+    waterLevel: 0.24,
     sunDir: { x: 0.55, y: 0.72, z: 0.42 },
+    sunCol: 0xffe8b6,
+    skyRefl: 0xcde2ec,
     playerPos: { x: 0, y: -999, z: 0 },
     playerVel: { x: 0, y: 0, z: 0 },
-    brushDrop: 0.0,
+    // Vector4 contract: { x, y, z, w }; NEVER overwrite a THREE.Vector4 uniform with a scalar number.
+    brushDrop: { x: 0, y: 0, z: 0, w: 0 },
   };
 
+  let _publishCount = 0;
   const subscribers = new Set();
 
   function subscribe(fn) {
@@ -10563,46 +10663,181 @@ window.HikarizakaZoneAPI = (() => {
     subscribers.delete(fn);
   }
 
+  function _finite(v) {
+    return typeof v === 'number' && Number.isFinite(v);
+  }
+
+  function _readVec2(obj, target) {
+    if (!obj || typeof obj !== 'object') return false;
+    const x = Number(obj.x), y = Number(obj.y);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+    target.x = x; target.y = y;
+    return true;
+  }
+
+  function _readVec3(obj, target) {
+    if (!obj || typeof obj !== 'object') return false;
+    const x = Number(obj.x), y = Number(obj.y), z = Number(obj.z);
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return false;
+    target.x = x; target.y = y; target.z = z;
+    return true;
+  }
+
+  function _readVec4(obj, target) {
+    if (!obj || typeof obj !== 'object') return false;
+    const x = Number(obj.x), y = Number(obj.y), z = Number(obj.z), w = Number(obj.w);
+    if (![x, y, z, w].every(Number.isFinite)) return false;
+    target.x = x; target.y = y; target.z = z; target.w = w;
+    return true;
+  }
+
+  function _colorRGB(input) {
+    if (input == null) return null;
+    if (typeof input === 'number' && Number.isFinite(input)) {
+      return { r: ((input >> 16) & 255) / 255, g: ((input >> 8) & 255) / 255, b: (input & 255) / 255 };
+    }
+    if (typeof input === 'object') {
+      if (typeof input.getHex === 'function') return _colorRGB(input.getHex());
+      if (typeof input.r === 'number' && typeof input.g === 'number' && typeof input.b === 'number') {
+        const scale = (input.r > 1 || input.g > 1 || input.b > 1) ? (1 / 255) : 1;
+        return { r: input.r * scale, g: input.g * scale, b: input.b * scale };
+      }
+      if (typeof input.hex === 'number') return _colorRGB(input.hex);
+    }
+    return null;
+  }
+
+  function _setColorValue(target, input) {
+    if (!target || input == null) return;
+    const rgb = _colorRGB(input);
+    if (!rgb) return;
+    if (typeof target.setRGB === 'function') target.setRGB(rgb.r, rgb.g, rgb.b);
+    else if (typeof target.set === 'function' && typeof input === 'number') target.set(input);
+    else if (typeof target.copy === 'function' && input && typeof input === 'object' && typeof input.r === 'number') target.copy(input);
+  }
+
+  function _syncUniformValue(uniform, value) {
+    if (!uniform || !('value' in uniform)) return;
+    uniform.value = value;
+  }
+
+  function _syncVec2Uniform(uniform, x, y) {
+    if (!uniform) return;
+    if (!uniform.value || typeof uniform.value !== 'object') {
+      uniform.value = { x: 0, y: 0, set(a, b) { this.x = a; this.y = b; return this; } };
+    }
+    if (typeof uniform.value.set === 'function') uniform.value.set(x, y);
+    else { uniform.value.x = x; uniform.value.y = y; }
+  }
+
+  function _syncVec3Uniform(uniform, x, y, z, normalize) {
+    if (!uniform) return;
+    if (!uniform.value || typeof uniform.value !== 'object') {
+      uniform.value = { x: 0, y: 0, z: 0, set(a, b, c) { this.x = a; this.y = b; this.z = c; return this; } };
+    }
+    if (typeof uniform.value.set === 'function') uniform.value.set(x, y, z);
+    else { uniform.value.x = x; uniform.value.y = y; uniform.value.z = z; }
+    if (normalize && typeof uniform.value.normalize === 'function') {
+      const len = Math.hypot(uniform.value.x, uniform.value.y, uniform.value.z);
+      if (len > 1e-8) uniform.value.normalize();
+    }
+  }
+
+  function _syncVec4Uniform(uniform, x, y, z, w) {
+    if (!uniform) return;
+    if (!uniform.value || typeof uniform.value !== 'object') {
+      const V4 = global.THREE && global.THREE.Vector4;
+      if (V4) {
+        uniform.value = new V4(x, y, z, w);
+      } else {
+        uniform.value = { x: x, y: y, z: z, w: w, set(a, b, c, d) { this.x = a; this.y = b; this.z = c; this.w = d; return this; } };
+      }
+      return;
+    }
+    if (typeof uniform.value.set === 'function') uniform.value.set(x, y, z, w);
+    else {
+      uniform.value.x = x; uniform.value.y = y; uniform.value.z = z; uniform.value.w = w;
+    }
+  }
+
+  function _syncWeatherUniforms() {
+    const p = { x: state.playerPos.x, y: state.playerPos.y, z: state.playerPos.z, w: 0.95 };
+    const v = { x: state.playerVel.x, y: state.playerVel.y, z: state.playerVel.z, w: 0 };
+    const bd = state.brushDrop;
+
+    const sets = [];
+    try {
+      if (typeof globalWeatherUniforms !== 'undefined' && globalWeatherUniforms) sets.push(globalWeatherUniforms);
+    } catch (_) {}
+    if (global.HKWeatherUniforms && !sets.includes(global.HKWeatherUniforms)) sets.push(global.HKWeatherUniforms);
+
+    for (let i = 0; i < sets.length; i++) {
+      const wx = sets[i];
+      if (!wx) continue;
+      if (wx.uWindTime) _syncUniformValue(wx.uWindTime, state.time);
+      if (wx.uWindStrength) _syncUniformValue(wx.uWindStrength, state.windStrength);
+      if (wx.uRainLevel) _syncUniformValue(wx.uRainLevel, state.rainLevel);
+      if (wx.uWetness) _syncUniformValue(wx.uWetness, state.wetness);
+      if (wx.uSnowCover) _syncUniformValue(wx.uSnowCover, state.snowCover);
+      if (wx.uStudioSnow) _syncUniformValue(wx.uStudioSnow, state.snowCover);
+      if (wx.uNightMix) _syncUniformValue(wx.uNightMix, state.nightK);
+      if (wx.uWindDir) _syncVec2Uniform(wx.uWindDir, state.windDir.x, state.windDir.y);
+      // Preserve Vector4 uniform object identity via .set(); never assign scalar numbers.
+      if (!wx.uPlayerPos) wx.uPlayerPos = { value: null };
+      _syncVec4Uniform(wx.uPlayerPos, p.x, p.y, p.z, 0.95);
+      if (!wx.uPlayerVel) wx.uPlayerVel = { value: null };
+      _syncVec4Uniform(wx.uPlayerVel, v.x, v.y, v.z, v.w);
+      if (!wx.uBrushDrop) wx.uBrushDrop = { value: null };
+      _syncVec4Uniform(wx.uBrushDrop, bd.x, bd.y, bd.z, bd.w);
+    }
+
+    try {
+      if (typeof clockUniform !== 'undefined' && clockUniform) clockUniform.value = state.time;
+      if (typeof wetnessUniform !== 'undefined' && wetnessUniform) wetnessUniform.value = state.wetness;
+      if (typeof snowCoverUniform !== 'undefined' && snowCoverUniform) snowCoverUniform.value = state.snowCover;
+      if (typeof globalNightK !== 'undefined' && globalNightK) globalNightK.value = state.nightK;
+      if (typeof globalSunsetK !== 'undefined' && globalSunsetK) globalSunsetK.value = state.sunsetK;
+      if (typeof globalSunDir !== 'undefined' && globalSunDir) {
+        _syncVec3Uniform(globalSunDir, state.sunDir.x, state.sunDir.y, state.sunDir.z, true);
+      }
+      if (typeof globalSunCol !== 'undefined' && globalSunCol && globalSunCol.value) {
+        _setColorValue(globalSunCol.value, state.sunCol);
+      }
+      if (typeof globalSkyRefl !== 'undefined' && globalSkyRefl && globalSkyRefl.value) {
+        _setColorValue(globalSkyRefl.value, state.skyRefl);
+      }
+    } catch (_) {}
+  }
+
   function publish(patch) {
+    _publishCount++;
     if (patch && typeof patch === 'object') {
-      if (typeof patch.time === 'number' && Number.isFinite(patch.time)) state.time = patch.time;
-      if (typeof patch.windStrength === 'number' && Number.isFinite(patch.windStrength)) state.windStrength = patch.windStrength;
-      if (typeof patch.rainLevel === 'number' && Number.isFinite(patch.rainLevel)) state.rainLevel = patch.rainLevel;
-      if (typeof patch.nightK === 'number' && Number.isFinite(patch.nightK)) state.nightK = patch.nightK;
-      if (typeof patch.sunsetK === 'number' && Number.isFinite(patch.sunsetK)) state.sunsetK = patch.sunsetK;
+      if (_finite(patch.time)) state.time = patch.time;
+      if (_finite(patch.windStrength)) state.windStrength = patch.windStrength;
+      if (_finite(patch.rainLevel)) state.rainLevel = patch.rainLevel;
+      if (_finite(patch.wetness)) state.wetness = patch.wetness;
+      if (_finite(patch.snowCover)) state.snowCover = patch.snowCover;
+      if (_finite(patch.nightK)) state.nightK = patch.nightK;
+      if (_finite(patch.sunsetK)) state.sunsetK = patch.sunsetK;
       if (typeof patch.season === 'string') state.season = patch.season;
-      if (typeof patch.brushDrop === 'number' && Number.isFinite(patch.brushDrop)) state.brushDrop = patch.brushDrop;
-      if (patch.sunDir) {
-        state.sunDir.x = patch.sunDir.x;
-        state.sunDir.y = patch.sunDir.y;
-        state.sunDir.z = patch.sunDir.z;
+      if (_finite(patch.waterLevel)) state.waterLevel = patch.waterLevel;
+      if (patch.windDir) _readVec2(patch.windDir, state.windDir);
+      if (patch.sunDir) _readVec3(patch.sunDir, state.sunDir);
+      if (patch.playerPos) _readVec3(patch.playerPos, state.playerPos);
+      if (patch.playerVel) _readVec3(patch.playerVel, state.playerVel);
+      // Vector4 contract: only accept vector-like brushDrop objects (never scalar numbers).
+      if (patch.brushDrop && typeof patch.brushDrop === 'object') _readVec4(patch.brushDrop, state.brushDrop);
+      if (patch.sunCol !== undefined && patch.sunCol !== null) {
+        if (typeof patch.sunCol === 'number' && Number.isFinite(patch.sunCol)) state.sunCol = patch.sunCol;
+        else if (_colorRGB(patch.sunCol)) state.sunCol = patch.sunCol;
       }
-      if (patch.playerPos) {
-        state.playerPos.x = patch.playerPos.x;
-        state.playerPos.y = patch.playerPos.y;
-        state.playerPos.z = patch.playerPos.z;
-      }
-      if (patch.playerVel) {
-        state.playerVel.x = patch.playerVel.x;
-        state.playerVel.y = patch.playerVel.y;
-        state.playerVel.z = patch.playerVel.z;
+      if (patch.skyRefl !== undefined && patch.skyRefl !== null) {
+        if (typeof patch.skyRefl === 'number' && Number.isFinite(patch.skyRefl)) state.skyRefl = patch.skyRefl;
+        else if (_colorRGB(patch.skyRefl)) state.skyRefl = patch.skyRefl;
       }
     }
 
-    // 同步全局天气 Uniform（主世界 engine_core / systems_core）
-    if (typeof global.globalWeatherUniforms !== 'undefined' && global.globalWeatherUniforms) {
-      const gwu = global.globalWeatherUniforms;
-      if (gwu.uWindStrength) gwu.uWindStrength.value = state.windStrength;
-      if (gwu.uRainLevel) gwu.uRainLevel.value = state.rainLevel;
-    }
-
-    // 同步植被接触与风动 Uniform（foliage_erosion / fp_foliage）
-    if (typeof global.HKWeatherUniforms !== 'undefined' && global.HKWeatherUniforms) {
-      const hwu = global.HKWeatherUniforms;
-      if (hwu.uWindStrength && typeof hwu.uWindStrength.value === 'number') hwu.uWindStrength.value = state.windStrength;
-      if (hwu.uRainLevel && typeof hwu.uRainLevel.value === 'number') hwu.uRainLevel.value = state.rainLevel;
-      if (hwu.uBrushDrop && typeof hwu.uBrushDrop.value === 'number') hwu.uBrushDrop.value = state.brushDrop;
-    }
+    _syncWeatherUniforms();
 
     // 通知订阅者（含水体引擎与动物引擎）
     subscribers.forEach((fn) => {
@@ -10617,11 +10852,305 @@ window.HikarizakaZoneAPI = (() => {
     return state;
   }
 
+  function getPublishCount() {
+    return _publishCount;
+  }
+
   HKRuntime.uniformBus = {
     publish,
     subscribe,
     unsubscribe,
     getState,
+    getPublishCount,
+  };
+})(typeof window !== 'undefined' ? window : globalThis);
+
+// === [RUNTIME_BUNDLE:core/runtime/env_director.js] ===
+/**
+ * core/runtime/env_director.js — Stage 1: Unified Environment / Time / Weather / Lighting Director
+ * =============================================================================
+ * Single source of truth for Spec 05 lighting anchors, canonical weather targets,
+ * moonlight shadow/intensity clamping, Studio preset application and full-frame
+ * environment publishing to HKRuntime.uniformBus (shared by Prop Studio & Main World).
+ */
+(function (global) {
+  'use strict';
+
+  const HKRuntime = (global.HKRuntime = global.HKRuntime || {});
+
+  // Spec 05 canonical lighting anchors (shared by Prop Studio & Main World).
+  const PRESETS = {
+    day: {
+      nightK: 0.0,
+      sunsetK: 0.0,
+      sunIntensity: 2.30,
+      sunColor: 0xffe8b6,
+      sunShadowRadius: 2,
+      skyIntensity: 1.55,
+      exposure: 1.04,
+      fogColor: 0xcde2ec,
+      fogDensity: 0.0045,
+    },
+    dusk: {
+      nightK: 0.45,
+      sunsetK: 1.0,
+      sunIntensity: 1.55,
+      sunColor: 0xffa86a,
+      sunShadowRadius: 3.5,
+      skyIntensity: 1.05,
+      exposure: 1.00,
+      fogColor: 0xe6a882,
+      fogDensity: 0.0068,
+    },
+    night: {
+      nightK: 1.0,
+      sunsetK: 0.0,
+      sunIntensity: 0.36,
+      sunColor: 0x8fb5e8,
+      sunShadowRadius: 4,
+      skyIntensity: 0.58,
+      exposure: 0.96,
+      fogColor: 0x162235,
+      fogDensity: 0.0095,
+    },
+  };
+
+  // Canonical weather targets: Studio & Main World read these exact values.
+  const WEATHER_TARGETS = {
+    clear:     { rain: 0.00, wind: 0.15, snow: 0.00, snowGround: 0.00, wet: 0.00, bgTint: 0xffffff, sunMul: 1.00 },
+    rain:      { rain: 1.00, wind: 0.35, snow: 0.00, snowGround: 0.00, wet: 0.85, bgTint: 0xdbe3e6, sunMul: 0.72 },
+    storm:     { rain: 1.50, wind: 0.78, snow: 0.00, snowGround: 0.00, wet: 1.00, bgTint: 0xbac5ce, sunMul: 0.56 },
+    snow:      { rain: 0.00, wind: 0.22, snow: 1.00, snowGround: 0.82, wet: 0.15, bgTint: 0xe6eff5, sunMul: 0.86 },
+    sunshower: { rain: 0.48, wind: 0.26, snow: 0.00, snowGround: 0.00, wet: 0.45, bgTint: 0xf7f2e4, sunMul: 0.94 },
+    windy:     { rain: 0.00, wind: 1.00, snow: 0.00, snowGround: 0.00, wet: 0.00, bgTint: 0xf2eee4, sunMul: 0.95 },
+    snowAfter: { rain: 0.00, wind: 0.14, snow: 0.00, snowGround: 1.00, wet: 0.20, bgTint: 0xf2f7fc, sunMul: 1.08 },
+  };
+
+  // Non-Spec-05 atmosphere companions for Studio presets (kept internal so PRESETS stays canonical).
+  const STAGE_ATMOS = {
+    day:   { skyColor: 0xeffdff, skyGroundColor: 0x89aba3, bounceColor: 0xbceaf4, bounceIntensity: 0.55, sunPos: [-4, 18, 14] },
+    dusk:  { skyColor: 0xffcfa6, skyGroundColor: 0x6e5f7c, bounceColor: 0x9a89b8, bounceIntensity: 0.60, sunPos: [-16, 7, 10] },
+    night: { skyColor: 0x224058, skyGroundColor: 0x112029, bounceColor: 0x32586e, bounceIntensity: 0.42, sunPos: [10, 14, -10] },
+  };
+
+  const _state = {
+    time: 0,
+    windStrength: 0.15,
+    windDir: { x: 0.92, y: 0.39 },
+    rainLevel: 0,
+    wetness: 0,
+    snowCover: 0,
+    nightK: 0,
+    sunsetK: 0,
+    season: 'summer',
+    waterLevel: 0.24,
+    sunDir: { x: 0.55, y: 0.72, z: 0.42 },
+    sunCol: 0xffe8b6,
+    skyRefl: 0xcde2ec,
+    playerPos: { x: 0, y: -999, z: 0 },
+    playerVel: { x: 0, y: 0, z: 0 },
+    brushDrop: { x: 0, y: 0, z: 0, w: 0 },
+  };
+
+  function _getTHREE() {
+    return global.THREE || (global.DioramaThree && global.DioramaThree.THREE) || null;
+  }
+
+  function _colorRGB(input) {
+    if (input == null) return null;
+    if (typeof input === 'number' && Number.isFinite(input)) {
+      return { r: ((input >> 16) & 255) / 255, g: ((input >> 8) & 255) / 255, b: (input & 255) / 255 };
+    }
+    if (typeof input === 'object') {
+      if (typeof input.getHex === 'function') return _colorRGB(input.getHex());
+      if (typeof input.r === 'number' && typeof input.g === 'number' && typeof input.b === 'number') {
+        const scale = (input.r > 1 || input.g > 1 || input.b > 1) ? (1 / 255) : 1;
+        return { r: input.r * scale, g: input.g * scale, b: input.b * scale };
+      }
+      if (typeof input.hex === 'number') return _colorRGB(input.hex);
+    }
+    return null;
+  }
+
+  function _setColor(target, input) {
+    if (!target || input == null) return;
+    const rgb = _colorRGB(input);
+    if (!rgb) return;
+    if (typeof target.setRGB === 'function') target.setRGB(rgb.r, rgb.g, rgb.b);
+    else if (typeof target.setHex === 'function' && typeof input === 'number') target.setHex(input);
+    else if (typeof target.copy === 'function' && input && typeof input === 'object' && typeof input.r === 'number') target.copy(input);
+    else if (typeof target.set === 'function' && typeof input === 'number') target.set(input);
+  }
+
+  /**
+   * Spec 05 §3.2: never toggle sun.castShadow; coordinate moon direction-light shadow
+   * softness & clamp nocturnal intensity (<= 0.36) via nightK only.
+   */
+  function applyMoonlightClamp(sunLight, nightK) {
+    if (!sunLight) return sunLight;
+    const k = Number.isFinite(Number(nightK)) ? Number(nightK) : 0;
+    if (sunLight.shadow) {
+      if (k >= 0.70) sunLight.shadow.radius = 4;
+      else if (k > 0.20) sunLight.shadow.radius = 3.5;
+      else sunLight.shadow.radius = 2;
+    }
+    if (k >= 0.70) {
+      sunLight.intensity = Math.min(Number(sunLight.intensity) || 0, 0.36);
+    }
+    return sunLight;
+  }
+
+  /**
+   * Apply a canonical Spec 05 day/dusk/night preset to Studio (or any refs bundle).
+   * refs = { sun, sky, bounce, renderer, scene, weather, flashBoost } (globals used as fallback).
+   */
+  function applyStudioPreset(mode, refs) {
+    const r = refs || {};
+    const key = PRESETS[mode] ? mode : 'day';
+    const p = PRESETS[key];
+    const atm = STAGE_ATMOS[key] || STAGE_ATMOS.day;
+    const T = r.THREE || _getTHREE();
+    const _sun = r.sun !== undefined ? r.sun : (typeof sun !== 'undefined' ? sun : null);
+    const _sky = r.sky !== undefined ? r.sky : (typeof sky !== 'undefined' ? sky : null);
+    const _bounce = r.bounce !== undefined ? r.bounce : (typeof bounce !== 'undefined' ? bounce : null);
+    const _renderer = r.renderer !== undefined ? r.renderer : (typeof renderer !== 'undefined' ? renderer : null);
+    const _scene = r.scene !== undefined ? r.scene : (typeof scene !== 'undefined' ? scene : null);
+    const wt = r.weather || null;
+    const flash = Math.max(0, Number(r.flashBoost) || 0);
+    const sunMul = (wt && typeof wt.sunMul === 'number') ? wt.sunMul : 1.0;
+
+    if (_sun) {
+      _setColor(_sun.color, p.sunColor);
+      _sun.intensity = p.sunIntensity * sunMul + flash * 1.4;
+      if (_sun.position && typeof _sun.position.set === 'function' && !r.sunPos) {
+        _sun.position.set(atm.sunPos[0], atm.sunPos[1], atm.sunPos[2]);
+      }
+      applyMoonlightClamp(_sun, p.nightK);
+    }
+    if (_sky) {
+      _setColor(_sky.color, atm.skyColor);
+      _setColor(_sky.groundColor, atm.skyGroundColor);
+      _sky.intensity = p.skyIntensity * (0.85 + sunMul * 0.15) + flash * 0.6;
+    }
+    if (_bounce) {
+      _setColor(_bounce.color, atm.bounceColor);
+      _bounce.intensity = atm.bounceIntensity;
+    }
+    if (_renderer) _renderer.toneMappingExposure = p.exposure;
+
+    let bgHex = p.fogColor;
+    if (wt && typeof wt.bgTint === 'number' && T && T.Color) {
+      bgHex = new T.Color(p.fogColor).multiply(new T.Color(wt.bgTint)).getHex();
+    }
+    if (flash > 0.01 && T && T.Color) {
+      bgHex = new T.Color(bgHex).lerp(new T.Color(0xdcebf7), Math.min(1, flash * 0.55)).getHex();
+    }
+    if (_scene) {
+      if (_scene.background && typeof _scene.background.setHex === 'function') {
+        _scene.background.setHex(bgHex);
+      } else if (T && T.Color) {
+        _scene.background = new T.Color(bgHex);
+      }
+      if (_scene.fog) {
+        if (_scene.fog.color) _setColor(_scene.fog.color, bgHex);
+        if ('density' in _scene.fog) _scene.fog.density = p.fogDensity;
+      } else if (T && typeof T.FogExp2 === 'function') {
+        _scene.fog = new T.FogExp2(bgHex, p.fogDensity);
+      }
+    }
+
+    // Keep canonical globals immediately coherent even outside the frame publish path.
+    if (typeof globalNightK !== 'undefined' && globalNightK && typeof globalNightK === 'object') globalNightK.value = p.nightK;
+    if (typeof globalSunsetK !== 'undefined' && globalSunsetK && typeof globalSunsetK === 'object') globalSunsetK.value = p.sunsetK;
+    if (typeof globalWeatherUniforms !== 'undefined' && globalWeatherUniforms && globalWeatherUniforms.uNightMix) {
+      globalWeatherUniforms.uNightMix.value = p.nightK;
+    }
+    if (typeof globalSunCol !== 'undefined' && globalSunCol && globalSunCol.value) _setColor(globalSunCol.value, p.sunColor);
+    if (typeof globalSkyRefl !== 'undefined' && globalSkyRefl && globalSkyRefl.value) _setColor(globalSkyRefl.value, p.fogColor);
+
+    _state.nightK = p.nightK;
+    _state.sunsetK = p.sunsetK;
+    _state.sunCol = p.sunColor;
+    _state.skyRefl = p.fogColor;
+    if (_sun && _sun.position && typeof _sun.position.x === 'number') {
+      const _sx = Number(_sun.position.x) || 0, _sy = Number(_sun.position.y) || 0, _sz = Number(_sun.position.z) || 0;
+      const _sl = Math.hypot(_sx, _sy, _sz) || 1;
+      _state.sunDir = { x: _sx / _sl, y: _sy / _sl, z: _sz / _sl };
+    }
+
+    if (HKRuntime.uniformBus && typeof HKRuntime.uniformBus.publish === 'function') {
+      HKRuntime.uniformBus.publish({
+        nightK: p.nightK,
+        sunsetK: p.sunsetK,
+        sunDir: _state.sunDir,
+        sunCol: p.sunColor,
+        skyRefl: p.fogColor,
+      });
+    }
+    return p;
+  }
+
+  /**
+   * Publish a full canonical environment snapshot into the single uniform bus.
+   * Missing fields fall back to the last known state so partial snapshots never clobber values.
+   */
+  function publishFrame(snapshot) {
+    const snap = snapshot && typeof snapshot === 'object' ? snapshot : {};
+    const bus = HKRuntime.uniformBus;
+    const base = (bus && typeof bus.getState === 'function') ? bus.getState() : _state;
+    const fields = [
+      'time', 'windStrength', 'windDir', 'rainLevel', 'wetness', 'snowCover',
+      'nightK', 'sunsetK', 'season', 'waterLevel', 'sunDir', 'sunCol', 'skyRefl',
+      'playerPos', 'playerVel', 'brushDrop',
+    ];
+    const patch = {};
+    for (let i = 0; i < fields.length; i++) {
+      const f = fields[i];
+      if (snap[f] !== undefined) patch[f] = snap[f];
+      else if (base && base[f] !== undefined) patch[f] = base[f];
+      else if (_state[f] !== undefined) patch[f] = _state[f];
+    }
+    for (let i = 0; i < fields.length; i++) {
+      const f = fields[i];
+      const v = patch[f];
+      if (v && typeof v === 'object') {
+        if (Array.isArray(patch[f]) || v.isVector2 || v.isVector3 || v.isVector4 || v.isColor) {
+          _state[f] = v;
+        } else {
+          const dst = _state[f] && typeof _state[f] === 'object' ? _state[f] : (_state[f] = {});
+          for (const k in v) {
+            if (Object.prototype.hasOwnProperty.call(v, k)) dst[k] = v[k];
+          }
+        }
+      } else if (v !== undefined) {
+        _state[f] = v;
+      }
+    }
+    if (bus && typeof bus.publish === 'function') return bus.publish(patch);
+    return patch;
+  }
+
+  function getState() {
+    return _state;
+  }
+
+  function getPreset(mode) {
+    return PRESETS[mode] || PRESETS.day;
+  }
+
+  function getWeatherTarget(mode) {
+    return WEATHER_TARGETS[mode] || WEATHER_TARGETS.clear;
+  }
+
+  HKRuntime.envDirector = {
+    PRESETS,
+    WEATHER_TARGETS,
+    applyMoonlightClamp,
+    applyStudioPreset,
+    publishFrame,
+    getState,
+    getPreset,
+    getWeatherTarget,
   };
 })(typeof window !== 'undefined' ? window : globalThis);
 
@@ -13512,13 +14041,51 @@ const EM = {
     if (typeof opts.rainK === 'number') shared.uRainK.value = opts.rainK;
     if (typeof opts.windK === 'number') shared.uWindK.value = opts.windK;
   }
+  let _busSetWaterLevel = null;
+  function _applyBusColor(target, value) {
+    if (!target || value == null) return;
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      if (typeof target.setHex === 'function') target.setHex(value);
+      else if (typeof target.set === 'function') target.set(value);
+      return;
+    }
+    if (typeof value === 'object') {
+      if (typeof value.getHex === 'function' && typeof target.copy === 'function') {
+        target.copy(value);
+        return;
+      }
+      const r = Number(value.r), g = Number(value.g), b = Number(value.b);
+      if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) {
+        const scale = (r > 1 || g > 1 || b > 1) ? (1 / 255) : 1;
+        if (typeof target.setRGB === 'function') target.setRGB(r * scale, g * scale, b * scale);
+        return;
+      }
+      if (typeof value.hex === 'number') _applyBusColor(target, value.hex);
+    }
+  }
   if (window.HKRuntime && window.HKRuntime.uniformBus) {
     window.HKRuntime.uniformBus.subscribe((st) => {
-      shared.uTime.value = st.time;
-      shared.uWindK.value = st.windStrength;
-      shared.uRainK.value = st.rainLevel;
-      shared.uNightK.value = st.nightK;
-      shared.uSunsetK.value = st.sunsetK;
+      if (!st) return;
+      if (typeof st.time === 'number' && Number.isFinite(st.time)) shared.uTime.value = st.time;
+      if (typeof st.windStrength === 'number' && Number.isFinite(st.windStrength)) shared.uWindK.value = st.windStrength;
+      if (typeof st.rainLevel === 'number' && Number.isFinite(st.rainLevel)) shared.uRainK.value = st.rainLevel;
+      if (typeof st.nightK === 'number' && Number.isFinite(st.nightK)) shared.uNightK.value = st.nightK;
+      if (typeof st.sunsetK === 'number' && Number.isFinite(st.sunsetK)) shared.uSunsetK.value = st.sunsetK;
+      if (st.sunDir && typeof st.sunDir === 'object') {
+        const sx = Number(st.sunDir.x), sy = Number(st.sunDir.y), sz = Number(st.sunDir.z);
+        if (Number.isFinite(sx) && Number.isFinite(sy) && Number.isFinite(sz)) {
+          shared.uSunDir.value.set(sx, sy, sz);
+          if (shared.uSunDir.value.lengthSq() > 1e-8) shared.uSunDir.value.normalize();
+        }
+      }
+      if (st.sunCol != null) _applyBusColor(shared.uSunCol.value, st.sunCol);
+      if (st.skyRefl != null) _applyBusColor(shared.uSkyRefl.value, st.skyRefl);
+      if (typeof st.waterLevel === 'number' && Number.isFinite(st.waterLevel)) {
+        const nv = Math.max(0.02, Math.min(0.42, st.waterLevel));
+        shared.__busWaterLevel = nv;
+        if (typeof _busSetWaterLevel === 'function') _busSetWaterLevel(nv);
+        if (window.WorldState && typeof window.WorldState === 'object') window.WorldState.waterLevel = nv;
+      }
     });
   }
 
@@ -13961,7 +14528,10 @@ const EM = {
     });
   }
 
-  let _waterLevel = (window.WorldState && typeof window.WorldState.waterLevel === 'number') ? window.WorldState.waterLevel : 0.24;
+  let _waterLevel = (typeof shared.__busWaterLevel === 'number')
+    ? shared.__busWaterLevel
+    : ((window.WorldState && typeof window.WorldState.waterLevel === 'number') ? window.WorldState.waterLevel : 0.24);
+  _busSetWaterLevel = (nv) => { _waterLevel = nv; };
   function setWaterLevel(v) {
     const nv = Math.max(0.02, Math.min(0.42, Number(v) || 0.24));
     _waterLevel = nv;
@@ -14000,7 +14570,6 @@ const EM = {
 // === [SLOT:HK_UNIFIED_WATER_END] ===
 
 (function installStudioWaterSyncAndSlider() {
-  if (!window.HIKARI_PROP_STUDIO_MODE) return;
   const W = window.HKProps && window.HKProps.Water;
   if (!W) return;
 
@@ -14030,29 +14599,6 @@ const EM = {
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', injectSlider);
   else injectSlider();
-
-  let lastT = performance.now();
-  let elapsed = 0;
-  function waterTick(now) {
-    const dt = Math.min(0.05, Math.max(0.001, (now - lastT) * 0.001));
-    lastT = now;
-    elapsed += dt;
-    const ws = window.WorldState;
-    if (ws) {
-      if (typeof ws.waterLevel !== 'number') ws.waterLevel = W.getWaterLevel();
-      const nightK = document.body && document.body.classList.contains('night') ? 1.0 : 0.0;
-      W.syncEnv({
-        time: typeof ws.time === 'number' ? ws.time : elapsed,
-        rain: typeof ws.rainIntensity === 'number' ? ws.rainIntensity : 0,
-        wind: typeof ws.windStrength === 'number' ? ws.windStrength : 0.3,
-        nightK, sunsetK: 0.0, waterLevel: ws.waterLevel,
-      });
-    } else {
-      W.syncEnv({ time: elapsed });
-    }
-    requestAnimationFrame(waterTick);
-  }
-  requestAnimationFrame(waterTick);
 })();
 
 
@@ -57262,35 +57808,6 @@ window.HKProps.registerPack = (window.__hkOrigRegisterPack || window.HKProps.reg
     }
   }
 
-  // Persistent Studio SpotLight Pool (05_SPECIAL_LIGHTING_SPEC.md §5):
-  // Keeps a constant 2-SpotLight shadow signature on the shared Studio turntable scene so switching
-  // between ANY lit or unlit props triggers ZERO WebGL GLSL shader recompilations and ZERO shadow target leaks!
-  function _ensureStudioSpotPool() {
-    const sc = window.__hkStudio && window.__hkStudio.scene;
-    if (!sc) return null;
-    if (sc.userData.__hkSpotPool) return sc.userData.__hkSpotPool;
-    const pool = [];
-    for (let i = 0; i < 2; i++) {
-      const sp = new T.SpotLight(0xffffff, 0, 8.0, Math.PI * 0.38, 0.90, 2.0);
-      sp.position.set(0, 3.0 + i * 0.2, 0.5);
-      sp.castShadow = true;
-      sp.shadow.mapSize.set(256, 256);
-      sp.shadow.camera.near = 0.12;
-      sp.shadow.camera.far = 8.5;
-      sp.shadow.bias = -0.0025;
-      sp.shadow.normalBias = 0.015;
-      sp.shadow.radius = 4;
-      const tgt = new T.Object3D();
-      tgt.position.set(0, 0, 0);
-      sc.add(tgt);
-      sp.target = tgt;
-      sc.add(sp);
-      pool.push(sp);
-    }
-    sc.userData.__hkSpotPool = pool;
-    return pool;
-  }
-
   // Pre-compile all distinct Studio shader permutations (snow onBeforeCompile + MeshPhongMaterial + emissiveMap + transparent)
   // in staged background slices right after startup so first-time prop switching has ZERO GLSL compile stutter!
   function _warmupStudioShaders() {
@@ -57302,7 +57819,6 @@ window.HKProps.registerPack = (window.__hkOrigRegisterPack || window.HKProps.reg
     }
     if (window.__hkShaderWarmupStarted) return;
     window.__hkShaderWarmupStarted = true;
-    _ensureStudioSpotPool();
 
     const specs = [
       ['street_municipal', 'streetPost', 'streetLamp'],
@@ -57328,14 +57844,20 @@ window.HKProps.registerPack = (window.__hkOrigRegisterPack || window.HKProps.reg
       try {
         res = HKP.buildById(packId, propId, tmpHost, { variant, seed: 101, weathering: 0.38 });
       } catch (_) {}
+      const warmRoot = res && res.root ? res.root : null;
       // Strip any extra lights/colliders/tickers so warmup stays strictly read-only
-      if (res && res.root) {
-        res.root.traverse((o) => {
-          if (o.isLight && o.parent) o.parent.remove(o);
+      if (warmRoot) {
+        const _warmLights = [];
+        warmRoot.traverse((o) => {
+          if (o && o.isLight) _warmLights.push(o);
         });
+        for (const _wl of _warmLights) { if (_wl.parent) _wl.parent.remove(_wl); }
       }
       st.scene.add(tmpHost);
       const cleanup = () => {
+        if (warmRoot && window.HKRuntime && window.HKRuntime.lifecycle && typeof window.HKRuntime.lifecycle.disposeProp === 'function') {
+          try { window.HKRuntime.lifecycle.disposeProp(warmRoot); } catch (_) {}
+        }
         st.scene.remove(tmpHost);
         setTimeout(step, 24);
       };
@@ -57353,50 +57875,31 @@ window.HKProps.registerPack = (window.__hkOrigRegisterPack || window.HKProps.reg
   }
   _warmupStudioShaders();
 
-  // Detach prop-local SpotLights/PointLights from scene graph and bind up to 2 SpotLights to the persistent pool via lightweight anchors
+  // [Stage 1] Keep prop-local SpotLights/PointLights LIVE inside the prop root in BOTH hosts.
+  // Lights are governed by HKLightBudgetGovernor (no pool detachment, no root stripping).
+  // Shadow-casting light counts are clamped safely so WebGL shadow texture units never overflow.
   function _routeRootLightsToPool(root) {
     if (!root) return;
-    const spotLights = [];
-    const pointLights = [];
+    if (!root.userData) root.userData = {};
+    root.userData.__hkPoolLights = [];
+    let shadowSpots = 0;
+    let shadowPoints = 0;
     root.traverse((o) => {
-      if (o.userData && o.userData.__hkDisabledLight) return;
-      if (o.isSpotLight && o.visible !== false) spotLights.push(o);
-      else if (o.isPointLight && o.visible !== false) pointLights.push(o);
-    });
-    // Disable stray PointLights so NUM_POINT_LIGHT_SHADOWS stays 0 (zero 6-face cubemap stalls / shader recompile)
-    for (const pl of pointLights) {
-      pl.intensity = 0;
-      pl.visible = false;
-      pl.castShadow = false;
-      pl.userData.__hkDisabledLight = true;
-      if (pl.parent) pl.parent.remove(pl);
-    }
-    if (!spotLights.length) return;
-    const bindings = [];
-    for (let i = 0; i < spotLights.length; i++) {
-      const sl = spotLights[i];
-      if (i < 2 && sl.parent) {
-        const posAnchor = new T.Object3D();
-        posAnchor.name = '__hkSpotPosAnchor_' + i;
-        posAnchor.position.copy(sl.position);
-        sl.parent.add(posAnchor);
-        let tgtAnchor = sl.target;
-        if (!tgtAnchor || !tgtAnchor.parent) {
-          tgtAnchor = new T.Object3D();
-          tgtAnchor.name = '__hkSpotTgtAnchor_' + i;
-          tgtAnchor.position.set(sl.position.x, 0, sl.position.z);
-          sl.parent.add(tgtAnchor);
+      if (!o) return;
+      if (o.isSpotLight) {
+        if (o.decay != null && o.decay < 1.5) o.decay = 2.0;
+        if (o.castShadow) {
+          if (shadowSpots < 2) shadowSpots++;
+          else o.castShadow = false;
         }
-        sl.parent.remove(sl);
-        bindings.push({ src: sl, posAnchor, tgtAnchor });
-      } else {
-        sl.intensity = 0;
-        sl.visible = false;
-        sl.castShadow = false;
-        if (sl.parent) sl.parent.remove(sl);
+      } else if (o.isPointLight) {
+        if (o.decay != null && o.decay < 1.5) o.decay = 2.0;
+        if (o.castShadow) {
+          if (shadowPoints < 1) shadowPoints++;
+          else o.castShadow = false;
+        }
       }
-    }
-    root.userData.__hkPoolLights = bindings;
+    });
   }
   window.__hkRouteRootLightsToPool = _routeRootLightsToPool;
 
@@ -57424,7 +57927,6 @@ window.HKProps.registerPack = (window.__hkOrigRegisterPack || window.HKProps.reg
           const tier = _getTier(res.root, res.weathering);
           _enhanceLuminousProp(res.root, propId, tier);
         }
-        _ensureStudioSpotPool();
         _routeRootLightsToPool(res.root);
       } else if (packId === 'vehicles_mobility' && res && res.root) {
         const r = res.root;
@@ -59647,112 +60149,22 @@ window.HKProps.registerPack = (window.__hkOrigRegisterPack || window.HKProps.reg
           }
         }
       }
+      if (res && res.root && window.HKRuntime && window.HKRuntime.lifecycle && typeof window.HKRuntime.lifecycle.registerProp === 'function') {
+        window.HKRuntime.lifecycle.registerProp(res.root, { propSource: res.propSource || (res.root.userData && res.root.userData.propSource) });
+      }
       return res;
     };
   }
 
-  // Lightweight shared rAF ticker (runs in both Orbit Mode A & First-Person Mode B)
-  if (!window.__streetTickerStarted) {
-    window.__streetTickerStarted = true;
-    let lastT = performance.now();
-    const _poolPos = new T.Vector3();
-    const _poolTgt = new T.Vector3();
-    function streetLoop(now) {
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastT) * 0.001));
-      lastT = now;
-      const pool = _ensureStudioSpotPool();
-      const root = window.__hkStudio && window.__hkStudio.getRoot ? window.__hkStudio.getRoot() : null;
-      if (root && root.userData && typeof root.userData.__streetTick === 'function') {
-        root.userData.__streetTick(dt);
-      }
-      // Sync persistent Studio SpotLight Pool to active prop's virtual lights (zero GLSL shader recompiles!)
-      if (pool) {
-        const bindings = (root && root.userData && root.userData.__hkPoolLights) ? root.userData.__hkPoolLights : null;
-        for (let i = 0; i < pool.length; i++) {
-          const sp = pool[i];
-          const b = bindings && bindings[i];
-          if (b && b.src && b.src.intensity > 0.001) {
-            b.posAnchor.getWorldPosition(_poolPos);
-            b.tgtAnchor.getWorldPosition(_poolTgt);
-            sp.position.copy(_poolPos);
-            sp.target.position.copy(_poolTgt);
-            sp.target.updateMatrixWorld();
-            sp.color.copy(b.src.color);
-            sp.intensity = b.src.intensity;
-            sp.distance = b.src.distance || 8.0;
-            sp.angle = b.src.angle || Math.PI * 0.38;
-            sp.penumbra = b.src.penumbra !== undefined ? b.src.penumbra : 0.90;
-            sp.decay = b.src.decay || 2.0;
-            const wantNear = (b.src.shadow && b.src.shadow.camera && b.src.shadow.camera.near) || 0.12;
-            const wantFar = (b.src.shadow && b.src.shadow.camera && b.src.shadow.camera.far) || Math.max(3.5, sp.distance + 0.5);
-            if (Math.abs(sp.shadow.camera.near - wantNear) > 0.02 || Math.abs(sp.shadow.camera.far - wantFar) > 0.1) {
-              sp.shadow.camera.near = wantNear;
-              sp.shadow.camera.far = wantFar;
-              sp.shadow.camera.updateProjectionMatrix();
-            }
-            sp.shadow.bias = (b.src.shadow && b.src.shadow.bias !== undefined) ? b.src.shadow.bias : -0.0025;
-          } else {
-            sp.intensity = 0;
-          }
-        }
-      }
-      // Per 05_SPECIAL_LIGHTING_SPEC.md §3.2 (v1.4): NEVER toggle sun.castShadow at runtime!
-      // Only modulate the shadow-casting primary sun DirectionalLight (never bounce light).
-      const sc = window.__hkStudio && window.__hkStudio.scene;
-      if (sc) {
-        const nm = (window.HKWeatherUniforms && window.HKWeatherUniforms.uNightMix) ? window.HKWeatherUniforms.uNightMix.value : 0;
-        for (let i = 0; i < sc.children.length; i++) {
-          const ch = sc.children[i];
-          if (ch && ch.isDirectionalLight && ch.castShadow) {
-            if (nm >= 0.70) {
-              ch.shadow.radius = 4;
-              if (ch.intensity > 0.36) ch.intensity = 0.36;
-            } else if (nm > 0.20) {
-              ch.shadow.radius = 3.5;
-            } else {
-              ch.shadow.radius = 2;
-            }
-          }
-        }
-      }
-      // Step Mode A smooth door/lid animations & sync sidebar UI sliders
-      if (window.__hkModeADoorAnims && window.__hkModeADoorAnims.length > 0) {
-        let finished = false;
-        for (let ai = window.__hkModeADoorAnims.length - 1; ai >= 0; ai--) {
-          const a = window.__hkModeADoorAnims[ai];
-          a.t += dt;
-          const u = Math.min(1, a.t / a.dur);
-          const e = u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
-          const val = a.from + (a.to - a.from) * e;
-          if (typeof a.it.setValue === 'function') a.it.setValue(val);
-          const pct = Math.round(val * 100);
-          if (a.it.id) {
-            const rng = document.querySelector(`.rng-it[data-id="${a.it.id}"]`);
-            if (rng) rng.value = String(pct);
-            const lbl = document.querySelector(`.it-pct[data-id="${a.it.id}"]`);
-            if (lbl) lbl.textContent = pct + '%';
-          }
-          if (u >= 1) {
-            a.it._targetVal = a.to;
-            window.__hkModeADoorAnims.splice(ai, 1);
-            finished = true;
-          }
-        }
-        if (finished && window.__hkStudio && typeof window.__hkStudio.refreshColliders === 'function') {
-          window.__hkStudio.refreshColliders();
-        }
-      }
-      if (root && root.userData && root.userData.__tabletopPhysics && root.userData.__tabletopPhysics.allowFallbackInteract) {
-        root.userData.__tabletopPhysics.update(dt);
-      }
-      requestAnimationFrame(streetLoop);
-    }
-    requestAnimationFrame(streetLoop);
+  // [Stage 1] Mode A door/lid animation queue is stepped by HKRuntime.lifecycle.tickUpdaters
+  // (unified tick in both Studio and Main World; zero standalone rAF loop).
+  if (window.__hkModeADoorAnims === undefined) window.__hkModeADoorAnims = [];
+  if (!window.__hkModeAClickBound) {
+    window.__hkModeAClickBound = true;
 
     // Mode A (Orbit) CAPTURE-PHASE 3D direct-click dispatcher ("点击什么交互什么"):
     // Runs BEFORE the readonly studio's blind bubble-phase pointerup listener so clicking a door,
     // lid, or background NEVER triggers unrelated electronicInteract (e.g. phone handset moving when clicking booth door!).
-    window.__hkModeADoorAnims = [];
     const _modeARay = new T.Raycaster();
     const _modeAPtr = new T.Vector2();
     const _modeABox = new T.Box3();
@@ -60576,10 +60988,7 @@ window.HKProps.registerPack = (window.__hkOrigRegisterPack || window.HKProps.reg
     sl.target = tObj;
     sl.userData.__maxI = maxInten;
     root.add(sl);
-
-    if (typeof window.__hkRouteRootLightsToPool === 'function') {
-      window.__hkRouteRootLightsToPool(root);
-    }
+    root.userData.__hkPoolLights = [];
 
     const origUpd = root.userData.update;
     root.userData.update = function (dt, t, ctx) {
@@ -60837,9 +61246,7 @@ window.HKProps.registerPack = (window.__hkOrigRegisterPack || window.HKProps.reg
           sl.userData.__mirrorPoint = pl;
         }
 
-        if (typeof window.__hkRouteRootLightsToPool === 'function') {
-          window.__hkRouteRootLightsToPool(root);
-        }
+        root.userData.__hkPoolLights = [];
 
         // Enforce 05 v1.5 §3.4 intensity & emissive caps every frame
         const prevU = root.userData.update;
@@ -61265,9 +61672,7 @@ window.HKProps.registerPack = (window.__hkOrigRegisterPack || window.HKProps.reg
     root.add(tObj);
     sl.target = tObj;
     root.add(sl);
-    if (typeof window.__hkRouteRootLightsToPool === 'function') {
-      window.__hkRouteRootLightsToPool(root);
-    }
+    root.userData.__hkPoolLights = [];
     const prevU = root.userData.update;
     root.userData.update = function (dt, t, ctx) {
       if (typeof prevU === 'function') prevU(dt, t, ctx);
@@ -65740,7 +66145,7 @@ const moods = {
   },
   night: {
     // 零人类灯光！仅清冷银蓝月光 + 萤火虫群与荧光蘑菇/水生生物微光！
-    sunColor: new T.Color(0x6d99cc), sunInt: 0.78, sunPos: V(12.0, 24.0, -14.0),
+    sunColor: new T.Color(0x6d99cc), sunInt: 0.36, sunPos: V(12.0, 24.0, -14.0),
     skyTop: new T.Color(0x224058), skyBot: new T.Color(0x112029), skyInt: 0.85,
     bounceColor: new T.Color(0x32586e), bounceInt: 0.42,
     roomInt: 0.0, cafeInt: 0.0, trainInt: 0.0, subInt1: 0.0, subInt2: 0.0,
@@ -65830,6 +66235,10 @@ animators.push((t) => {
     glowMushroomMat.color.lerp(moodTarget.mushCol, k);
     fireflyOpacity.value = mix(fireflyOpacity.value, moodTarget.firefly, k);
     renderer.toneMappingExposure = mix(renderer.toneMappingExposure, moodTarget.exposure, k);
+    if (window.HKRuntime && window.HKRuntime.envDirector && typeof window.HKRuntime.envDirector.applyMoonlightClamp === 'function') {
+      const _nkTarget = moodTarget === moods.night ? 1.0 : (moodTarget === moods.dusk ? 0.45 : 0.0);
+      window.HKRuntime.envDirector.applyMoonlightClamp(sun, _nkTarget);
+    }
     renderer.shadowMap.needsUpdate = true;
     dirty = true;
   }
@@ -69554,10 +69963,13 @@ const WeatherSystem = (() => {
     const dt = Math.min(0.05, Math.max(0.001, t - _wsLastT));
     _wsLastT = t;
 
-    // 1) 更新 WorldState 核心环境参数
-    const tRain = mode === 'storm' ? 1.5 : (mode === 'rain' ? 1.0 : (mode === 'sunshower' ? 0.48 : 0.0));
-    const tWind = mode === 'windy' ? 1.0 : (mode === 'storm' ? 0.78 : (mode === 'rain' ? 0.35 : 0.15));
-    const tSnow = mode === 'snow' ? 1.0 : 0.0;
+    // 1) 更新 WorldState 核心环境参数（与 Prop Studio 共用 HKRuntime.envDirector.WEATHER_TARGETS 唯一真源）
+    const _envDir = (window.HKRuntime && window.HKRuntime.envDirector) || null;
+    const _wtMap = _envDir && _envDir.WEATHER_TARGETS ? _envDir.WEATHER_TARGETS : null;
+    const _wt = _wtMap ? (_wtMap[mode] || _wtMap.clear) : null;
+    const tRain = (_wt && typeof _wt.rain === 'number') ? _wt.rain : (mode === 'storm' ? 1.5 : (mode === 'rain' ? 1.0 : (mode === 'sunshower' ? 0.48 : 0.0)));
+    const tWind = (_wt && typeof _wt.wind === 'number') ? _wt.wind : (mode === 'windy' ? 1.0 : (mode === 'storm' ? 0.78 : (mode === 'rain' ? 0.35 : (mode === 'snow' ? 0.22 : 0.15))));
+    const tSnow = (_wt && typeof _wt.snow === 'number') ? _wt.snow : (mode === 'snow' ? 1.0 : 0.0);
     WorldState.rainLevel = mix(WorldState.rainLevel, tRain, dt * 3.0);
     // WorldState.wetness 由 SnowDioramaSystem 随时间流速连续演化积分
     WorldState.windStrength = mix(WorldState.windStrength, tWind, dt * 2.5);
@@ -70387,6 +70799,16 @@ window.__getSceneHour = getHour;
     // [v52] 100% 连续无跳变夜景系数（彻底消除 19:00 瞬间从 0.5 跳到 1.0 导致的画面突黑！）
     const _ssNK = (e0, e1, x) => { const u = clamp((x - e0) / (e1 - e0), 0, 1); return u * u * (3 - 2 * u); };
     const smoothNightK = clamp(Math.max(_ssNK(17.6, 20.2, h), 1.0 - _ssNK(4.2, 6.2, h)), 0, 1);
+    if (window.HKRuntime && window.HKRuntime.envDirector && typeof window.HKRuntime.envDirector.applyMoonlightClamp === 'function') {
+      window.HKRuntime.envDirector.applyMoonlightClamp(sun, smoothNightK);
+    } else if (smoothNightK >= 0.70) {
+      sun.shadow.radius = 4;
+      sun.intensity = Math.min(sun.intensity, 0.36);
+    } else if (smoothNightK > 0.20) {
+      sun.shadow.radius = 3.5;
+    } else {
+      sun.shadow.radius = 2;
+    }
     if (window.__horizonMat) {
       const skyC = a.m.bgTop ? new T.Color(a.m.bgTop).lerp(new T.Color(b.m.bgTop), s) : sky.color;
       const horizTint = new T.Color(0xffffff).lerp(new T.Color(0x5c7292), smoothNightK);
@@ -70429,6 +70851,17 @@ window.__getSceneHour = getHour;
     const gx = mix(pa[3], pb[3], s).toFixed(1), gy = mix(pa[4], pb[4], s).toFixed(1);
     globalSkyRefl.value.copy(pa[1]).lerp(pb[1], s);
     document.body.style.background = `radial-gradient(ellipse at ${gx}% ${gy}%, ${c0} 0%, ${c1} 50%, ${c2} 100%)`;
+
+    // 将最新昼夜/太阳/天空状态发布至统一 Uniform 总线（单帧共享，工坊与主世界同源）
+    if (window.HKRuntime && window.HKRuntime.uniformBus && typeof window.HKRuntime.uniformBus.publish === 'function') {
+      window.HKRuntime.uniformBus.publish({
+        nightK: smoothNightK,
+        sunsetK: twS,
+        sunDir: { x: globalSunDir.value.x, y: globalSunDir.value.y, z: globalSunDir.value.z },
+        sunCol: globalSunCol.value.getHex(),
+        skyRefl: globalSkyRefl.value.getHex(),
+      });
+    }
 
     // 同步 body 主题类（仅控制 HUD 面板明暗配色，已有 CSS 平滑过渡）
     const p = getPeriod(h);
@@ -72680,6 +73113,9 @@ renderer.domElement.addEventListener('webglcontextrestored',()=>{
 renderer.shadowMap.needsUpdate=true;
 const started=performance.now();
 let lastRender=-Infinity;
+let _envPrevFpX = null;
+let _envPrevFpZ = null;
+let _envPrevFpT = 0;
 let _rafStarted = false;
 let _rafScheduled = false;
 let _rafLastNow = -1;
@@ -72728,20 +73164,63 @@ function frame(now) {
     const dt = lastRender > 0 ? clamp((now - lastRender) * 0.001, 0.001, 0.05) : 0.016;
     const elapsed = still ? 3.85 : (now-started)/1000;
     clockUniform.value = elapsed;
+    const _playerPos = inFP
+      ? { x: fp.x, y: fp.y, z: fp.z }
+      : ((typeof controls !== 'undefined' && controls && controls.target) ? { x: controls.target.x, y: controls.target.y, z: controls.target.z } : null);
+    const _playerVel = { x: 0, y: 0, z: 0 };
+    if (inFP) {
+      if (_envPrevFpX !== null && dt > 1e-4) {
+        _playerVel.x = (fp.x - _envPrevFpX) / dt;
+        _playerVel.y = Number(fp.vy) || 0;
+        _playerVel.z = (fp.z - _envPrevFpZ) / dt;
+      }
+      _envPrevFpX = fp.x;
+      _envPrevFpZ = fp.z;
+      _envPrevFpT = elapsed;
+    } else {
+      _envPrevFpX = null;
+      _envPrevFpZ = null;
+    }
     if (window.HKRuntime && window.HKRuntime.uniformBus) {
       const ws = (typeof WorldState !== 'undefined' && WorldState) ? WorldState : null;
-      window.HKRuntime.uniformBus.publish({
+      const _sunDirSrc = (typeof globalSunDir !== 'undefined' && globalSunDir && globalSunDir.value)
+        ? globalSunDir.value
+        : ((typeof sun !== 'undefined' && sun) ? sun.position : { x: 0.55, y: 0.72, z: 0.42 });
+      const _sunDirLen = Math.hypot(_sunDirSrc.x || 0, _sunDirSrc.y || 0, _sunDirSrc.z || 0) || 1;
+      const _waterLvl = (ws && typeof ws.waterLevel === 'number')
+        ? ws.waterLevel
+        : ((window.HKProps && window.HKProps.Water && typeof window.HKProps.Water.getWaterLevel === 'function') ? window.HKProps.Water.getWaterLevel() : 0.24);
+      const _envSnap = {
         time: elapsed,
         windStrength: (ws && ws.windStrength != null) ? ws.windStrength : 0.15,
+        windDir: (typeof globalWeatherUniforms !== 'undefined' && globalWeatherUniforms.uWindDir && globalWeatherUniforms.uWindDir.value)
+          ? { x: globalWeatherUniforms.uWindDir.value.x, y: globalWeatherUniforms.uWindDir.value.y }
+          : { x: 0.92, y: 0.39 },
         rainLevel: (ws && ws.rainLevel != null) ? ws.rainLevel : 0.0,
-      });
-    } else if (typeof globalWeatherUniforms !== 'undefined' && typeof WorldState !== 'undefined') {
-      globalWeatherUniforms.uWindStrength.value = WorldState.windStrength != null ? WorldState.windStrength : 0.15;
-      globalWeatherUniforms.uRainLevel.value = WorldState.rainLevel != null ? WorldState.rainLevel : 0.0;
+        wetness: (ws && ws.wetness != null) ? ws.wetness : ((typeof wetnessUniform !== 'undefined' && wetnessUniform) ? wetnessUniform.value : 0.0),
+        snowCover: (ws && ws.snowDepth != null) ? ws.snowDepth : ((typeof snowCoverUniform !== 'undefined' && snowCoverUniform) ? snowCoverUniform.value : 0.0),
+        nightK: (typeof globalNightK !== 'undefined' && globalNightK) ? globalNightK.value : 0.0,
+        sunsetK: (typeof globalSunsetK !== 'undefined' && globalSunsetK) ? globalSunsetK.value : 0.0,
+        sunDir: { x: (_sunDirSrc.x || 0) / _sunDirLen, y: (_sunDirSrc.y || 0) / _sunDirLen, z: (_sunDirSrc.z || 0) / _sunDirLen },
+        sunCol: (typeof globalSunCol !== 'undefined' && globalSunCol && globalSunCol.value && typeof globalSunCol.value.getHex === 'function')
+          ? globalSunCol.value.getHex()
+          : ((typeof sun !== 'undefined' && sun && sun.color && typeof sun.color.getHex === 'function') ? sun.color.getHex() : 0xffe8b6),
+        skyRefl: (typeof globalSkyRefl !== 'undefined' && globalSkyRefl && globalSkyRefl.value && typeof globalSkyRefl.value.getHex === 'function')
+          ? globalSkyRefl.value.getHex()
+          : 0xcde2ec,
+        waterLevel: _waterLvl,
+        playerPos: _playerPos,
+        playerVel: _playerVel,
+      };
+      if (window.HKRuntime.envDirector && typeof window.HKRuntime.envDirector.publishFrame === 'function') {
+        window.HKRuntime.envDirector.publishFrame(_envSnap);
+      } else {
+        window.HKRuntime.uniformBus.publish(_envSnap);
+      }
     }
     // [Class 53] 植被穿行物理已与资产工坊 fp_foliage.js 统一：100% 由 GPU 着色器 uPlayerPos/uPlayerVel/uFoliageCfg/uBrushDrop 驱动叶片分拨弯曲，严禁倾斜整株 root.rotation！
     if (window.HKRuntime && window.HKRuntime.lifecycle) {
-      window.HKRuntime.lifecycle.tickUpdaters(dt, { still, playerPos: (typeof fp !== 'undefined' && fp && fp.active) ? fp.pos : (typeof camera !== 'undefined' ? camera.position : null) });
+      window.HKRuntime.lifecycle.tickUpdaters(dt, { elapsed, still, playerPos: _playerPos });
     }
     if (!still && window.HKRuntime && window.HKRuntime.physicsBridge) {
       window.HKRuntime.physicsBridge.stepAll(dt);

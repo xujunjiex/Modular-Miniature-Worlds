@@ -1602,35 +1602,6 @@
     }
   }
 
-  // Persistent Studio SpotLight Pool (05_SPECIAL_LIGHTING_SPEC.md §5):
-  // Keeps a constant 2-SpotLight shadow signature on the shared Studio turntable scene so switching
-  // between ANY lit or unlit props triggers ZERO WebGL GLSL shader recompilations and ZERO shadow target leaks!
-  function _ensureStudioSpotPool() {
-    const sc = window.__hkStudio && window.__hkStudio.scene;
-    if (!sc) return null;
-    if (sc.userData.__hkSpotPool) return sc.userData.__hkSpotPool;
-    const pool = [];
-    for (let i = 0; i < 2; i++) {
-      const sp = new T.SpotLight(0xffffff, 0, 8.0, Math.PI * 0.38, 0.90, 2.0);
-      sp.position.set(0, 3.0 + i * 0.2, 0.5);
-      sp.castShadow = true;
-      sp.shadow.mapSize.set(256, 256);
-      sp.shadow.camera.near = 0.12;
-      sp.shadow.camera.far = 8.5;
-      sp.shadow.bias = -0.0025;
-      sp.shadow.normalBias = 0.015;
-      sp.shadow.radius = 4;
-      const tgt = new T.Object3D();
-      tgt.position.set(0, 0, 0);
-      sc.add(tgt);
-      sp.target = tgt;
-      sc.add(sp);
-      pool.push(sp);
-    }
-    sc.userData.__hkSpotPool = pool;
-    return pool;
-  }
-
   // Pre-compile all distinct Studio shader permutations (snow onBeforeCompile + MeshPhongMaterial + emissiveMap + transparent)
   // in staged background slices right after startup so first-time prop switching has ZERO GLSL compile stutter!
   function _warmupStudioShaders() {
@@ -1642,7 +1613,6 @@
     }
     if (window.__hkShaderWarmupStarted) return;
     window.__hkShaderWarmupStarted = true;
-    _ensureStudioSpotPool();
 
     const specs = [
       ['street_municipal', 'streetPost', 'streetLamp'],
@@ -1668,14 +1638,20 @@
       try {
         res = HKP.buildById(packId, propId, tmpHost, { variant, seed: 101, weathering: 0.38 });
       } catch (_) {}
+      const warmRoot = res && res.root ? res.root : null;
       // Strip any extra lights/colliders/tickers so warmup stays strictly read-only
-      if (res && res.root) {
-        res.root.traverse((o) => {
-          if (o.isLight && o.parent) o.parent.remove(o);
+      if (warmRoot) {
+        const _warmLights = [];
+        warmRoot.traverse((o) => {
+          if (o && o.isLight) _warmLights.push(o);
         });
+        for (const _wl of _warmLights) { if (_wl.parent) _wl.parent.remove(_wl); }
       }
       st.scene.add(tmpHost);
       const cleanup = () => {
+        if (warmRoot && window.HKRuntime && window.HKRuntime.lifecycle && typeof window.HKRuntime.lifecycle.disposeProp === 'function') {
+          try { window.HKRuntime.lifecycle.disposeProp(warmRoot); } catch (_) {}
+        }
         st.scene.remove(tmpHost);
         setTimeout(step, 24);
       };
@@ -1693,50 +1669,31 @@
   }
   _warmupStudioShaders();
 
-  // Detach prop-local SpotLights/PointLights from scene graph and bind up to 2 SpotLights to the persistent pool via lightweight anchors
+  // [Stage 1] Keep prop-local SpotLights/PointLights LIVE inside the prop root in BOTH hosts.
+  // Lights are governed by HKLightBudgetGovernor (no pool detachment, no root stripping).
+  // Shadow-casting light counts are clamped safely so WebGL shadow texture units never overflow.
   function _routeRootLightsToPool(root) {
     if (!root) return;
-    const spotLights = [];
-    const pointLights = [];
+    if (!root.userData) root.userData = {};
+    root.userData.__hkPoolLights = [];
+    let shadowSpots = 0;
+    let shadowPoints = 0;
     root.traverse((o) => {
-      if (o.userData && o.userData.__hkDisabledLight) return;
-      if (o.isSpotLight && o.visible !== false) spotLights.push(o);
-      else if (o.isPointLight && o.visible !== false) pointLights.push(o);
-    });
-    // Disable stray PointLights so NUM_POINT_LIGHT_SHADOWS stays 0 (zero 6-face cubemap stalls / shader recompile)
-    for (const pl of pointLights) {
-      pl.intensity = 0;
-      pl.visible = false;
-      pl.castShadow = false;
-      pl.userData.__hkDisabledLight = true;
-      if (pl.parent) pl.parent.remove(pl);
-    }
-    if (!spotLights.length) return;
-    const bindings = [];
-    for (let i = 0; i < spotLights.length; i++) {
-      const sl = spotLights[i];
-      if (i < 2 && sl.parent) {
-        const posAnchor = new T.Object3D();
-        posAnchor.name = '__hkSpotPosAnchor_' + i;
-        posAnchor.position.copy(sl.position);
-        sl.parent.add(posAnchor);
-        let tgtAnchor = sl.target;
-        if (!tgtAnchor || !tgtAnchor.parent) {
-          tgtAnchor = new T.Object3D();
-          tgtAnchor.name = '__hkSpotTgtAnchor_' + i;
-          tgtAnchor.position.set(sl.position.x, 0, sl.position.z);
-          sl.parent.add(tgtAnchor);
+      if (!o) return;
+      if (o.isSpotLight) {
+        if (o.decay != null && o.decay < 1.5) o.decay = 2.0;
+        if (o.castShadow) {
+          if (shadowSpots < 2) shadowSpots++;
+          else o.castShadow = false;
         }
-        sl.parent.remove(sl);
-        bindings.push({ src: sl, posAnchor, tgtAnchor });
-      } else {
-        sl.intensity = 0;
-        sl.visible = false;
-        sl.castShadow = false;
-        if (sl.parent) sl.parent.remove(sl);
+      } else if (o.isPointLight) {
+        if (o.decay != null && o.decay < 1.5) o.decay = 2.0;
+        if (o.castShadow) {
+          if (shadowPoints < 1) shadowPoints++;
+          else o.castShadow = false;
+        }
       }
-    }
-    root.userData.__hkPoolLights = bindings;
+    });
   }
   window.__hkRouteRootLightsToPool = _routeRootLightsToPool;
 
@@ -1764,7 +1721,6 @@
           const tier = _getTier(res.root, res.weathering);
           _enhanceLuminousProp(res.root, propId, tier);
         }
-        _ensureStudioSpotPool();
         _routeRootLightsToPool(res.root);
       } else if (packId === 'vehicles_mobility' && res && res.root) {
         const r = res.root;
@@ -3987,112 +3943,22 @@
           }
         }
       }
+      if (res && res.root && window.HKRuntime && window.HKRuntime.lifecycle && typeof window.HKRuntime.lifecycle.registerProp === 'function') {
+        window.HKRuntime.lifecycle.registerProp(res.root, { propSource: res.propSource || (res.root.userData && res.root.userData.propSource) });
+      }
       return res;
     };
   }
 
-  // Lightweight shared rAF ticker (runs in both Orbit Mode A & First-Person Mode B)
-  if (!window.__streetTickerStarted) {
-    window.__streetTickerStarted = true;
-    let lastT = performance.now();
-    const _poolPos = new T.Vector3();
-    const _poolTgt = new T.Vector3();
-    function streetLoop(now) {
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastT) * 0.001));
-      lastT = now;
-      const pool = _ensureStudioSpotPool();
-      const root = window.__hkStudio && window.__hkStudio.getRoot ? window.__hkStudio.getRoot() : null;
-      if (root && root.userData && typeof root.userData.__streetTick === 'function') {
-        root.userData.__streetTick(dt);
-      }
-      // Sync persistent Studio SpotLight Pool to active prop's virtual lights (zero GLSL shader recompiles!)
-      if (pool) {
-        const bindings = (root && root.userData && root.userData.__hkPoolLights) ? root.userData.__hkPoolLights : null;
-        for (let i = 0; i < pool.length; i++) {
-          const sp = pool[i];
-          const b = bindings && bindings[i];
-          if (b && b.src && b.src.intensity > 0.001) {
-            b.posAnchor.getWorldPosition(_poolPos);
-            b.tgtAnchor.getWorldPosition(_poolTgt);
-            sp.position.copy(_poolPos);
-            sp.target.position.copy(_poolTgt);
-            sp.target.updateMatrixWorld();
-            sp.color.copy(b.src.color);
-            sp.intensity = b.src.intensity;
-            sp.distance = b.src.distance || 8.0;
-            sp.angle = b.src.angle || Math.PI * 0.38;
-            sp.penumbra = b.src.penumbra !== undefined ? b.src.penumbra : 0.90;
-            sp.decay = b.src.decay || 2.0;
-            const wantNear = (b.src.shadow && b.src.shadow.camera && b.src.shadow.camera.near) || 0.12;
-            const wantFar = (b.src.shadow && b.src.shadow.camera && b.src.shadow.camera.far) || Math.max(3.5, sp.distance + 0.5);
-            if (Math.abs(sp.shadow.camera.near - wantNear) > 0.02 || Math.abs(sp.shadow.camera.far - wantFar) > 0.1) {
-              sp.shadow.camera.near = wantNear;
-              sp.shadow.camera.far = wantFar;
-              sp.shadow.camera.updateProjectionMatrix();
-            }
-            sp.shadow.bias = (b.src.shadow && b.src.shadow.bias !== undefined) ? b.src.shadow.bias : -0.0025;
-          } else {
-            sp.intensity = 0;
-          }
-        }
-      }
-      // Per 05_SPECIAL_LIGHTING_SPEC.md §3.2 (v1.4): NEVER toggle sun.castShadow at runtime!
-      // Only modulate the shadow-casting primary sun DirectionalLight (never bounce light).
-      const sc = window.__hkStudio && window.__hkStudio.scene;
-      if (sc) {
-        const nm = (window.HKWeatherUniforms && window.HKWeatherUniforms.uNightMix) ? window.HKWeatherUniforms.uNightMix.value : 0;
-        for (let i = 0; i < sc.children.length; i++) {
-          const ch = sc.children[i];
-          if (ch && ch.isDirectionalLight && ch.castShadow) {
-            if (nm >= 0.70) {
-              ch.shadow.radius = 4;
-              if (ch.intensity > 0.36) ch.intensity = 0.36;
-            } else if (nm > 0.20) {
-              ch.shadow.radius = 3.5;
-            } else {
-              ch.shadow.radius = 2;
-            }
-          }
-        }
-      }
-      // Step Mode A smooth door/lid animations & sync sidebar UI sliders
-      if (window.__hkModeADoorAnims && window.__hkModeADoorAnims.length > 0) {
-        let finished = false;
-        for (let ai = window.__hkModeADoorAnims.length - 1; ai >= 0; ai--) {
-          const a = window.__hkModeADoorAnims[ai];
-          a.t += dt;
-          const u = Math.min(1, a.t / a.dur);
-          const e = u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
-          const val = a.from + (a.to - a.from) * e;
-          if (typeof a.it.setValue === 'function') a.it.setValue(val);
-          const pct = Math.round(val * 100);
-          if (a.it.id) {
-            const rng = document.querySelector(`.rng-it[data-id="${a.it.id}"]`);
-            if (rng) rng.value = String(pct);
-            const lbl = document.querySelector(`.it-pct[data-id="${a.it.id}"]`);
-            if (lbl) lbl.textContent = pct + '%';
-          }
-          if (u >= 1) {
-            a.it._targetVal = a.to;
-            window.__hkModeADoorAnims.splice(ai, 1);
-            finished = true;
-          }
-        }
-        if (finished && window.__hkStudio && typeof window.__hkStudio.refreshColliders === 'function') {
-          window.__hkStudio.refreshColliders();
-        }
-      }
-      if (root && root.userData && root.userData.__tabletopPhysics && root.userData.__tabletopPhysics.allowFallbackInteract) {
-        root.userData.__tabletopPhysics.update(dt);
-      }
-      requestAnimationFrame(streetLoop);
-    }
-    requestAnimationFrame(streetLoop);
+  // [Stage 1] Mode A door/lid animation queue is stepped by HKRuntime.lifecycle.tickUpdaters
+  // (unified tick in both Studio and Main World; zero standalone rAF loop).
+  if (window.__hkModeADoorAnims === undefined) window.__hkModeADoorAnims = [];
+  if (!window.__hkModeAClickBound) {
+    window.__hkModeAClickBound = true;
 
     // Mode A (Orbit) CAPTURE-PHASE 3D direct-click dispatcher ("点击什么交互什么"):
     // Runs BEFORE the readonly studio's blind bubble-phase pointerup listener so clicking a door,
     // lid, or background NEVER triggers unrelated electronicInteract (e.g. phone handset moving when clicking booth door!).
-    window.__hkModeADoorAnims = [];
     const _modeARay = new T.Raycaster();
     const _modeAPtr = new T.Vector2();
     const _modeABox = new T.Box3();

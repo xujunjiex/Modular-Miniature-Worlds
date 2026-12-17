@@ -12,16 +12,24 @@
   const state = {
     time: 0,
     windStrength: 0.15,
+    windDir: { x: 0.92, y: 0.39 },
     rainLevel: 0.0,
+    wetness: 0.0,
+    snowCover: 0.0,
     nightK: 0.0,
     sunsetK: 0.0,
     season: 'summer',
+    waterLevel: 0.24,
     sunDir: { x: 0.55, y: 0.72, z: 0.42 },
+    sunCol: 0xffe8b6,
+    skyRefl: 0xcde2ec,
     playerPos: { x: 0, y: -999, z: 0 },
     playerVel: { x: 0, y: 0, z: 0 },
-    brushDrop: 0.0,
+    // Vector4 contract: { x, y, z, w }; NEVER overwrite a THREE.Vector4 uniform with a scalar number.
+    brushDrop: { x: 0, y: 0, z: 0, w: 0 },
   };
 
+  let _publishCount = 0;
   const subscribers = new Set();
 
   function subscribe(fn) {
@@ -33,46 +41,181 @@
     subscribers.delete(fn);
   }
 
+  function _finite(v) {
+    return typeof v === 'number' && Number.isFinite(v);
+  }
+
+  function _readVec2(obj, target) {
+    if (!obj || typeof obj !== 'object') return false;
+    const x = Number(obj.x), y = Number(obj.y);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+    target.x = x; target.y = y;
+    return true;
+  }
+
+  function _readVec3(obj, target) {
+    if (!obj || typeof obj !== 'object') return false;
+    const x = Number(obj.x), y = Number(obj.y), z = Number(obj.z);
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return false;
+    target.x = x; target.y = y; target.z = z;
+    return true;
+  }
+
+  function _readVec4(obj, target) {
+    if (!obj || typeof obj !== 'object') return false;
+    const x = Number(obj.x), y = Number(obj.y), z = Number(obj.z), w = Number(obj.w);
+    if (![x, y, z, w].every(Number.isFinite)) return false;
+    target.x = x; target.y = y; target.z = z; target.w = w;
+    return true;
+  }
+
+  function _colorRGB(input) {
+    if (input == null) return null;
+    if (typeof input === 'number' && Number.isFinite(input)) {
+      return { r: ((input >> 16) & 255) / 255, g: ((input >> 8) & 255) / 255, b: (input & 255) / 255 };
+    }
+    if (typeof input === 'object') {
+      if (typeof input.getHex === 'function') return _colorRGB(input.getHex());
+      if (typeof input.r === 'number' && typeof input.g === 'number' && typeof input.b === 'number') {
+        const scale = (input.r > 1 || input.g > 1 || input.b > 1) ? (1 / 255) : 1;
+        return { r: input.r * scale, g: input.g * scale, b: input.b * scale };
+      }
+      if (typeof input.hex === 'number') return _colorRGB(input.hex);
+    }
+    return null;
+  }
+
+  function _setColorValue(target, input) {
+    if (!target || input == null) return;
+    const rgb = _colorRGB(input);
+    if (!rgb) return;
+    if (typeof target.setRGB === 'function') target.setRGB(rgb.r, rgb.g, rgb.b);
+    else if (typeof target.set === 'function' && typeof input === 'number') target.set(input);
+    else if (typeof target.copy === 'function' && input && typeof input === 'object' && typeof input.r === 'number') target.copy(input);
+  }
+
+  function _syncUniformValue(uniform, value) {
+    if (!uniform || !('value' in uniform)) return;
+    uniform.value = value;
+  }
+
+  function _syncVec2Uniform(uniform, x, y) {
+    if (!uniform) return;
+    if (!uniform.value || typeof uniform.value !== 'object') {
+      uniform.value = { x: 0, y: 0, set(a, b) { this.x = a; this.y = b; return this; } };
+    }
+    if (typeof uniform.value.set === 'function') uniform.value.set(x, y);
+    else { uniform.value.x = x; uniform.value.y = y; }
+  }
+
+  function _syncVec3Uniform(uniform, x, y, z, normalize) {
+    if (!uniform) return;
+    if (!uniform.value || typeof uniform.value !== 'object') {
+      uniform.value = { x: 0, y: 0, z: 0, set(a, b, c) { this.x = a; this.y = b; this.z = c; return this; } };
+    }
+    if (typeof uniform.value.set === 'function') uniform.value.set(x, y, z);
+    else { uniform.value.x = x; uniform.value.y = y; uniform.value.z = z; }
+    if (normalize && typeof uniform.value.normalize === 'function') {
+      const len = Math.hypot(uniform.value.x, uniform.value.y, uniform.value.z);
+      if (len > 1e-8) uniform.value.normalize();
+    }
+  }
+
+  function _syncVec4Uniform(uniform, x, y, z, w) {
+    if (!uniform) return;
+    if (!uniform.value || typeof uniform.value !== 'object') {
+      const V4 = global.THREE && global.THREE.Vector4;
+      if (V4) {
+        uniform.value = new V4(x, y, z, w);
+      } else {
+        uniform.value = { x: x, y: y, z: z, w: w, set(a, b, c, d) { this.x = a; this.y = b; this.z = c; this.w = d; return this; } };
+      }
+      return;
+    }
+    if (typeof uniform.value.set === 'function') uniform.value.set(x, y, z, w);
+    else {
+      uniform.value.x = x; uniform.value.y = y; uniform.value.z = z; uniform.value.w = w;
+    }
+  }
+
+  function _syncWeatherUniforms() {
+    const p = { x: state.playerPos.x, y: state.playerPos.y, z: state.playerPos.z, w: 0.95 };
+    const v = { x: state.playerVel.x, y: state.playerVel.y, z: state.playerVel.z, w: 0 };
+    const bd = state.brushDrop;
+
+    const sets = [];
+    try {
+      if (typeof globalWeatherUniforms !== 'undefined' && globalWeatherUniforms) sets.push(globalWeatherUniforms);
+    } catch (_) {}
+    if (global.HKWeatherUniforms && !sets.includes(global.HKWeatherUniforms)) sets.push(global.HKWeatherUniforms);
+
+    for (let i = 0; i < sets.length; i++) {
+      const wx = sets[i];
+      if (!wx) continue;
+      if (wx.uWindTime) _syncUniformValue(wx.uWindTime, state.time);
+      if (wx.uWindStrength) _syncUniformValue(wx.uWindStrength, state.windStrength);
+      if (wx.uRainLevel) _syncUniformValue(wx.uRainLevel, state.rainLevel);
+      if (wx.uWetness) _syncUniformValue(wx.uWetness, state.wetness);
+      if (wx.uSnowCover) _syncUniformValue(wx.uSnowCover, state.snowCover);
+      if (wx.uStudioSnow) _syncUniformValue(wx.uStudioSnow, state.snowCover);
+      if (wx.uNightMix) _syncUniformValue(wx.uNightMix, state.nightK);
+      if (wx.uWindDir) _syncVec2Uniform(wx.uWindDir, state.windDir.x, state.windDir.y);
+      // Preserve Vector4 uniform object identity via .set(); never assign scalar numbers.
+      if (!wx.uPlayerPos) wx.uPlayerPos = { value: null };
+      _syncVec4Uniform(wx.uPlayerPos, p.x, p.y, p.z, 0.95);
+      if (!wx.uPlayerVel) wx.uPlayerVel = { value: null };
+      _syncVec4Uniform(wx.uPlayerVel, v.x, v.y, v.z, v.w);
+      if (!wx.uBrushDrop) wx.uBrushDrop = { value: null };
+      _syncVec4Uniform(wx.uBrushDrop, bd.x, bd.y, bd.z, bd.w);
+    }
+
+    try {
+      if (typeof clockUniform !== 'undefined' && clockUniform) clockUniform.value = state.time;
+      if (typeof wetnessUniform !== 'undefined' && wetnessUniform) wetnessUniform.value = state.wetness;
+      if (typeof snowCoverUniform !== 'undefined' && snowCoverUniform) snowCoverUniform.value = state.snowCover;
+      if (typeof globalNightK !== 'undefined' && globalNightK) globalNightK.value = state.nightK;
+      if (typeof globalSunsetK !== 'undefined' && globalSunsetK) globalSunsetK.value = state.sunsetK;
+      if (typeof globalSunDir !== 'undefined' && globalSunDir) {
+        _syncVec3Uniform(globalSunDir, state.sunDir.x, state.sunDir.y, state.sunDir.z, true);
+      }
+      if (typeof globalSunCol !== 'undefined' && globalSunCol && globalSunCol.value) {
+        _setColorValue(globalSunCol.value, state.sunCol);
+      }
+      if (typeof globalSkyRefl !== 'undefined' && globalSkyRefl && globalSkyRefl.value) {
+        _setColorValue(globalSkyRefl.value, state.skyRefl);
+      }
+    } catch (_) {}
+  }
+
   function publish(patch) {
+    _publishCount++;
     if (patch && typeof patch === 'object') {
-      if (typeof patch.time === 'number' && Number.isFinite(patch.time)) state.time = patch.time;
-      if (typeof patch.windStrength === 'number' && Number.isFinite(patch.windStrength)) state.windStrength = patch.windStrength;
-      if (typeof patch.rainLevel === 'number' && Number.isFinite(patch.rainLevel)) state.rainLevel = patch.rainLevel;
-      if (typeof patch.nightK === 'number' && Number.isFinite(patch.nightK)) state.nightK = patch.nightK;
-      if (typeof patch.sunsetK === 'number' && Number.isFinite(patch.sunsetK)) state.sunsetK = patch.sunsetK;
+      if (_finite(patch.time)) state.time = patch.time;
+      if (_finite(patch.windStrength)) state.windStrength = patch.windStrength;
+      if (_finite(patch.rainLevel)) state.rainLevel = patch.rainLevel;
+      if (_finite(patch.wetness)) state.wetness = patch.wetness;
+      if (_finite(patch.snowCover)) state.snowCover = patch.snowCover;
+      if (_finite(patch.nightK)) state.nightK = patch.nightK;
+      if (_finite(patch.sunsetK)) state.sunsetK = patch.sunsetK;
       if (typeof patch.season === 'string') state.season = patch.season;
-      if (typeof patch.brushDrop === 'number' && Number.isFinite(patch.brushDrop)) state.brushDrop = patch.brushDrop;
-      if (patch.sunDir) {
-        state.sunDir.x = patch.sunDir.x;
-        state.sunDir.y = patch.sunDir.y;
-        state.sunDir.z = patch.sunDir.z;
+      if (_finite(patch.waterLevel)) state.waterLevel = patch.waterLevel;
+      if (patch.windDir) _readVec2(patch.windDir, state.windDir);
+      if (patch.sunDir) _readVec3(patch.sunDir, state.sunDir);
+      if (patch.playerPos) _readVec3(patch.playerPos, state.playerPos);
+      if (patch.playerVel) _readVec3(patch.playerVel, state.playerVel);
+      // Vector4 contract: only accept vector-like brushDrop objects (never scalar numbers).
+      if (patch.brushDrop && typeof patch.brushDrop === 'object') _readVec4(patch.brushDrop, state.brushDrop);
+      if (patch.sunCol !== undefined && patch.sunCol !== null) {
+        if (typeof patch.sunCol === 'number' && Number.isFinite(patch.sunCol)) state.sunCol = patch.sunCol;
+        else if (_colorRGB(patch.sunCol)) state.sunCol = patch.sunCol;
       }
-      if (patch.playerPos) {
-        state.playerPos.x = patch.playerPos.x;
-        state.playerPos.y = patch.playerPos.y;
-        state.playerPos.z = patch.playerPos.z;
-      }
-      if (patch.playerVel) {
-        state.playerVel.x = patch.playerVel.x;
-        state.playerVel.y = patch.playerVel.y;
-        state.playerVel.z = patch.playerVel.z;
+      if (patch.skyRefl !== undefined && patch.skyRefl !== null) {
+        if (typeof patch.skyRefl === 'number' && Number.isFinite(patch.skyRefl)) state.skyRefl = patch.skyRefl;
+        else if (_colorRGB(patch.skyRefl)) state.skyRefl = patch.skyRefl;
       }
     }
 
-    // 同步全局天气 Uniform（主世界 engine_core / systems_core）
-    if (typeof global.globalWeatherUniforms !== 'undefined' && global.globalWeatherUniforms) {
-      const gwu = global.globalWeatherUniforms;
-      if (gwu.uWindStrength) gwu.uWindStrength.value = state.windStrength;
-      if (gwu.uRainLevel) gwu.uRainLevel.value = state.rainLevel;
-    }
-
-    // 同步植被接触与风动 Uniform（foliage_erosion / fp_foliage）
-    if (typeof global.HKWeatherUniforms !== 'undefined' && global.HKWeatherUniforms) {
-      const hwu = global.HKWeatherUniforms;
-      if (hwu.uWindStrength && typeof hwu.uWindStrength.value === 'number') hwu.uWindStrength.value = state.windStrength;
-      if (hwu.uRainLevel && typeof hwu.uRainLevel.value === 'number') hwu.uRainLevel.value = state.rainLevel;
-      if (hwu.uBrushDrop && typeof hwu.uBrushDrop.value === 'number') hwu.uBrushDrop.value = state.brushDrop;
-    }
+    _syncWeatherUniforms();
 
     // 通知订阅者（含水体引擎与动物引擎）
     subscribers.forEach((fn) => {
@@ -87,10 +230,15 @@
     return state;
   }
 
+  function getPublishCount() {
+    return _publishCount;
+  }
+
   HKRuntime.uniformBus = {
     publish,
     subscribe,
     unsubscribe,
     getState,
+    getPublishCount,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

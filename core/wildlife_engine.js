@@ -4243,6 +4243,10 @@
     weather: 'clear', time: 'day', hour: 13.5, needShelter: false,
     debugBounds: false
   };
+  // [Stage 1] Live nightK source: share HKWeatherUniforms.uNightMix with uniformBus (no private stepped approximation).
+  const globalNightK = (window.HKWeatherUniforms && window.HKWeatherUniforms.uNightMix)
+    ? window.HKWeatherUniforms.uNightMix
+    : { value: 0 };
   function syncEnvState() {
     const wm = (typeof WeatherSystem !== 'undefined' && WeatherSystem.mode) ? WeatherSystem.mode : 'clear';
     EnvState.weather = wm;
@@ -4254,9 +4258,19 @@
     const h = EnvState.hour;
     const isNight = (EnvState.time === 'night' || h >= 19.5 || h < 5.5);
     const isDuskDawn = (!isNight && (h >= 17.5 || h < 7.0));
-    globalNightK.value = isNight ? 1.0 : (isDuskDawn ? 0.45 : 0.0);
+    const _bus = window.HKRuntime && window.HKRuntime.uniformBus;
+    const _busState = (_bus && typeof _bus.getState === 'function') ? _bus.getState() : null;
+    const _uNightMix = window.HKWeatherUniforms && window.HKWeatherUniforms.uNightMix;
+    let liveNightK = null;
+    if (_busState && typeof _busState.nightK === 'number' && Number.isFinite(_busState.nightK)) {
+      liveNightK = _busState.nightK;
+    } else if (_uNightMix && typeof _uNightMix.value === 'number' && Number.isFinite(_uNightMix.value)) {
+      liveNightK = _uNightMix.value;
+    }
+    if (liveNightK === null) liveNightK = isNight ? 1.0 : (isDuskDawn ? 0.45 : 0.0);
+    globalNightK.value = liveNightK;
+    if (_uNightMix && _uNightMix !== globalNightK) _uNightMix.value = liveNightK;
   }
-  const globalNightK = { value: 0 };
   const dynamicAgents = [];
   const STATIC_OBSTACLES = [];
   syncEnvState();

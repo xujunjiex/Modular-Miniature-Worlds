@@ -61,6 +61,9 @@ renderer.domElement.addEventListener('webglcontextrestored',()=>{
 renderer.shadowMap.needsUpdate=true;
 const started=performance.now();
 let lastRender=-Infinity;
+let _envPrevFpX = null;
+let _envPrevFpZ = null;
+let _envPrevFpT = 0;
 let _rafStarted = false;
 let _rafScheduled = false;
 let _rafLastNow = -1;
@@ -109,20 +112,63 @@ function frame(now) {
     const dt = lastRender > 0 ? clamp((now - lastRender) * 0.001, 0.001, 0.05) : 0.016;
     const elapsed = still ? 3.85 : (now-started)/1000;
     clockUniform.value = elapsed;
+    const _playerPos = inFP
+      ? { x: fp.x, y: fp.y, z: fp.z }
+      : ((typeof controls !== 'undefined' && controls && controls.target) ? { x: controls.target.x, y: controls.target.y, z: controls.target.z } : null);
+    const _playerVel = { x: 0, y: 0, z: 0 };
+    if (inFP) {
+      if (_envPrevFpX !== null && dt > 1e-4) {
+        _playerVel.x = (fp.x - _envPrevFpX) / dt;
+        _playerVel.y = Number(fp.vy) || 0;
+        _playerVel.z = (fp.z - _envPrevFpZ) / dt;
+      }
+      _envPrevFpX = fp.x;
+      _envPrevFpZ = fp.z;
+      _envPrevFpT = elapsed;
+    } else {
+      _envPrevFpX = null;
+      _envPrevFpZ = null;
+    }
     if (window.HKRuntime && window.HKRuntime.uniformBus) {
       const ws = (typeof WorldState !== 'undefined' && WorldState) ? WorldState : null;
-      window.HKRuntime.uniformBus.publish({
+      const _sunDirSrc = (typeof globalSunDir !== 'undefined' && globalSunDir && globalSunDir.value)
+        ? globalSunDir.value
+        : ((typeof sun !== 'undefined' && sun) ? sun.position : { x: 0.55, y: 0.72, z: 0.42 });
+      const _sunDirLen = Math.hypot(_sunDirSrc.x || 0, _sunDirSrc.y || 0, _sunDirSrc.z || 0) || 1;
+      const _waterLvl = (ws && typeof ws.waterLevel === 'number')
+        ? ws.waterLevel
+        : ((window.HKProps && window.HKProps.Water && typeof window.HKProps.Water.getWaterLevel === 'function') ? window.HKProps.Water.getWaterLevel() : 0.24);
+      const _envSnap = {
         time: elapsed,
         windStrength: (ws && ws.windStrength != null) ? ws.windStrength : 0.15,
+        windDir: (typeof globalWeatherUniforms !== 'undefined' && globalWeatherUniforms.uWindDir && globalWeatherUniforms.uWindDir.value)
+          ? { x: globalWeatherUniforms.uWindDir.value.x, y: globalWeatherUniforms.uWindDir.value.y }
+          : { x: 0.92, y: 0.39 },
         rainLevel: (ws && ws.rainLevel != null) ? ws.rainLevel : 0.0,
-      });
-    } else if (typeof globalWeatherUniforms !== 'undefined' && typeof WorldState !== 'undefined') {
-      globalWeatherUniforms.uWindStrength.value = WorldState.windStrength != null ? WorldState.windStrength : 0.15;
-      globalWeatherUniforms.uRainLevel.value = WorldState.rainLevel != null ? WorldState.rainLevel : 0.0;
+        wetness: (ws && ws.wetness != null) ? ws.wetness : ((typeof wetnessUniform !== 'undefined' && wetnessUniform) ? wetnessUniform.value : 0.0),
+        snowCover: (ws && ws.snowDepth != null) ? ws.snowDepth : ((typeof snowCoverUniform !== 'undefined' && snowCoverUniform) ? snowCoverUniform.value : 0.0),
+        nightK: (typeof globalNightK !== 'undefined' && globalNightK) ? globalNightK.value : 0.0,
+        sunsetK: (typeof globalSunsetK !== 'undefined' && globalSunsetK) ? globalSunsetK.value : 0.0,
+        sunDir: { x: (_sunDirSrc.x || 0) / _sunDirLen, y: (_sunDirSrc.y || 0) / _sunDirLen, z: (_sunDirSrc.z || 0) / _sunDirLen },
+        sunCol: (typeof globalSunCol !== 'undefined' && globalSunCol && globalSunCol.value && typeof globalSunCol.value.getHex === 'function')
+          ? globalSunCol.value.getHex()
+          : ((typeof sun !== 'undefined' && sun && sun.color && typeof sun.color.getHex === 'function') ? sun.color.getHex() : 0xffe8b6),
+        skyRefl: (typeof globalSkyRefl !== 'undefined' && globalSkyRefl && globalSkyRefl.value && typeof globalSkyRefl.value.getHex === 'function')
+          ? globalSkyRefl.value.getHex()
+          : 0xcde2ec,
+        waterLevel: _waterLvl,
+        playerPos: _playerPos,
+        playerVel: _playerVel,
+      };
+      if (window.HKRuntime.envDirector && typeof window.HKRuntime.envDirector.publishFrame === 'function') {
+        window.HKRuntime.envDirector.publishFrame(_envSnap);
+      } else {
+        window.HKRuntime.uniformBus.publish(_envSnap);
+      }
     }
     // [Class 53] 植被穿行物理已与资产工坊 fp_foliage.js 统一：100% 由 GPU 着色器 uPlayerPos/uPlayerVel/uFoliageCfg/uBrushDrop 驱动叶片分拨弯曲，严禁倾斜整株 root.rotation！
     if (window.HKRuntime && window.HKRuntime.lifecycle) {
-      window.HKRuntime.lifecycle.tickUpdaters(dt, { still, playerPos: (typeof fp !== 'undefined' && fp && fp.active) ? fp.pos : (typeof camera !== 'undefined' ? camera.position : null) });
+      window.HKRuntime.lifecycle.tickUpdaters(dt, { elapsed, still, playerPos: _playerPos });
     }
     if (!still && window.HKRuntime && window.HKRuntime.physicsBridge) {
       window.HKRuntime.physicsBridge.stepAll(dt);

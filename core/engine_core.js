@@ -1,5 +1,9 @@
 'use strict';
 
+const _stageCfg = window.HIKARI_STAGE_CONFIG || { kind: 'world', viewportId: 'street' };
+const _isStudioStage = _stageCfg.kind === 'studio';
+const USE_WORLD_SHELTERS = _isStudioStage ? 0.0 : 1.0;
+
 const { THREE: T, OrbitControls, RoundedBoxGeometry, mergeGeometries } = DioramaThree;
 if (window.HIKARI_LOCAL_DEV && !T.Object3D.prototype.__hikariZoneTagged) {
   const __origAdd = T.Object3D.prototype.add;
@@ -33,8 +37,12 @@ if (window.HIKARI_LOCAL_DEV && !T.Object3D.prototype.__hikariZoneTagged) {
   };
   T.Object3D.prototype.__hikariZoneTagged = true;
 }
-const viewport = document.getElementById('street');
+const viewport = document.getElementById(_stageCfg.viewportId) || document.getElementById('street') || document.getElementById('viewport');
 const scene = new T.Scene();
+if (_isStudioStage) {
+  scene.background = new T.Color(0xe6e4d6);
+  scene.fog = new T.FogExp2(0xcde2ec, 0.0045);
+}
 const world = new T.Group();
 world.name = '被自然收回的城市街角';
 scene.add(world);
@@ -56,10 +64,15 @@ function random() {
 const range = (a, b) => mix(a, b, random());
 const pick = (items) => items[Math.floor(random() * items.length)];
 
-const camera = new T.OrthographicCamera(-12, 12, 9, -9, .1, 130);
-camera.position.set(31.5, 31.5, 48.5);
-const initialTarget = V(0.2, 2.0, 5.2);
-camera.zoom = 0.84;
+const camera = new T.OrthographicCamera(-12, 12, _isStudioStage ? 12 : 9, _isStudioStage ? -12 : -9, .1, _isStudioStage ? 200 : 130);
+const initialTarget = _isStudioStage ? new T.Vector3(0, 0.8, 0) : new T.Vector3(0.2, 2.0, 5.2);
+if (_isStudioStage) {
+  camera.position.set(5, 4, 6);
+  camera.zoom = 6.0;
+} else {
+  camera.position.set(31.5, 31.5, 48.5);
+  camera.zoom = 0.84;
+}
 camera.updateProjectionMatrix();
 camera.lookAt(initialTarget);
 
@@ -71,7 +84,7 @@ renderer.toneMapping = T.NeutralToneMapping;
 renderer.toneMappingExposure = 1.04;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = T.PCFShadowMap;
-renderer.shadowMap.autoUpdate = false;
+renderer.shadowMap.autoUpdate = _isStudioStage;
 renderer.domElement.setAttribute('aria-label', viewport.getAttribute('aria-label'));
 renderer.domElement.setAttribute('role', 'img');
 viewport.appendChild(renderer.domElement);
@@ -84,17 +97,23 @@ controls.rotateSpeed = .6;
 controls.panSpeed = .65;
 controls.zoomSpeed = .79;
 controls.zoomToCursor = true;
-controls.minZoom = .32;
-controls.maxZoom = 5.4;
-controls.minPolarAngle = .12;
-controls.maxPolarAngle = Math.PI * .657;
+controls.minZoom = _isStudioStage ? .25 : .32;
+controls.maxZoom = _isStudioStage ? 18 : 5.4;
+controls.minPolarAngle = _isStudioStage ? .02 : .12;
+controls.maxPolarAngle = _isStudioStage ? Math.PI * .495 : Math.PI * .657;
 controls.update();
 controls.saveState();
 
 const sun = new T.DirectionalLight(0xffe8b6, 2.30);
-sun.position.set(-2.5, 29, 22.0);
-sun.target.position.set(0.5, 0.5, -6.0);
-Object.assign(sun.shadow.camera, { left: -48, right: 48, top: 52, bottom: -52, near: .5, far: 155 });
+if (_isStudioStage) {
+  sun.position.set(-4, 18, 14);
+  sun.target.position.set(0, 0.4, 0);
+  Object.assign(sun.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6, near: .5, far: 50 });
+} else {
+  sun.position.set(-2.5, 29, 22.0);
+  sun.target.position.set(0.5, 0.5, -6.0);
+  Object.assign(sun.shadow.camera, { left: -48, right: 48, top: 52, bottom: -52, near: .5, far: 155 });
+}
 // 全局天体光照与水体反射同步 Uniform（由 TimeSystem 24h 真实日出日落弧线实时驱动！）
 const globalSunDir  = { value: new T.Vector3(0.42, 0.82, 0.38).normalize() };
 const globalSunCol  = { value: new T.Color(0xffe8b6) };
@@ -192,9 +211,23 @@ sun.castShadow = true;
 const sky = new T.HemisphereLight(0xeffdff, 0x89aba3, 1.55);
 const bounce = new T.DirectionalLight(0xbceaf4, .55);
 bounce.position.set(9, 8, -7);
-const roomGlow = new T.PointLight(0xffe2b0, 7.5, 5.5, 1.5);
-roomGlow.position.set(-.65, 2.05, -.15);
-scene.add(sky, sun, sun.target, bounce, roomGlow);
+const roomGlow = _isStudioStage ? null : new T.PointLight(0xffe2b0, 7.5, 5.5, 1.5);
+if (roomGlow) roomGlow.position.set(-.65, 2.05, -.15);
+scene.add(sky, sun, sun.target, bounce);
+if (roomGlow) scene.add(roomGlow);
+
+// Studio stage shares a minimal canonical WorldState (Main World systems_core.js owns the full one).
+if (_isStudioStage && typeof window.WorldState === 'undefined') {
+  window.WorldState = {
+    weather: 'clear',
+    rainLevel: 0.0,
+    wetness: 0.0,
+    windStrength: 0.15,
+    snowLevel: 0.0,
+    stormFlash: 0.0,
+    waterLevel: 0.24,
+  };
+}
 
 const toonRamp = new T.DataTexture(new Uint8Array([73, 99, 143, 189, 226, 255]), 6, 1, T.RedFormat);
 toonRamp.minFilter = toonRamp.magFilter = T.NearestFilter;
@@ -226,10 +259,21 @@ float waterLace(vec2 p, float time) {
 const _toonMatCache = new Map();
 const _PAINT_MODE_ID = { plain: 0, cement: 1, tile: 2, road: 3, soil: 4, rust: 5, wood: 6, canopy: 7, leaf: 8 };
 function toon(color, options = {}) {
-  const { paint = 'plain', wind = 0, vertices = false, side = T.FrontSide, noSnow = false, unique = false } = options;
-  const _tKey = !unique ? `${color}|${paint}|${wind}|${vertices?1:0}|${side}|${noSnow?1:0}` : null;
+  const { paint = 'plain', wind = 0, vertices = false, side = T.FrontSide, noSnow = false, unique = false, transparent = false, opacity = 1.0 } = options;
+  const _opacity = Number(opacity);
+  const _opacitySafe = Number.isFinite(_opacity) ? _opacity : 1.0;
+  const _isOpaque = !transparent && _opacitySafe >= 1.0;
+  const _alphaKey = _isOpaque ? '' : `|t${transparent ? 1 : 0}|o${_opacitySafe}`;
+  const _tKey = !unique ? `${color}|${paint}|${wind}|${vertices?1:0}|${side}|${noSnow?1:0}${_alphaKey}` : null;
   if (_tKey && _toonMatCache.has(_tKey)) return _toonMatCache.get(_tKey);
-  const material = new T.MeshToonMaterial({ color, gradientMap: toonRamp, vertexColors: vertices, side });
+  const material = new T.MeshToonMaterial({
+    color,
+    gradientMap: toonRamp,
+    vertexColors: vertices,
+    side,
+    transparent: !!transparent,
+    opacity: _opacitySafe,
+  });
   if (noSnow && paint === 'plain' && !wind) { if (_tKey) _toonMatCache.set(_tKey, material); return material; }
   const paintModeVal = _PAINT_MODE_ID[paint] || 0;
   const windAmpVal = Number(wind) || 0;
@@ -243,6 +287,7 @@ function toon(color, options = {}) {
     program.uniforms.uPaintMode = { value: paintModeVal };
     program.uniforms.uWindAmp = { value: windAmpVal };
     program.uniforms.uNoSnow = { value: noSnowVal };
+    program.uniforms.uUseWorldShelters = { value: USE_WORLD_SHELTERS };
     program.vertexShader = program.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vSite;\nvarying vec3 vWorldN;\nuniform float uTime;\nuniform float uWindAmp;')
       .replace('#include <begin_vertex>', `
@@ -289,13 +334,13 @@ function toon(color, options = {}) {
     const unifiedSnow = `
       if (uNoSnow < 0.5) {
         float sAbove = smoothstep(-0.22, -0.02, vSite.y);
-        float inOrigRoof = smoothstep(-5.75, -5.25, vSite.x) * (1.0 - smoothstep(0.95, 1.45, vSite.x))
+        float inOrigRoof = uUseWorldShelters * smoothstep(-5.75, -5.25, vSite.x) * (1.0 - smoothstep(0.95, 1.45, vSite.x))
                          * smoothstep(-5.85, -5.35, vSite.z) * (1.0 - smoothstep(0.55, 1.05, vSite.z))
                          * (1.0 - smoothstep(5.55, 6.05, vSite.y));
-        float inEastRoof = smoothstep(7.85, 8.35, vSite.x) * (1.0 - smoothstep(13.25, 13.75, vSite.x))
+        float inEastRoof = uUseWorldShelters * smoothstep(7.85, 8.35, vSite.x) * (1.0 - smoothstep(13.25, 13.75, vSite.x))
                          * smoothstep(-6.05, -5.55, vSite.z) * (1.0 - smoothstep(0.65, 1.15, vSite.z))
                          * (1.0 - smoothstep(6.25, 6.75, vSite.y));
-        float inSubCan   = smoothstep(1.60, 2.10, vSite.x) * (1.0 - smoothstep(6.10, 6.60, vSite.x))
+        float inSubCan   = uUseWorldShelters * smoothstep(1.60, 2.10, vSite.x) * (1.0 - smoothstep(6.10, 6.60, vSite.x))
                          * smoothstep(8.40, 8.90, vSite.z) * (1.0 - smoothstep(11.80, 12.30, vSite.z))
                          * (1.0 - smoothstep(1.60, 2.00, vSite.y));
         float sShelter   = 1.0 - clamp(inOrigRoof + inEastRoof + inSubCan, 0.0, 1.0);
@@ -335,7 +380,7 @@ function toon(color, options = {}) {
       }
     `;
     program.fragmentShader = program.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldN;\nuniform float uSnowCover;\nuniform float uWetness;\nuniform float uPaintMode;\nuniform float uNoSnow;\n' + paintFunctions)
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldN;\nuniform float uSnowCover;\nuniform float uWetness;\nuniform float uPaintMode;\nuniform float uNoSnow;\nuniform float uUseWorldShelters;\n' + paintFunctions)
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + unifiedTreatment + unifiedSnow)
       .replace('#include <opaque_fragment>', unifiedFinish + '\n#include <opaque_fragment>');
   };
@@ -407,6 +452,7 @@ function mesh(geometry, material, parent = world, cast = true, receive = true) {
 
 function outline(object, material = lineInk, threshold = 27) {
   const edges = new T.LineSegments(new T.EdgesGeometry(object.geometry, threshold), material);
+  edges.raycast = () => {};
   object.add(edges);
   return edges;
 }

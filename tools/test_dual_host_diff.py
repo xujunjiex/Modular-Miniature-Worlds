@@ -678,6 +678,73 @@ def compute_parity_debt(studio_score: dict, world_score: dict):
     return diffs
 
 
+LIT_PROP_KEYS = (
+    "street_municipal/streetPost",
+    "street_municipal/vendingMachine",
+    "shrine_heritage/stoneLantern",
+)
+ROUTER_PROMPT_KEYS = (
+    "interior_furnishings/cafeShowcase",
+    "vehicles_mobility/shoppingCart",
+    "water_facilities/waterPumpWell",
+)
+
+
+def compute_strict_parity_violations(scorecard: dict, host_label: str):
+    """Strict parity host invariants beyond pure Studio==World equality.
+
+    Enforces: uniformBusState.timeGt0 === true (active bus in both hosts),
+    liveLights > 0 and pooledLights === 0 on all 3 lit props,
+    and non-empty routerPromptParity prompts in both hosts.
+    """
+    violations = []
+    sc = scorecard or {}
+    ub = sc.get("uniformBusState") or {}
+    if ub.get("timeGt0") is not True:
+        violations.append(f"{host_label}: uniformBusState.timeGt0 is not true ({ub.get('timeGt0')!r})")
+    for key in ("nightK", "sunsetK", "rainLevel", "windStrength"):
+        val = ub.get(key)
+        if not isinstance(val, (int, float)):
+            violations.append(f"{host_label}: uniformBusState.{key} missing/non-finite ({val!r})")
+
+    lit = sc.get("litPropLights") or {}
+    for key in LIT_PROP_KEYS:
+        rec = lit.get(key)
+        if not isinstance(rec, dict):
+            violations.append(f"{host_label}: litPropLights[{key}] missing")
+            continue
+        if rec.get("error"):
+            violations.append(f"{host_label}: litPropLights[{key}] error={rec.get('error')}")
+            continue
+        liveLights = rec.get("liveLights")
+        pooledLights = rec.get("pooledLights")
+        if not (isinstance(liveLights, (int, float)) and liveLights > 0):
+            violations.append(f"{host_label}: litPropLights[{key}].liveLights={liveLights!r} (require liveLights > 0)")
+        if pooledLights != 0:
+            violations.append(f"{host_label}: litPropLights[{key}].pooledLights={pooledLights!r} (require pooledLights === 0)")
+
+    rp = sc.get("routerPromptParity") or {}
+    for key in ROUTER_PROMPT_KEYS:
+        rec = rp.get(key)
+        if not isinstance(rec, dict):
+            violations.append(f"{host_label}: routerPromptParity[{key}] missing")
+            continue
+        if rec.get("error"):
+            violations.append(f"{host_label}: routerPromptParity[{key}] error={rec.get('error')}")
+            continue
+        if not rec.get("prompt"):
+            violations.append(f"{host_label}: routerPromptParity[{key}].prompt empty")
+        if rec.get("kind") is None:
+            violations.append(f"{host_label}: routerPromptParity[{key}].kind is null")
+        if rec.get("label") is None:
+            violations.append(f"{host_label}: routerPromptParity[{key}].label is null")
+
+    errs = sc.get("errors") or []
+    if errs:
+        violations.append(f"{host_label}: scorecard errors={errs}")
+    return violations
+
+
 def print_scorecard(studio_res: dict, world_res: dict, debt: list, strict_parity: bool):
     s_sc = studio_res.get("scorecard") or {}
     w_sc = world_res.get("scorecard") or {}
@@ -746,14 +813,24 @@ def main():
         print("  [WORLD PAGE EXCEPTIONS]:", r_world["pageExceptions"][:5])
 
     debt = compute_parity_debt(r_studio.get("scorecard") or {}, r_world.get("scorecard") or {})
+    strict_violations = []
+    if args.strict_parity:
+        strict_violations = (
+            compute_strict_parity_violations(r_studio.get("scorecard") or {}, "studio")
+            + compute_strict_parity_violations(r_world.get("scorecard") or {}, "world")
+        )
     print_scorecard(r_studio, r_world, debt, args.strict_parity)
+    if strict_violations:
+        print(f"[STRICT_PARITY] FAIL host invariants={len(strict_violations)}")
+        for v in strict_violations[:30]:
+            print(f"  [STRICT] {v}")
 
     frames_ok = r_studio["frames"] >= 3 and r_world["frames"] >= 3
-    strict_fail = args.strict_parity and len(debt) > 0
+    strict_fail = args.strict_parity and (len(debt) > 0 or len(strict_violations) > 0)
     if not frames_ok:
         print(f"[FRAME_GATE] FAIL frames: studio={r_studio['frames']} world={r_world['frames']} (required >= 3)")
     if strict_fail:
-        print(f"[PARITY_DEBT_SCORECARD] FAIL strict-parity debt={len(debt)} > 0")
+        print(f"[PARITY_DEBT_SCORECARD] FAIL strict-parity debt={len(debt)} strict_violations={len(strict_violations)}")
     ok = len(failures) == 0 and exc_total == 0 and total > 0 and frames_ok and not strict_fail
     sys.exit(0 if ok else 1)
 

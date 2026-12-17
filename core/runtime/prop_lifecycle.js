@@ -39,6 +39,11 @@
     }
   }
 
+  function hasTickUpdater(root) {
+    const ud = root && root.userData;
+    return !!ud && (typeof ud.update === 'function' || typeof ud.__streetTick === 'function' || typeof ud.__tabletopExtraTick === 'function');
+  }
+
   function registerProp(root, opts) {
     if (!root || !root.userData) return null;
     const o = opts || {};
@@ -47,7 +52,7 @@
     const existing = registeredMap.get(root);
     if (existing) {
       // Idempotently sync protocols added by runtimePost after initial finalizeProp
-      if (typeof root.userData.update === 'function' && !updaterSet.has(root)) {
+      if (hasTickUpdater(root) && !updaterSet.has(root)) {
         updaterSet.add(root);
         updaters.push(root);
         existing.hasUpdater = true;
@@ -107,7 +112,7 @@
     };
     registeredMap.set(root, record);
 
-    if (typeof root.userData.update === 'function' && !updaterSet.has(root)) {
+    if (hasTickUpdater(root) && !updaterSet.has(root)) {
       updaterSet.add(root);
       updaters.push(root);
       record.hasUpdater = true;
@@ -286,26 +291,67 @@
     return true;
   }
 
+  function stepModeADoorAnims(dt) {
+    const anims = global.__hkModeADoorAnims;
+    if (!Array.isArray(anims) || anims.length === 0) return;
+    let finished = false;
+    for (let ai = anims.length - 1; ai >= 0; ai--) {
+      const a = anims[ai];
+      if (!a || !a.it) { anims.splice(ai, 1); continue; }
+      a.t += dt;
+      const u = Math.min(1, a.t / (a.dur || 0.48));
+      const e = u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
+      const val = a.from + (a.to - a.from) * e;
+      if (typeof a.it.setValue === 'function') a.it.setValue(val);
+      const pct = Math.round(val * 100);
+      if (a.it.id && global.document && typeof global.document.querySelector === 'function') {
+        const rng = global.document.querySelector(`.rng-it[data-id="${a.it.id}"]`);
+        if (rng) rng.value = String(pct);
+        const lbl = global.document.querySelector(`.it-pct[data-id="${a.it.id}"]`);
+        if (lbl) lbl.textContent = pct + '%';
+      }
+      if (u >= 1) {
+        a.it._targetVal = a.to;
+        anims.splice(ai, 1);
+        finished = true;
+      }
+    }
+    if (finished && global.__hkStudio && typeof global.__hkStudio.refreshColliders === 'function') {
+      try { global.__hkStudio.refreshColliders(); } catch (_) {}
+    }
+  }
+
   function tickUpdaters(dt, opts) {
     const o = opts || {};
     if (o.still) return;
     const pPos = o.playerPos || null;
     const wR = o.wakeRadius || 22;
     const sR = o.sleepRadius || 26;
+    const bus = HKRuntime.uniformBus;
+    const busTime = bus && typeof bus.getState === 'function' ? Number(bus.getState().time) : NaN;
+    const elapsed = (typeof o.elapsed === 'number' && Number.isFinite(o.elapsed))
+      ? o.elapsed
+      : (Number.isFinite(busTime) ? busTime : 0);
+    const ctx = { elapsed, playerPos: pPos, dt };
     let awake = 0;
     let sleeping = 0;
     for (let i = 0; i < updaters.length; i++) {
       const propRoot = updaters[i];
-      if (!propRoot || !propRoot.parent || !propRoot.visible || !propRoot.userData || typeof propRoot.userData.update !== 'function') continue;
+      if (!propRoot || !propRoot.parent || !propRoot.visible || !propRoot.userData) continue;
+      const ud = propRoot.userData;
+      if (typeof ud.update !== 'function' && typeof ud.__streetTick !== 'function' && typeof ud.__tabletopExtraTick !== 'function') continue;
       if (!shouldTickProp(propRoot, pPos, wR, sR)) {
         sleeping++;
         continue;
       }
       awake++;
-      propRoot.userData.update(dt);
+      if (typeof ud.update === 'function') ud.update(dt, elapsed, ctx);
+      if (typeof ud.__streetTick === 'function') ud.__streetTick(dt, elapsed);
+      if (typeof ud.__tabletopExtraTick === 'function') ud.__tabletopExtraTick(dt, elapsed);
     }
     _lastAwakeCount = awake;
     _lastSleepingCount = sleeping;
+    stepModeADoorAnims(dt);
     for (let i = 0; i < interactives.length; i++) {
       const entry = interactives[i];
       if (!entry || !entry.mechList || !entry.root || !entry.root.parent || !entry.root.visible) continue;

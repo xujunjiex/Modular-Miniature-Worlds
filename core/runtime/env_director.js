@@ -1,0 +1,287 @@
+/**
+ * core/runtime/env_director.js — Stage 1: Unified Environment / Time / Weather / Lighting Director
+ * =============================================================================
+ * Single source of truth for Spec 05 lighting anchors, canonical weather targets,
+ * moonlight shadow/intensity clamping, Studio preset application and full-frame
+ * environment publishing to HKRuntime.uniformBus (shared by Prop Studio & Main World).
+ */
+(function (global) {
+  'use strict';
+
+  const HKRuntime = (global.HKRuntime = global.HKRuntime || {});
+
+  // Spec 05 canonical lighting anchors (shared by Prop Studio & Main World).
+  const PRESETS = {
+    day: {
+      nightK: 0.0,
+      sunsetK: 0.0,
+      sunIntensity: 2.30,
+      sunColor: 0xffe8b6,
+      sunShadowRadius: 2,
+      skyIntensity: 1.55,
+      exposure: 1.04,
+      fogColor: 0xcde2ec,
+      fogDensity: 0.0045,
+    },
+    dusk: {
+      nightK: 0.45,
+      sunsetK: 1.0,
+      sunIntensity: 1.55,
+      sunColor: 0xffa86a,
+      sunShadowRadius: 3.5,
+      skyIntensity: 1.05,
+      exposure: 1.00,
+      fogColor: 0xe6a882,
+      fogDensity: 0.0068,
+    },
+    night: {
+      nightK: 1.0,
+      sunsetK: 0.0,
+      sunIntensity: 0.36,
+      sunColor: 0x8fb5e8,
+      sunShadowRadius: 4,
+      skyIntensity: 0.58,
+      exposure: 0.96,
+      fogColor: 0x162235,
+      fogDensity: 0.0095,
+    },
+  };
+
+  // Canonical weather targets: Studio & Main World read these exact values.
+  const WEATHER_TARGETS = {
+    clear:     { rain: 0.00, wind: 0.15, snow: 0.00, snowGround: 0.00, wet: 0.00, bgTint: 0xffffff, sunMul: 1.00 },
+    rain:      { rain: 1.00, wind: 0.35, snow: 0.00, snowGround: 0.00, wet: 0.85, bgTint: 0xdbe3e6, sunMul: 0.72 },
+    storm:     { rain: 1.50, wind: 0.78, snow: 0.00, snowGround: 0.00, wet: 1.00, bgTint: 0xbac5ce, sunMul: 0.56 },
+    snow:      { rain: 0.00, wind: 0.22, snow: 1.00, snowGround: 0.82, wet: 0.15, bgTint: 0xe6eff5, sunMul: 0.86 },
+    sunshower: { rain: 0.48, wind: 0.26, snow: 0.00, snowGround: 0.00, wet: 0.45, bgTint: 0xf7f2e4, sunMul: 0.94 },
+    windy:     { rain: 0.00, wind: 1.00, snow: 0.00, snowGround: 0.00, wet: 0.00, bgTint: 0xf2eee4, sunMul: 0.95 },
+    snowAfter: { rain: 0.00, wind: 0.14, snow: 0.00, snowGround: 1.00, wet: 0.20, bgTint: 0xf2f7fc, sunMul: 1.08 },
+  };
+
+  // Non-Spec-05 atmosphere companions for Studio presets (kept internal so PRESETS stays canonical).
+  const STAGE_ATMOS = {
+    day:   { skyColor: 0xeffdff, skyGroundColor: 0x89aba3, bounceColor: 0xbceaf4, bounceIntensity: 0.55, sunPos: [-4, 18, 14] },
+    dusk:  { skyColor: 0xffcfa6, skyGroundColor: 0x6e5f7c, bounceColor: 0x9a89b8, bounceIntensity: 0.60, sunPos: [-16, 7, 10] },
+    night: { skyColor: 0x224058, skyGroundColor: 0x112029, bounceColor: 0x32586e, bounceIntensity: 0.42, sunPos: [10, 14, -10] },
+  };
+
+  const _state = {
+    time: 0,
+    windStrength: 0.15,
+    windDir: { x: 0.92, y: 0.39 },
+    rainLevel: 0,
+    wetness: 0,
+    snowCover: 0,
+    nightK: 0,
+    sunsetK: 0,
+    season: 'summer',
+    waterLevel: 0.24,
+    sunDir: { x: 0.55, y: 0.72, z: 0.42 },
+    sunCol: 0xffe8b6,
+    skyRefl: 0xcde2ec,
+    playerPos: { x: 0, y: -999, z: 0 },
+    playerVel: { x: 0, y: 0, z: 0 },
+    brushDrop: { x: 0, y: 0, z: 0, w: 0 },
+  };
+
+  function _getTHREE() {
+    return global.THREE || (global.DioramaThree && global.DioramaThree.THREE) || null;
+  }
+
+  function _colorRGB(input) {
+    if (input == null) return null;
+    if (typeof input === 'number' && Number.isFinite(input)) {
+      return { r: ((input >> 16) & 255) / 255, g: ((input >> 8) & 255) / 255, b: (input & 255) / 255 };
+    }
+    if (typeof input === 'object') {
+      if (typeof input.getHex === 'function') return _colorRGB(input.getHex());
+      if (typeof input.r === 'number' && typeof input.g === 'number' && typeof input.b === 'number') {
+        const scale = (input.r > 1 || input.g > 1 || input.b > 1) ? (1 / 255) : 1;
+        return { r: input.r * scale, g: input.g * scale, b: input.b * scale };
+      }
+      if (typeof input.hex === 'number') return _colorRGB(input.hex);
+    }
+    return null;
+  }
+
+  function _setColor(target, input) {
+    if (!target || input == null) return;
+    const rgb = _colorRGB(input);
+    if (!rgb) return;
+    if (typeof target.setRGB === 'function') target.setRGB(rgb.r, rgb.g, rgb.b);
+    else if (typeof target.setHex === 'function' && typeof input === 'number') target.setHex(input);
+    else if (typeof target.copy === 'function' && input && typeof input === 'object' && typeof input.r === 'number') target.copy(input);
+    else if (typeof target.set === 'function' && typeof input === 'number') target.set(input);
+  }
+
+  /**
+   * Spec 05 §3.2: never toggle sun.castShadow; coordinate moon direction-light shadow
+   * softness & clamp nocturnal intensity (<= 0.36) via nightK only.
+   */
+  function applyMoonlightClamp(sunLight, nightK) {
+    if (!sunLight) return sunLight;
+    const k = Number.isFinite(Number(nightK)) ? Number(nightK) : 0;
+    if (sunLight.shadow) {
+      if (k >= 0.70) sunLight.shadow.radius = 4;
+      else if (k > 0.20) sunLight.shadow.radius = 3.5;
+      else sunLight.shadow.radius = 2;
+    }
+    if (k >= 0.70) {
+      sunLight.intensity = Math.min(Number(sunLight.intensity) || 0, 0.36);
+    }
+    return sunLight;
+  }
+
+  /**
+   * Apply a canonical Spec 05 day/dusk/night preset to Studio (or any refs bundle).
+   * refs = { sun, sky, bounce, renderer, scene, weather, flashBoost } (globals used as fallback).
+   */
+  function applyStudioPreset(mode, refs) {
+    const r = refs || {};
+    const key = PRESETS[mode] ? mode : 'day';
+    const p = PRESETS[key];
+    const atm = STAGE_ATMOS[key] || STAGE_ATMOS.day;
+    const T = r.THREE || _getTHREE();
+    const _sun = r.sun !== undefined ? r.sun : (typeof sun !== 'undefined' ? sun : null);
+    const _sky = r.sky !== undefined ? r.sky : (typeof sky !== 'undefined' ? sky : null);
+    const _bounce = r.bounce !== undefined ? r.bounce : (typeof bounce !== 'undefined' ? bounce : null);
+    const _renderer = r.renderer !== undefined ? r.renderer : (typeof renderer !== 'undefined' ? renderer : null);
+    const _scene = r.scene !== undefined ? r.scene : (typeof scene !== 'undefined' ? scene : null);
+    const wt = r.weather || null;
+    const flash = Math.max(0, Number(r.flashBoost) || 0);
+    const sunMul = (wt && typeof wt.sunMul === 'number') ? wt.sunMul : 1.0;
+
+    if (_sun) {
+      _setColor(_sun.color, p.sunColor);
+      _sun.intensity = p.sunIntensity * sunMul + flash * 1.4;
+      if (_sun.position && typeof _sun.position.set === 'function' && !r.sunPos) {
+        _sun.position.set(atm.sunPos[0], atm.sunPos[1], atm.sunPos[2]);
+      }
+      applyMoonlightClamp(_sun, p.nightK);
+    }
+    if (_sky) {
+      _setColor(_sky.color, atm.skyColor);
+      _setColor(_sky.groundColor, atm.skyGroundColor);
+      _sky.intensity = p.skyIntensity * (0.85 + sunMul * 0.15) + flash * 0.6;
+    }
+    if (_bounce) {
+      _setColor(_bounce.color, atm.bounceColor);
+      _bounce.intensity = atm.bounceIntensity;
+    }
+    if (_renderer) _renderer.toneMappingExposure = p.exposure;
+
+    let bgHex = p.fogColor;
+    if (wt && typeof wt.bgTint === 'number' && T && T.Color) {
+      bgHex = new T.Color(p.fogColor).multiply(new T.Color(wt.bgTint)).getHex();
+    }
+    if (flash > 0.01 && T && T.Color) {
+      bgHex = new T.Color(bgHex).lerp(new T.Color(0xdcebf7), Math.min(1, flash * 0.55)).getHex();
+    }
+    if (_scene) {
+      if (_scene.background && typeof _scene.background.setHex === 'function') {
+        _scene.background.setHex(bgHex);
+      } else if (T && T.Color) {
+        _scene.background = new T.Color(bgHex);
+      }
+      if (_scene.fog) {
+        if (_scene.fog.color) _setColor(_scene.fog.color, bgHex);
+        if ('density' in _scene.fog) _scene.fog.density = p.fogDensity;
+      } else if (T && typeof T.FogExp2 === 'function') {
+        _scene.fog = new T.FogExp2(bgHex, p.fogDensity);
+      }
+    }
+
+    // Keep canonical globals immediately coherent even outside the frame publish path.
+    if (typeof globalNightK !== 'undefined' && globalNightK && typeof globalNightK === 'object') globalNightK.value = p.nightK;
+    if (typeof globalSunsetK !== 'undefined' && globalSunsetK && typeof globalSunsetK === 'object') globalSunsetK.value = p.sunsetK;
+    if (typeof globalWeatherUniforms !== 'undefined' && globalWeatherUniforms && globalWeatherUniforms.uNightMix) {
+      globalWeatherUniforms.uNightMix.value = p.nightK;
+    }
+    if (typeof globalSunCol !== 'undefined' && globalSunCol && globalSunCol.value) _setColor(globalSunCol.value, p.sunColor);
+    if (typeof globalSkyRefl !== 'undefined' && globalSkyRefl && globalSkyRefl.value) _setColor(globalSkyRefl.value, p.fogColor);
+
+    _state.nightK = p.nightK;
+    _state.sunsetK = p.sunsetK;
+    _state.sunCol = p.sunColor;
+    _state.skyRefl = p.fogColor;
+    if (_sun && _sun.position && typeof _sun.position.x === 'number') {
+      const _sx = Number(_sun.position.x) || 0, _sy = Number(_sun.position.y) || 0, _sz = Number(_sun.position.z) || 0;
+      const _sl = Math.hypot(_sx, _sy, _sz) || 1;
+      _state.sunDir = { x: _sx / _sl, y: _sy / _sl, z: _sz / _sl };
+    }
+
+    if (HKRuntime.uniformBus && typeof HKRuntime.uniformBus.publish === 'function') {
+      HKRuntime.uniformBus.publish({
+        nightK: p.nightK,
+        sunsetK: p.sunsetK,
+        sunDir: _state.sunDir,
+        sunCol: p.sunColor,
+        skyRefl: p.fogColor,
+      });
+    }
+    return p;
+  }
+
+  /**
+   * Publish a full canonical environment snapshot into the single uniform bus.
+   * Missing fields fall back to the last known state so partial snapshots never clobber values.
+   */
+  function publishFrame(snapshot) {
+    const snap = snapshot && typeof snapshot === 'object' ? snapshot : {};
+    const bus = HKRuntime.uniformBus;
+    const base = (bus && typeof bus.getState === 'function') ? bus.getState() : _state;
+    const fields = [
+      'time', 'windStrength', 'windDir', 'rainLevel', 'wetness', 'snowCover',
+      'nightK', 'sunsetK', 'season', 'waterLevel', 'sunDir', 'sunCol', 'skyRefl',
+      'playerPos', 'playerVel', 'brushDrop',
+    ];
+    const patch = {};
+    for (let i = 0; i < fields.length; i++) {
+      const f = fields[i];
+      if (snap[f] !== undefined) patch[f] = snap[f];
+      else if (base && base[f] !== undefined) patch[f] = base[f];
+      else if (_state[f] !== undefined) patch[f] = _state[f];
+    }
+    for (let i = 0; i < fields.length; i++) {
+      const f = fields[i];
+      const v = patch[f];
+      if (v && typeof v === 'object') {
+        if (Array.isArray(patch[f]) || v.isVector2 || v.isVector3 || v.isVector4 || v.isColor) {
+          _state[f] = v;
+        } else {
+          const dst = _state[f] && typeof _state[f] === 'object' ? _state[f] : (_state[f] = {});
+          for (const k in v) {
+            if (Object.prototype.hasOwnProperty.call(v, k)) dst[k] = v[k];
+          }
+        }
+      } else if (v !== undefined) {
+        _state[f] = v;
+      }
+    }
+    if (bus && typeof bus.publish === 'function') return bus.publish(patch);
+    return patch;
+  }
+
+  function getState() {
+    return _state;
+  }
+
+  function getPreset(mode) {
+    return PRESETS[mode] || PRESETS.day;
+  }
+
+  function getWeatherTarget(mode) {
+    return WEATHER_TARGETS[mode] || WEATHER_TARGETS.clear;
+  }
+
+  HKRuntime.envDirector = {
+    PRESETS,
+    WEATHER_TARGETS,
+    applyMoonlightClamp,
+    applyStudioPreset,
+    publishFrame,
+    getState,
+    getPreset,
+    getWeatherTarget,
+  };
+})(typeof window !== 'undefined' ? window : globalThis);

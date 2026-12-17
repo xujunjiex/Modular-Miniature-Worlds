@@ -704,10 +704,7 @@
     sl.target = tObj;
     sl.userData.__maxI = maxInten;
     root.add(sl);
-
-    if (typeof window.__hkRouteRootLightsToPool === 'function') {
-      window.__hkRouteRootLightsToPool(root);
-    }
+    root.userData.__hkPoolLights = [];
 
     const origUpd = root.userData.update;
     root.userData.update = function (dt, t, ctx) {
@@ -965,9 +962,7 @@
           sl.userData.__mirrorPoint = pl;
         }
 
-        if (typeof window.__hkRouteRootLightsToPool === 'function') {
-          window.__hkRouteRootLightsToPool(root);
-        }
+        root.userData.__hkPoolLights = [];
 
         // Enforce 05 v1.5 §3.4 intensity & emissive caps every frame
         const prevU = root.userData.update;
@@ -1393,9 +1388,7 @@
     root.add(tObj);
     sl.target = tObj;
     root.add(sl);
-    if (typeof window.__hkRouteRootLightsToPool === 'function') {
-      window.__hkRouteRootLightsToPool(root);
-    }
+    root.userData.__hkPoolLights = [];
     const prevU = root.userData.update;
     root.userData.update = function (dt, t, ctx) {
       if (typeof prevU === 'function') prevU(dt, t, ctx);

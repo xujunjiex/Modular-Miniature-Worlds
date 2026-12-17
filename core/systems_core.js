@@ -22,7 +22,7 @@ const moods = {
   },
   night: {
     // 零人类灯光！仅清冷银蓝月光 + 萤火虫群与荧光蘑菇/水生生物微光！
-    sunColor: new T.Color(0x6d99cc), sunInt: 0.78, sunPos: V(12.0, 24.0, -14.0),
+    sunColor: new T.Color(0x6d99cc), sunInt: 0.36, sunPos: V(12.0, 24.0, -14.0),
     skyTop: new T.Color(0x224058), skyBot: new T.Color(0x112029), skyInt: 0.85,
     bounceColor: new T.Color(0x32586e), bounceInt: 0.42,
     roomInt: 0.0, cafeInt: 0.0, trainInt: 0.0, subInt1: 0.0, subInt2: 0.0,
@@ -112,6 +112,10 @@ animators.push((t) => {
     glowMushroomMat.color.lerp(moodTarget.mushCol, k);
     fireflyOpacity.value = mix(fireflyOpacity.value, moodTarget.firefly, k);
     renderer.toneMappingExposure = mix(renderer.toneMappingExposure, moodTarget.exposure, k);
+    if (window.HKRuntime && window.HKRuntime.envDirector && typeof window.HKRuntime.envDirector.applyMoonlightClamp === 'function') {
+      const _nkTarget = moodTarget === moods.night ? 1.0 : (moodTarget === moods.dusk ? 0.45 : 0.0);
+      window.HKRuntime.envDirector.applyMoonlightClamp(sun, _nkTarget);
+    }
     renderer.shadowMap.needsUpdate = true;
     dirty = true;
   }
@@ -3836,10 +3840,13 @@ const WeatherSystem = (() => {
     const dt = Math.min(0.05, Math.max(0.001, t - _wsLastT));
     _wsLastT = t;
 
-    // 1) 更新 WorldState 核心环境参数
-    const tRain = mode === 'storm' ? 1.5 : (mode === 'rain' ? 1.0 : (mode === 'sunshower' ? 0.48 : 0.0));
-    const tWind = mode === 'windy' ? 1.0 : (mode === 'storm' ? 0.78 : (mode === 'rain' ? 0.35 : 0.15));
-    const tSnow = mode === 'snow' ? 1.0 : 0.0;
+    // 1) 更新 WorldState 核心环境参数（与 Prop Studio 共用 HKRuntime.envDirector.WEATHER_TARGETS 唯一真源）
+    const _envDir = (window.HKRuntime && window.HKRuntime.envDirector) || null;
+    const _wtMap = _envDir && _envDir.WEATHER_TARGETS ? _envDir.WEATHER_TARGETS : null;
+    const _wt = _wtMap ? (_wtMap[mode] || _wtMap.clear) : null;
+    const tRain = (_wt && typeof _wt.rain === 'number') ? _wt.rain : (mode === 'storm' ? 1.5 : (mode === 'rain' ? 1.0 : (mode === 'sunshower' ? 0.48 : 0.0)));
+    const tWind = (_wt && typeof _wt.wind === 'number') ? _wt.wind : (mode === 'windy' ? 1.0 : (mode === 'storm' ? 0.78 : (mode === 'rain' ? 0.35 : (mode === 'snow' ? 0.22 : 0.15))));
+    const tSnow = (_wt && typeof _wt.snow === 'number') ? _wt.snow : (mode === 'snow' ? 1.0 : 0.0);
     WorldState.rainLevel = mix(WorldState.rainLevel, tRain, dt * 3.0);
     // WorldState.wetness 由 SnowDioramaSystem 随时间流速连续演化积分
     WorldState.windStrength = mix(WorldState.windStrength, tWind, dt * 2.5);
@@ -4669,6 +4676,16 @@ window.__getSceneHour = getHour;
     // [v52] 100% 连续无跳变夜景系数（彻底消除 19:00 瞬间从 0.5 跳到 1.0 导致的画面突黑！）
     const _ssNK = (e0, e1, x) => { const u = clamp((x - e0) / (e1 - e0), 0, 1); return u * u * (3 - 2 * u); };
     const smoothNightK = clamp(Math.max(_ssNK(17.6, 20.2, h), 1.0 - _ssNK(4.2, 6.2, h)), 0, 1);
+    if (window.HKRuntime && window.HKRuntime.envDirector && typeof window.HKRuntime.envDirector.applyMoonlightClamp === 'function') {
+      window.HKRuntime.envDirector.applyMoonlightClamp(sun, smoothNightK);
+    } else if (smoothNightK >= 0.70) {
+      sun.shadow.radius = 4;
+      sun.intensity = Math.min(sun.intensity, 0.36);
+    } else if (smoothNightK > 0.20) {
+      sun.shadow.radius = 3.5;
+    } else {
+      sun.shadow.radius = 2;
+    }
     if (window.__horizonMat) {
       const skyC = a.m.bgTop ? new T.Color(a.m.bgTop).lerp(new T.Color(b.m.bgTop), s) : sky.color;
       const horizTint = new T.Color(0xffffff).lerp(new T.Color(0x5c7292), smoothNightK);
@@ -4711,6 +4728,17 @@ window.__getSceneHour = getHour;
     const gx = mix(pa[3], pb[3], s).toFixed(1), gy = mix(pa[4], pb[4], s).toFixed(1);
     globalSkyRefl.value.copy(pa[1]).lerp(pb[1], s);
     document.body.style.background = `radial-gradient(ellipse at ${gx}% ${gy}%, ${c0} 0%, ${c1} 50%, ${c2} 100%)`;
+
+    // 将最新昼夜/太阳/天空状态发布至统一 Uniform 总线（单帧共享，工坊与主世界同源）
+    if (window.HKRuntime && window.HKRuntime.uniformBus && typeof window.HKRuntime.uniformBus.publish === 'function') {
+      window.HKRuntime.uniformBus.publish({
+        nightK: smoothNightK,
+        sunsetK: twS,
+        sunDir: { x: globalSunDir.value.x, y: globalSunDir.value.y, z: globalSunDir.value.z },
+        sunCol: globalSunCol.value.getHex(),
+        skyRefl: globalSkyRefl.value.getHex(),
+      });
+    }
 
     // 同步 body 主题类（仅控制 HUD 面板明暗配色，已有 CSS 平滑过渡）
     const p = getPeriod(h);

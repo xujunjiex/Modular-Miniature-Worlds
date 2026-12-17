@@ -20,6 +20,7 @@ CORE_PHYSICS_FILES: List[str] = [
 CORE_RUNTIME_FILES: List[str] = [
     "core/runtime/prop_lifecycle.js",
     "core/runtime/uniform_bus.js",
+    "core/runtime/env_director.js",
     "core/runtime/input_arbiter.js",
     "core/runtime/physics_bridge.js",
     "core/runtime/interaction_router.js",
@@ -170,7 +171,7 @@ def get_studio_script_groups(
             if RUNTIME_POST_PACK_MAP.get(rf) is None or (RUNTIME_POST_PACK_MAP[rf] & chosen)
         ]
     return {
-        "core_pre": ["core/shared_props.js"] + list(CORE_PHYSICS_FILES) + list(CORE_RUNTIME_FILES),
+        "core_pre": ["core/engine_core.js", "core/shared_props.js"] + list(CORE_PHYSICS_FILES) + list(CORE_RUNTIME_FILES),
         "runtime_pre": list(m.get("runtimePre", [])),
         "packs": [p["file"] for p in selected_pack_entries],
         "runtime_post": runtime_post,

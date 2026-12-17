@@ -248,273 +248,6 @@ STUDIO_HTML_HEAD = r"""<!DOCTYPE html>
 <div id="hint">独立资产库工坊（与主世界 100% 同源 Three.js + toon 管线）：←/→ 切资产 · 左键旋转 · 滚轮缩放 · 右键平移</div>
 """
 
-STUDIO_ENGINE_JS = r"""
-window.HIKARI_PROP_STUDIO_MODE = true;
-'use strict';
-const { THREE: T, OrbitControls, RoundedBoxGeometry } = DioramaThree;
-const TAU = Math.PI * 2;
-const UP = new T.Vector3(0, 1, 0);
-const V = (x, y, z) => new T.Vector3(x, y, z);
-const mix = (a, b, t) => a + (b - a) * t;
-const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-let _rngSeed = 42;
-function random() { _rngSeed = (_rngSeed * 16807) % 2147483647; return (_rngSeed - 1) / 2147483646; }
-function range(a, b) { return a + (b - a) * random(); }
-function pick(arr) { return arr[Math.floor(random() * arr.length)]; }
-
-const viewport = document.getElementById('viewport');
-const scene = new T.Scene();
-scene.background = new T.Color(0xe6e4d6);
-const camera = new T.OrthographicCamera(-12, 12, 12, -12, 0.1, 200);
-camera.position.set(16, 11.5, 18);
-camera.zoom = 6.0;
-
-const renderer = new T.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-renderer.outputColorSpace = T.SRGBColorSpace;
-renderer.toneMapping = T.NeutralToneMapping;
-renderer.toneMappingExposure = 1.04;
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = T.PCFShadowMap;
-viewport.appendChild(renderer.domElement);
-
-const controls = new OrbitControls(camera, renderer.domElement);
-controls.enableDamping = true;
-controls.dampingFactor = 0.095;
-controls.minZoom = 0.8;
-controls.maxZoom = 36;
-controls.maxPolarAngle = Math.PI * 0.62;
-
-const sun = new T.DirectionalLight(0xffe8b6, 2.30);
-sun.position.set(-4, 18, 14);
-sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
-Object.assign(sun.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6, near: 0.5, far: 50 });
-sun.shadow.bias = -0.0002;
-sun.shadow.normalBias = 0.03;
-const sky = new T.HemisphereLight(0xeffdff, 0x89aba3, 1.55);
-const bounce = new T.DirectionalLight(0xbceaf4, 0.55);
-bounce.position.set(9, 8, -7);
-scene.add(sky, sun, sun.target, bounce);
-
-const toonRamp = new T.DataTexture(new Uint8Array([73, 99, 143, 189, 226, 255]), 6, 1, T.RedFormat);
-toonRamp.minFilter = toonRamp.magFilter = T.NearestFilter;
-toonRamp.needsUpdate = true;
-
-const globalSnowUniform = { value: 0.0 };
-const globalWeatherUniforms = {
-  uWindTime:     { value: 0.0 },
-  uWindStrength: { value: 0.15 },
-  uRainLevel:    { value: 0.0 },
-  uWetness:      { value: 0.0 },
-  uWindDir:      { value: new T.Vector2(0.92, 0.39) },
-  uSnowCover:    globalSnowUniform,
-  uStudioSnow:   globalSnowUniform,
-  uNightMix:     { value: 0.0 },
-};
-// 光坂町全场景轻量积雪规范 v2.0：统一片元/顶点积雪注入器（光照前混合、晴雨零开销早退、双面法线翻转、冷蓝暗部修正）
-const HK_SNOW_SOLID_PARAMS   = { value: new T.Vector3(0.42, 0.95, 0.30) }; // (slopeThresh, maxCover, noiseBreakup)
-const HK_SNOW_FOLIAGE_PARAMS = { value: new T.Vector3(0.56, 0.76, 0.44) }; // 叶片/蕨类保留55-70%原色，只在上表面形成自然雪簇
-function applyHKSnowV2Shader(shader, isFoliage = false, extraFragCommon = '', extraColorChunk = '') {
-  shader.uniforms.uSnowCover = globalSnowUniform;
-  shader.uniforms.uWetness = globalWeatherUniforms.uWetness;
-  shader.uniforms.uSnowParams = isFoliage ? HK_SNOW_FOLIAGE_PARAMS : HK_SNOW_SOLID_PARAMS;
-  if (!shader.vertexShader.includes('varying vec3 vWorldPos;')) {
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldNorm;\nvarying vec3 vWorldPos;')
-      .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
-vec3 hkWn = objectNormal;
-#ifdef USE_INSTANCING
-  hkWn = mat3(instanceMatrix) * hkWn;
-#endif
-vWorldNorm = normalize(mat3(modelMatrix) * hkWn);`)
-      .replace('#include <project_vertex>', `#include <project_vertex>
-vec4 hkWp = vec4(transformed, 1.0);
-#ifdef USE_INSTANCING
-  hkWp = instanceMatrix * hkWp;
-#endif
-vWorldPos = (modelMatrix * hkWp).xyz;`);
-  }
-  if (!shader.fragmentShader.includes('float hkSnowNoise')) {
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>
-uniform float uSnowCover;
-uniform float uWetness;
-uniform vec3 uSnowParams;
-varying vec3 vWorldNorm;
-varying vec3 vWorldPos;
-${extraFragCommon}
-float hkSnowNoise(vec3 p) {
-  float n1 = sin(p.x * 4.6 + sin(p.z * 4.1 + p.y * 2.4)) * cos(p.z * 4.9 - cos(p.x * 3.8));
-  float n2 = sin(p.x * 15.2 + p.z * 13.4 + p.y * 7.5) * cos(p.z * 14.8 - p.x * 12.6);
-  return (n1 * 0.62 + n2 * 0.38) * 0.5 + 0.5;
-}
-float hkSnowSparkle(vec3 p) {
-  vec3 q = floor(p * 42.0);
-  float h = fract(sin(dot(q, vec3(127.1, 311.7, 74.7))) * 43758.5453);
-  return step(0.974, h);
-}`)
-      .replace('#include <color_fragment>', `#include <color_fragment>
-${extraColorChunk}
-float hkSnAmt = 0.0;
-if (uWetness > 0.01) {
-  diffuseColor.rgb *= mix(1.0, 0.78, uWetness * 0.72);
-}
-if (uSnowCover > 0.01) {
-  vec3 hkNW = normalize(vWorldNorm);
-  if (!gl_FrontFacing) hkNW = -hkNW;
-  float hkSnN = hkSnowNoise(vWorldPos);
-  float hkThresh = mix(0.84, uSnowParams.x, uSnowCover);
-  float hkSnEdge = hkNW.y + (hkSnN - 0.5) * uSnowParams.z;
-  hkSnAmt = smoothstep(hkThresh, hkThresh + 0.09, hkSnEdge) * smoothstep(0.01, 0.28, uSnowCover) * uSnowParams.y;
-  vec3 hkSnowAlbedo = mix(vec3(0.85, 0.91, 0.98), vec3(0.95, 0.98, 1.0), smoothstep(0.45, 0.95, hkNW.y));
-  diffuseColor.rgb = mix(diffuseColor.rgb, hkSnowAlbedo, hkSnAmt);
-}`)
-      .replace('#include <opaque_fragment>', `if (hkSnAmt > 0.05) {
-  float hkLum = dot(outgoingLight, vec3(0.299, 0.587, 0.114));
-  // 校正雪面冷白平衡（抑制暖黄日光把白雪染成米黄色），并给阴影雪面添一缕二次元冷天蓝
-  outgoingLight *= mix(vec3(1.0), vec3(0.91, 0.97, 1.07), hkSnAmt * 0.62);
-  float hkShadowBand = (1.0 - smoothstep(0.18, 0.72, hkLum)) * smoothstep(0.02, 0.22, hkLum);
-  outgoingLight += vec3(0.032, 0.068, 0.145) * hkSnAmt * hkShadowBand;
-  if (uSnowCover > 0.15 && hkSnAmt > 0.45 && hkLum > 0.32) {
-    float hkGlint = hkSnowSparkle(vWorldPos) * smoothstep(0.32, 0.85, hkLum);
-    outgoingLight += vec3(0.20, 0.29, 0.42) * hkGlint * hkSnAmt * uSnowCover;
-  }
-}
-#include <opaque_fragment>`);
-  }
-}
-const WorldState = {
-  weather: 'clear',
-  rainLevel: 0.0,
-  wetness: 0.0,
-  windStrength: 0.15,
-  snowLevel: 0.0,
-  stormFlash: 0.0,
-};
-window.WorldState = WorldState;
-window.HKWeatherUniforms = globalWeatherUniforms;
-const lineInk = new T.LineBasicMaterial({ color: 0x3b4440, transparent: true, opacity: 0.62 });
-const crackInk = new T.LineBasicMaterial({ color: 0x4b4a42, transparent: true, opacity: 0.55 });
-const smoothStone = new T.SphereGeometry(1, 12, 9);
-const pebbleShape = new T.IcosahedronGeometry(1, 1);
-
-function toon(color, options = {}) {
-  const mat = new T.MeshToonMaterial({
-    color,
-    gradientMap: toonRamp,
-    side: options.side != null ? options.side : T.FrontSide,
-    transparent: !!options.transparent,
-    opacity: options.opacity != null ? options.opacity : 1.0,
-  });
-  if (options.noSnow) mat.userData.noSnow = true;
-  if (!options.noSnow) {
-    mat.onBeforeCompile = (shader) => {
-      applyHKSnowV2Shader(shader, options.side === T.DoubleSide);
-    };
-    mat.customProgramCacheKey = () => (options.side === T.DoubleSide ? 'hikari_snow_v2_leaf' : 'hikari_snow_v2_solid');
-  }
-  return mat;
-}
-
-const M = {
-  base: toon(0x525750), soil: toon(0x73634b), earth: toon(0x887c62), slab: toon(0xb5b7ac),
-  concrete: toon(0x9ea299), mortar: toon(0x8d9087), broken: toon(0x8c8d84), dust: toon(0xa69c84),
-  asphalt: toon(0x5d6464), cold: toon(0x889493), dark: toon(0x2f3534), rubber: toon(0x363b3a),
-  steel: toon(0x7d8684), rust: toon(0x8b5339), red: toon(0xb64b3c), coral: toon(0xd1613b),
-  yellow: toon(0xdcb44e), cream: toon(0xeae2cd), paper: toon(0xddd3b8), wood: toon(0x8d6947),
-  oak: toon(0xa68056), root: toon(0x6d543c), rootDark: toon(0x4f3c2b), brick: toon(0x9c553f),
-  pane: toon(0x6e8b92), glass: toon(0xaac0c4, { transparent: true, opacity: 0.55 }),
-};
-
-function group(parent, x = 0, y = 0, z = 0, name = '') {
-  const g = new T.Group(); g.position.set(x, y, z); if (name) g.name = name;
-  if (parent) parent.add(g); return g;
-}
-function mesh(geo, mat, parent, cast = true, recv = true) {
-  const m = new T.Mesh(geo, mat); m.castShadow = cast; m.receiveShadow = recv;
-  if (parent) parent.add(m); return m;
-}
-function outline(obj, mat = lineInk, threshold = 27) {
-  if (!obj || !obj.geometry) return obj;
-  const e = new T.LineSegments(new T.EdgesGeometry(obj.geometry, threshold), mat);
-  e.raycast = () => {};
-  obj.add(e);
-  return obj;
-}
-function box(parent, mat, x, y, z, w, h, d, ink = false) {
-  const m = mesh(new T.BoxGeometry(w, h, d), mat, parent, true, true);
-  m.position.set(x, y, z);
-  if (ink) outline(m);
-  return m;
-}
-function rounded(parent, mat, x, y, z, w, h, d, r = 0.04) {
-  const rr = Math.min(r, w * 0.45, h * 0.45, d * 0.45);
-  const geo = RoundedBoxGeometry ? new RoundedBoxGeometry(w, h, d, 2, rr) : new T.BoxGeometry(w, h, d);
-  const m = mesh(geo, mat, parent, true, true);
-  m.position.set(x, y, z);
-  outline(m, lineInk, 34);
-  return m;
-}
-function ellipsoid(parent, mat, x, y, z, rx, ry, rz, geo = smoothStone) {
-  const m = mesh(geo, mat, parent, true, true);
-  m.position.set(x, y, z); m.scale.set(rx, ry, rz); return m;
-}
-function cylinder(parent, mat, from, to, r, sides = 8) {
-  const a = V(...from), b = V(...to), dir = b.clone().sub(a), len = Math.max(0.001, dir.length());
-  const m = mesh(new T.CylinderGeometry(r, r, len, sides), mat, parent, true, true);
-  m.position.copy(a).lerp(b, 0.5);
-  m.quaternion.setFromUnitVectors(UP, dir.normalize());
-  return m;
-}
-function torus(parent, mat, x, y, z, r, tube, seg = 24) {
-  const m = mesh(new T.TorusGeometry(r, tube, 8, seg), mat, parent, true, true);
-  m.position.set(x, y, z); return m;
-}
-function curve(parent, mat, pts, r, steps = 16, sides = 6) {
-  const c = new T.CatmullRomCurve3(pts.map(p => V(...p)));
-  return mesh(new T.TubeGeometry(c, steps, r, sides, false), mat, parent, true, true);
-}
-function taper(parent, mat, pts, radii, opts = {}) {
-  const c = new T.CatmullRomCurve3(pts.map(p => V(...p)));
-  const r = Array.isArray(radii) ? radii[Math.floor(radii.length / 2)] : (radii || 0.02);
-  return mesh(new T.TubeGeometry(c, opts.steps || 14, r, opts.sides || 6, false), mat, parent, true, true);
-}
-function imageTexture(w, h, draw) {
-  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
-  draw(cv.getContext('2d'), w, h);
-  const tx = new T.CanvasTexture(cv); tx.colorSpace = T.SRGBColorSpace; return tx;
-}
-function plaque(parent, w, h, x, y, z, tex, transparent = false) {
-  const m = mesh(new T.PlaneGeometry(w, h), new T.MeshToonMaterial({ map: tex, gradientMap: toonRamp, transparent, side: T.DoubleSide }), parent, false, true);
-  m.position.set(x, y, z); return m;
-}
-function buildLatheBottle(parent, matBody, x, y, z, opts = {}) {
-  const r = opts.r || 0.048, h = opts.h || 0.27;
-  const pts = [
-    new T.Vector2(0, 0), new T.Vector2(r * 0.92, 0), new T.Vector2(r, h * 0.06),
-    new T.Vector2(r, h * 0.56), new T.Vector2(r * 0.86, h * 0.68), new T.Vector2(r * 0.36, h * 0.80),
-    new T.Vector2(r * 0.34, h * 0.96), new T.Vector2(r * 0.40, h), new T.Vector2(0, h),
-  ];
-  const g = group(parent, x, y, z);
-  const bm = mesh(new T.LatheGeometry(pts, 14), matBody, g, true, true);
-  outline(bm, lineInk, 44);
-  if (opts.labelMat) mesh(new T.CylinderGeometry(r * 1.02, r * 1.02, h * 0.28, 14, 1, true), opts.labelMat, g, false, false).position.y = h * 0.34;
-  if (opts.capMat) mesh(new T.CylinderGeometry(r * 0.39, r * 0.39, h * 0.07, 12), opts.capMat, g, true, false).position.y = h * 0.99;
-  return g;
-}
-function buildHollowBucket(parent, matOuter, opts = {}) {
-  const rBot = opts.rBot || 0.125, rTop = opts.rTop || 0.165, h = opts.h || 0.28, thick = opts.thick || 0.012;
-  const pts = [
-    new T.Vector2(0, 0), new T.Vector2(rBot, 0), new T.Vector2(rTop, h),
-    new T.Vector2(rTop - thick, h), new T.Vector2(rBot - thick, thick), new T.Vector2(0, thick),
-  ];
-  const bm = mesh(new T.LatheGeometry(pts, 18), matOuter, parent, true, true);
-  outline(bm, lineInk, 42);
-  if (opts.rimMat) torus(parent, opts.rimMat, 0, h, 0, rTop - thick * 0.4, thick * 0.7, 18).rotation.x = Math.PI / 2;
-  return bm;
-}
-"""
-
 STUDIO_UI_JS = r"""
 (function initStandalonePropStudioUI() {
   'use strict';
@@ -809,7 +542,11 @@ STUDIO_UI_JS = r"""
 
   function rebuild(reframe) {
     while (holder.children.length) {
-      const ch = holder.children[0]; holder.remove(ch);
+      const ch = holder.children[0];
+      if (window.HKRuntime && window.HKRuntime.lifecycle && typeof window.HKRuntime.lifecycle.disposeProp === 'function') {
+        window.HKRuntime.lifecycle.disposeProp(ch);
+      }
+      if (ch.parent) ch.parent.remove(ch);
       ch.traverse(o => { if (o.geometry && o.geometry.dispose) o.geometry.dispose(); });
     }
     holder.rotation.set(0, 0, 0);
@@ -1252,59 +989,29 @@ STUDIO_UI_JS = r"""
     else if (e.key === 'Escape') { document.getElementById('ingestBackdrop').classList.remove('open'); }
   });
 
-  document.querySelectorAll('#envBar [data-env]').forEach(btn => btn.addEventListener('click', () => {
-    document.querySelectorAll('#envBar [data-env]').forEach(b => b.classList.remove('on'));
-    btn.classList.add('on');
-    const mode = btn.dataset.env;
-    document.body.classList.toggle('night', mode === 'night');
-    if (mode === 'day') {
-      scene.background.setHex(0xe6e4d6); sun.color.setHex(0xffe8b6); sun.intensity = 2.3; sun.position.set(-4, 18, 14);
-      sky.color.setHex(0xeffdff); sky.groundColor.setHex(0x89aba3); sky.intensity = 1.55;
-    } else if (mode === 'dusk') {
-      scene.background.setHex(0xd6a682); sun.color.setHex(0xff9c5a); sun.intensity = 2.1; sun.position.set(-16, 7, 10);
-      sky.color.setHex(0xffcca2); sky.groundColor.setHex(0x5d5668); sky.intensity = 1.15;
-    } else {
-      scene.background.setHex(0x101c24); sun.color.setHex(0x8bb6db); sun.intensity = 0.85; sun.position.set(10, 14, -10);
-      sky.color.setHex(0x3a546e); sky.groundColor.setHex(0x162228); sky.intensity = 0.65;
-    }
-  }));
-  // --- 光坂町主场景同源 7 种天气系统（与 WorldState / HKWeatherUniforms 实时联动） ---
+  // --- 光坂町主场景同源 7 种天气系统（与 WorldState / HKWeatherUniforms / envDirector 实时联动） ---
   let curEnvMode = 'day';
   let manualSnowOverride = null; // null 表示跟随天气，boolean 表示手动覆盖
   let weatherMode = 'clear';
-  const envPresets = {
-    day:   { bg: 0xe6e4d6, sunCol: 0xffe8b6, sunI: 2.30, sunPos: [-4, 18, 14],  skyCol: 0xeffdff, gndCol: 0x89aba3, skyI: 1.55 },
-    dusk:  { bg: 0xd6a682, sunCol: 0xff9c5a, sunI: 2.10, sunPos: [-16, 7, 10],  skyCol: 0xffcca2, gndCol: 0x5d5668, skyI: 1.15 },
-    night: { bg: 0x101c24, sunCol: 0x8bb6db, sunI: 0.85, sunPos: [10, 14, -10], skyCol: 0x3a546e, gndCol: 0x162228, skyI: 0.65 },
-  };
-  const weatherTargets = {
-    clear:     { rain: 0.00, wind: 0.16, snow: 0.00, snowGround: 0.00, wet: 0.00, bgTint: 0xffffff, sunMul: 1.00 },
-    rain:      { rain: 1.00, wind: 0.38, snow: 0.00, snowGround: 0.00, wet: 0.85, bgTint: 0xdbe3e6, sunMul: 0.72 },
-    sunshower: { rain: 0.48, wind: 0.26, snow: 0.00, snowGround: 0.00, wet: 0.45, bgTint: 0xf7f2e4, sunMul: 0.94 },
-    storm:     { rain: 1.50, wind: 0.82, snow: 0.00, snowGround: 0.00, wet: 1.00, bgTint: 0xbac5ce, sunMul: 0.56 },
-    windy:     { rain: 0.00, wind: 1.00, snow: 0.00, snowGround: 0.00, wet: 0.00, bgTint: 0xf2eee4, sunMul: 0.95 },
-    snow:      { rain: 0.00, wind: 0.28, snow: 1.00, snowGround: 0.82, wet: 0.15, bgTint: 0xe6eff5, sunMul: 0.86 },
-    snowAfter: { rain: 0.00, wind: 0.14, snow: 0.00, snowGround: 1.00, wet: 0.20, bgTint: 0xf2f7fc, sunMul: 1.08 },
-  };
+  const envDirector = (window.HKRuntime && window.HKRuntime.envDirector) || null;
+  const envPresets = (envDirector && envDirector.PRESETS) || { day: {}, dusk: {}, night: {} };
+  const weatherTargets = (envDirector && envDirector.WEATHER_TARGETS) || { clear: {} };
 
   function applyStudioLighting(flashBoost = 0) {
-    const ep = envPresets[curEnvMode] || envPresets.day;
-    const wt = weatherTargets[weatherMode] || weatherTargets.clear;
-    const bgC = new T.Color(ep.bg).multiply(new T.Color(wt.bgTint));
-    if (flashBoost > 0.01) bgC.lerp(new T.Color(0xdcebf7), flashBoost * 0.55);
-    scene.background.copy(bgC);
-    sun.color.setHex(ep.sunCol);
-    if (curEnvMode === 'day' && (weatherMode === 'snow' || weatherMode === 'snowAfter')) {
-      sun.color.lerp(new T.Color(0xf4f8ff), 0.52);
-    }
-    sun.intensity = ep.sunI * wt.sunMul + flashBoost * 1.4;
-    sun.position.set(ep.sunPos[0], ep.sunPos[1], ep.sunPos[2]);
-    sky.color.setHex(ep.skyCol);
-    sky.groundColor.setHex(ep.gndCol);
-    sky.intensity = ep.skyI * (0.85 + wt.sunMul * 0.15) + flashBoost * 0.6;
-    if (globalWeatherUniforms.uNightMix) {
-      globalWeatherUniforms.uNightMix.value = curEnvMode === 'night' ? 1.0 : (curEnvMode === 'dusk' ? 0.55 : 0.0);
-    }
+    const ed = window.HKRuntime && window.HKRuntime.envDirector;
+    if (!ed || typeof ed.applyStudioPreset !== 'function') return;
+    ed.applyStudioPreset(curEnvMode, {
+      sun, sky, bounce, renderer, scene,
+      weather: weatherTargets[weatherMode] || weatherTargets.clear,
+      flashBoost,
+    });
+  }
+
+  function setEnvMode(mode) {
+    curEnvMode = envPresets[mode] ? mode : 'day';
+    document.body.classList.toggle('night', curEnvMode === 'night');
+    document.querySelectorAll('#envBar [data-env]').forEach(b => b.classList.toggle('on', b.dataset.env === curEnvMode));
+    applyStudioLighting(0);
   }
 
   // 展台轻量天气粒子：斜落雨丝 + 飘雪片 + 强风翻飞落叶
@@ -1366,19 +1073,33 @@ STUDIO_UI_JS = r"""
     WorldState.weather = weatherMode;
     manualSnowOverride = null;
     document.querySelectorAll('#weatherBar [data-weather]').forEach(b => b.classList.toggle('on', b.dataset.weather === weatherMode));
+    if (window.HKRuntime && window.HKRuntime.envDirector && typeof window.HKRuntime.envDirector.publishFrame === 'function') {
+      const wt = weatherTargets[weatherMode] || weatherTargets.clear;
+      const ep = envPresets[curEnvMode] || envPresets.day || {};
+      window.HKRuntime.envDirector.publishFrame({
+        time: (window.HKRuntime && window.HKRuntime.uniformBus && window.HKRuntime.uniformBus.getState().time) || 0,
+        windStrength: typeof wt.wind === 'number' ? wt.wind : 0.15,
+        rainLevel: typeof wt.rain === 'number' ? wt.rain : 0,
+        wetness: typeof wt.wet === 'number' ? wt.wet : 0,
+        snowCover: typeof wt.snowGround === 'number' ? wt.snowGround : 0,
+        nightK: typeof ep.nightK === 'number' ? ep.nightK : 0,
+        sunsetK: typeof ep.sunsetK === 'number' ? ep.sunsetK : 0,
+        waterLevel: WorldState.waterLevel,
+        season: WorldState.season || 'summer',
+      });
+    }
     applyStudioLighting(0);
   }
   window.setStudioWeather = setStudioWeather;
+  window.setEnvMode = setEnvMode;
 
   document.querySelectorAll('#weatherBar [data-weather]').forEach(btn => {
     btn.addEventListener('click', () => setStudioWeather(btn.dataset.weather));
   });
 
-  // Override envBar clicks to keep weather tint in sync
-  document.querySelectorAll('#envBar [data-env]').forEach(btn => btn.addEventListener('click', () => {
-    curEnvMode = btn.dataset.env;
-    applyStudioLighting(0);
-  }));
+  // Single canonical envBar listener routed through HKRuntime.envDirector
+  document.querySelectorAll('#envBar [data-env]').forEach(btn => btn.addEventListener('click', () => setEnvMode(btn.dataset.env)));
+  setEnvMode('day');
 
   document.getElementById('snowToggle').addEventListener('click', () => {
     const on = globalSnowUniform.value < 0.5;
@@ -1402,12 +1123,15 @@ STUDIO_UI_JS = r"""
   buildCatalogOnce();
   if (flatItems.length) selectItem(flatItems[0].packId, flatItems[0].propId, false);
 
-  let last = performance.now();
+  let last = 0;
   let wxClock = 0;
   let stormNextFlash = 2.6;
   function loop(now) {
     window.__HIKARI_FRAME_ID = (window.__HIKARI_FRAME_ID || 0) + 1;
-    const dt = Math.min(0.05, (now - last) * 0.001); last = now;
+    if (typeof now !== 'number' || !Number.isFinite(now)) now = performance.now();
+    if (!last || now < last) last = now - 16;
+    const dt = Math.min(0.05, Math.max(0.001, (now - last) * 0.001));
+    last = now;
     wxClock += dt;
 
     // 1) 平滑更新 WorldState 与全局 Shader 天气 Uniforms
@@ -1422,10 +1146,30 @@ STUDIO_UI_JS = r"""
     globalSnowUniform.value = globalSnowUniform.value + (snowGoal - globalSnowUniform.value) * Math.min(1, dt * 2.6);
     syncSnowBtnUI();
 
-    globalWeatherUniforms.uWindTime.value = wxClock;
-    globalWeatherUniforms.uWindStrength.value = WorldState.windStrength;
-    globalWeatherUniforms.uRainLevel.value = WorldState.rainLevel;
-    globalWeatherUniforms.uWetness.value = WorldState.wetness;
+    // Publish full canonical environment snapshot via envDirector -> uniformBus (shared with Main World)
+    if (window.HKRuntime && window.HKRuntime.envDirector && typeof window.HKRuntime.envDirector.publishFrame === 'function') {
+      const ep = envPresets[curEnvMode] || envPresets.day || {};
+      const _sunLen = Math.hypot(sun.position.x, sun.position.y, sun.position.z) || 1;
+      window.HKRuntime.envDirector.publishFrame({
+        time: wxClock,
+        windStrength: WorldState.windStrength,
+        rainLevel: WorldState.rainLevel,
+        wetness: WorldState.wetness,
+        snowCover: globalSnowUniform.value,
+        nightK: typeof ep.nightK === 'number' ? ep.nightK : 0,
+        sunsetK: typeof ep.sunsetK === 'number' ? ep.sunsetK : 0,
+        season: WorldState.season || 'summer',
+        waterLevel: WorldState.waterLevel,
+        sunDir: { x: sun.position.x / _sunLen, y: sun.position.y / _sunLen, z: sun.position.z / _sunLen },
+        sunCol: (sun.color && typeof sun.color.getHex === 'function') ? sun.color.getHex() : (ep.sunColor || 0xffe8b6),
+        skyRefl: (scene.fog && scene.fog.color && typeof scene.fog.color.getHex === 'function') ? scene.fog.color.getHex() : (ep.fogColor || 0xcde2ec),
+        playerPos: { x: 0, y: 0, z: 0 },
+        playerVel: { x: 0, y: 0, z: 0 },
+      });
+    }
+    if (window.HKRuntime && window.HKRuntime.lifecycle && typeof window.HKRuntime.lifecycle.tickUpdaters === 'function') {
+      window.HKRuntime.lifecycle.tickUpdaters(dt, { elapsed: wxClock, still: false, playerPos: null });
+    }
 
     // 2) 雷暴闪电柔和瞬闪
     if (weatherMode === 'storm') {
@@ -1487,9 +1231,6 @@ STUDIO_UI_JS = r"""
       m.rotation.set(wxClock * 4.2 + d.ph, wxClock * 3.1 + d.ph, wxClock * 2.5);
     }
 
-    if (st.currentUpdate) {
-      st.currentUpdate(dt);
-    }
     const _isFP = !!(window.__hkFP && window.__hkFP.active);
     const _activeCam = _isFP ? window.__hkFP.fpCamera : camera;
     if (_isFP) {
@@ -1607,8 +1348,9 @@ def render_local_props_studio_html() -> str:
         STUDIO_HTML_HEAD
         + '<script src="/core/three_bundle.js"></script>\n'
         + "<script>\nwindow.HIKARI_PROP_STUDIO_LOCAL = true;\n"
-        + STUDIO_ENGINE_JS
-        + "\n</script>\n"
+        + "window.HIKARI_PROP_STUDIO_MODE = true;\n"
+        + "window.HIKARI_STAGE_CONFIG = { kind: 'studio', viewportId: 'viewport' };\n"
+        + "</script>\n"
         + core_pre_tags
         + pre_tags + "\n"
         + pack_tags + "\n"
@@ -1663,8 +1405,9 @@ def export_prop_studio_html(pack_ids: list, out_path: Path) -> dict:
         STUDIO_HTML_HEAD,
         "<script>\n",
         read_rel("core/three_bundle.js"),
-        "\n</script>\n<script>\n// === [STUDIO_READONLY_ENGINE] ===\n",
-        STUDIO_ENGINE_JS,
+        "\n</script>\n",
+        "<script>window.HIKARI_PROP_STUDIO_MODE = true; window.HIKARI_STAGE_CONFIG = { kind: 'studio', viewportId: 'viewport' };</script>\n",
+        "<script>\n// === [STUDIO_READONLY_ENGINE] ===\n",
     ]
     for rf in groups["core_pre"]:
         parts.append(f"\n// === [CORE:{rf}] ===\n")

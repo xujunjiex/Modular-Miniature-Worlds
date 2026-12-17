@@ -809,13 +809,51 @@ const EM = {
     if (typeof opts.rainK === 'number') shared.uRainK.value = opts.rainK;
     if (typeof opts.windK === 'number') shared.uWindK.value = opts.windK;
   }
+  let _busSetWaterLevel = null;
+  function _applyBusColor(target, value) {
+    if (!target || value == null) return;
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      if (typeof target.setHex === 'function') target.setHex(value);
+      else if (typeof target.set === 'function') target.set(value);
+      return;
+    }
+    if (typeof value === 'object') {
+      if (typeof value.getHex === 'function' && typeof target.copy === 'function') {
+        target.copy(value);
+        return;
+      }
+      const r = Number(value.r), g = Number(value.g), b = Number(value.b);
+      if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) {
+        const scale = (r > 1 || g > 1 || b > 1) ? (1 / 255) : 1;
+        if (typeof target.setRGB === 'function') target.setRGB(r * scale, g * scale, b * scale);
+        return;
+      }
+      if (typeof value.hex === 'number') _applyBusColor(target, value.hex);
+    }
+  }
   if (window.HKRuntime && window.HKRuntime.uniformBus) {
     window.HKRuntime.uniformBus.subscribe((st) => {
-      shared.uTime.value = st.time;
-      shared.uWindK.value = st.windStrength;
-      shared.uRainK.value = st.rainLevel;
-      shared.uNightK.value = st.nightK;
-      shared.uSunsetK.value = st.sunsetK;
+      if (!st) return;
+      if (typeof st.time === 'number' && Number.isFinite(st.time)) shared.uTime.value = st.time;
+      if (typeof st.windStrength === 'number' && Number.isFinite(st.windStrength)) shared.uWindK.value = st.windStrength;
+      if (typeof st.rainLevel === 'number' && Number.isFinite(st.rainLevel)) shared.uRainK.value = st.rainLevel;
+      if (typeof st.nightK === 'number' && Number.isFinite(st.nightK)) shared.uNightK.value = st.nightK;
+      if (typeof st.sunsetK === 'number' && Number.isFinite(st.sunsetK)) shared.uSunsetK.value = st.sunsetK;
+      if (st.sunDir && typeof st.sunDir === 'object') {
+        const sx = Number(st.sunDir.x), sy = Number(st.sunDir.y), sz = Number(st.sunDir.z);
+        if (Number.isFinite(sx) && Number.isFinite(sy) && Number.isFinite(sz)) {
+          shared.uSunDir.value.set(sx, sy, sz);
+          if (shared.uSunDir.value.lengthSq() > 1e-8) shared.uSunDir.value.normalize();
+        }
+      }
+      if (st.sunCol != null) _applyBusColor(shared.uSunCol.value, st.sunCol);
+      if (st.skyRefl != null) _applyBusColor(shared.uSkyRefl.value, st.skyRefl);
+      if (typeof st.waterLevel === 'number' && Number.isFinite(st.waterLevel)) {
+        const nv = Math.max(0.02, Math.min(0.42, st.waterLevel));
+        shared.__busWaterLevel = nv;
+        if (typeof _busSetWaterLevel === 'function') _busSetWaterLevel(nv);
+        if (window.WorldState && typeof window.WorldState === 'object') window.WorldState.waterLevel = nv;
+      }
     });
   }
 
@@ -1258,7 +1296,10 @@ const EM = {
     });
   }
 
-  let _waterLevel = (window.WorldState && typeof window.WorldState.waterLevel === 'number') ? window.WorldState.waterLevel : 0.24;
+  let _waterLevel = (typeof shared.__busWaterLevel === 'number')
+    ? shared.__busWaterLevel
+    : ((window.WorldState && typeof window.WorldState.waterLevel === 'number') ? window.WorldState.waterLevel : 0.24);
+  _busSetWaterLevel = (nv) => { _waterLevel = nv; };
   function setWaterLevel(v) {
     const nv = Math.max(0.02, Math.min(0.42, Number(v) || 0.24));
     _waterLevel = nv;
@@ -1297,7 +1338,6 @@ const EM = {
 // === [SLOT:HK_UNIFIED_WATER_END] ===
 
 (function installStudioWaterSyncAndSlider() {
-  if (!window.HIKARI_PROP_STUDIO_MODE) return;
   const W = window.HKProps && window.HKProps.Water;
   if (!W) return;
 
@@ -1327,29 +1367,6 @@ const EM = {
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', injectSlider);
   else injectSlider();
-
-  let lastT = performance.now();
-  let elapsed = 0;
-  function waterTick(now) {
-    const dt = Math.min(0.05, Math.max(0.001, (now - lastT) * 0.001));
-    lastT = now;
-    elapsed += dt;
-    const ws = window.WorldState;
-    if (ws) {
-      if (typeof ws.waterLevel !== 'number') ws.waterLevel = W.getWaterLevel();
-      const nightK = document.body && document.body.classList.contains('night') ? 1.0 : 0.0;
-      W.syncEnv({
-        time: typeof ws.time === 'number' ? ws.time : elapsed,
-        rain: typeof ws.rainIntensity === 'number' ? ws.rainIntensity : 0,
-        wind: typeof ws.windStrength === 'number' ? ws.windStrength : 0.3,
-        nightK, sunsetK: 0.0, waterLevel: ws.waterLevel,
-      });
-    } else {
-      W.syncEnv({ time: elapsed });
-    }
-    requestAnimationFrame(waterTick);
-  }
-  requestAnimationFrame(waterTick);
 })();
 
 
