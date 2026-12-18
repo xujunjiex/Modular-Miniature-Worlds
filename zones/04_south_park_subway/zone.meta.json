@@ -65,6 +65,7 @@
     "yaw": 0.0
   },
   "propPacks": [
+    "atomic_food_drink",
     "foliage_erosion",
     "street_municipal",
     "containers_debris",

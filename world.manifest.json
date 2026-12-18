@@ -259,6 +259,7 @@
         "water_spec"
       ],
       "propPacks": [
+        "atomic_food_drink",
         "foliage_erosion",
         "street_municipal",
         "containers_debris",

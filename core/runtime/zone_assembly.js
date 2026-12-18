@@ -391,6 +391,9 @@
         reason: reason || 'unspecified',
         note: cfg.exemptNote || '',
       };
+    } else if (groundMode === 'preserve' || cfg.preserveY === true) {
+      // HKProps.finalizeProp 已完成精确贴地校准；preserve 模式保留作者显式高程，仅同步 X/Z/Yaw 与索引
+      if (root.position && typeof cfg.y === 'number') root.position.y = cfg.y;
     } else if (typeof qSurf === 'function') {
       surfaceSample = sampleFootprintSurface(qSurf, placedX, placedZ, halfW, halfD, typeof cfg.y === 'number' ? cfg.y + 1.0 : 20);
       if (surfaceSample.ok && root.position) {
@@ -445,6 +448,19 @@
       }
     }
 
+    // (5) 统一经 HKRuntime.lifecycle 登记资产（已登记则幂等跳过，避免重复交互注册）
+    if (cfg.registerLifecycle !== false && HKRuntime.lifecycle && typeof HKRuntime.lifecycle.registerProp === 'function') {
+      const existing = typeof HKRuntime.lifecycle.getRecord === 'function'
+        ? HKRuntime.lifecycle.getRecord(root)
+        : null;
+      if (!existing) {
+        HKRuntime.lifecycle.registerProp(root, {
+          propSource: (root.userData && root.userData.propSource) || cfg.propSource || '',
+          skipWorldInteract: !!cfg.skipWorldInteract,
+        });
+      }
+    }
+
     return {
       ok: warnings.length === 0,
       root,
@@ -454,6 +470,27 @@
       surfaceSample,
       warnings,
     };
+  }
+
+  /**
+   * 6. 分区灯光注册守卫：挂载至分区父节点、强制 Spec 05 decay>=1.5、打标并安全接入预算器
+   */
+  function registerZoneLight(parent, light, opts) {
+    if (!light) return light;
+    const cfg = opts || {};
+    if (light.isPointLight || light.isSpotLight) {
+      light.decay = Math.max(1.5, Number(light.decay) || 1.5);
+    }
+    light.userData = light.userData || {};
+    light.userData.__hkZoneLight = cfg.zoneId || 'zone';
+    light.userData.__hkBaseIntensity = light.intensity;
+    if (parent && typeof parent.add === 'function' && light.parent !== parent) {
+      parent.add(light);
+    }
+    if (global.HKLightBudgetGovernor && typeof global.HKLightBudgetGovernor.registerLight === 'function') {
+      global.HKLightBudgetGovernor.registerLight(light, cfg);
+    }
+    return light;
   }
 
   /**
@@ -597,6 +634,7 @@
     stampPropSourceDeep,
     placeProp,
     registerStaticBox,
+    registerZoneLight,
     auditRuntimeSnapshot,
   };
 

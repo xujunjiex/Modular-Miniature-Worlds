@@ -15,7 +15,7 @@
       "aliasedIdentifierPush": 1
     },
     "zones/04_south_park_subway/layout.js": {
-      "parenthesizedAssignmentPush": 1,
+      "parenthesizedAssignmentPush": 0,
       "aliasedIdentifierPush": 0
     },
     "zones/05_west_shrine/layout.js": {
