@@ -6771,6 +6771,23 @@ window.HikarizakaZoneAPI = (() => {
     return out;
   }
 
+  // [Slice 3] Exact local top-face ramp height for tilted climbable OBBs (e.g. sloped parkSlide chute)
+  function _queryTiltedObbRampY(c, x, z, curY, maxStep, pad) {
+    if (!c || !c.uy || !c.ux || !c.uz) return -Infinity;
+    if (!(Math.abs(c.uy.y) < 0.995 && Math.abs(c.uy.y) > 0.25)) return -Infinity;
+    const tx = c.center.x + c.uy.x * c.hy;
+    const ty = c.center.y + c.uy.y * c.hy;
+    const tz = c.center.z + c.uy.z * c.hy;
+    let surfY = ty - ((x - tx) * c.uy.x + (z - tz) * c.uy.z) / c.uy.y;
+    if (!Number.isFinite(surfY)) return -Infinity;
+    surfY = Math.max(c.y0, Math.min(c.y1, surfY));
+    const vx = x - c.center.x, vy = surfY - c.center.y, vz = z - c.center.z;
+    const lx = vx * c.ux.x + vy * c.ux.y + vz * c.ux.z;
+    const lz = vx * c.uz.x + vy * c.uz.y + vz * c.uz.z;
+    if (Math.abs(lx) <= c.hx + pad && Math.abs(lz) <= c.hz + pad && surfY <= curY + maxStep) return surfY;
+    return -Infinity;
+  }
+
   function queryClimbableTopY(x, z, curY, maxStep, colliders) {
     let best = -Infinity;
     const pad = 0.06;
@@ -6778,13 +6795,21 @@ window.HikarizakaZoneAPI = (() => {
       const c = colliders[i];
       if (!c || c.kind !== 'climbable') continue;
       if (c.y1 <= best) continue;
-      if (c.shape !== 'sphere' && c.y1 > curY + maxStep) continue;
+      const tiltedObb = c.shape === 'obb' && !!(c.uy && c.ux && c.uz) &&
+        Math.abs(c.uy.y) < 0.995 && Math.abs(c.uy.y) > 0.25;
+      // Tilted climbable OBBs are sampled by their exact local top plane, never rejected by peak c.y1
+      if (!tiltedObb && c.shape !== 'sphere' && c.y1 > curY + maxStep) continue;
       if (x < c.x0 - pad || x > c.x1 + pad || z < c.z0 - pad || z > c.z1 + pad) continue;
       if (c.shape === 'obb') {
-        const vx = x - c.center.x, vz = z - c.center.z;
-        const lx = vx * c.ux.x + vz * c.ux.z;
-        const lz = vx * c.uz.x + vz * c.uz.z;
-        if (Math.abs(lx) <= c.hx + pad && Math.abs(lz) <= c.hz + pad) best = c.y1;
+        if (tiltedObb) {
+          const surfY = _queryTiltedObbRampY(c, x, z, curY, maxStep, pad);
+          if (surfY > best) best = surfY;
+        } else {
+          const vx = x - c.center.x, vz = z - c.center.z;
+          const lx = vx * c.ux.x + vz * c.ux.z;
+          const lz = vx * c.uz.x + vz * c.uz.z;
+          if (Math.abs(lx) <= c.hx + pad && Math.abs(lz) <= c.hz + pad) best = c.y1;
+        }
       } else if (c.shape === 'cylinder' || c.shape === 'capsule') {
         const dx = c.p1.x - c.p0.x, dz = c.p1.z - c.p0.z;
         const l2 = dx * dx + dz * dz;
@@ -6847,6 +6872,12 @@ window.HikarizakaZoneAPI = (() => {
     for (const c of colliders) {
       // 可踩踏表面在迈步高度内 (<= 0.50m) 由 queryClimbableTopY 承托，绝不作水平墙阻挡玩家！
       if (c.kind === 'climbable' && (c.y1 <= py0 + 0.50 || c.shape === 'sphere')) continue;
+      // [Slice 3] 倾斜可踩踏 OBB（滑梯滑道）按真实局部坡面高度判定，低处可直接踩上/滑下，绝不当作水平墙！
+      if (c.kind === 'climbable' && c.shape === 'obb' && c.uy && c.ux && c.uz &&
+          Math.abs(c.uy.y) < 0.995 && Math.abs(c.uy.y) > 0.25) {
+        const rampY = queryClimbableTopY(ent.x, ent.z, py0, 0.50, [c]);
+        if (Number.isFinite(rampY) && rampY <= py0 + 0.50) continue;
+      }
       // 粗筛世界包围盒
       if (py1 <= c.y0 || py0 >= c.y1) continue;
       if (ent.x + r <= c.x0 || ent.x - r >= c.x1 || ent.z + r <= c.z0 || ent.z - r >= c.z1) continue;
@@ -9187,6 +9218,26 @@ window.HikarizakaZoneAPI = (() => {
   // =========================================================================
   let _globalQueryStamp = 1;
 
+  // 统一包围盒字段归一：兼容旧式 {x0,x1,y0,y1,z0,z1} 与 {minX..maxZ}，
+  // 将缺失的 minX..maxZ 镜像回 b，保持原有 x0..z1 属性不变；XZ 边界非有限则返回 null。
+  function _normBounds(b) {
+    if (!b) return null;
+    const minX = b.minX ?? b.x0;
+    const maxX = b.maxX ?? b.x1;
+    const minY = b.minY ?? b.y0;
+    const maxY = b.maxY ?? b.y1;
+    const minZ = b.minZ ?? b.z0;
+    const maxZ = b.maxZ ?? b.z1;
+    if (!Number.isFinite(minX) || !Number.isFinite(maxX) || !Number.isFinite(minZ) || !Number.isFinite(maxZ)) return null;
+    if (b.minX == null) b.minX = minX;
+    if (b.maxX == null) b.maxX = maxX;
+    if (b.minY == null) b.minY = minY;
+    if (b.maxY == null) b.maxY = maxY;
+    if (b.minZ == null) b.minZ = minZ;
+    if (b.maxZ == null) b.maxZ = maxZ;
+    return b;
+  }
+
   class SpatialHash2D {
     constructor(cellSize = 4.0) {
       this.cellSize = Math.max(0.5, cellSize);
@@ -9195,6 +9246,7 @@ window.HikarizakaZoneAPI = (() => {
       this.dynamicBuckets = new Map();
       this.dynamicEntries = new Map(); // id -> { item, x0, x1, z0, z1, minX, maxX, minZ, maxZ }
       this.staticCount = 0;
+      this.version = 0;
     }
 
     _key(ix, iz) {
@@ -9204,28 +9256,32 @@ window.HikarizakaZoneAPI = (() => {
     clearStatic() {
       this.staticBuckets.clear();
       this.staticCount = 0;
+      this.version++;
     }
 
     clearDynamic() {
       this.dynamicBuckets.clear();
       this.dynamicEntries.clear();
+      this.version++;
     }
 
     insertStatic(box) {
-      if (!box) return;
-      const x0 = Math.floor(box.minX * this.invCell);
-      const x1 = Math.floor(box.maxX * this.invCell);
-      const z0 = Math.floor(box.minZ * this.invCell);
-      const z1 = Math.floor(box.maxZ * this.invCell);
+      const b = _normBounds(box);
+      if (!b) return;
+      const x0 = Math.floor(b.minX * this.invCell);
+      const x1 = Math.floor(b.maxX * this.invCell);
+      const z0 = Math.floor(b.minZ * this.invCell);
+      const z1 = Math.floor(b.maxZ * this.invCell);
       for (let ix = x0; ix <= x1; ix++) {
         for (let iz = z0; iz <= z1; iz++) {
           const k = this._key(ix, iz);
           let arr = this.staticBuckets.get(k);
           if (!arr) { arr = []; this.staticBuckets.set(k, arr); }
-          arr.push(box);
+          arr.push(b);
         }
       }
       this.staticCount++;
+      this.version++;
     }
 
     rebuildStatic(boxes) {
@@ -9237,14 +9293,28 @@ window.HikarizakaZoneAPI = (() => {
     }
 
     upsertDynamic(id, item) {
-      if (!item) return;
-      const x0 = Math.floor(item.minX * this.invCell);
-      const x1 = Math.floor(item.maxX * this.invCell);
-      const z0 = Math.floor(item.minZ * this.invCell);
-      const z1 = Math.floor(item.maxZ * this.invCell);
+      const b = _normBounds(item);
+      if (!b) return;
+      const x0 = Math.floor(b.minX * this.invCell);
+      const x1 = Math.floor(b.maxX * this.invCell);
+      const z0 = Math.floor(b.minZ * this.invCell);
+      const z1 = Math.floor(b.maxZ * this.invCell);
       const prev = this.dynamicEntries.get(id);
       if (prev && prev.x0 === x0 && prev.x1 === x1 && prev.z0 === z0 && prev.z1 === z1) {
-        prev.item = item;
+        if (prev.item !== b) {
+          // Same-cell reference swap: update every bucket array so stale refs can never leak out.
+          for (let ix = x0; ix <= x1; ix++) {
+            for (let iz = z0; iz <= z1; iz++) {
+              const arr = this.dynamicBuckets.get(this._key(ix, iz));
+              if (!arr) continue;
+              for (let k = 0; k < arr.length; k++) {
+                if (arr[k] === prev.item) arr[k] = b;
+              }
+            }
+          }
+          prev.item = b;
+        }
+        this.version++;
         return;
       }
       if (prev) this.removeDynamic(id);
@@ -9253,10 +9323,11 @@ window.HikarizakaZoneAPI = (() => {
           const k = this._key(ix, iz);
           let arr = this.dynamicBuckets.get(k);
           if (!arr) { arr = []; this.dynamicBuckets.set(k, arr); }
-          arr.push(item);
+          arr.push(b);
         }
       }
-      this.dynamicEntries.set(id, { item, x0, x1, z0, z1 });
+      this.dynamicEntries.set(id, { item: b, x0, x1, z0, z1 });
+      this.version++;
     }
 
     removeDynamic(id) {
@@ -9273,25 +9344,29 @@ window.HikarizakaZoneAPI = (() => {
         }
       }
       this.dynamicEntries.delete(id);
+      this.version++;
     }
 
     queryAABB(minX, maxX, minZ, maxZ, out = [], includeDynamic = true) {
       out.length = 0;
+      const q = _normBounds({ minX, maxX, minZ, maxZ });
+      if (!q) return out;
+      const qMinX = q.minX, qMaxX = q.maxX, qMinZ = q.minZ, qMaxZ = q.maxZ;
       const stamp = ++_globalQueryStamp;
-      const x0 = Math.floor(minX * this.invCell);
-      const x1 = Math.floor(maxX * this.invCell);
-      const z0 = Math.floor(minZ * this.invCell);
-      const z1 = Math.floor(maxZ * this.invCell);
+      const x0 = Math.floor(qMinX * this.invCell);
+      const x1 = Math.floor(qMaxX * this.invCell);
+      const z0 = Math.floor(qMinZ * this.invCell);
+      const z1 = Math.floor(qMaxZ * this.invCell);
       for (let ix = x0; ix <= x1; ix++) {
         for (let iz = z0; iz <= z1; iz++) {
           const k = this._key(ix, iz);
           const sArr = this.staticBuckets.get(k);
           if (sArr) {
             for (let i = 0; i < sArr.length; i++) {
-              const b = sArr[i];
-              if (b._hkStamp === stamp || b._suppressed) continue;
+              const b = _normBounds(sArr[i]);
+              if (!b || b._hkStamp === stamp || b._suppressed) continue;
               b._hkStamp = stamp;
-              if (b.maxX >= minX && b.minX <= maxX && b.maxZ >= minZ && b.minZ <= maxZ) {
+              if (b.maxX >= qMinX && b.minX <= qMaxX && b.maxZ >= qMinZ && b.minZ <= qMaxZ) {
                 out.push(b);
               }
             }
@@ -9300,10 +9375,10 @@ window.HikarizakaZoneAPI = (() => {
             const dArr = this.dynamicBuckets.get(k);
             if (dArr) {
               for (let i = 0; i < dArr.length; i++) {
-                const b = dArr[i];
-                if (b._hkStamp === stamp) continue;
+                const b = _normBounds(dArr[i]);
+                if (!b || b._hkStamp === stamp) continue;
                 b._hkStamp = stamp;
-                if (b.maxX >= minX && b.minX <= maxX && b.maxZ >= minZ && b.minZ <= maxZ) {
+                if (b.maxX >= qMinX && b.minX <= qMaxX && b.maxZ >= qMinZ && b.minZ <= qMaxZ) {
                   out.push(b);
                 }
               }
@@ -9323,20 +9398,22 @@ window.HikarizakaZoneAPI = (() => {
    * 中空/门洞类 HKProps 旧区块粗包络盒抑制判据（实验 B 验证：建筑外墙/地板 0 误杀）
    */
   function shouldSuppressLegacyCoarseBox(oldBox, propEnv) {
-    if (!oldBox || !propEnv) return false;
-    const ow = Math.max(1e-4, oldBox.maxX - oldBox.minX);
-    const oh = Math.max(1e-4, oldBox.maxY - oldBox.minY);
-    const od = Math.max(1e-4, oldBox.maxZ - oldBox.minZ);
-    const pw = Math.max(1e-4, propEnv.maxX - propEnv.minX);
-    const ph = Math.max(1e-4, propEnv.maxY - propEnv.minY);
-    const pd = Math.max(1e-4, propEnv.maxZ - propEnv.minZ);
+    const ob = _normBounds(oldBox);
+    const pe = _normBounds(propEnv);
+    if (!ob || !pe) return false;
+    const ow = Math.max(1e-4, ob.maxX - ob.minX);
+    const oh = Math.max(1e-4, ob.maxY - ob.minY);
+    const od = Math.max(1e-4, ob.maxZ - ob.minZ);
+    const pw = Math.max(1e-4, pe.maxX - pe.minX);
+    const ph = Math.max(1e-4, pe.maxY - pe.minY);
+    const pd = Math.max(1e-4, pe.maxZ - pe.minZ);
     // Guard 1: 绝不抑制大尺寸建筑墙体、屋顶或地面板
     if (Math.max(ow, od) > Math.max(pw, pd) * 1.65) return false;
     if (oh > ph * 1.55 || oh < 0.15) return false;
     // Guard 2: 要求高 XZ 面积包含率 (>= 0.65) 与竖向重叠 (>= 0.50)
-    const ix = Math.max(0, Math.min(oldBox.maxX, propEnv.maxX) - Math.max(oldBox.minX, propEnv.minX));
-    const iz = Math.max(0, Math.min(oldBox.maxZ, propEnv.maxZ) - Math.max(oldBox.minZ, propEnv.minZ));
-    const iy = Math.max(0, Math.min(oldBox.maxY, propEnv.maxY) - Math.max(oldBox.minY, propEnv.minY));
+    const ix = Math.max(0, Math.min(ob.maxX, pe.maxX) - Math.max(ob.minX, pe.minX));
+    const iz = Math.max(0, Math.min(ob.maxZ, pe.maxZ) - Math.max(ob.minZ, pe.minZ));
+    const iy = Math.max(0, Math.min(ob.maxY, pe.maxY) - Math.max(ob.minY, pe.minY));
     return ((ix * iz) / (ow * od)) >= 0.65 && (iy / oh) >= 0.50;
   }
 
@@ -11370,6 +11447,8 @@ window.HikarizakaZoneAPI = (() => {
     world3d: null,
   };
 
+  let _collisionSnapshotSource = null;
+
   const KCC_CONSTANTS = { walkSpeed: 3.3, runSpeed: 5.0, standEyeH: 1.48, stepHeight: 0.34 };
   const DEFAULT_WORLD_BOUNDS = { kind: 'world', minX: -20, maxX: 36, minZ: -35, maxZ: 28 };
 
@@ -11605,6 +11684,96 @@ window.HikarizakaZoneAPI = (() => {
     return true;
   }
 
+  function isDynamicPropRoot(pr) {
+    const ud = pr && pr.userData;
+    if (!ud) return false;
+    return !!(
+      ud.__hkDynamicBody ||
+      ud.__vehiclePhysics ||
+      ud.__containerPhysics ||
+      ud.__tabletopPhysics ||
+      ud.__swingPhysics ||
+      ud.__hkPhysBody ||
+      ud.spillableContainer ||
+      ud.hkTippable
+    );
+  }
+
+  function setCollisionSnapshotSource(src) {
+    _collisionSnapshotSource = src || null;
+    return _collisionSnapshotSource;
+  }
+
+  // 将单个碰撞盒归一为同时携带 minX..maxZ 与 x0..z1 的快照记录（保持对象引用与 _obb2d 等元数据）
+  function _normalizeSnapshotBox(b) {
+    if (!b) return null;
+    const minX = b.minX != null ? b.minX : b.x0;
+    const maxX = b.maxX != null ? b.maxX : b.x1;
+    const minY = b.minY != null ? b.minY : b.y0;
+    const maxY = b.maxY != null ? b.maxY : b.y1;
+    const minZ = b.minZ != null ? b.minZ : b.z0;
+    const maxZ = b.maxZ != null ? b.maxZ : b.z1;
+    if (!Number.isFinite(minX) || !Number.isFinite(maxX) || !Number.isFinite(minY) || !Number.isFinite(maxY) || !Number.isFinite(minZ) || !Number.isFinite(maxZ)) return null;
+    b.minX = minX; b.maxX = maxX;
+    b.minY = minY; b.maxY = maxY;
+    b.minZ = minZ; b.maxZ = maxZ;
+    b.x0 = minX; b.x1 = maxX;
+    b.y0 = minY; b.y1 = maxY;
+    b.z0 = minZ; b.z1 = maxZ;
+    return b;
+  }
+
+  function getCollisionSnapshot() {
+    const staticBoxes = [];
+    const dynamicBoxes = [];
+    let version = 0;
+    const seenStatic = new Set();
+    const pushStatic = (raw) => {
+      if (!raw || raw._suppressed || seenStatic.has(raw)) return;
+      seenStatic.add(raw);
+      const b = _normalizeSnapshotBox(raw);
+      if (b) staticBoxes.push(b);
+    };
+    const src = _collisionSnapshotSource;
+    if (src) {
+      const sh = src.spatialHash;
+      if (sh) {
+        version = Number.isFinite(sh.version) ? sh.version : 0;
+        if (sh.staticBuckets && typeof sh.staticBuckets.forEach === 'function') {
+          sh.staticBuckets.forEach((arr) => {
+            if (!Array.isArray(arr)) return;
+            for (let i = 0; i < arr.length; i++) pushStatic(arr[i]);
+          });
+        }
+        if (sh.dynamicEntries && typeof sh.dynamicEntries.forEach === 'function') {
+          sh.dynamicEntries.forEach((ent) => {
+            const raw = ent && ent.item;
+            if (!raw || raw._suppressed) return;
+            const b = _normalizeSnapshotBox(raw);
+            if (b) dynamicBoxes.push(b);
+          });
+        }
+      } else {
+        const list = typeof src.getStaticBoxes === 'function' ? (src.getStaticBoxes() || []) : [];
+        for (let i = 0; i < list.length; i++) pushStatic(list[i]);
+      }
+    } else {
+      const p3d = hosts.world3d
+        || (global.__hkWorldRuntime && global.__hkWorldRuntime.Physics3D)
+        || global.Physics3D
+        || (global.Hikarizaka && global.Hikarizaka.Physics3D)
+        || null;
+      const list = (p3d && Array.isArray(p3d.staticBoxes)) ? p3d.staticBoxes : [];
+      for (let i = 0; i < list.length; i++) {
+        const raw = list[i];
+        if (!raw || raw._suppressed) continue;
+        pushStatic(raw);
+      }
+      if (p3d && p3d.spatialHash && Number.isFinite(p3d.spatialHash.version)) version = p3d.spatialHash.version;
+    }
+    return { version, staticBoxes, dynamicBoxes };
+  }
+
   function collectWorldColliders(out, opts) {
     const target = Array.isArray(out) ? out : [];
     const hkp = global.HKProps;
@@ -11625,8 +11794,8 @@ window.HikarizakaZoneAPI = (() => {
       const ud = pr.userData;
       if (ud) {
         if (!includeHeld && ud.__hkHeld) continue;
-        if (excludeDynamic && ud.__hkDynamicBody) continue;
       }
+      if (excludeDynamic && isDynamicPropRoot(pr)) continue;
       if (hasNear && !_rootNear2D(pr, o.nearX, o.nearZ, o.maxDist)) continue;
       hkp.getWorldColliders(pr, target);
       if (hasTriggers) hkp.getWorldTriggers(pr, triggersOut);
@@ -11826,6 +11995,9 @@ window.HikarizakaZoneAPI = (() => {
     clearDynamicHosts,
     registerKnockoverSim,
     unregisterKnockoverSim,
+    isDynamicPropRoot,
+    setCollisionSnapshotSource,
+    getCollisionSnapshot,
     getStageBounds,
     getKccConstants,
     querySurfaceY,
@@ -15416,13 +15588,14 @@ window.HikarizakaZoneAPI = (() => {
   function classifyTarget(root, hitObject) {
     if (!root || !root.userData) return null;
     const ud = root.userData;
-    const label = (ud.electronic && ud.electronic.label) || ud.label || root.name || '互动道具';
+    const elec = ud.electronic || ud.electronicInteract || ud.electronicFX;
+    const label = (elec && elec.label) || ud.label || root.name || '互动道具';
 
-    // 1. 子件可拾取优先于父级电子/机械交互（防父级遮挡，Class 69）
+    // 1. 子件可拾取优先于父级电子/机械交互（防父级遮挡，Class 69；仅直接命中子节点）
     if (Array.isArray(ud.detachables) && ud.detachables.length) {
       for (let i = 0; i < ud.detachables.length; i++) {
         const d = ud.detachables[i];
-        if (!d || d.detached) continue;
+        if (!d || d.detached || d.hidden) continue;
         const node = d.node || d.mesh || d;
         if (node && node.visible === false) continue;
         if (hitObject && isDescendant(hitObject, node)) {
@@ -15431,21 +15604,61 @@ window.HikarizakaZoneAPI = (() => {
       }
     }
     if (Array.isArray(ud.fpPickables) && ud.fpPickables.length) {
-      const pk = ud.fpPickables[0];
-      return { kind: 'fpPickable', root, target: pk, label: (pk && pk.label) || label };
+      for (let i = 0; i < ud.fpPickables.length; i++) {
+        const pk = ud.fpPickables[i];
+        if (!pk) continue;
+        const node = pk.node || pk.mesh || null;
+        let matched = false;
+        if (node) {
+          if (node.visible === false) continue;
+          matched = !!(hitObject && isDescendant(hitObject, node));
+        } else {
+          matched = !hitObject || isDescendant(hitObject, root);
+        }
+        if (matched) {
+          return { kind: 'fpPickable', root, target: pk, label: pk.label || label };
+        }
+      }
     }
 
-    // 2. 有限绳系（handsetTether）
+    // 1.5 pickupables（仅在直接命中对应 mesh/node 且未拾取/隐藏时）
+    if (Array.isArray(ud.pickupables) && ud.pickupables.length) {
+      for (let i = 0; i < ud.pickupables.length; i++) {
+        const p = ud.pickupables[i];
+        if (!p || p.pickedUp || p.picked || p.collected || p.held || p.hidden) continue;
+        const node = p.mesh || p.node || null;
+        if (!node || node.visible === false) continue;
+        if (hitObject && isDescendant(hitObject, node)) {
+          return { kind: 'pickupable', root, target: p, label: p.label || label };
+        }
+      }
+    }
+
+    // 2. 有限绳系（handsetTether：仅直接命中听筒/手柄，绝不劫持亭门/框架/投币口/顶灯）
     if (ud.handsetTether) {
-      return { kind: 'handsetTether', root, target: ud.handsetTether, label: ud.handsetTether.label || label };
+      const ht = ud.handsetTether;
+      const tNodes = [ht.handsetNode, ht.handsetMesh, ht.node, ht.handleNode].filter(Boolean);
+      let tMatched = false;
+      if (hitObject) {
+        for (let i = 0; i < tNodes.length; i++) {
+          if (isDescendant(hitObject, tNodes[i])) { tMatched = true; break; }
+        }
+        if (!tMatched) {
+          let cur = hitObject;
+          while (cur) {
+            if (cur.name === 'pb_handset' || cur.name === 'phone_handset') { tMatched = true; break; }
+            if (cur.userData && cur.userData.__isTetherHandle) { tMatched = true; break; }
+            if (cur === root) break;
+            cur = cur.parent;
+          }
+        }
+      }
+      if (tMatched) {
+        return { kind: 'handsetTether', root, target: ht, label: ht.label || label };
+      }
     }
 
-    // 3. 入座协议（seatSpec）
-    if (ud.seatSpec) {
-      return { kind: 'seat', root, target: ud.seatSpec, label: ud.seatSpec.label || label };
-    }
-
-    // 3.5 可攀爬木梯协议（climbableLadder：书架木梯 [E] 攀爬 / [Q] 沿滑轨推动）
+    // 3. 可攀爬木梯协议（climbableLadder：书架木梯 [E] 攀爬 / [Q] 沿滑轨推动）
     if (ud.climbableLadder) {
       const lad = ud.climbableLadder;
       const onLad = !lad.node || !hitObject || isDescendant(hitObject, lad.node);
@@ -15454,41 +15667,63 @@ window.HikarizakaZoneAPI = (() => {
       }
     }
 
-    // 4. 容器倾倒/装填协议（containerSpec / __hkContainerCtx；便携可拿水桶优先走便携协议）
+    // 4. 电子分部件 interactTag（在直击机械与整机电子之前）
+    if (elec) {
+      const partTag = findInteractTag(hitObject, root);
+      if (partTag) {
+        const qb = Array.isArray(elec.quickButtons) ? elec.quickButtons.find((b) => b && b.tag === partTag) : null;
+        return { kind: 'electronicPart', root, target: elec, tag: partTag, label: (qb && qb.label) || partTag };
+      }
+    }
+
+    // 5. 直击机械件（interactables，跳过 roll；必须赢过整机 electronic）
+    if (Array.isArray(ud.interactables) && ud.interactables.length) {
+      for (let i = 0; i < ud.interactables.length; i++) {
+        const it = ud.interactables[i];
+        if (!it || it.id === 'roll') continue;
+        const node = it.node || it.pivot || it.mesh;
+        if (node && hitObject && isDescendant(hitObject, node)) {
+          return { kind: 'mechanical', root, target: it, label: it.label || label };
+        }
+      }
+    }
+
+    // 6. 容器倾倒/装填协议（containerSpec / __hkContainerCtx；便携可拿水桶优先走便携协议）
     if (ud.containerSpec || (ud.__hkContainerCtx && !ud.hkPortable)) {
       const cTarget = ud.containerSpec || ud.__hkContainerCtx;
       const cLabel = (cTarget && cTarget.label) || ud.label || root.name || label;
       return { kind: 'container', root, target: cTarget, label: cLabel };
     }
 
-    // 5. 便携刚体（hkPortable）或可推倒/倾倒体（spillableContainer / hkTippable），复用 HKProps.classifyTipPushAction SSOT
+    // 7. 便携刚体（hkPortable）或可推倒/倾倒体（spillableContainer / hkTippable），复用 HKProps.classifyTipPushAction SSOT
     if (ud.hkPortable) {
+      const pLabel = ud.label || root.name || label;
       const cls = (global.HKProps && typeof global.HKProps.classifyTipPushAction === 'function')
         ? global.HKProps.classifyTipPushAction(root, ud.__hkPhysBody)
         : { tippable: false, qLabel: '踢推' };
-      return { kind: 'portable', root, target: root, label, tipPush: cls };
+      return { kind: 'portable', root, target: root, label: pLabel, tipPush: cls };
     }
     if (ud.spillableContainer || ud.hkTippable) {
+      const tLabel = ud.label || root.name || label;
       const cls = (global.HKProps && typeof global.HKProps.classifyTipPushAction === 'function')
         ? global.HKProps.classifyTipPushAction(root, ud.__hkPhysBody)
         : { tippable: true, qLabel: '推倒' };
-      return { kind: 'tippable', root, target: root, label, tipPush: cls };
+      return { kind: 'tippable', root, target: root, label: tLabel, tipPush: cls };
     }
 
-    // 6. 电子件（规范化 electronic）：[Class 92] 含子部件 interactTag 的资产在第一人称下严禁整机兜底！
-    const elec = ud.electronic || ud.electronicInteract || ud.electronicFX;
-    if (elec && (!elec.studioOnly || global.HIKARI_PROP_STUDIO_MODE)) {
-      const partTag = findInteractTag(hitObject, root);
-      if (partTag) {
-        const qb = Array.isArray(elec.quickButtons) ? elec.quickButtons.find((b) => b && b.tag === partTag) : null;
-        return { kind: 'electronicPart', root, target: elec, tag: partTag, label: (qb && qb.label) || partTag };
-      }
+    // 8. 入座协议（seatSpec）
+    if (ud.seatSpec) {
+      return { kind: 'seat', root, target: ud.seatSpec, label: ud.seatSpec.label || label };
+    }
+
+    // 9. 整机电子兜底（仅无 requireDirectTag / studioOnly 且整株无任何 interactTag 时）
+    if (elec && !elec.studioOnly) {
       if (!elec.requireDirectTag && !rootHasInteractTags(root)) {
         return { kind: 'electronic', root, target: elec, label: elec.label || label };
       }
     }
 
-    // 7. 机械件（interactables）
+    // 10. 兜底机械件（首个非 roll 且可 setValue 的 interactable）
     if (Array.isArray(ud.interactables) && ud.interactables.length) {
       const mech = ud.interactables.find((it) => it && it.id !== 'roll' && typeof it.setValue === 'function');
       if (mech) {
@@ -15496,7 +15731,7 @@ window.HikarizakaZoneAPI = (() => {
       }
     }
 
-    // 8. 载具物理（__vehiclePhysics）
+    // 11. 载具物理（__vehiclePhysics）
     if (ud.__vehiclePhysics) {
       const vSim = ud.__vehiclePhysics;
       return { kind: 'vehicle', root, target: vSim, label: vSim.label || ud.label || label };
@@ -15510,6 +15745,8 @@ window.HikarizakaZoneAPI = (() => {
     switch (cls.kind) {
       case 'detachable':
       case 'fpPickable':
+      case 'pickupable':
+      case 'subBody':
         return `[E] 拾取「${cls.label}」`;
       case 'portable': {
         if (cls.tipPush && typeof cls.tipPush.formatPickupLabel === 'function') {
@@ -16811,19 +17048,50 @@ window.HikarizakaZoneAPI = (() => {
   // =========================================================================
   // 共享可攀爬木梯控制器（Orbit/FP/Seated/Ladder 显式模式栈唯一所有权）
   // =========================================================================
+  // 纯数组矩阵变换（列主序 Matrix4.elements），不依赖 THREE 构造器，最小无头上下文安全
+  function _applyMat4XYZ(mat, x, y, z) {
+    const e = mat && mat.elements;
+    if (!e || e.length < 16) return { x, y, z };
+    return {
+      x: e[0] * x + e[4] * y + e[8] * z + e[12],
+      y: e[1] * x + e[5] * y + e[9] * z + e[13],
+      z: e[2] * x + e[6] * y + e[10] * z + e[14],
+    };
+  }
+
   function enterLadder(root, lad, ctx) {
-    const c = ctx || {};
+    let c = ctx || {};
+    let ladder = lad || null;
+    // [Slice 3] Overload enterLadder(root, ctx): resolve root.userData.climbableLadder when only ctx is passed
+    if (ctx === undefined && ladder && typeof ladder === 'object' &&
+        !ladder.node && !ladder.axis && !ladder.topY &&
+        (ladder.fp || ladder.state || ladder.holder || ladder.ctx || ladder.arbiter)) {
+      c = ladder;
+      ladder = (root && root.userData && root.userData.climbableLadder) || null;
+    } else if (!ladder && ctx === undefined && root && root.userData && root.userData.climbableLadder) {
+      ladder = root.userData.climbableLadder;
+    }
     const holder = c.fp || c.state || c.holder || (c.ctx && (c.ctx.fp || c.ctx.state)) || null;
-    if (!root || !lad || !holder) return false;
+    if (!root || !ladder || !holder) return false;
     if (holder.onLadder) return false;
-    holder.onLadder = { root, lad };
+    let baseY = Number.isFinite(holder.y) ? holder.y : null;
+    try {
+      const anchor = (ladder.node && ladder.node.parent) ? ladder.node.parent : root;
+      if (anchor && typeof anchor.updateMatrixWorld === 'function') anchor.updateMatrixWorld(true);
+      if (baseY === null) {
+        const aw = _applyMat4XYZ(anchor && anchor.matrixWorld, 0, 0, 0);
+        if (Number.isFinite(aw.y)) baseY = aw.y;
+      }
+    } catch (_e) {}
+    if (baseY === null) baseY = 0;
+    holder.onLadder = { root, lad: ladder, baseY };
     if (Number.isFinite(holder.vy)) holder.vy = 0;
     if (typeof holder.onGround === 'boolean') holder.onGround = true;
     const arb = c.arbiter || HKRuntime.inputArbiter;
     if (arb && typeof arb.pushMode === 'function') {
-      arb.pushMode('ladder', { allowRmbDrag: true, allowPointerLock: true, allowWasd: true });
+      try { arb.pushMode('ladder', { allowRmbDrag: true, allowPointerLock: true, allowWasd: true }); } catch (_e) {}
     }
-    return true;
+    return { handled: true, kind: 'climbableLadder', action: 'enter', label: ladder.label || '木梯' };
   }
 
   function exitLadder(ctx) {
@@ -16834,7 +17102,9 @@ window.HikarizakaZoneAPI = (() => {
       if (c.boostJump && Number.isFinite(holder.vy)) holder.vy = 2.6;
     }
     const arb = c.arbiter || HKRuntime.inputArbiter;
-    if (arb && typeof arb.popMode === 'function') arb.popMode('ladder');
+    if (arb && typeof arb.popMode === 'function') {
+      try { arb.popMode('ladder'); } catch (_e) {}
+    }
     return true;
   }
 
@@ -16855,12 +17125,19 @@ window.HikarizakaZoneAPI = (() => {
     return false;
   }
 
-  function stepLadder(dt, keys, ctx) {
-    const T = _T();
+  function stepLadder(keys, dt, ctx) {
+    // Accept canonical (keys, dt, ctx) and legacy (dt, keys, ctx) call order safely
+    let K = keys, stepDt = dt;
+    if (typeof K === 'number' || (K !== undefined && K !== null && typeof K !== 'object')) {
+      const legacyDt = K;
+      K = stepDt;
+      stepDt = legacyDt;
+    }
+    K = K || {};
+    stepDt = Number.isFinite(stepDt) ? Math.max(0, stepDt) : 0;
     const c = ctx || {};
-    const holder = c.fp || c.state || c.holder || null;
-    if (!T || !holder || !holder.onLadder) return false;
-    const K = keys || {};
+    const holder = c.fp || c.state || c.holder || (c.ctx && (c.ctx.fp || c.ctx.state)) || null;
+    if (!holder || !holder.onLadder) return false;
     const lad = holder.onLadder.lad;
     const root = holder.onLadder.root;
     if (!root || !lad) { exitLadder(c); return false; }
@@ -16871,30 +17148,70 @@ window.HikarizakaZoneAPI = (() => {
     }
     const climbInput = ((K['KeyW'] || K['ArrowUp']) ? 1 : 0) - ((K['KeyS'] || K['ArrowDown']) ? 1 : 0);
     const slideInput = ((K['KeyD'] || K['ArrowRight']) ? 1 : 0) - ((K['KeyA'] || K['ArrowLeft']) ? 1 : 0);
-    const maxClimbY = Math.max(0.5, (lad.topY || 2.2) - 0.55);
+    const baseY = Number.isFinite(holder.onLadder.baseY) ? holder.onLadder.baseY
+      : (Number.isFinite(holder.y) ? holder.y : 0);
+    let localY = Math.max(0, (Number(holder.y) || 0) - baseY);
+    const isX = lad.axis === 'x';
+    const topY = Number.isFinite(lad.topY) ? lad.topY : 2.2;
+    const railY = Math.max(0.2, Number.isFinite(lad.railY) ? lad.railY : 2.0);
+    // X-axis parkSlide ladders allow climbing all the way to topY (auto-dismount); Z-axis bookshelf ladders keep 0.55m headroom stop
+    const maxClimbY = isX ? Math.max(0.5, topY) : Math.max(0.5, topY - 0.55);
     if (climbInput !== 0) {
-      holder.y = Math.max(0, Math.min(maxClimbY, (Number(holder.y) || 0) + climbInput * 1.45 * dt));
+      localY = Math.max(0, Math.min(maxClimbY, localY + climbInput * 1.45 * stepDt));
     }
+    const anchor = (lad.node && lad.node.parent) ? lad.node.parent : root;
+    if (typeof root.updateMatrixWorld === 'function') root.updateMatrixWorld(true);
+    if (anchor && anchor !== root && typeof anchor.updateMatrixWorld === 'function') anchor.updateMatrixWorld(true);
+    const mat = (anchor && anchor.matrixWorld) ? anchor.matrixWorld : (root && root.matrixWorld);
+    // [Slice 3] X-axis parkSlide ladder: auto-dismount onto the slide's top platform when reaching top
+    if (isX && climbInput > 0 && Array.isArray(lad.topPlatformPos) && lad.topPlatformPos.length >= 3 && localY >= topY - 0.12) {
+      const tp = lad.topPlatformPos;
+      const wp = _applyMat4XYZ(mat, Number(tp[0]) || 0, Number(tp[1]) || 0, Number(tp[2]) || 0);
+      holder.x = wp.x;
+      holder.y = wp.y;
+      holder.z = wp.z;
+      if (Number.isFinite(holder.vy)) holder.vy = 0;
+      holder.onGround = true;
+      exitLadder(c);
+      return true;
+    }
+    const exitingToGround = (localY <= 0.02 && climbInput < 0);
+    if (exitingToGround) localY = 0;
     holder.vy = 0;
     holder.onGround = true;
     if (slideInput !== 0 && lad.slideInteractable && typeof lad.slideInteractable.nudgeX === 'function') {
-      lad.slideInteractable.nudgeX(slideInput * 0.65 * dt);
+      lad.slideInteractable.nudgeX(slideInput * 0.65 * stepDt);
     }
-    const frac = Math.max(0, Math.min(1, (Number(holder.y) || 0) / Math.max(0.2, lad.railY || 2.0)));
-    const localX = lad.node ? lad.node.position.x : 0;
-    const localZ = (Number(lad.footZ) || 0) + ((Number(lad.railZ) || 0) - (Number(lad.footZ) || 0)) * frac + 0.34;
-    root.updateMatrixWorld(true);
-    const anchor = (lad.node && lad.node.parent) ? lad.node.parent : root;
-    if (anchor && anchor.matrixWorld) {
-      const wp = new T.Vector3(localX, Number(holder.y) || 0, localZ).applyMatrix4(anchor.matrixWorld);
-      holder.x = wp.x;
-      holder.z = wp.z;
+    const frac = Math.max(0, Math.min(1, localY / railY));
+    const footZ = Number.isFinite(lad.footZ) ? lad.footZ : 0;
+    const railZ = Number.isFinite(lad.railZ) ? lad.railZ : footZ;
+    const nodeX = (lad.node && lad.node.position && Number.isFinite(lad.node.position.x)) ? lad.node.position.x : 0;
+    const footX = Number.isFinite(lad.footX) ? lad.footX : nodeX;
+    const railX = Number.isFinite(lad.railX) ? lad.railX : nodeX;
+    let localX, localZ;
+    if (isX) {
+      // Interpolate localX footX -> railX and apply 0.30m standing clearance on the entry side (-X for parkSlide)
+      const entrySide = (footX > railX) ? 1 : -1;
+      localX = footX + (railX - footX) * frac + entrySide * 0.30;
+      localZ = footZ + (railZ - footZ) * frac;
+    } else {
+      localX = nodeX;
+      localZ = footZ + (railZ - footZ) * frac + 0.34;
     }
-    if ((Number(holder.y) || 0) <= 0.005 && climbInput < 0) {
+    const anchorWorld = _applyMat4XYZ(mat, 0, 0, 0);
+    const wp = _applyMat4XYZ(mat, localX, localY, localZ);
+    holder.x = wp.x;
+    holder.z = wp.z;
+    holder.y = wp.y + (baseY - anchorWorld.y);
+    if (exitingToGround) {
+      holder.y = baseY;
+      if (Number.isFinite(holder.vy)) holder.vy = 0;
+      holder.onGround = true;
       exitLadder(c);
+      return true;
     }
     const cam = c.camera || c.fpCamera || null;
-    if (cam && c.syncCamera === true) {
+    if (cam && c.syncCamera === true && cam.position && typeof cam.position.set === 'function') {
       cam.position.set(holder.x, holder.y + (holder.eyeH || 1.48), holder.z);
     }
     return true;
@@ -18131,6 +18448,1189 @@ window.HikarizakaZoneAPI = (() => {
   };
 })(typeof window !== 'undefined' ? window : globalThis);
 
+// === [CORE:core/runtime/fp_governor.js] ===
+/**
+ * core/runtime/fp_governor.js — Single-Engine FP Interaction Governor (Slice 2)
+ * =============================================================================
+ * 双宿主（Prop Studio / Main World）唯一第一人称交互仲裁与执行内核：
+ *   1) 单一 SSOT 直接交互距离 INTERACT_REACH = 2.15；
+ *   2) 严格且完全一致的首瞄直击优先级（子刚体 > 可分离件 > fpPickable > pickupable >
+ *      连线手柄 > 木梯 > electronicPart > 直击机械 > 容器/便携/可倾倒/座椅 >
+ *      整机电子 > 兜底机械 > 载具 > 注册世界叙事 Provider）；
+ *   3) 所有可交互 HKProps 动作均在此统一执行；区域/世界叙事 Provider 仅在
+ *      未解析到任何直接 HKProps 动作时运行，绝不劫持直接 HKProps 命中；
+ *   4) 统一 [E]/[Q]/[G]/[Z]/[U] 键位语义分发，消除双宿主分类与执行分叉。
+ */
+(function (global) {
+  'use strict';
+
+  const HKRuntime = (global.HKRuntime = global.HKRuntime || {});
+  const INTERACT_REACH = 2.15;
+
+  const _providers = [];
+  let _subRaycaster = null;
+
+  function _T() { return global.THREE || global.T || null; }
+  function _router() { return HKRuntime.interactionRouter || null; }
+  function _protocols() { return HKRuntime.protocols || null; }
+  function _heldController() { return HKRuntime.heldController || null; }
+
+  function _holder(ctx) {
+    const c = ctx || {};
+    return c.fp || c.state || c.holder || (c.ctx && (c.ctx.fp || c.ctx.state)) || null;
+  }
+
+  function _isDescendant(node, ancestor) {
+    if (!node || !ancestor) return false;
+    let cur = node;
+    while (cur) {
+      if (cur === ancestor) return true;
+      cur = cur.parent;
+    }
+    return false;
+  }
+
+  function _nodeHidden(node) {
+    if (!node) return true;
+    if (node.visible === false) return true;
+    let cur = node;
+    while (cur) {
+      if (cur.visible === false) return true;
+      if (cur.userData && (cur.userData.__hkHeld || cur.userData.hidden)) return true;
+      cur = cur.parent;
+    }
+    return false;
+  }
+
+  function _findInteractTag(hitObject, root) {
+    if (!hitObject) return null;
+    let cur = hitObject;
+    while (cur) {
+      if (cur.userData && cur.userData.interactTag) return cur.userData.interactTag;
+      if (cur === root) break;
+      cur = cur.parent;
+    }
+    return null;
+  }
+
+  function _rootHasInteractTags(root) {
+    if (!root || !root.userData) return false;
+    const router = _router();
+    if (router && typeof router.rootHasInteractTags === 'function') {
+      try { return !!router.rootHasInteractTags(root); } catch (_) {}
+    }
+    if (typeof root.userData.__hkHasInteractTags === 'boolean') return root.userData.__hkHasInteractTags;
+    let found = false;
+    if (typeof root.traverse === 'function') {
+      root.traverse((o) => {
+        if (!found && o && o.userData && o.userData.interactTag) found = true;
+      });
+    } else {
+      const stack = [root];
+      while (stack.length && !found) {
+        const n = stack.pop();
+        if (!n) continue;
+        if (n.userData && n.userData.interactTag) { found = true; break; }
+        const ch = n.children || [];
+        for (let i = 0; i < ch.length; i++) stack.push(ch[i]);
+      }
+    }
+    try { root.userData.__hkHasInteractTags = found; } catch (_) {}
+    return found;
+  }
+
+  function _canonicalElectronic(ud) {
+    if (!ud) return null;
+    const proto = _protocols();
+    if (proto && typeof proto.getCanonicalElectronic === 'function') {
+      const e = proto.getCanonicalElectronic(ud);
+      if (e) return e;
+    }
+    return ud.electronic || ud.electronicInteract || ud.electronicFX || null;
+  }
+
+  function _labelOf(body, root) {
+    if (body && body.label) return body.label;
+    if (body && body.mesh && body.mesh.name) return body.mesh.name;
+    if (body && body.mesh && body.mesh.userData && body.mesh.userData.label) return body.mesh.userData.label;
+    if (root && root.userData && root.userData.label) return root.userData.label;
+    if (root && root.name) return root.name;
+    return '物品';
+  }
+
+  function _formatPrompt(action) {
+    if (!action) return '';
+    if (action.kind === 'provider') return action.prompt || action.label || '';
+    const router = _router();
+    if (router && typeof router.formatPrompt === 'function') {
+      try {
+        const p = router.formatPrompt(action);
+        if (p) return p;
+      } catch (_) {}
+    }
+    const label = action.label || '互动道具';
+    switch (action.kind) {
+      case 'detachable':
+      case 'fpPickable':
+      case 'pickupable':
+      case 'subBody':
+        return `[E] 拾取「${label}」`;
+      case 'portable':
+        return `[E] 拾取「${label}」  ·  [Q] 推倒`;
+      case 'tippable':
+        return `[Q] 推倒「${label}」`;
+      case 'handsetTether':
+        return `[E] 拿起「${label}」  ·  [U] 使用`;
+      case 'seat':
+        return `[E] 入座「${label}」`;
+      case 'ladder':
+        return `[E] 攀爬「${label || '木梯'}」  ·  [Q] 滑移梯子`;
+      case 'container':
+        return `[E] 交互「${label}」  ·  [Q] 倾倒/推倒`;
+      case 'electronicPart':
+        return `[E] ${label}`;
+      case 'electronic':
+      case 'mechanical':
+        return `[E] 操作「${label}」`;
+      case 'vehicle':
+        return `[E] 推拉「${label}」  ·  [Q] 踢推`;
+      default:
+        return `[E] ${label}`;
+    }
+  }
+
+  function _finish(action) {
+    if (!action) return action;
+    if (!action.prompt) action.prompt = _formatPrompt(action);
+    return action;
+  }
+
+  function _notify(ctx, res) {
+    if (!res || !res.feedback) return;
+    const c = ctx || {};
+    if (typeof c.onFeedback === 'function') {
+      try { c.onFeedback(res.feedback, res); return; } catch (_) {}
+    }
+    if (typeof c.feedback === 'function') {
+      try { c.feedback(res.feedback, res); return; } catch (_) {}
+    }
+    if (typeof c.showToast === 'function') {
+      try { c.showToast(res.feedback, 1600); } catch (_) {}
+    }
+  }
+
+  // =========================================================================
+  // Provider registry — 仅在无任何直接 HKProps 动作时按注册顺序运行
+  // =========================================================================
+  function registerProvider(id, provider) {
+    if (!id || !provider || typeof provider.resolve !== 'function') return null;
+    unregisterProvider(id);
+    const entry = { id: String(id), provider };
+    try {
+      if (provider.id == null) provider.id = entry.id;
+    } catch (_) {}
+    _providers.push(entry);
+    return provider;
+  }
+
+  function unregisterProvider(id) {
+    if (!id) return false;
+    const key = String(id);
+    for (let i = _providers.length - 1; i >= 0; i--) {
+      if (_providers[i].id === key) {
+        _providers.splice(i, 1);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function getProviders() {
+    return _providers.map((e) => e.provider);
+  }
+
+  function _resolveProviders(ctx, root, hitObject, distance, hit) {
+    if (!_providers.length) return null;
+    const pctx = Object.assign({}, ctx || {}, {
+      root: root || (ctx && ctx.root) || null,
+      hitObject: hitObject || (ctx && ctx.hitObject) || null,
+      distance: Number.isFinite(distance) ? distance : (ctx && ctx.distance),
+      hit: hit || (ctx && ctx.hit) || null,
+    });
+    for (let i = 0; i < _providers.length; i++) {
+      const entry = _providers[i];
+      let res = null;
+      try {
+        res = entry.provider.resolve(pctx);
+      } catch (_) {
+        res = null;
+      }
+      if (!res) continue;
+      try {
+        res.kind = 'provider';
+        if (res.root == null && pctx.root) res.root = pctx.root;
+        if (!res.prompt) res.prompt = res.label || '';
+      } catch (_) {
+        const copy = Object.assign({}, res, {
+          kind: 'provider',
+          root: res.root != null ? res.root : (pctx.root || null),
+        });
+        if (!copy.prompt) copy.prompt = copy.label || '';
+        return copy;
+      }
+      return res;
+    }
+    return null;
+  }
+
+  // =========================================================================
+  // Sub-body helpers (TabletopPhysics / ContainerPhysics)
+  // =========================================================================
+  function _makeSubAction(root, sub) {
+    const body = sub.body;
+    const ud = (root && root.userData) || {};
+    const sim = sub.sim || sub.tSim || sub.cSim ||
+      (ud.__tabletopPhysics || ud.__containerPhysics) || null;
+    let simKind = sub.kind || sub.simKind || null;
+    if (!simKind) simKind = (sim && sim === ud.__containerPhysics) ? 'container' : 'tabletop';
+    if (simKind === 'tSim') simKind = 'tabletop';
+    if (simKind === 'cSim') simKind = 'container';
+    const label = _labelOf(body, root);
+    const action = {
+      kind: 'subBody',
+      root,
+      body,
+      sim,
+      simKind,
+      label,
+      prompt: `[E] 拾取「${label}」`,
+    };
+    if (sub.hit) action.hit = sub.hit;
+    if (Number.isFinite(sub.distance)) action.distance = sub.distance;
+    return action;
+  }
+
+  function _matchSubBodyFromHit(root, hitObject) {
+    if (!root || !root.userData || !hitObject) return null;
+    const ud = root.userData;
+    const sources = [
+      { sim: ud.__tabletopPhysics, kind: 'tabletop' },
+      { sim: ud.__containerPhysics, kind: 'container' },
+    ];
+    for (let s = 0; s < sources.length; s++) {
+      const sim = sources[s].sim;
+      if (!sim || !Array.isArray(sim.bodies)) continue;
+      for (let i = 0; i < sim.bodies.length; i++) {
+        const body = sim.bodies[i];
+        if (!body || body.shattered) continue;
+        const pivot = body.pivot || null;
+        const mesh = body.mesh || null;
+        let matched = false;
+        if (pivot && _isDescendant(hitObject, pivot)) matched = true;
+        if (!matched && mesh && _isDescendant(hitObject, mesh)) matched = true;
+        if (!matched) continue;
+        return {
+          kind: sources[s].kind,
+          body,
+          sim,
+          tSim: sources[s].kind === 'tabletop' ? sim : null,
+          cSim: sources[s].kind === 'container' ? sim : null,
+        };
+      }
+    }
+    return null;
+  }
+
+  function _getSubRaycaster(ctx) {
+    const c = ctx || {};
+    if (c.raycaster) return c.raycaster;
+    const T = _T();
+    if (!T || !c.camera) return null;
+    try {
+      if (!_subRaycaster) _subRaycaster = new T.Raycaster();
+      const rc = _subRaycaster;
+      rc.camera = c.camera;
+      if (typeof rc.setFromCamera === 'function' && typeof T.Vector2 === 'function') {
+        rc.setFromCamera(new T.Vector2(0, 0), c.camera);
+      }
+      if (Number.isFinite(c.maxDist)) rc.far = c.maxDist;
+      return rc;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // =========================================================================
+  // resolveAction(ctx)
+  // =========================================================================
+  function resolveAction(ctxRaw) {
+    const ctx = ctxRaw || {};
+    let root = ctx.root || (ctx.aimedSubBody && ctx.aimedSubBody.root) || null;
+    let hitObject = ctx.hitObject || null;
+    let distance = Number.isFinite(ctx.distance) ? ctx.distance : Infinity;
+    let hit = ctx.hit || null;
+
+    // 支持直接传入相机 + 检索根集合，自动复用统一射线路由器
+    if ((!root || !hitObject) && ctx.camera && (ctx.roots || ctx.scene || ctx.raycaster)) {
+      const router = _router();
+      if (router && typeof router.raycastFirstHit === 'function') {
+        let roots = ctx.roots || (ctx.scene && ctx.scene.children) || null;
+        if (roots && !Array.isArray(roots) && roots.children) roots = roots.children;
+        if (Array.isArray(roots) && roots.length) {
+          const maxDist = Number.isFinite(ctx.maxDist) ? ctx.maxDist : INTERACT_REACH;
+          let rayRes = null;
+          try {
+            rayRes = router.raycastFirstHit(ctx.camera, roots, { maxDist, meshOnly: ctx.meshOnly !== false });
+          } catch (_) {
+            rayRes = null;
+          }
+          if (rayRes) {
+            hit = rayRes.hit || rayRes;
+            hitObject = rayRes.object || (hit && hit.object) || null;
+            distance = Number.isFinite(rayRes.distance) ? rayRes.distance : (hit && hit.distance);
+            root = rayRes.root || root || (router.findPropRoot && hitObject ? router.findPropRoot(hitObject) : null);
+          }
+        }
+      }
+    } else if (!hitObject && ctx.camera && root) {
+      // 已给定单个 root 但未给 hitObject：在 root 上做一次中心准星首命中
+      const router = _router();
+      if (router && typeof router.raycastFirstHit === 'function') {
+        try {
+          const rayRes = router.raycastFirstHit(ctx.camera, [root], {
+            maxDist: Number.isFinite(ctx.maxDist) ? ctx.maxDist : INTERACT_REACH,
+            meshOnly: ctx.meshOnly !== false,
+          });
+          if (rayRes) {
+            hit = rayRes.hit || rayRes;
+            hitObject = rayRes.object || hitObject;
+            distance = Number.isFinite(rayRes.distance) ? rayRes.distance : distance;
+          }
+        } catch (_) {}
+      }
+    }
+
+    if (!root || !root.userData) {
+      return _resolveProviders(ctx, root, hitObject, distance, hit);
+    }
+    if (root.visible === false) {
+      return _resolveProviders(ctx, root, hitObject, distance, hit);
+    }
+
+    const ud = root.userData;
+    const elec = _canonicalElectronic(ud);
+    const baseLabel = (elec && elec.label) || ud.label || root.name || '互动道具';
+
+    // 1) 子件子刚体（TabletopPhysics / ContainerPhysics）独占最高优先级
+    {
+      const aimed = ctx.aimedSubBody && ctx.aimedSubBody.body
+        ? ctx.aimedSubBody
+        : (ctx.subBody && ctx.subBody.body ? ctx.subBody : null);
+      let sub = aimed;
+      if (!sub && hitObject) sub = _matchSubBodyFromHit(root, hitObject);
+      if (!sub && (ud.__tabletopPhysics || ud.__containerPhysics || ud.foldingChairBody)) {
+        const router = _router();
+        const rc = _getSubRaycaster(ctx);
+        if (router && typeof router.findAimedSubBody === 'function' && rc) {
+          try {
+            sub = router.findAimedSubBody(rc, root, Number.isFinite(ctx.maxDist) ? ctx.maxDist : INTERACT_REACH);
+          } catch (_) {
+            sub = null;
+          }
+        }
+      }
+      if (sub && sub.body) return _finish(_makeSubAction(root, sub));
+    }
+
+    // 2) 可分离子件（仅在直接命中对应子节点且未 detached/hidden 时）
+    if (Array.isArray(ud.detachables) && ud.detachables.length) {
+      for (let i = 0; i < ud.detachables.length; i++) {
+        const d = ud.detachables[i];
+        if (!d || d.detached || d.hidden) continue;
+        const node = d.node || d.mesh || d;
+        if (!node) continue;
+        if (node.visible === false) continue;
+        if (hitObject && _isDescendant(hitObject, node)) {
+          return _finish({
+            kind: 'detachable',
+            root,
+            target: d,
+            label: d.label || baseLabel,
+            prompt: `[E] 拾取「${d.label || baseLabel}」`,
+          });
+        }
+      }
+    }
+
+    // 3) fpPickables（仅当命中其 node/mesh；无 node 引用时才回退 root）
+    if (Array.isArray(ud.fpPickables) && ud.fpPickables.length) {
+      for (let i = 0; i < ud.fpPickables.length; i++) {
+        const pk = ud.fpPickables[i];
+        if (!pk) continue;
+        const node = pk.node || pk.mesh || null;
+        let matched = false;
+        if (node) {
+          if (node.visible === false) continue;
+          matched = !!(hitObject && _isDescendant(hitObject, node));
+        } else {
+          matched = !hitObject || _isDescendant(hitObject, root);
+        }
+        if (matched) {
+          const label = pk.label || baseLabel;
+          return _finish({
+            kind: 'fpPickable',
+            root,
+            target: pk,
+            label,
+            prompt: `[E] 拾取「${label}」`,
+          });
+        }
+      }
+    }
+
+    // 4) pickupables（如 parkSwing 的 swing_fallen_seat；仅命中 mesh/node 且未拾取/隐藏）
+    if (Array.isArray(ud.pickupables) && ud.pickupables.length) {
+      for (let i = 0; i < ud.pickupables.length; i++) {
+        const p = ud.pickupables[i];
+        if (!p || p.pickedUp || p.picked || p.collected || p.held || p.hidden) continue;
+        const node = p.mesh || p.node || null;
+        if (!node || node.visible === false) continue;
+        if (hitObject && _isDescendant(hitObject, node)) {
+          const label = p.label || baseLabel;
+          return _finish({
+            kind: 'pickupable',
+            root,
+            target: p,
+            label,
+            prompt: `[E] 拾取「${label}」`,
+          });
+        }
+      }
+    }
+
+    // 5) 有限连线听筒（仅在直接命中听筒节点/手柄，绝不劫持亭门、框架、投币口或顶灯）
+    if (ud.handsetTether) {
+      const ht = ud.handsetTether;
+      const nodes = [ht.handsetNode, ht.handsetMesh, ht.node, ht.handleNode].filter(Boolean);
+      let matched = false;
+      if (hitObject) {
+        for (let i = 0; i < nodes.length; i++) {
+          if (_isDescendant(hitObject, nodes[i])) { matched = true; break; }
+        }
+        if (!matched) {
+          let cur = hitObject;
+          while (cur) {
+            if (cur.name === 'pb_handset' || cur.name === 'phone_handset') { matched = true; break; }
+            if (cur.userData && cur.userData.__isTetherHandle) { matched = true; break; }
+            if (cur === root) break;
+            cur = cur.parent;
+          }
+        }
+      }
+      if (matched) {
+        const label = ht.label || baseLabel;
+        return _finish({
+          kind: 'handsetTether',
+          root,
+          target: ht,
+          label,
+          prompt: `[E] 拿起「${label}」  ·  [U] 使用`,
+        });
+      }
+    }
+
+    // 6) 可攀爬木梯
+    if (ud.climbableLadder) {
+      const lad = ud.climbableLadder;
+      if (!lad.node || !hitObject || _isDescendant(hitObject, lad.node)) {
+        const label = lad.label || baseLabel || '木梯';
+        return _finish({
+          kind: 'ladder',
+          root,
+          target: lad,
+          label,
+          prompt: `[E] 攀爬「${label}」  ·  [Q] 滑移梯子`,
+        });
+      }
+    }
+
+    // 7) 分部件 interactTag（在直击机械与整机电子之前）
+    if (elec) {
+      const partTag = _findInteractTag(hitObject, root);
+      if (partTag) {
+        const qb = Array.isArray(elec.quickButtons)
+          ? elec.quickButtons.find((b) => b && b.tag === partTag)
+          : null;
+        const label = (qb && qb.label) || partTag;
+        return _finish({
+          kind: 'electronicPart',
+          root,
+          target: elec,
+          tag: partTag,
+          label,
+          prompt: `[E] ${label}`,
+        });
+      }
+    }
+
+    // 8) 直击机械 interactables（跳过 'roll'，必须赢过整机 electronic）
+    if (Array.isArray(ud.interactables) && ud.interactables.length) {
+      for (let i = 0; i < ud.interactables.length; i++) {
+        const it = ud.interactables[i];
+        if (!it || it.id === 'roll') continue;
+        const node = it.node || it.pivot || it.mesh;
+        if (!node) continue;
+        if (hitObject && _isDescendant(hitObject, node)) {
+          const label = it.label || baseLabel;
+          return _finish({
+            kind: 'mechanical',
+            root,
+            target: it,
+            label,
+            prompt: `[E] 操作「${label}」`,
+          });
+        }
+      }
+    }
+
+    // 9) 容器 / 便携 / 可倾倒 / 座椅（容器优先于便携桶）
+    if (ud.containerSpec || (ud.__hkContainerCtx && !ud.hkPortable)) {
+      const target = ud.containerSpec || ud.__hkContainerCtx;
+      const label = (target && target.label) || ud.label || root.name || baseLabel || '容器';
+      return _finish({
+        kind: 'container',
+        root,
+        target,
+        label,
+        prompt: `[E] 交互「${label}」  ·  [Q] 倾倒/推倒`,
+      });
+    }
+    if (ud.hkPortable) {
+      const cls = (global.HKProps && typeof global.HKProps.classifyTipPushAction === 'function')
+        ? global.HKProps.classifyTipPushAction(root, ud.__hkPhysBody)
+        : { tippable: false, qLabel: '踢推' };
+      const label = ud.label || root.name || baseLabel || '便携物品';
+      const action = {
+        kind: 'portable',
+        root,
+        target: root,
+        label,
+        tipPush: cls,
+      };
+      return _finish(action);
+    }
+    if (ud.spillableContainer || ud.hkTippable) {
+      const cls = (global.HKProps && typeof global.HKProps.classifyTipPushAction === 'function')
+        ? global.HKProps.classifyTipPushAction(root, ud.__hkPhysBody)
+        : { tippable: true, qLabel: '推倒' };
+      const label = ud.label || root.name || baseLabel || '可推倒物';
+      return _finish({
+        kind: 'tippable',
+        root,
+        target: root,
+        label,
+        tipPush: cls,
+      });
+    }
+    if (ud.seatSpec) {
+      const label = ud.seatSpec.label || baseLabel;
+      return _finish({
+        kind: 'seat',
+        root,
+        target: ud.seatSpec,
+        label,
+        prompt: `[E] 入座「${label}」`,
+      });
+    }
+
+    // 10) 整机电子（仅在无 requireDirectTag / studioOnly 且整株无任何 interactTag 时兜底）
+    if (elec && !elec.studioOnly && !elec.requireDirectTag && !_rootHasInteractTags(root)) {
+      const label = elec.label || baseLabel;
+      return _finish({
+        kind: 'electronic',
+        root,
+        target: elec,
+        label,
+        prompt: `[E] 操作「${label}」`,
+      });
+    }
+
+    // 11) 兜底机械（首个非 roll 且可 setValue 的 interactable）
+    if (Array.isArray(ud.interactables) && ud.interactables.length) {
+      for (let i = 0; i < ud.interactables.length; i++) {
+        const it = ud.interactables[i];
+        if (!it || it.id === 'roll' || typeof it.setValue !== 'function') continue;
+        const label = it.label || baseLabel;
+        return _finish({
+          kind: 'mechanical',
+          root,
+          target: it,
+          label,
+          prompt: `[E] 操作「${label}」`,
+        });
+      }
+    }
+
+    // 12) 载具物理
+    if (ud.__vehiclePhysics) {
+      const vSim = ud.__vehiclePhysics;
+      const label = vSim.label || ud.label || baseLabel;
+      return _finish({
+        kind: 'vehicle',
+        root,
+        target: vSim,
+        label,
+        prompt: `[E] 推拉「${label}」  ·  [Q] 踢推`,
+      });
+    }
+
+    // 13) 无直接 HKProps 动作 -> 依次询问注册的区域/世界叙事 Provider
+    return _resolveProviders(ctx, root, hitObject, distance, hit);
+  }
+
+  // =========================================================================
+  // executeAction(action, ctx)
+  // =========================================================================
+  function executeAction(action, ctxRaw) {
+    if (!action) return { handled: false };
+    const c = Object.assign({}, ctxRaw || {});
+    c.hostKind = c.hostKind || 'world';
+    const root = action.root || c.root || null;
+    if (root) c.root = root;
+    const proto = _protocols() || {};
+    const hc = _heldController() || null;
+    const holder = _holder(c);
+    const stateHolder = c.state || c.fp || null;
+    const kind = action.kind;
+
+    if (kind === 'provider') {
+      const fn = typeof action.execute === 'function' ? action.execute : action.run;
+      let res = null;
+      if (typeof fn === 'function') res = fn.call(action, c);
+      const out = (res && typeof res === 'object') ? res : { handled: true, feedback: typeof res === 'string' ? res : (action.label || '') };
+      _notify(c, out);
+      return out;
+    }
+
+    if (kind === 'subBody') {
+      const body = action.body;
+      if (!root || !body) return { handled: false, kind: 'subBody' };
+      let res = null;
+      if (typeof c.onSubBodyPickup === 'function') {
+        res = c.onSubBodyPickup(action, c);
+        if (res) { _notify(c, res); return res; }
+      }
+      const isContainer = action.simKind === 'container' ||
+        (root.userData && action.sim === root.userData.__containerPhysics && action.simKind !== 'tabletop');
+      if (isContainer && typeof proto.pickupContainerBody === 'function') {
+        res = proto.pickupContainerBody(root, action.sim || (root.userData && root.userData.__containerPhysics), body, c);
+      } else if (typeof proto.pickupTabletopBody === 'function') {
+        res = proto.pickupTabletopBody(root, body, c);
+      }
+      if (!res || !res.handled) {
+        if (typeof body.onPickup === 'function') {
+          const r = body.onPickup(body, c);
+          if (r) res = { handled: true, e: r };
+        } else if (typeof body.pickup === 'function') {
+          const r = body.pickup(c);
+          if (r) res = { handled: true, e: r };
+        } else if (hc && typeof hc.pickup === 'function' && (body.pivot || body.mesh)) {
+          const ok = hc.pickup({
+            kind: isContainer ? 'containerBody' : 'tabletopBody',
+            root,
+            mesh: body.pivot || body.mesh,
+            heldSlot: c.heldSlot,
+            body,
+            tSim: action.simKind === 'tabletop' ? action.sim : null,
+            cSim: action.simKind === 'container' ? action.sim : null,
+            label: action.label,
+            subItem: body,
+          });
+          res = { handled: !!ok, feedback: ok ? `已拿起「${action.label || ''}」` : '' };
+        }
+      }
+      if (!res) res = { handled: false, kind: 'subBody' };
+      _notify(c, res);
+      return res;
+    }
+
+    if (kind === 'detachable' || kind === 'fpPickable' || kind === 'pickupable') {
+      const target = action.target;
+      if (target && typeof target.onPickup === 'function') {
+        const r = target.onPickup(target, c);
+        const out = (r && typeof r === 'object') ? r : { handled: true, feedback: typeof r === 'string' ? r : `已拿起「${action.label || ''}」` };
+        _notify(c, out);
+        return out;
+      }
+      if (target && typeof target.pickup === 'function') {
+        const r = target.pickup(c);
+        const out = (r && typeof r === 'object') ? r : { handled: true, feedback: typeof r === 'string' ? r : `已拿起「${action.label || ''}」` };
+        _notify(c, out);
+        return out;
+      }
+      if (kind === 'detachable' && typeof c.onDetachablePickup === 'function') {
+        const res = c.onDetachablePickup(action, c);
+        if (res) { _notify(c, res); return res; }
+      }
+      if (kind === 'detachable' && typeof global.__hkDetachPropPart === 'function') {
+        try {
+          global.__hkDetachPropPart(root, target, { toHand: true, fp: c.fp || c.state || null, state: c.state });
+          const out = { handled: true, feedback: `拿起了「${action.label || '部件'}」` };
+          _notify(c, out);
+          return out;
+        } catch (_) {}
+      }
+      if (hc && typeof hc.pickup === 'function') {
+        const mesh = kind === 'pickupable'
+          ? (target && (target.mesh || target.node)) || action.node
+          : (target && (target.node || target.mesh || target.obj)) || target || action.node;
+        if (mesh) {
+          const ok = hc.pickup({
+            kind: kind === 'fpPickable' ? 'fpPickable' : kind,
+            root,
+            mesh,
+            heldSlot: c.heldSlot,
+            label: action.label || (target && target.label) || (root && root.name) || '道具',
+            onUse: target && (target.use || target.onUse) || null,
+            onPickup: target && target.onPickup || null,
+          });
+          if (ok) {
+            if (kind === 'pickupable' && target) target.pickedUp = true;
+            const out = { handled: true, feedback: `已拿起「${action.label || '道具'}」` };
+            _notify(c, out);
+            return out;
+          }
+        }
+      }
+      if (kind === 'detachable' && target) target.detached = true;
+      if (kind === 'pickupable' && target) target.pickedUp = true;
+      const out = { handled: true, feedback: `已拿起「${action.label || '道具'}」` };
+      _notify(c, out);
+      return out;
+    }
+
+    if (kind === 'handsetTether') {
+      const tether = action.target;
+      if (!tether) return { handled: false, kind: 'handsetTether' };
+      if (typeof tether.pickup === 'function') {
+        const r = tether.pickup(c);
+        const out = (r && typeof r === 'object') ? r : { handled: true, feedback: typeof r === 'string' ? r : `已拿起「${tether.label || action.label || '连线听筒'}」` };
+        _notify(c, out);
+        return out;
+      }
+      if (typeof c.onTetherPickup === 'function') {
+        const res = c.onTetherPickup(tether, action, c);
+        if (res) { _notify(c, res); return res; }
+      }
+      if (typeof tether.onPickup === 'function') {
+        const r = tether.onPickup(c);
+        const out = (r && typeof r === 'object') ? r : { handled: true, feedback: typeof r === 'string' ? r : `已拿起「${tether.label || action.label || '连线听筒'}」` };
+        _notify(c, out);
+        return out;
+      }
+      const tetherRec = { root, tether, node: action.node || tether.handsetNode || tether.handsetMesh || tether.node || null };
+      if (stateHolder) stateHolder.heldTether = tetherRec;
+      if (c.fp) c.fp.tetheredHandset = tether;
+      else if (c.state) c.state.tetheredHandset = tether;
+      if (typeof tether.updatePlayerHandWorld === 'function') {
+        const T = _T();
+        if (T && typeof T.Vector3 === 'function') {
+          const wp = new T.Vector3();
+          if (c.heldSlot && typeof c.heldSlot.getWorldPosition === 'function') {
+            c.heldSlot.getWorldPosition(wp);
+          } else if (holder) {
+            wp.set(Number(holder.x) || 0, (Number(holder.y) || 0) + (Number(holder.eyeH) || 1.48), Number(holder.z) || 0);
+          }
+          try {
+            tether.updatePlayerHandWorld(wp, holder && Number.isFinite(holder.yaw) ? holder.yaw : 0, holder && Number.isFinite(holder.pitch) ? holder.pitch : 0);
+          } catch (_) {}
+        }
+      }
+      const fb = tether.pickupToast || `已拿起「${tether.label || action.label || '连线听筒'}」`;
+      const out = { handled: true, kind: 'handsetTether', feedback: fb };
+      _notify(c, out);
+      return out;
+    }
+
+    if (kind === 'ladder') {
+      if (typeof c.onLadderAction === 'function') {
+        const res = c.onLadderAction(action, c);
+        if (res) { _notify(c, res); return res; }
+      }
+      const lad = action.target || (root && root.userData && root.userData.climbableLadder);
+      if (!lad) return { handled: false, kind: 'ladder' };
+      let out = null;
+      if (holder && holder.onLadder) {
+        if (typeof proto.exitLadder === 'function') proto.exitLadder(c);
+        else holder.onLadder = null;
+        out = { handled: true, kind: 'ladder', action: 'exit', feedback: '已离开木梯' };
+      } else if (typeof proto.enterLadder === 'function') {
+        const ok = proto.enterLadder(root, lad, c);
+        if (!ok && holder) { holder.onLadder = { root, lad }; }
+        out = { handled: true, kind: 'ladder', action: 'enter', feedback: `已上梯：攀爬「${lad.label || action.label || '木梯'}」` };
+      } else if (holder) {
+        holder.onLadder = { root, lad };
+        out = { handled: true, kind: 'ladder', action: 'enter', feedback: '已上梯' };
+      }
+      if (!out) out = { handled: false, kind: 'ladder' };
+      _notify(c, out);
+      return out;
+    }
+
+    if (kind === 'seat') {
+      if (typeof c.onSeat === 'function') {
+        const res = c.onSeat(action, c);
+        if (res) { _notify(c, res); return res; }
+      }
+      let out = null;
+      if (typeof proto.dispatchProtocol === 'function') {
+        out = proto.dispatchProtocol('INTERACT', root, c);
+      }
+      if (!out || !out.handled) {
+        const arb = HKRuntime.inputArbiter;
+        if (arb) {
+          if (typeof arb.hasMode === 'function' && arb.hasMode('seated')) arb.popMode('seated');
+          else if (typeof arb.pushMode === 'function') arb.pushMode('seated', { allowRmbDrag: true, allowPointerLock: true, allowWasd: false });
+        }
+        out = { handled: true, kind: 'seat', feedback: `入座状态已切换：${action.label || '座椅'}` };
+      }
+      _notify(c, out);
+      return out;
+    }
+
+    if (kind === 'electronicPart' || kind === 'electronic') {
+      const target = action.target || (root && root.userData && _canonicalElectronic(root.userData));
+      if (!target) return { handled: false, kind };
+      if (typeof c.onElectronic === 'function') {
+        const res = c.onElectronic(action, target, c);
+        if (res) { _notify(c, res); return res; }
+      }
+      let res = null;
+      if (kind === 'electronicPart') {
+        if (typeof target.trigger === 'function') res = target.trigger(action.tag, c);
+        else if (typeof proto.triggerElectronic === 'function') res = proto.triggerElectronic(root, action.tag, c);
+      } else {
+        if (typeof target.toggle === 'function') res = target.toggle(c);
+        else if (typeof target.trigger === 'function') res = target.trigger(action.tag, c);
+        else if (typeof proto.triggerElectronic === 'function') res = proto.triggerElectronic(root, action.tag, c);
+      }
+      if (res == null && typeof proto.dispatchProtocol === 'function') {
+        res = proto.dispatchProtocol('INTERACT', root, Object.assign({}, c, { hitTag: action.tag }));
+      }
+      const feedback = (typeof res === 'string')
+        ? res
+        : ((res && res.statusText) || target.statusText || action.label || '');
+      const out = { handled: true, kind, feedback, raw: res };
+      _notify(c, out);
+      return out;
+    }
+
+    if (kind === 'mechanical') {
+      const it = action.target || (root && root.userData && Array.isArray(root.userData.interactables)
+        ? root.userData.interactables.find((x) => x && x.id !== 'roll' && typeof x.setValue === 'function')
+        : null);
+      if (!it) return { handled: false, kind: 'mechanical' };
+      if (typeof c.onMechanical === 'function') {
+        const res = c.onMechanical(action, it, c);
+        if (res) { _notify(c, res); return res; }
+      }
+      const cur = Number.isFinite(it.value) ? it.value : (Number.isFinite(it._targetVal) ? it._targetVal : 0);
+      const next = cur > 0.5 ? 0 : 1;
+      if (typeof it.setValue === 'function') it.setValue(next);
+      else if (typeof it.trigger === 'function') it.trigger(next);
+      if (Number.isFinite(it.value)) it.value = next;
+      else it.value = next;
+      const uni = global.HKWorldUnifier || null;
+      if (uni) {
+        if (typeof uni.refreshRootDoors === 'function') { try { uni.refreshRootDoors(root); } catch (_) {} }
+        else if (typeof uni._refreshRootDoors === 'function') { try { uni._refreshRootDoors(root); } catch (_) {} }
+      }
+      const out = {
+        handled: true,
+        kind: 'mechanical',
+        target: it,
+        value: next,
+        feedback: `${next > 0.5 ? '打开/启用' : '关闭/复位'}了「${action.label || it.label || '机关'}」`,
+      };
+      _notify(c, out);
+      return out;
+    }
+
+    if (kind === 'container') {
+      let res = null;
+      if (typeof proto.containerInteract === 'function') res = proto.containerInteract(root, c);
+      if (!res || !res.handled) {
+        if (typeof c.onContainerInteract === 'function') res = c.onContainerInteract(action, c);
+      }
+      if (!res) res = { handled: true, kind: 'container', feedback: `交互了「${action.label || '容器'}」` };
+      _notify(c, res);
+      return res;
+    }
+
+    if (kind === 'portable') {
+      if (typeof c.onPickupPortable === 'function') {
+        const res = c.onPickupPortable(action, c);
+        if (res) {
+          const out = (typeof res === 'object') ? res : { handled: true, feedback: `已拾取「${action.label || '便携物品'}」` };
+          _notify(c, out);
+          return out;
+        }
+      }
+      if (hc && typeof hc.pickup === 'function' && root) {
+        const ok = hc.pickup({
+          kind: 'hk_portable',
+          root,
+          mesh: root,
+          heldSlot: c.heldSlot,
+          label: action.label || root.name || '便携物品',
+          holdOffset: { x: 0, y: -0.05, z: 0 },
+          holdRotation: { x: 0.08, y: -0.35, z: 0 },
+        });
+        const out = { handled: !!ok, kind: 'portable', feedback: ok ? `拾取了「${action.label || root.name || '便携物品'}」` : '' };
+        _notify(c, out);
+        return out;
+      }
+      const out = { handled: true, kind: 'portable', feedback: `拾取了「${action.label || '便携物品'}」` };
+      _notify(c, out);
+      return out;
+    }
+
+    if (kind === 'tippable') {
+      let res = null;
+      if (typeof proto.knockoverBin === 'function') res = proto.knockoverBin(root, c);
+      if (!res || !res.handled) {
+        if (typeof c.onTipPush === 'function') res = c.onTipPush(action, c);
+        else {
+          const phys = root && root.userData && root.userData.__hkPhysBody;
+          if (phys) {
+            phys.tipped = true;
+            phys.tilt = Math.max(phys.tilt || 0, 0.9);
+            res = { handled: true, kind: 'tippable', action: 'knockover', feedback: `已推倒「${action.label || '物品'}」` };
+          }
+        }
+      }
+      if (!res) res = { handled: true, kind: 'tippable', feedback: `已推倒「${action.label || '物品'}」` };
+      _notify(c, res);
+      return res;
+    }
+
+    if (kind === 'vehicle') {
+      if (typeof c.onVehicleAction === 'function') {
+        const res = c.onVehicleAction(action, c);
+        if (res) { _notify(c, res); return res; }
+      }
+      const vSim = action.target || (root && root.userData && root.userData.__vehiclePhysics);
+      if (vSim && (vSim.tipped || Math.abs(vSim.tilt || 0) > 0.45)) {
+        if (typeof vSim.rightUp === 'function') vSim.rightUp();
+        else if (typeof vSim.right === 'function') vSim.right();
+        const out = { handled: true, kind: 'vehicle', action: 'rightUp', feedback: `正在扶正「${vSim.label || action.label || '载具'}」…` };
+        _notify(c, out);
+        return out;
+      }
+      if (vSim && (vSim.canGrabHandle || vSim.isHandheldCarrier || vSim.grabbed) && typeof proto.toggleVehicleGrab === 'function') {
+        const res = proto.toggleVehicleGrab(root, vSim, c);
+        if (res && res.handled) { _notify(c, res); return res; }
+      }
+      if (typeof proto.dispatchProtocol === 'function') {
+        const res = proto.dispatchProtocol('INTERACT', root, c);
+        if (res && res.handled) { _notify(c, res); return res; }
+      }
+      if (vSim && typeof vSim.applyImpulse === 'function') {
+        const dirX = Number.isFinite(c.dirX) ? c.dirX : 0;
+        const dirZ = Number.isFinite(c.dirZ) ? c.dirZ : -1;
+        vSim.applyImpulse(dirX, dirZ, Number.isFinite(c.strength) ? c.strength : 1.45, c.hitPoint || null, false);
+        const out = { handled: true, kind: 'vehicle', action: 'push', feedback: `推动「${vSim.label || action.label || '载具'}」` };
+        _notify(c, out);
+        return out;
+      }
+      const out = { handled: true, kind: 'vehicle', feedback: `操作了「${action.label || '载具'}」` };
+      _notify(c, out);
+      return out;
+    }
+
+    return { handled: false, kind };
+  }
+
+  // =========================================================================
+  // executeSecondary(action, ctx) — [Q] 推倒/滑移/踢推
+  // =========================================================================
+  function executeSecondary(action, ctxRaw) {
+    if (!action) return { handled: false };
+    const c = Object.assign({}, ctxRaw || {});
+    const root = action.root || c.root || null;
+    if (root) c.root = root;
+    const proto = _protocols() || {};
+    const kind = action.kind;
+
+    if (kind === 'container' || kind === 'tippable' || kind === 'portable') {
+      let res = null;
+      if (typeof proto.knockoverBin === 'function') res = proto.knockoverBin(root, c);
+      if (!res || !res.handled) {
+        if (typeof c.onTipPush === 'function') res = c.onTipPush(action, c);
+        else {
+          const phys = root && root.userData && root.userData.__hkPhysBody;
+          if (phys) {
+            phys.tipped = true;
+            phys.tilt = Math.max(phys.tilt || 0, 0.9);
+            if (Number.isFinite(c.dirX)) phys.tiltDirX = c.dirX;
+            if (Number.isFinite(c.dirZ)) phys.tiltDirZ = c.dirZ;
+            res = { handled: true, kind, action: 'knockover', feedback: `已推倒「${action.label || '容器'}」` };
+          }
+        }
+      }
+      if (!res) res = { handled: false, kind };
+      _notify(c, res);
+      return res;
+    }
+
+    if (kind === 'subBody') {
+      const sim = action.sim || c.sim;
+      const body = action.body;
+      if (sim && typeof sim.pushBody === 'function' && body) {
+        const dirX = Number.isFinite(c.dirX) ? c.dirX : 0;
+        const dirZ = Number.isFinite(c.dirZ) ? c.dirZ : -1;
+        sim.pushBody(body, dirX, dirZ, Number.isFinite(c.strength) ? c.strength : 1.95);
+        const out = { handled: true, kind: 'subBody', action: 'push', feedback: `推晃了「${action.label || '物品'}」` };
+        _notify(c, out);
+        return out;
+      }
+      const out = { handled: false, kind: 'subBody' };
+      return out;
+    }
+
+    if (kind === 'ladder') {
+      const lad = action.target || (root && root.userData && root.userData.climbableLadder);
+      if (!lad) return { handled: false, kind: 'ladder' };
+      let dir = Number.isFinite(c.dirX) ? (c.dirX >= 0 ? 1 : -1) : 0;
+      if (!dir && c.fp && Number.isFinite(c.fp.yaw)) dir = -Math.sin(c.fp.yaw) >= 0 ? 1 : -1;
+      if (!dir) dir = 1;
+      if (typeof proto.slideLadder === 'function') {
+        proto.slideLadder(root, lad, dir, c);
+        const out = { handled: true, kind: 'ladder', action: 'slide', feedback: '已沿滑轨推动木梯' };
+        _notify(c, out);
+        return out;
+      }
+      const it = lad.slideInteractable;
+      if (it) {
+        if (typeof it.nudgeX === 'function') it.nudgeX(dir * 0.26);
+        else if (typeof it.setValue === 'function') {
+          const curV = Number.isFinite(it.value) ? it.value : 0;
+          it.setValue(Math.max(0, Math.min(1, curV + dir * 0.22)));
+        }
+        const out = { handled: true, kind: 'ladder', action: 'slide', feedback: '已沿滑轨推动木梯' };
+        _notify(c, out);
+        return out;
+      }
+      return { handled: false, kind: 'ladder' };
+    }
+
+    if (kind === 'vehicle') {
+      const vSim = action.target || (root && root.userData && root.userData.__vehiclePhysics);
+      if (typeof proto.dispatchProtocol === 'function') {
+        const res = proto.dispatchProtocol('GENTLE_PLACE_OR_TIP', root, Object.assign({
+          dirX: 0, dirZ: -1, strength: 1.65, isKickQ: true,
+        }, c));
+        if (res && res.handled) { _notify(c, res); return res; }
+      }
+      if (vSim && typeof vSim.applyImpulse === 'function') {
+        const dirX = Number.isFinite(c.dirX) ? c.dirX : 0;
+        const dirZ = Number.isFinite(c.dirZ) ? c.dirZ : -1;
+        vSim.applyImpulse(dirX, dirZ, Number.isFinite(c.strength) ? c.strength : 1.65, c.hitPoint || null, true);
+        const out = { handled: true, kind: 'vehicle', action: 'push', feedback: `推击了「${vSim.label || action.label || '载具'}」` };
+        _notify(c, out);
+        return out;
+      }
+      if (vSim && typeof vSim.kick === 'function') {
+        vSim.kick(0, -1, 2.2);
+        const out = { handled: true, kind: 'vehicle', action: 'kick', feedback: '轻推了载具' };
+        _notify(c, out);
+        return out;
+      }
+      return { handled: false, kind: 'vehicle' };
+    }
+
+    if (typeof c.onSecondary === 'function') {
+      const res = c.onSecondary(action, c);
+      if (res) { _notify(c, res); return res; }
+    }
+    return { handled: false, kind };
+  }
+
+  // =========================================================================
+  // handleKey(code, ctx) — 统一 [E]/[Q]/[G]/[Z]/[U] 语义分发
+  // =========================================================================
+  function handleKey(code, ctxRaw) {
+    const c = Object.assign({}, ctxRaw || {});
+    const arb = HKRuntime.inputArbiter;
+    const actionName = arb && typeof arb.resolveAction === 'function' ? arb.resolveAction(code) : null;
+    const hc = _heldController();
+
+    if (actionName === 'INTERACT' || code === 'KeyE') {
+      const act = c.action || resolveAction(c);
+      if (!act) return false;
+      c.action = act;
+      const res = executeAction(act, c);
+      return !!(res && res.handled !== false);
+    }
+
+    if (actionName === 'GENTLE_PLACE_OR_TIP' || code === 'KeyQ') {
+      const act = c.action || resolveAction(c);
+      if (!act) return false;
+      c.action = act;
+      const res = executeSecondary(act, c);
+      return !!(res && res.handled !== false);
+    }
+
+    if (actionName === 'THROW' || code === 'KeyG') {
+      if (hc && typeof hc.throwHeld === 'function') {
+        const res = hc.throwHeld(c);
+        return !!res;
+      }
+      if (typeof c.onThrow === 'function') return !!c.onThrow(c);
+      return false;
+    }
+
+    if (actionName === 'RETURN_OR_BINOCULAR' || code === 'KeyZ') {
+      if (hc && typeof hc.returnToOrigin === 'function') {
+        const res = hc.returnToOrigin(c);
+        if (res) {
+          if (typeof res === 'object' && !res.feedback) res.feedback = '已归位放回';
+          _notify(c, res);
+          return true;
+        }
+      }
+      if (typeof c.onReturn === 'function') return !!c.onReturn(c);
+      return false;
+    }
+
+    if (actionName === 'USE_HELD' || code === 'KeyU') {
+      if (hc && typeof hc.useHeld === 'function') {
+        const res = hc.useHeld(c);
+        if (res && (res.used || res.handled)) {
+          _notify(c, res);
+          return true;
+        }
+      }
+      if (typeof c.onUseHeld === 'function') return !!c.onUseHeld(c);
+      return false;
+    }
+
+    return false;
+  }
+
+  HKRuntime.fpGovernor = {
+    INTERACT_REACH,
+    registerProvider,
+    unregisterProvider,
+    getProviders,
+    resolveAction,
+    executeAction,
+    executeSecondary,
+    handleKey,
+    formatPrompt: _formatPrompt,
+  };
+})(typeof window !== 'undefined' ? window : globalThis);
+
 // === [CORE:core/runtime/zone_assembly.js] ===
 /**
  * core/runtime/zone_assembly.js — Pipeline 8: 唯一分区装配与防错基座 (Zone Assembly Substrate)
@@ -18525,6 +20025,9 @@ window.HikarizakaZoneAPI = (() => {
         reason: reason || 'unspecified',
         note: cfg.exemptNote || '',
       };
+    } else if (groundMode === 'preserve' || cfg.preserveY === true) {
+      // HKProps.finalizeProp 已完成精确贴地校准；preserve 模式保留作者显式高程，仅同步 X/Z/Yaw 与索引
+      if (root.position && typeof cfg.y === 'number') root.position.y = cfg.y;
     } else if (typeof qSurf === 'function') {
       surfaceSample = sampleFootprintSurface(qSurf, placedX, placedZ, halfW, halfD, typeof cfg.y === 'number' ? cfg.y + 1.0 : 20);
       if (surfaceSample.ok && root.position) {
@@ -18579,6 +20082,19 @@ window.HikarizakaZoneAPI = (() => {
       }
     }
 
+    // (5) 统一经 HKRuntime.lifecycle 登记资产（已登记则幂等跳过，避免重复交互注册）
+    if (cfg.registerLifecycle !== false && HKRuntime.lifecycle && typeof HKRuntime.lifecycle.registerProp === 'function') {
+      const existing = typeof HKRuntime.lifecycle.getRecord === 'function'
+        ? HKRuntime.lifecycle.getRecord(root)
+        : null;
+      if (!existing) {
+        HKRuntime.lifecycle.registerProp(root, {
+          propSource: (root.userData && root.userData.propSource) || cfg.propSource || '',
+          skipWorldInteract: !!cfg.skipWorldInteract,
+        });
+      }
+    }
+
     return {
       ok: warnings.length === 0,
       root,
@@ -18588,6 +20104,27 @@ window.HikarizakaZoneAPI = (() => {
       surfaceSample,
       warnings,
     };
+  }
+
+  /**
+   * 6. 分区灯光注册守卫：挂载至分区父节点、强制 Spec 05 decay>=1.5、打标并安全接入预算器
+   */
+  function registerZoneLight(parent, light, opts) {
+    if (!light) return light;
+    const cfg = opts || {};
+    if (light.isPointLight || light.isSpotLight) {
+      light.decay = Math.max(1.5, Number(light.decay) || 1.5);
+    }
+    light.userData = light.userData || {};
+    light.userData.__hkZoneLight = cfg.zoneId || 'zone';
+    light.userData.__hkBaseIntensity = light.intensity;
+    if (parent && typeof parent.add === 'function' && light.parent !== parent) {
+      parent.add(light);
+    }
+    if (global.HKLightBudgetGovernor && typeof global.HKLightBudgetGovernor.registerLight === 'function') {
+      global.HKLightBudgetGovernor.registerLight(light, cfg);
+    }
+    return light;
   }
 
   /**
@@ -18731,6 +20268,7 @@ window.HikarizakaZoneAPI = (() => {
     stampPropSourceDeep,
     placeProp,
     registerStaticBox,
+    registerZoneLight,
     auditRuntimeSnapshot,
   };
 
@@ -25960,6 +27498,7 @@ const EM = {
       const W = 0.52, H = 0.24, D = 0.36;
       root.userData.containerSpec = {
         kind: 'produceCrate',
+        label: '公园蔬果筐',
         minX: -0.242, maxX: 0.242, minY: 0.022, maxY: 0.242, minZ: -0.162, maxZ: 0.162,
       };
       cbCols.push(...HKP.colliderHollowBox('produce_crate', -W * 0.5, W * 0.5, 0, H, -D * 0.5, D * 0.5, { wallT: 0.020, bottomT: 0.020 }));
@@ -25979,15 +27518,40 @@ const EM = {
         box(bodyG, greenPlas, W * 0.48, H * 0.5, i * 0.052, 0.010, H, 0.012, false);
       }
       const fillRate = opts.fillRate != null ? opts.fillRate : 0.85;
+      const produceBodies = [];
+      const produceLabels = { mikan: '蜜柑', apple: '苹果', cabbage: '卷心菜', daikon: '白萝卜' };
       if (fillRate > 0.05) {
         // 直接复用独立高精蔬果小组件 HKProps.buildProduceItems（卷心菜 / 蜜柑 / 富士苹果 / 白萝卜）
         const pKind = opts.produceType || ['mikan', 'cabbage', 'apple', 'daikon'][Math.abs(seed) % 4];
         const spawnProduce = (pv, px, py, pz, ry, sc) => {
-          if (typeof HKP.buildProduceItems !== 'function') return;
+          if (typeof HKP.buildProduceItems !== 'function') return null;
           const slot = new T.Group(); slot.position.set(px, py, pz); slot.rotation.y = ry;
           contentsG.add(slot);
           const rP = HKP.buildProduceItems(slot, { variant: pv, seed: seed + Math.round((px + pz) * 97), weathering: weathering * 0.4 });
           if (rP && rP.root) { rP.root.position.set(0, 0, 0); if (sc) rP.root.scale.setScalar(sc); }
+          const fruitMesh = (rP && rP.root) || slot;
+          const body = {
+            id: `${pv}_${produceBodies.length}`,
+            family: 'produceItems',
+            variant: pv,
+            label: produceLabels[pv] || '蔬果',
+            mesh: fruitMesh,
+            pivot: slot,
+            root: fruitMesh,
+            pos: slot.position.clone(),
+            quat: slot.quaternion.clone(),
+            vel: new T.Vector3(),
+            yaw: ry || 0,
+            held: false,
+            shattered: false,
+            canPickup: true,
+          };
+          fruitMesh.userData = fruitMesh.userData || {};
+          fruitMesh.userData.physBody = body;
+          slot.userData = slot.userData || {};
+          slot.userData.physBody = body;
+          produceBodies.push(body);
+          return body;
         };
         if (pKind === 'cabbage') {
           let cIdx = 0;
@@ -26032,6 +27596,35 @@ const EM = {
             }
           }
         }
+      }
+      // 将筐内可拾取果蔬登记为统一 __containerPhysics 子刚体（瞄准任一蜜柑/苹果即解析为 subBody 拾取，[Q] 倾倒清空）
+      if (produceBodies.length > 0 && !root.userData.__containerPhysics) {
+        const produceSim = {
+          root,
+          fillGroup: contentsG,
+          bodies: produceBodies,
+          sleeping: false,
+          spec: { kind: 'produceCrate', label: '公园蔬果筐' },
+          wake() { this.sleeping = false; },
+          update() {},
+          dropAll() {
+            for (let i = 0; i < produceBodies.length; i++) {
+              const b = produceBodies[i];
+              b.held = false;
+              b.tipped = true;
+              if (b.vel && typeof b.vel.set === 'function') b.vel.set(0, 0, 0);
+            }
+            return produceBodies.length;
+          },
+          pushBody(body, dx, dz, strength) {
+            if (!body || !body.pos) return;
+            const k = Number.isFinite(strength) ? strength : 1.5;
+            body.pos.x += (dx || 0) * 0.018 * k;
+            body.pos.z += (dz || 0) * 0.018 * k;
+            if (body.pivot && body.pivot.position && typeof body.pivot.position.copy === 'function') body.pivot.position.copy(body.pos);
+          },
+        };
+        root.userData.__containerPhysics = produceSim;
       }
 
     } else if (variant === 'jerryCan') {
@@ -37668,14 +39261,29 @@ float hkCanopyNoise(vec3 p) {
       // 1) 机身（背面严格在 z=0 贴紧安装板）
       rounded(pg, phoneMat, 0, 0, bodyD * 0.5, 0.23, 0.31, bodyD, 0.014);
       // 顶部投币口 + 电话卡槽凸起面板
-      box(pg, darkMat, 0, 0.115, bodyD + 0.005, 0.18, 0.044, 0.012, false);
-      box(pg, steelMat, 0.055, 0.115, bodyD + 0.012, 0.036, 0.014, 0.006, false); // 投币口
-      box(pg, steelMat, -0.045, 0.115, bodyD + 0.012, 0.062, 0.008, 0.006, false); // 磁卡槽
+      const pbCoinPanel = box(pg, darkMat, 0, 0.115, bodyD + 0.005, 0.18, 0.044, 0.012, false);
+      const pbCoinSlot = box(pg, steelMat, 0.055, 0.115, bodyD + 0.012, 0.036, 0.014, 0.006, false); // 投币口
+      const pbCardSlot = box(pg, steelMat, -0.045, 0.115, bodyD + 0.012, 0.062, 0.008, 0.006, false); // 磁卡槽
+      pbCoinPanel.name = 'pb_coinSlotPanel';
+      pbCoinSlot.name = 'pb_coin_slot';
+      pbCardSlot.name = 'pb_cardSlot';
+      pbCoinPanel.userData = pbCoinPanel.userData || {};
+      pbCoinSlot.userData = pbCoinSlot.userData || {};
+      pbCardSlot.userData = pbCardSlot.userData || {};
+      pbCoinPanel.userData.interactTag = 'coin_slot';
+      pbCoinSlot.userData.interactTag = 'coin_slot';
+      pbCardSlot.userData.interactTag = 'coin_slot';
       // 中部银色 3×4 按键区底板 + 按键颗粒
-      box(pg, darkMat, 0, 0.015, bodyD + 0.005, 0.15, 0.125, 0.010, false);
+      const pbKeypadPanel = box(pg, darkMat, 0, 0.015, bodyD + 0.005, 0.15, 0.125, 0.010, false);
+      pbKeypadPanel.name = 'pb_keypadPanel';
+      pbKeypadPanel.userData = pbKeypadPanel.userData || {};
+      pbKeypadPanel.userData.interactTag = 'keypad';
       for (let r = 0; r < 4; r++) {
         for (let c = 0; c < 3; c++) {
-          box(pg, steelMat, -0.032 + c * 0.032, 0.052 - r * 0.026, bodyD + 0.012, 0.020, 0.016, 0.006, false);
+          const pbKey = box(pg, steelMat, -0.032 + c * 0.032, 0.052 - r * 0.026, bodyD + 0.012, 0.020, 0.016, 0.006, false);
+          pbKey.name = `pb_key_${r}_${c}`;
+          pbKey.userData = pbKey.userData || {};
+          pbKey.userData.interactTag = 'keypad';
         }
       }
       // 下方退币口凹槽 + 底部左侧金属软管出线口
@@ -37826,6 +39434,8 @@ float hkCanopyNoise(vec3 p) {
       const _tmpLocal = new T.Vector3();
       root.userData.handsetTether = {
         maxCordLength: HKP.INTERACT_REACH,
+        label: '公用话机听筒',
+        handsetNode: hsPiv,
         getMode() { return hsMode; },
         getAnchorWorldPos(out = new T.Vector3()) {
           payG.updateMatrixWorld(true);
@@ -37878,11 +39488,37 @@ float hkCanopyNoise(vec3 p) {
       root.userData.interactables = root.userData.interactables || [];
       root.userData.interactables.push(itHandset);
 
+      const _pbQuickButtons = [
+        { tag: 'coin_slot', label: '🪙 投币拨号' },
+        { tag: 'keypad', label: '☎️ 按键拨号' },
+      ];
+      if (typeof boothLightCb === 'function') {
+        _pbQuickButtons.push({ tag: 'roof_light', label: '💡 亭顶照明' });
+      }
       HKP.attachElectronicFX(root, {
         id: 'phoneBoothHandset', label: '公用话机听筒拾取/掉落/放回',
+        quickButtons: _pbQuickButtons,
         initialState: tier >= 3 ? 'dangling' : 'idle',
         initialStatus: tier >= 3 ? 'T3 废土默认：听筒连线脱落垂挂在隔板前外侧' : '听筒在位（点击拾取 → 再点超距掉落 → 再点放回）',
-        onTrigger(api) {
+        onTrigger(api, hitCtx) {
+          const _hitTag = typeof hitCtx === 'string' ? hitCtx : (hitCtx && hitCtx.tag) || null;
+          if (_hitTag === 'coin_slot') {
+            api.statusText = '硬币落入投币口，话机发出清脆的「叮」一声回响';
+            api.audioHint = 'payphone_coin';
+            return;
+          }
+          if (_hitTag === 'keypad') {
+            api.statusText = '按下拨号键，听筒里传来断续的昭和拨号音';
+            api.audioHint = 'payphone_dialtone';
+            return;
+          }
+          if (_hitTag === 'roof_light') {
+            pbFlk = 0;
+            if (typeof boothLightCb === 'function') boothLightCb(tier <= 1 ? 1.0 : 0.72);
+            api.statusText = '亭顶乳白吸顶灯亮起，暖光照亮整座电话亭';
+            api.audioHint = 'metal_click';
+            return;
+          }
           if (tier >= 3) {
             if (hsMode === 'dangling') {
               if (api.clickCount % 3 === 1) {
@@ -37979,7 +39615,10 @@ float hkCanopyNoise(vec3 p) {
     // 亭内天花板 + 真实发光白乳玻璃吸顶灯（SpotLight + PointLight 照亮亭内与话机）
     box(frameG, backPanelMat, 0, baseH + H - 0.012, 0, W - 0.08, 0.024, D - 0.08, false);
     const pbCeilMat = new T.MeshStandardMaterial({ color: 0xf4f0e4, emissive: 0xffecc0, emissiveIntensity: tier <= 1 ? 1.35 : 0, roughness: 0.35 });
-    cylinder(frameG, pbCeilMat, [0, baseH + H - 0.055, 0], [0, baseH + H - 0.024, 0], 0.11, 14);
+    const pbRoofLight = cylinder(frameG, pbCeilMat, [0, baseH + H - 0.055, 0], [0, baseH + H - 0.024, 0], 0.11, 14);
+    pbRoofLight.name = 'pb_roof_light';
+    pbRoofLight.userData = pbRoofLight.userData || {};
+    pbRoofLight.userData.interactTag = 'roof_light';
     const pbSpot = new T.SpotLight(0xfff0cc, tier <= 1 ? 3.2 : 0, 4.5, Math.PI * 0.42, 0.85, 2.0);
     pbSpot.position.set(0, baseH + H - 0.07, 0);
     const pbSpotTgt = new T.Object3D(); pbSpotTgt.position.set(0, baseH, 0); frameG.add(pbSpotTgt);
@@ -38029,7 +39668,7 @@ float hkCanopyNoise(vec3 p) {
     cylinder(dPivot, steelMat, [hx, 0.96, 0.012], [hx, 0.96, 0.050], 0.008, 8);
     cylinder(dPivot, steelMat, [hx, 1.14, 0.012], [hx, 1.14, 0.050], 0.008, 8);
     cylinder(dPivot, darkMat,  [hx, 0.95, 0.050], [hx, 1.15, 0.050], 0.011, 10);
-    const itPbDoor = { id: 'door', label: '电话亭玻璃门', type: 'hinge', axis: 'y', range: [0, 1.45], node: dPivot, value: 0, setValue(v) { const cl = Math.max(0, Math.min(1, v)); this.value = cl; dPivot.rotation.y = cl * 1.45; } };
+    const itPbDoor = { id: 'door', label: '电话亭玻璃门', type: 'hinge', axis: 'y', range: [0, 1.45], node: doorG, value: 0, setValue(v) { const cl = Math.max(0, Math.min(1, v)); this.value = cl; dPivot.rotation.y = cl * 1.45; } };
     root.userData.interactables = [itPbDoor];
     root.userData.setOpen = (t = 0) => itPbDoor.setValue(t);
     itPbDoor.setValue(opts.openAmount ?? 0);
@@ -45699,7 +47338,7 @@ float hkCanopyNoise(vec3 p) {
       // 阀门手轮与压力表联动交互（0% -> 0 MPa 左下；100% -> 手轮旋转 2 圈，码表指针顺时针扫至 1.0 MPa 红区！）
       const itValve = {
         id: 'valveWheel', label: '阀门手轮（联动压力表）', type: 'rotate', axis: 'z', range: [0, -TAU * 2],
-        node: whPiv, gaugeNeedle: needlePiv, value: 0,
+        node: wheelG, gaugeNeedle: needlePiv, value: 0,
         setValue(v) {
           const cl = Math.max(0, Math.min(1, v));
           this.value = cl;
@@ -45763,18 +47402,28 @@ float hkCanopyNoise(vec3 p) {
       box(boxG, innerPlateMat, 0, 1.24, backZ, 0.44, 0.60, 0.012, false);
       // 左右垂直塑料理线槽
       for (const dx of [-0.195, 0.195]) box(boxG, ductMat, dx, 1.24, backZ + 0.024, 0.032, 0.54, 0.038, false);
+      const _tagBreakerPower = (o) => {
+        if (!o) return o;
+        o.userData = o.userData || {};
+        o.userData.interactTag = 'breakerPower';
+        return o;
+      };
       // 顶部：三相主断路器 MCCB（深灰塑壳 + 上下铜接线端子 + 独立可交互主闸刀手柄！）
-      rounded(boxG, darkMat, -0.05, 1.41, backZ + 0.036, 0.145, 0.135, 0.058, 0.006);
+      const mainBreakerBody = _tagBreakerPower(rounded(boxG, darkMat, -0.05, 1.41, backZ + 0.036, 0.145, 0.135, 0.058, 0.006));
+      mainBreakerBody.name = 'bb_mainBreaker';
       const mainLbl = HKP.makePrintMat(`bb_main_${wQ}`, 128, 48, (g, w, h) => {
         g.fillStyle = '#e8e4d8'; g.fillRect(0, 0, w, h);
         g.fillStyle = '#c43628'; g.fillRect(0, 0, 14, h);
         g.fillStyle = '#1e2022'; g.font = 'bold 18px sans-serif'; g.textAlign = 'center'; g.fillText('主幹 60A', 70, 31);
       }, { noSnow: true });
-      mesh(new T.PlaneGeometry(0.11, 0.036), mainLbl, boxG, false, true).position.set(-0.05, 1.448, backZ + 0.066);
-      const mainSwPiv = group(boxG, -0.05, 1.395, backZ + 0.064, 'bb_mainSwitch');
-      rounded(mainSwPiv, redMat, 0, 0.012, 0.016, 0.058, 0.022, 0.032, 0.004);
+      const mainLblMesh = _tagBreakerPower(mesh(new T.PlaneGeometry(0.11, 0.036), mainLbl, boxG, false, true));
+      mainLblMesh.position.set(-0.05, 1.448, backZ + 0.066);
+      const mainSwPiv = _tagBreakerPower(group(boxG, -0.05, 1.395, backZ + 0.064, 'bb_mainSwitch'));
+      const mainSwHandle = _tagBreakerPower(rounded(mainSwPiv, redMat, 0, 0.012, 0.016, 0.058, 0.022, 0.032, 0.004));
+      mainSwHandle.name = 'bb_mainSwitchHandle';
       // 右上：小型电源指示模块（含通电绿/故障红自发光指示灯 + 短路电火花）
-      rounded(boxG, mcbBodyMat, 0.105, 1.41, backZ + 0.032, 0.095, 0.125, 0.048, 0.005);
+      const mainIndModule = _tagBreakerPower(rounded(boxG, mcbBodyMat, 0.105, 1.41, backZ + 0.032, 0.095, 0.125, 0.048, 0.005));
+      mainIndModule.name = 'bb_mainIndicator';
       const bbRedLed = new T.MeshStandardMaterial({ color: 0x701818, emissive: 0xff2820, emissiveIntensity: 0 });
       const bbGrnLed = new T.MeshStandardMaterial({ color: 0x1a5028, emissive: 0x38e868, emissiveIntensity: 0 });
       box(boxG, bbRedLed, 0.105, 1.43,  backZ + 0.058, 0.024, 0.016, 0.010, false);
@@ -45785,10 +47434,10 @@ float hkCanopyNoise(vec3 p) {
       box(boxG, steelMat, 0, 1.21, backZ + 0.016, 0.34, 0.028, 0.012, false);
       for (let i = 0; i < 4; i++) {
         const mx = -0.115 + i * 0.076;
-        rounded(boxG, mcbBodyMat, mx, 1.21, backZ + 0.040, 0.058, 0.112, 0.048, 0.004);
-        box(boxG, darkMat, mx, 1.21, backZ + 0.068, 0.034, 0.018, 0.018, false); // 拨片开关
-        box(boxG, copperMat, mx, 1.258, backZ + 0.048, 0.016, 0.012, 0.012, false); // 上接线端子
-        box(boxG, copperMat, mx, 1.162, backZ + 0.048, 0.016, 0.012, 0.012, false); // 下接线端子
+        _tagBreakerPower(rounded(boxG, mcbBodyMat, mx, 1.21, backZ + 0.040, 0.058, 0.112, 0.048, 0.004));
+        _tagBreakerPower(box(boxG, darkMat, mx, 1.21, backZ + 0.068, 0.034, 0.018, 0.018, false)); // 拨片开关
+        _tagBreakerPower(box(boxG, copperMat, mx, 1.258, backZ + 0.048, 0.016, 0.012, 0.012, false)); // 上接线端子
+        _tagBreakerPower(box(boxG, copperMat, mx, 1.162, backZ + 0.048, 0.016, 0.012, 0.012, false)); // 下接线端子
       }
       const circLbl = HKP.makePrintMat(`bb_circ_${wQ}`, 256, 36, (g, w, h) => {
         g.fillStyle = '#f2eee0'; g.fillRect(0, 0, w, h);
@@ -45834,7 +47483,7 @@ float hkCanopyNoise(vec3 p) {
       const wp = mesh(new T.PlaneGeometry(0.28, 0.19), warnMat, dPiv, false, true);
       wp.position.set(0.25, 0.06, 0.026);
 
-      const itBrkDoor = { id: 'door', label: '配电箱铁门', type: 'hinge', axis: 'y', range: [0, -1.85], node: dPiv, value: 0, setValue(v) { const cl = Math.max(0, Math.min(1, v)); this.value = cl; dPiv.rotation.y = -cl * 1.85; } };
+      const itBrkDoor = { id: 'door', label: '配电箱铁门', type: 'hinge', axis: 'y', range: [0, -1.85], node: doorG, value: 0, setValue(v) { const cl = Math.max(0, Math.min(1, v)); this.value = cl; dPiv.rotation.y = -cl * 1.85; } };
       const itMainSw  = { id: 'mainSwitch', label: '主断路器闸刀 (ON/OFF)', type: 'hinge', axis: 'x', range: [-0.45, 0.45], node: mainSwPiv, value: 0, setValue(v) { const cl = Math.max(0, Math.min(1, v)); this.value = cl; mainSwPiv.rotation.x = -0.45 + cl * 0.90; } };
       root.userData.interactables = [itBrkDoor, itMainSw];
       root.userData.setOpen = (t = 0) => itBrkDoor.setValue(t);
@@ -45843,6 +47492,7 @@ float hkCanopyNoise(vec3 p) {
       let bbT = 0, bbTripT = 0;
       HKP.attachElectronicFX(root, {
         id: 'breakerPower', label: '主断路器合闸测试',
+        quickButtons: [{ label: '⚡ 主断路器合闸测试', tag: 'breakerPower' }],
         onTrigger(api) {
           if (itBrkDoor.value < 0.5) itBrkDoor.setValue(0.85);
           if (tier <= 1) {
@@ -45917,6 +47567,12 @@ float hkCanopyNoise(vec3 p) {
       box(boxG, plasticMat, 0, -mH * 0.5 + mT * 0.5, mD * 0.5, mW, mT, mD, true);
       box(boxG, plasticMat, -mW * 0.5 + mT * 0.5, 0, mD * 0.5, mT, mH - mT * 2, mD, true);
       box(boxG, plasticMat,  mW * 0.5 - mT * 0.5, 0, mD * 0.5, mT, mH - mT * 2, mD, true);
+      const _tagMeterEddy = (o) => {
+        if (!o) return o;
+        o.userData = o.userData || {};
+        o.userData.interactTag = 'wallMeterEddy';
+        return o;
+      };
       // 腔内高精昭和感应式电度表（胶木底板 + 仪表主机 + 机械滚轮刻度盘 + 金属转盘槽 + 透明玻璃罩 + 4极端子排 + 4色绝缘进出线！）
       const brassMat = HKP.makeWeatheredMat(0xc49c3e, { seed: 631, weathering: weathering * 0.5, style: 'metal', noSnow: true });
       const bakeliteMat = HKP.makeWeatheredMat(0x26282c, { seed: 632, weathering: weathering * 0.5, style: 'plastic', noSnow: true });
@@ -45928,8 +47584,10 @@ float hkCanopyNoise(vec3 p) {
 
       box(boxG, innerBackMat, 0, 0, 0.018, mW - 0.045, mH - 0.045, 0.008, false);
       // 电度表底座与透明表罩
-      rounded(boxG, bakeliteMat, 0, 0.055, 0.052, 0.185, 0.195, 0.056, 0.008);
-      rounded(boxG, glassMat,    0, 0.062, 0.098, 0.168, 0.165, 0.042, 0.008);
+      const meterBase = _tagMeterEddy(rounded(boxG, bakeliteMat, 0, 0.055, 0.052, 0.185, 0.195, 0.056, 0.008));
+      meterBase.name = 'mb_meterBase';
+      const meterGlass = _tagMeterEddy(rounded(boxG, glassMat, 0, 0.062, 0.098, 0.168, 0.165, 0.042, 0.008));
+      meterGlass.name = 'mb_meterGlass';
       // 内部机械滚轮数字表盘贴图 + 感应铝转盘槽
       const inMeterMat = HKP.makePrintMat(`in_meter_${wQ}`, 160, 144, (g, w, h) => {
         g.fillStyle = '#e8e4d6'; g.fillRect(0, 0, w, h);
@@ -45943,9 +47601,12 @@ float hkCanopyNoise(vec3 p) {
         g.fillStyle = '#c43628'; g.fillRect(74, 91, 14, 6);
         g.fillStyle = '#444'; g.font = '11px sans-serif'; g.fillText('光坂電力株式會社', 80, 124);
       }, { noSnow: true });
-      mesh(new T.PlaneGeometry(0.152, 0.140), inMeterMat, boxG, false, true).position.set(0, 0.062, 0.082);
+      const inMeterMesh = _tagMeterEddy(mesh(new T.PlaneGeometry(0.152, 0.140), inMeterMat, boxG, false, true));
+      inMeterMesh.name = 'mb_meterDial';
+      inMeterMesh.position.set(0, 0.062, 0.082);
       // 底部铅封与 4 极接线端子排 + 4 颗黄铜接线柱
-      rounded(boxG, bakeliteMat, 0, -0.095, 0.044, 0.185, 0.056, 0.040, 0.005);
+      const meterTerminalBlock = _tagMeterEddy(rounded(boxG, bakeliteMat, 0, -0.095, 0.044, 0.185, 0.056, 0.040, 0.005));
+      meterTerminalBlock.name = 'mb_terminalBlock';
       const tCols = [wRed, wWht, wBlk, wGrn];
       for (let i = 0; i < 4; i++) {
         const tx = -0.060 + i * 0.040;
@@ -45972,17 +47633,18 @@ float hkCanopyNoise(vec3 p) {
       box(dPiv, glassMat, 0.15, 0.05, 0.021, 0.19, 0.14, 0.004, false);
 
       // 真实可旋转铝转盘（透过表盘视窗可见红标周期性掠过！）
-      const eddyDisc = group(boxG, 0, 0.045, 0.084, 'mb_eddyDisc');
-      cylinder(eddyDisc, steelMat, [0, -0.002, 0], [0, 0.002, 0], 0.044, 18);
-      box(eddyDisc, redMat, 0, 0, 0.042, 0.014, 0.005, 0.006, false);
+      const eddyDisc = _tagMeterEddy(group(boxG, 0, 0.045, 0.084, 'mb_eddyDisc'));
+      _tagMeterEddy(cylinder(eddyDisc, steelMat, [0, -0.002, 0], [0, 0.002, 0], 0.044, 18));
+      _tagMeterEddy(box(eddyDisc, redMat, 0, 0, 0.042, 0.014, 0.005, 0.006, false));
 
-      const itMtrDoor = { id: 'door', label: '电表箱门', type: 'hinge', axis: 'y', range: [0, -1.75], node: dPiv, value: 0, setValue(v) { const cl = Math.max(0, Math.min(1, v)); this.value = cl; dPiv.rotation.y = -cl * 1.75; } };
+      const itMtrDoor = { id: 'door', label: '电表箱门', type: 'hinge', axis: 'y', range: [0, -1.75], node: doorG, value: 0, setValue(v) { const cl = Math.max(0, Math.min(1, v)); this.value = cl; dPiv.rotation.y = -cl * 1.75; } };
       root.userData.interactables = [itMtrDoor];
       root.userData.setOpen = (t = 0) => itMtrDoor.setValue(t);
       itMtrDoor.setValue(opts.openAmount ?? 0);
       let mbBoost = 0, mbTap = 0, mbT = 0;
       HKP.attachElectronicFX(root, {
         id: 'wallMeterEddy', label: '敲击表箱/感应铝盘',
+        quickButtons: [{ label: '🔧 敲击表箱 / 感应铝盘', tag: 'wallMeterEddy' }],
         initialState: tier <= 1 ? 'spinning' : (tier === 2 ? 'stutter' : 'dead'),
         initialStatus: tier <= 1 ? '正常通电计量（铝盘匀速旋转）' : (tier === 2 ? 'T2 铝盘卡滞慢转（点击敲击可加速）' : 'T3 断电停表（铝盘静止）'),
         onTrigger(api) {
@@ -47165,6 +48827,7 @@ float hkCanopyNoise(vec3 p) {
     const leftChainL = _createVerletChain(leftSwingG, -0.54 - 0.22, TOP_Y - 0.06, 0, lChainL, 12, { tipInvMass: 0.28, pendulumId: 'left' });
     const leftChainR = _createVerletChain(leftSwingG, -0.54 + 0.22, TOP_Y - 0.06, 0, lChainR, 12, { tipInvMass: 0.28, pendulumId: 'left' });
     const leftSeatG = group(leftSwingG, -0.54, TOP_Y - 0.06 - (lChainL + lChainR) * 0.5 - 0.025, 0);
+    leftSeatG.userData.interactTag = 'leftSwing';
     box(leftSeatG, darkIron, -0.22, 0.032, 0, 0.034, 0.044, 0.034);
     box(leftSeatG, darkIron,  0.22, 0.032, 0, 0.034, 0.044, 0.034);
     rounded(leftSeatG, seatMat, 0, 0, 0, 0.54, 0.052, 0.24, 0.012);
@@ -47188,6 +48851,7 @@ float hkCanopyNoise(vec3 p) {
       rightChainL = _createVerletChain(rightSwingG, 0.54 - 0.22, TOP_Y - 0.06, 0, 1.42, 12, { tipInvMass: 0.28, pendulumId: 'right' });
       rightChainR = _createVerletChain(rightSwingG, 0.54 + 0.22, TOP_Y - 0.06, 0, 1.42, 12, { tipInvMass: 0.28, pendulumId: 'right' });
       rightSeatG = group(rightSwingG, 0.54, TOP_Y - 0.06 - 1.445, 0);
+      rightSeatG.userData.interactTag = 'rightSwing';
       box(rightSeatG, darkIron, -0.22, 0.032, 0, 0.034, 0.044, 0.034);
       box(rightSeatG, darkIron,  0.22, 0.032, 0, 0.034, 0.044, 0.034);
       rounded(rightSeatG, seatMat, 0, 0, 0, 0.54, 0.052, 0.24, 0.012);
@@ -47203,6 +48867,7 @@ float hkCanopyNoise(vec3 p) {
       const oy = innerEnd.y + Math.sin(initAng) * 0.44;
       rightOuterCorner = { x: ox, y: oy, z: 0, px: ox, py: oy, pz: 0, invMass: 0.45 };
       rightSeatG = group(rightSwingG, innerEnd.x, innerEnd.y, 0);
+      rightSeatG.userData.interactTag = 'rightSwing';
       box(rightSeatG, darkIron, 0, 0, 0, 0.034, 0.044, 0.034);
       box(rightSeatG, darkIron, 0.44, 0, 0, 0.034, 0.044, 0.034);
       rounded(rightSeatG, seatMat, 0.22, -0.02, 0, 0.54, 0.052, 0.24, 0.012);
@@ -47951,7 +49616,8 @@ float hkCanopyNoise(vec3 p) {
       cylinder(ladderG, blueMat, [RAIL_X, 1.12, lz], [PLAT_X0, 1.12, lz], 0.014, 6);
     }
     colliders.push(
-      { type: 'box', tag: 'bough', center: [PLAT_X0 - 0.08, 0.85, 0], size: [0.24, 1.74, 0.66] },
+      // 梯架只覆盖平台踏面以下 (y <= 1.24)，绝不挡住平台站立或从梯顶走向平台！
+      { type: 'box', tag: 'bough', kind: 'solid', center: [PLAT_X0 - 0.04, 0.62, 0], size: [0.12, 1.24, 0.66] },
       { type: 'box', tag: 'trunk', center: [PLAT_X0, 0.045, -HALF_W], size: [0.16, 0.09, 0.16] },
       { type: 'box', tag: 'trunk', center: [PLAT_X0, 0.045,  HALF_W], size: [0.16, 0.09, 0.16] },
       { type: 'box', tag: 'trunk', center: [PLAT_X1, 0.045, -HALF_W], size: [0.16, 0.09, 0.16] },
@@ -47977,7 +49643,12 @@ float hkCanopyNoise(vec3 p) {
       // 中间安全副横杆
       cylinder(platformG, blueMat, [PLAT_X0, PLAT_Y + 0.21, lz], [PLAT_X1, PLAT_Y + 0.21, lz], 0.014, 6);
     }
-    colliders.push({ type: 'box', tag: 'trunk', center: [(PLAT_X0 + PLAT_X1) * 0.5, PLAT_Y + 0.18, 0], size: [0.72, 0.46, 0.66] });
+    colliders.push(
+      // 可行走顶平台踏面 + 左右薄护栏（梯口 PLAT_X0 与滑道口 PLAT_X1 100% 开放，不封堵上下平台！）
+      { type: 'box', tag: 'climbable', kind: 'climbable', center: [(PLAT_X0 + PLAT_X1) * 0.5, PLAT_Y, 0], size: [0.74, 0.08, 0.66] },
+      { type: 'box', tag: 'trunk', kind: 'solid', center: [(PLAT_X0 + PLAT_X1) * 0.5, PLAT_Y + 0.21, -HALF_W], size: [0.72, 0.42, 0.06] },
+      { type: 'box', tag: 'trunk', kind: 'solid', center: [(PLAT_X0 + PLAT_X1) * 0.5, PLAT_Y + 0.21,  HALF_W], size: [0.72, 0.42, 0.06] }
+    );
 
     // 5) chuteG: 精确衔接顶平台 (PLAT_X1, PLAT_Y) -> 落地段 (1.54, 0.20) + 前支腿贴地 y=0
     const dx = 1.54 - PLAT_X1;
@@ -48004,10 +49675,11 @@ float hkCanopyNoise(vec3 p) {
       colliders.push({ type: 'cylinder', tag: 'trunk', a: [1.54, 0.0, lz], b: [1.54, 0.22, lz], radius: 0.036, radialSegs: 8 });
     }
     colliders.push(
-      { type: 'box', tag: 'branch', center: [0, 0, 0], size: [chuteLen, 0.06, 0.56], bindTo: chutePivot },
-      { type: 'box', tag: 'branch', center: [0, 0.095, -0.285], size: [chuteLen, 0.22, 0.05], bindTo: chutePivot },
-      { type: 'box', tag: 'branch', center: [0, 0.095,  0.285], size: [chuteLen, 0.22, 0.05], bindTo: chutePivot },
-      { type: 'box', tag: 'branch', center: [1.66, 0.20, 0], size: [0.28, 0.06, 0.56] }
+      // 斜向滑道底板与落地缓冲垫为可踩踏/滑行斜面 (kind: climbable)；两侧挡边为低矮薄实心导边
+      { type: 'box', tag: 'branch', kind: 'climbable', center: [0, 0, 0], size: [chuteLen, 0.06, 0.56], bindTo: chutePivot },
+      { type: 'box', tag: 'branch', kind: 'solid', center: [0, 0.095, -0.285], size: [chuteLen, 0.22, 0.05], bindTo: chutePivot },
+      { type: 'box', tag: 'branch', kind: 'solid', center: [0, 0.095,  0.285], size: [chuteLen, 0.22, 0.05], bindTo: chutePivot },
+      { type: 'box', tag: 'branch', kind: 'climbable', center: [1.66, 0.20, 0], size: [0.28, 0.06, 0.56] }
     );
     // 无沙坑底盘，对应碰撞体同步移除
 
@@ -48145,6 +49817,19 @@ float hkCanopyNoise(vec3 p) {
     });
 
     HKP.bindColliders(root, colliders);
+    // [Slice 3] 可攀爬滑梯爬梯协议：X 轴向脚点->扶手插值、顶部自动踏上顶平台 (topPlatformPos)、Space/WASD 共享步进
+    root.userData.climbableLadder = {
+      node: ladderG,
+      label: '滑梯爬梯',
+      axis: 'x',
+      topY: PLAT_Y + 0.04,
+      railY: PLAT_Y,
+      footX: PLAT_X0 - 0.14,
+      railX: PLAT_X0 - 0.02,
+      footZ: 0,
+      railZ: 0,
+      topPlatformPos: [(PLAT_X0 + PLAT_X1) * 0.5, PLAT_Y + 0.04, 0],
+    };
     return HKP.finalizeProp(root, {
       footings: footingsG, legs: legsG, ladder: ladderG, platform: platformG, chute: chuteG,
     }, 'park_shrine/parkSlide', seed, weathering);
@@ -65979,9 +67664,12 @@ float hkCanopyNoise(vec3 p) {
       // ==================== PACK 08: park_playground ====================
       if (packId === 'park_playground') {
         if (propId === 'parkSlide' && Array.isArray(root.userData.colliders)) {
-          // Mark ladder steps, top deck & slide chute climbable so player can ascend & slide down
+          // [Slice 3] buildParkSlide authors exact climbable deck/chute/landing + solid guardrails/rails;
+          // preserve explicit kinds and only mirror the climbable flag on authored climbable colliders.
           for (const c of root.userData.colliders) {
-            if (c.size || c.half || c.type === 'obb' || c.type === 'box') c.climbable = true;
+            if (!c) continue;
+            if (c.kind === 'climbable') c.climbable = true;
+            else if (!c.kind && (c.size || c.half || c.type === 'obb' || c.type === 'box')) c.climbable = true;
           }
         }
       }
@@ -69335,6 +71023,7 @@ float hkCanopyNoise(vec3 p) {
       }
 
       if (isDynamicProp) {
+        root.userData.__hkDynamicBody = true;
         // Keep fine-grained Collider IR entries (never collapse hollow containers/furniture into one solid brick!)
         const dynParts = [];
         if (ir && ir.count > 0) {
@@ -69415,6 +71104,11 @@ float hkCanopyNoise(vec3 p) {
       _spatialHash.insertStatic(hkExactBoxes[i]);
     }
 
+    // 1c-2. 注册统一碰撞快照源（KCC 与 [B] 可视化共用同一空间哈希真源）
+    if (pbSync && typeof pbSync.setCollisionSnapshotSource === 'function') {
+      pbSync.setCollisionSnapshotSource({ spatialHash: _spatialHash, getStaticBoxes: () => legacyBoxes });
+    }
+
     // 1d. 挂载宽相查询到 Physics3D.moveAndSlideKCC（零 GC 加速）
     stats.spatialBuckets = (_spatialHash.staticBuckets ? _spatialHash.staticBuckets.size : 0) + (_spatialHash.dynamicBuckets ? _spatialHash.dynamicBuckets.size : 0);
     if (P3D && typeof P3D.moveAndSlideKCC === 'function' && !P3D._hkSpatialHashPatched) {
@@ -69465,12 +71159,20 @@ float hkCanopyNoise(vec3 p) {
     const matDyn    = new T.LineBasicMaterial({ color: 0xfb923c, transparent: true, opacity: 0.90 });
 
     const addWire = (b, mat) => {
-      const w = Math.max(0.02, b.maxX - b.minX);
-      const h = Math.max(0.02, b.maxY - b.minY);
-      const d = Math.max(0.02, b.maxZ - b.minZ);
+      if (!b) return;
+      const minX = b.minX ?? b.x0;
+      const maxX = b.maxX ?? b.x1;
+      const minY = b.minY ?? b.y0;
+      const maxY = b.maxY ?? b.y1;
+      const minZ = b.minZ ?? b.z0;
+      const maxZ = b.maxZ ?? b.z1;
+      if (!Number.isFinite(minX) || !Number.isFinite(maxX) || !Number.isFinite(minY) || !Number.isFinite(maxY) || !Number.isFinite(minZ) || !Number.isFinite(maxZ)) return;
+      const w = Math.max(0.02, maxX - minX);
+      const h = Math.max(0.02, maxY - minY);
+      const d = Math.max(0.02, maxZ - minZ);
       const geo = new T.EdgesGeometry(new T.BoxGeometry(w, h, d));
       const ls = new T.LineSegments(geo, mat);
-      ls.position.set((b.minX + b.maxX) * 0.5, (b.minY + b.maxY) * 0.5, (b.minZ + b.maxZ) * 0.5);
+      ls.position.set((minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5);
       _debugGroup.add(ls);
     };
     const seen = new Set();
@@ -69913,7 +71615,7 @@ float hkCanopyNoise(vec3 p) {
     // [Stage 3] 子刚体精准指向（TabletopPhysics / ContainerPhysics 独立小件）：优先于外层整体电子/机械交互
     const wrAim = _getWR();
     const camAim = wrAim && wrAim.fpCamera;
-    if (camAim && (ud.__tabletopPhysics || ud.__containerPhysics || ud.foldingChairBody)) {
+    if (!(window.HKRuntime && window.HKRuntime.fpGovernor) && camAim && (ud.__tabletopPhysics || ud.__containerPhysics || ud.foldingChairBody)) {
       const subAim = _findAimedSubBodyFor(camAim, root, 2.85);
       if (subAim && subAim.body && subAim.distance <= firstHit.distance + 0.12) {
         const subAct = _makeSubBodyAction(root, subAim, fp, { camera: camAim });
@@ -69934,6 +71636,51 @@ float hkCanopyNoise(vec3 p) {
           }
         },
       };
+    }
+    // [Slice 2] Unified single-engine governor resolution (direct HKProps hits only; providers run after no prop action)
+    {
+      const gov = window.HKRuntime && window.HKRuntime.fpGovernor;
+      const wrGov = _getWR();
+      const camGov = wrGov && wrGov.fpCamera;
+      if (gov && typeof gov.resolveAction === 'function') {
+        const ctxGov = {
+          root,
+          hitObject: firstHit.object,
+          hit: firstHit,
+          distance: firstHit.distance,
+          hitPoint: firstHit.point || null,
+          camera: camGov || null,
+          roots: wrGov && wrGov.scene ? wrGov.scene.children : (root ? [root] : []),
+          maxDist: 2.85,
+          hostKind: 'world',
+          fp,
+          state: fp,
+          holder: fp,
+          heldSlot: wrGov && wrGov.heldSlot || null,
+          onSeat: (act, cc) => {
+            sitOnProp(act.root, (cc && cc.hitPoint) || firstHit.point || null);
+            return { handled: true, kind: 'seat' };
+          },
+          onPickupPortable: (act) => {
+            const ok = pickupHKProp(act.root, null);
+            return { handled: !!ok, kind: 'portable', feedback: ok ? `拾取了「${act.label || '便携物品'}」` : '' };
+          },
+        };
+        const govAct = gov.resolveAction(ctxGov);
+        if (govAct && govAct.kind !== 'provider') {
+          return {
+            label: govAct.prompt || (window.HKRuntime.interactionRouter && typeof window.HKRuntime.interactionRouter.formatPrompt === 'function'
+              ? window.HKRuntime.interactionRouter.formatPrompt(govAct)
+              : `[E] ${govAct.label || name}`),
+            run: () => {
+              const res = gov.executeAction(govAct, ctxGov);
+              if (res && res.feedback) _toast(res.feedback, 1700);
+              return res;
+            },
+            _governorAction: govAct,
+          };
+        }
+      }
     }
     const router = window.HKRuntime && window.HKRuntime.interactionRouter;
     const cls = router ? router.classifyTarget(root, firstHit.object) : null;
@@ -70231,6 +71978,47 @@ float hkCanopyNoise(vec3 p) {
         }
         return false;
       }
+      // [Slice 2] 未手持 [Q] 统一委托 HKRuntime.fpGovernor（容器倾倒 / 木梯滑移 / 载具推击 / 子刚体推晃）
+      {
+        const wrQ0 = _getWR();
+        const camQ0 = cam || (wrQ0 && wrQ0.fpCamera);
+        const govQ = window.HKRuntime && window.HKRuntime.fpGovernor;
+        if (govQ && camQ0 && wrQ0 && wrQ0.scene) {
+          const aimQ0 = _findAimRoot(camQ0, 2.85);
+          if (aimQ0 && aimQ0.root) {
+            const fpQ0 = wrQ0.FPController && (wrQ0.FPController.state || wrQ0.FPController) || null;
+            camQ0.getWorldDirection(_v3B);
+            _subRay.camera = camQ0;
+            _subRay.setFromCamera(_ndcCenter, camQ0);
+            const ctxQ0 = {
+              root: aimQ0.root,
+              hitObject: aimQ0.hit.object,
+              hit: aimQ0.hit,
+              distance: aimQ0.hit.distance,
+              hitPoint: aimQ0.hit.point || null,
+              camera: camQ0,
+              raycaster: _subRay,
+              maxDist: 2.85,
+              hostKind: 'world',
+              fp: fpQ0,
+              state: fpQ0,
+              holder: fpQ0,
+              heldSlot: wrQ0.heldSlot || null,
+              dirX: _v3B.x,
+              dirZ: _v3B.z,
+              strength: 1.85,
+            };
+            const actQ0 = govQ.resolveAction(ctxQ0);
+            if (actQ0 && actQ0.kind !== 'provider') {
+              const resQ0 = govQ.executeSecondary(actQ0, ctxQ0);
+              if (resQ0 && resQ0.handled) {
+                if (resQ0.feedback) _toast(resQ0.feedback, 1400);
+                return true;
+              }
+            }
+          }
+        }
+      }
       // 未手持：若准星指向可攀爬木梯，[Q] 沿滑轨横移木梯
       {
         const wrLq = _getWR();
@@ -70502,6 +72290,49 @@ float hkCanopyNoise(vec3 p) {
       }
       if (hc && hc.isAnyHeld && hc.isAnyHeld({ fp: _getWR() && _getWR().FPController && (_getWR().FPController.state || _getWR().FPController) })) {
         return false;
+      }
+      // [Slice 2] 第一人称 [E] 统一委托 HKRuntime.fpGovernor 解析并执行直接 HKProps 动作
+      {
+        const wrEGov = _getWR();
+        const camEGov = cam || (wrEGov && wrEGov.fpCamera) || (wrEGov && wrEGov.camera);
+        const fpEGov = (wrEGov && wrEGov.FPController && (wrEGov.FPController.state || wrEGov.FPController)) || null;
+        const govE = window.HKRuntime && window.HKRuntime.fpGovernor;
+        if (govE && camEGov && wrEGov && wrEGov.scene) {
+          const aimEGov = _findAimRoot(camEGov, 2.85);
+          if (aimEGov && aimEGov.root) {
+            _subRay.camera = camEGov;
+            _subRay.setFromCamera(_ndcCenter, camEGov);
+            const ctxEGov = {
+              root: aimEGov.root,
+              hitObject: aimEGov.hit.object,
+              hit: aimEGov.hit,
+              distance: aimEGov.hit.distance,
+              hitPoint: aimEGov.hit.point || null,
+              camera: camEGov,
+              raycaster: _subRay,
+              maxDist: 2.85,
+              hostKind: 'world',
+              fp: fpEGov,
+              state: fpEGov,
+              holder: fpEGov,
+              heldSlot: wrEGov.heldSlot || null,
+              onSeat: (act, cc) => {
+                sitOnProp(act.root, (cc && cc.hitPoint) || aimEGov.hit.point || null);
+                return { handled: true, kind: 'seat' };
+              },
+              onPickupPortable: (act) => {
+                const ok = pickupHKProp(act.root, null);
+                return { handled: !!ok, kind: 'portable', feedback: ok ? `拾取了「${act.label || '便携物品'}」` : '' };
+              },
+            };
+            const actEGov = govE.resolveAction(ctxEGov);
+            if (actEGov && actEGov.kind !== 'provider') {
+              const resEGov = govE.executeAction(actEGov, ctxEGov);
+              if (resEGov && resEGov.feedback) _toast(resEGov.feedback, 1600);
+              if (!resEGov || resEGov.handled !== false) return true;
+            }
+          }
+        }
       }
       // [Stage 3] 精准准星射线统一路由：木梯 / 容器盖 / 子刚体 / 载具握把
       {
@@ -71002,6 +72833,14 @@ float hkCanopyNoise(vec3 p) {
     const wrTick = _getWR();
     const fpSt = wrTick && wrTick.FPController && (wrTick.FPController.state || wrTick.FPController);
     const fpCam = wrTick && wrTick.fpCamera;
+    // [Slice 3] Main-world active ladder sync: when systems_core FPController has not stepped this frame,
+    // invoke shared HKRuntime.protocols.stepLadder so climbing stays identical across world hosts & Studio.
+    if (inFP && fpSt && fpSt.onLadder && window.HKRuntime && window.HKRuntime.protocols &&
+        typeof window.HKRuntime.protocols.stepLadder === 'function' &&
+        fpSt._ladderStepFrame !== (window.__HIKARI_FRAME_ID || 0)) {
+      window.HKRuntime.protocols.stepLadder({}, 0, { fp: fpSt, state: fpSt, arbiter: window.HKRuntime.inputArbiter });
+      fpSt._ladderStepFrame = window.__HIKARI_FRAME_ID || 0;
+    }
     if (inFP && fpSt && fpCam && !window.__hkBinocularActive) {
       const protoTick = window.HKRuntime && window.HKRuntime.protocols;
       if (_seatAnim && protoTick) {
@@ -71037,6 +72876,12 @@ float hkCanopyNoise(vec3 p) {
     }
   }
 
+  function triggerGovernorAction(action, ctx) {
+    const gov = window.HKRuntime && window.HKRuntime.fpGovernor;
+    if (!gov || !action) return { handled: false };
+    return gov.executeAction(action, ctx || {});
+  }
+
   window.HKWorldUnifier = {
     VERSION: '3.2.0',
     init,
@@ -71044,6 +72889,8 @@ float hkCanopyNoise(vec3 p) {
     syncScene,
     tick,
     findAction,
+    trigger: triggerGovernorAction,
+    refreshRootDoors: _refreshRootDoors,
     handleClick,
     handleKey: handleHKPropKey,
     sitOnProp,
@@ -74628,6 +76475,72 @@ float hkCanopyNoise(vec3 p) {
     raycaster.far = 1.95; // Human realistic reach (04 §2.1 & §5.10)
     const centerNDC = new T.Vector2(0, 0);
 
+    // [Slice 2] Single-engine FP governor context builder & execution options (dual-host parity)
+    function makeStudioGovernorCtx(root, hitsOpt) {
+      const ir0 = window.HKRuntime && window.HKRuntime.interactionRouter;
+      raycaster.setFromCamera(centerNDC, fpCamera);
+      const hits0 = hitsOpt || (ir0 && typeof ir0.raycastHits === 'function'
+        ? ir0.raycastHits(fpCamera, root ? [root] : [], { maxDist: 1.95 })
+        : (root ? raycaster.intersectObject(root, true) : []));
+      let firstHit0 = null;
+      for (let hi = 0; hi < hits0.length; hi++) {
+        const ho = hits0[hi] && hits0[hi].object;
+        let vis = !!ho;
+        for (let vp = ho; vis && vp; vp = vp.parent) { if (vp.visible === false) { vis = false; break; } }
+        if (vis) { firstHit0 = hits0[hi]; break; }
+      }
+      return {
+        root,
+        camera: fpCamera,
+        raycaster,
+        roots: root ? [root] : [],
+        maxDist: (window.HKRuntime && window.HKRuntime.fpGovernor && window.HKRuntime.fpGovernor.INTERACT_REACH) || 2.15,
+        hostKind: 'studio',
+        hitObject: firstHit0 && firstHit0.object || null,
+        hit: firstHit0 || null,
+        distance: firstHit0 ? firstHit0.distance : Infinity,
+        hitPoint: firstHit0 && firstHit0.point || null,
+        state,
+        fp: state,
+        holder: state,
+        heldSlot,
+      };
+    }
+
+    function studioGovernorRunOptions(ctx, root) {
+      const firstHit = ctx && ctx.hit;
+      return Object.assign({}, ctx, {
+        onSeat: (act, cc) => {
+          if (act && act.root) sitOnBench(act.root, (cc && cc.hitPoint) || (firstHit && firstHit.point) || null);
+          return { handled: true, kind: 'seat' };
+        },
+        onTetherPickup: (tether, act) => {
+          const node = (firstHit && firstHit.object) || null;
+          state.heldTether = { root: act.root, tether, node };
+          const wp = new T.Vector3();
+          heldSlot.getWorldPosition(wp);
+          if (typeof tether.updatePlayerHandWorld === 'function') tether.updatePlayerHandWorld(wp, state.yaw);
+          return { handled: true, feedback: tether.pickupToast || `已拿起「${tether.label || '连线听筒'}」` };
+        },
+        onPickupPortable: (act) => {
+          const hcP = window.HKRuntime && window.HKRuntime.heldController;
+          let ok = false;
+          if (hcP && typeof hcP.pickup === 'function' && act && act.root) {
+            ok = hcP.pickup({
+              kind: 'hk_portable',
+              root: act.root,
+              mesh: act.root,
+              heldSlot,
+              label: act.label || act.root.name || '便携物品',
+              holdOffset: { x: 0, y: -0.05, z: 0 },
+              holdRotation: { x: 0.08, y: -0.35, z: 0 },
+            });
+          }
+          return { handled: !!ok, feedback: ok ? `拾取了「${act.label || '便携物品'}」` : '' };
+        },
+      });
+    }
+
     function findBestAction(root) {
       if (state.heldTether) {
         const { tether } = state.heldTether;
@@ -74775,23 +76688,6 @@ float hkCanopyNoise(vec3 p) {
       const sim = root.userData && root.userData.__containerPhysics;
       const tSim = root.userData && root.userData.__tabletopPhysics;
       const el = (studio.getElectronic && studio.getElectronic()) || (root.userData && (root.userData.electronic || root.userData.electronicInteract));
-
-      // [Stage 3] 容器协议 E：委托共享 protocols.dispatchProtocol('INTERACT') 开合盖/拾取/装填
-      if (root.userData && (root.userData.containerSpec || root.userData.__hkContainerCtx) && !tSim && window.HKRuntime && window.HKRuntime.protocols && typeof window.HKRuntime.protocols.dispatchProtocol === 'function') {
-        const protoC = window.HKRuntime.protocols;
-        const clsC = _ir && typeof _ir.classifyTarget === 'function' ? _ir.classifyTarget(root, hits[0] && hits[0].object) : null;
-        return {
-          label: (_ir && clsC && typeof _ir.formatPrompt === 'function')
-            ? _ir.formatPrompt(clsC)
-            : `[E] 交互「${(root.userData.containerSpec && root.userData.containerSpec.label) || root.name || '容器'}」  ·  [Q] 倾倒/推倒`,
-          run: () => {
-            const dpC = protoC.dispatchProtocol('INTERACT', root, {
-              camera: fpCamera, fp: state, state, raycaster, hitObject: hits[0] && hits[0].object,
-            });
-            if (dpC && dpC.feedback) showToast(dpC.feedback, 1600);
-          },
-        };
-      }
 
       function makeHingeAction(it, parentBody) {
         const curTarget = it._targetVal !== undefined ? it._targetVal : (it.value || 0);
@@ -75166,6 +77062,28 @@ float hkCanopyNoise(vec3 p) {
         }
       }
 
+      // [Slice 2] Single-engine governor delegation: 直接命中 HKProps 动作统一由 fpGovernor 解析与执行
+      const _gov = window.HKRuntime && window.HKRuntime.fpGovernor;
+      if (_gov && typeof _gov.resolveAction === 'function' && root) {
+        const _govCtx = makeStudioGovernorCtx(root, hits);
+        const _govAct = _gov.resolveAction(_govCtx);
+        if (_govAct && _govAct.kind !== 'provider') {
+          return {
+            label: _govAct.prompt || (_ir && typeof _ir.formatPrompt === 'function' ? _ir.formatPrompt(_govAct) : `[E] ${_govAct.label || ''}`),
+            _governorAction: _govAct,
+            run: () => {
+              const _runCtx = studioGovernorRunOptions(_govCtx, root);
+              const _resGov = _gov.executeAction(_govAct, _runCtx);
+              if (_resGov && _resGov.feedback) showToast(_resGov.feedback, 1700);
+              if ((_govAct.kind === 'electronicPart' || _govAct.kind === 'electronic') && typeof window.__syncElectronicUI === 'function') {
+                window.__syncElectronicUI();
+              }
+              return _resGov;
+            },
+          };
+        }
+      }
+
       // 0B) Strict front-to-back Line-of-Sight check for tethered payphone handset (ZERO reaching through closed glass/doors!)
       if (hits.length > 0 && hits[0].distance <= ((window.HKProps && window.HKProps.INTERACT_REACH) || 1.65)) {
         let obj = hits[0].object;
@@ -75462,12 +77380,35 @@ float hkCanopyNoise(vec3 p) {
 
     function triggerInteract() {
       const root = studio.getRoot ? studio.getRoot() : null;
+      const govI = window.HKRuntime && window.HKRuntime.fpGovernor;
+      const tSimRootI = root && root.userData && root.userData.__tabletopPhysics;
+      if (govI && root && !state.heldItem && !state.heldTether && !state.heldPickable && !state.seated && !state.grabbed && !tSimRootI) {
+        const ctxI = makeStudioGovernorCtx(root);
+        ctxI.onFeedback = (msg) => showToast(msg, 1600);
+        const runI = studioGovernorRunOptions(ctxI, root);
+        runI.onFeedback = ctxI.onFeedback;
+        if (typeof govI.handleKey === 'function' && govI.handleKey('KeyE', runI)) {
+          if (typeof window.__syncElectronicUI === 'function') window.__syncElectronicUI();
+          return;
+        }
+      }
       const act = findBestAction(root);
       if (act && typeof act.run === 'function') act.run();
     }
 
     function triggerPush() {
       const root = studio.getRoot ? studio.getRoot() : null;
+      const govP = window.HKRuntime && window.HKRuntime.fpGovernor;
+      const tSimRootP = root && root.userData && root.userData.__tabletopPhysics;
+      if (govP && root && !state.heldItem && !state.heldTether && !state.heldPickable && !state.seated && !state.grabbed && !tSimRootP) {
+        const ctxP = makeStudioGovernorCtx(root);
+        ctxP.onFeedback = (msg) => showToast(msg, 1600);
+        const runP = studioGovernorRunOptions(ctxP, root);
+        runP.onFeedback = ctxP.onFeedback;
+        runP.dirX = -Math.sin(state.yaw);
+        runP.dirZ = -Math.cos(state.yaw);
+        if (typeof govP.handleKey === 'function' && govP.handleKey('KeyQ', runP)) return;
+      }
       // Class A: libraryBookshelf [Q] push ladder along brass rail (strict direct hit <= 2.2m)
       if (root && root.userData && root.userData.climbableLadder) {
         const lad = root.userData.climbableLadder;
@@ -75993,7 +77934,8 @@ float hkCanopyNoise(vec3 p) {
 
       // Class A: Active ladder climbing (delegated to shared HKRuntime.protocols.stepLadder; Space dismounts!)
       if (state.onLadder && state.onLadder.lad && state.onLadder.root && window.HKRuntime && window.HKRuntime.protocols && typeof window.HKRuntime.protocols.stepLadder === 'function') {
-        window.HKRuntime.protocols.stepLadder(dt, keys, { state, fp: state, arbiter: window.HKRuntime.inputArbiter });
+        window.HKRuntime.protocols.stepLadder(keys, dt, { state, fp: state, arbiter: window.HKRuntime.inputArbiter });
+        state._ladderStepFrame = window.__HIKARI_FRAME_ID || 0;
       } else {
       // Vertical physics (gravity + jump + climbable / heavy-prop landing)
       const prevStY = state.y;
@@ -76751,6 +78693,6 @@ float hkCanopyNoise(vec3 p) {
   else window.addEventListener('DOMContentLoaded', () => setTimeout(initFPMode, 0));
 })();
 </script>
-<!-- HIKARI_PROP_STUDIO_SHA256: 26bf09e65592bdb4b0733abee03b76f902ec93d6823ed98c59f51991879b33f9 -->
+<!-- HIKARI_PROP_STUDIO_SHA256: 1db728658d3486acc231f0586276a0091e7bedfb4dcb853a160960391ba88cbc -->
 </body>
 </html>

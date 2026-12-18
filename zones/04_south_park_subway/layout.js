@@ -216,7 +216,7 @@ window.__hkParkPhoneEntry = (window.HKRuntime && window.HKRuntime.lifecycle && w
 
 // [HKProps 统一资产库重构] 锈蚀破败昭和儿童滑梯改由 HKProps.buildParkSlide 构建（自带 10 个立柱/扶梯/平台/滑槽多图元碰撞体）
   const { root: slide } = zone04Adopt(southPark, HKProps.buildParkSlide(southPark, {
-    variant: 'metalSlide', x: -4.60, y: 0.09, z: 12.60, rx: 0.055, ry: -0.18, rz: -0.092,
+    variant: 'metalSlide', x: -4.60, y: 0.075, z: 12.60, rx: 0, ry: -0.18, rz: 0,
     seed: 411, weathering: 0.78, name: '锈蚀破败儿童滑梯',
   }));
 
@@ -729,6 +729,73 @@ zone04Adopt(subwayG, HKProps.buildGroundFlora(subwayG, { variant: 'fern', x:  1.
 if (typeof lightShaft === 'function') {
   lightShaft({ top: [5.4, 2.4, 9.6], low: [7.6, -3.25, 10.2], r: [0.22, 0.75], power: 0.30 }, 7);
 }
+
+// ----------------------------------------------------------------------------
+// [Slice 3] Zone-04 Walkable Heightfield: sandbox stone torus rim, 7 stepping stone slabs &
+// collapsed-wall fallen rubble slabs (registered via HikarizakaZoneAPI.registerFloorHeight).
+// ----------------------------------------------------------------------------
+  // 实际渲染的旧沙坑石环 (-2.2, 11.4, R=1.22, tube=0.16) 纳入可行走高程场
+  const sandboxTorus = {
+    x: -2.2, z: 11.4, major: 1.22, tube: 0.16, ringY: 0.20, pitY: 0.18,
+  };
+  const steppingSlabs = [];
+  for (let i = 0; i < 7; i++) {
+    steppingSlabs.push({
+      x: -1.1 + Math.sin(i * 0.9) * 0.45,
+      z: 9.8 + i * 1.05,
+      ry: (i % 2 - 0.5) * 0.13,
+      hx: 0.625,
+      hz: 0.41,
+      topY: 0.175,
+    });
+  }
+  const collapsedWallSlabs = [
+    { x: -6.72, z: 15.35, ry: 0.0, hx: 0.55, hz: 0.62, topY: 0.19 },
+    { x: -6.64, z: 15.23, ry: 0.14, hx: 0.52, hz: 0.64, topY: 0.19 },
+    { x: -6.56, z: 16.23, ry: -0.22, hx: 0.43, hz: 0.60, topY: 0.185 },
+  ];
+  const ZONE04_FLOOR_BOUNDS = { x: [-7.25, 3.15], z: [9.05, 17.85] };
+  function zone04FloorHeight(x, z, curY) {
+    const refY = Number.isFinite(curY) ? curY : 0;
+    if (refY > 1.05 || refY < -1.5) return null;
+    let best = -Infinity;
+    for (let i = 0; i < steppingSlabs.length; i++) {
+      const s = steppingSlabs[i];
+      const dx = x - s.x, dz = z - s.z;
+      const c = Math.cos(s.ry), sn = Math.sin(s.ry);
+      const lx = dx * c - dz * sn;
+      const lz = dx * sn + dz * c;
+      if (Math.abs(lx) <= s.hx && Math.abs(lz) <= s.hz && s.topY > best) best = s.topY;
+    }
+    for (let i = 0; i < collapsedWallSlabs.length; i++) {
+      const s = collapsedWallSlabs[i];
+      const dx = x - s.x, dz = z - s.z;
+      const c = Math.cos(s.ry), sn = Math.sin(s.ry);
+      const lx = dx * c - dz * sn;
+      const lz = dx * sn + dz * c;
+      if (Math.abs(lx) <= s.hx && Math.abs(lz) <= s.hz && s.topY > best) best = s.topY;
+    }
+    {
+      const dx = x - sandboxTorus.x, dz = z - sandboxTorus.z;
+      const dist = Math.hypot(dx, dz);
+      const dr = Math.abs(dist - sandboxTorus.major);
+      let y = null;
+      if (dr <= sandboxTorus.tube + 0.02) {
+        y = sandboxTorus.ringY + Math.sqrt(Math.max(0, sandboxTorus.tube * sandboxTorus.tube - dr * dr));
+      } else if (dist < sandboxTorus.major - sandboxTorus.tube) {
+        y = sandboxTorus.pitY;
+      }
+      if (y !== null && y > best) best = y;
+    }
+    return best > -Infinity ? best : null;
+  }
+  if (window.HikarizakaZoneAPI) {
+    if (typeof window.HikarizakaZoneAPI.registerFloorHeight === 'function') {
+      window.HikarizakaZoneAPI.registerFloorHeight(ZONE04_FLOOR_BOUNDS, zone04FloorHeight);
+    } else if (typeof window.HikarizakaZoneAPI.registerFloorProvider === 'function') {
+      window.HikarizakaZoneAPI.registerFloorProvider(ZONE04_FLOOR_BOUNDS, zone04FloorHeight);
+    }
+  }
 
 // ----------------------------------------------------------------------------
 // 4B. [从 06 区归位] 公园草坪自然过渡边 + 地铁口东侧过渡荒地长椅/垃圾桶/易拉罐/安全锥 (x: 3.1..14.4, z: 8.6..17.85)

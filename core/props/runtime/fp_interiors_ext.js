@@ -1967,9 +1967,12 @@
       // ==================== PACK 08: park_playground ====================
       if (packId === 'park_playground') {
         if (propId === 'parkSlide' && Array.isArray(root.userData.colliders)) {
-          // Mark ladder steps, top deck & slide chute climbable so player can ascend & slide down
+          // [Slice 3] buildParkSlide authors exact climbable deck/chute/landing + solid guardrails/rails;
+          // preserve explicit kinds and only mirror the climbable flag on authored climbable colliders.
           for (const c of root.userData.colliders) {
-            if (c.size || c.half || c.type === 'obb' || c.type === 'box') c.climbable = true;
+            if (!c) continue;
+            if (c.kind === 'climbable') c.climbable = true;
+            else if (!c.kind && (c.size || c.half || c.type === 'obb' || c.type === 'box')) c.climbable = true;
           }
         }
       }

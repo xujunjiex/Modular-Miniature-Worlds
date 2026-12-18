@@ -1309,6 +1309,23 @@
     return out;
   }
 
+  // [Slice 3] Exact local top-face ramp height for tilted climbable OBBs (e.g. sloped parkSlide chute)
+  function _queryTiltedObbRampY(c, x, z, curY, maxStep, pad) {
+    if (!c || !c.uy || !c.ux || !c.uz) return -Infinity;
+    if (!(Math.abs(c.uy.y) < 0.995 && Math.abs(c.uy.y) > 0.25)) return -Infinity;
+    const tx = c.center.x + c.uy.x * c.hy;
+    const ty = c.center.y + c.uy.y * c.hy;
+    const tz = c.center.z + c.uy.z * c.hy;
+    let surfY = ty - ((x - tx) * c.uy.x + (z - tz) * c.uy.z) / c.uy.y;
+    if (!Number.isFinite(surfY)) return -Infinity;
+    surfY = Math.max(c.y0, Math.min(c.y1, surfY));
+    const vx = x - c.center.x, vy = surfY - c.center.y, vz = z - c.center.z;
+    const lx = vx * c.ux.x + vy * c.ux.y + vz * c.ux.z;
+    const lz = vx * c.uz.x + vy * c.uz.y + vz * c.uz.z;
+    if (Math.abs(lx) <= c.hx + pad && Math.abs(lz) <= c.hz + pad && surfY <= curY + maxStep) return surfY;
+    return -Infinity;
+  }
+
   function queryClimbableTopY(x, z, curY, maxStep, colliders) {
     let best = -Infinity;
     const pad = 0.06;
@@ -1316,13 +1333,21 @@
       const c = colliders[i];
       if (!c || c.kind !== 'climbable') continue;
       if (c.y1 <= best) continue;
-      if (c.shape !== 'sphere' && c.y1 > curY + maxStep) continue;
+      const tiltedObb = c.shape === 'obb' && !!(c.uy && c.ux && c.uz) &&
+        Math.abs(c.uy.y) < 0.995 && Math.abs(c.uy.y) > 0.25;
+      // Tilted climbable OBBs are sampled by their exact local top plane, never rejected by peak c.y1
+      if (!tiltedObb && c.shape !== 'sphere' && c.y1 > curY + maxStep) continue;
       if (x < c.x0 - pad || x > c.x1 + pad || z < c.z0 - pad || z > c.z1 + pad) continue;
       if (c.shape === 'obb') {
-        const vx = x - c.center.x, vz = z - c.center.z;
-        const lx = vx * c.ux.x + vz * c.ux.z;
-        const lz = vx * c.uz.x + vz * c.uz.z;
-        if (Math.abs(lx) <= c.hx + pad && Math.abs(lz) <= c.hz + pad) best = c.y1;
+        if (tiltedObb) {
+          const surfY = _queryTiltedObbRampY(c, x, z, curY, maxStep, pad);
+          if (surfY > best) best = surfY;
+        } else {
+          const vx = x - c.center.x, vz = z - c.center.z;
+          const lx = vx * c.ux.x + vz * c.ux.z;
+          const lz = vx * c.uz.x + vz * c.uz.z;
+          if (Math.abs(lx) <= c.hx + pad && Math.abs(lz) <= c.hz + pad) best = c.y1;
+        }
       } else if (c.shape === 'cylinder' || c.shape === 'capsule') {
         const dx = c.p1.x - c.p0.x, dz = c.p1.z - c.p0.z;
         const l2 = dx * dx + dz * dz;
@@ -1385,6 +1410,12 @@
     for (const c of colliders) {
       // 可踩踏表面在迈步高度内 (<= 0.50m) 由 queryClimbableTopY 承托，绝不作水平墙阻挡玩家！
       if (c.kind === 'climbable' && (c.y1 <= py0 + 0.50 || c.shape === 'sphere')) continue;
+      // [Slice 3] 倾斜可踩踏 OBB（滑梯滑道）按真实局部坡面高度判定，低处可直接踩上/滑下，绝不当作水平墙！
+      if (c.kind === 'climbable' && c.shape === 'obb' && c.uy && c.ux && c.uz &&
+          Math.abs(c.uy.y) < 0.995 && Math.abs(c.uy.y) > 0.25) {
+        const rampY = queryClimbableTopY(ent.x, ent.z, py0, 0.50, [c]);
+        if (Number.isFinite(rampY) && rampY <= py0 + 0.50) continue;
+      }
       // 粗筛世界包围盒
       if (py1 <= c.y0 || py0 >= c.y1) continue;
       if (ent.x + r <= c.x0 || ent.x - r >= c.x1 || ent.z + r <= c.z0 || ent.z - r >= c.z1) continue;

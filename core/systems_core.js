@@ -988,9 +988,10 @@ const Physics3D = (() => {
       return Math.abs(pr.position.x - qx) <= pad && Math.abs(pr.position.z - qz) <= pad;
     };
   function getFloorHeight(x, z, curY, forDynamicProp = false) {
+    let extProviderY = null;
     if (window.HikarizakaZoneAPI) {
       const extY = window.HikarizakaZoneAPI.queryFloorHeight(x, z, curY);
-      if (extY !== null) return extY;
+      if (extY !== null && extY !== undefined && Number.isFinite(extY)) extProviderY = extY;
     }
     // 书店地下室登上圆形排水涵管的 3 级平滑石阶过渡 (x: 10.65..12.15, z: -7.25..-5.95)
     if (curY < -1.35 && x >= 10.65 && x <= 12.15 && z >= -7.25 && z <= -5.95) {
@@ -1096,6 +1097,9 @@ const Physics3D = (() => {
         if (topY > -5.0 && (!onWestSidewalk || topY <= curY + 0.42)) cands.push(topY);
       }
     }
+    // [Slice 3] 分区高度场提供者（沙坑石环/踏步石/断墙碎板）作为候选面参与统一高程合成，
+    // 绝不提前 return 旁路 HKProps.queryClimbableTopY（否则滑梯斜道/平台被地面高度覆盖！）
+    if (extProviderY !== null) cands.push(extProviderY);
     let best = -5.5;
     for (const h of cands) if (h <= curY + 0.48 && h > best) best = h;
     return best > -5.0 ? best : (cands.length ? Math.min(...cands) : 0.08);
@@ -1573,6 +1577,16 @@ const Physics3D = (() => {
     }
   }
 
+  // [Slice 3] 倾斜可踩踏 HKProps OBB（如 parkSlide 滑道）在玩家 XZ 处坡面高度可踩踏则不作水平墙
+  function _isWalkableClimbableRamp(dc, x, z, yBase) {
+    if (!dc || dc.kind !== 'climbable' || dc.shape !== 'obb' || !dc.uy) return false;
+    if (!(Math.abs(dc.uy.y) < 0.995 && Math.abs(dc.uy.y) > 0.25)) return false;
+    const hkpQ = window.HKProps;
+    if (!hkpQ || typeof hkpQ.queryClimbableTopY !== 'function') return false;
+    const rampY = hkpQ.queryClimbableTopY(x, z, yBase, 0.52, [dc]);
+    return Number.isFinite(rampY) && rampY <= yBase + 0.52;
+  }
+
   // [v3.0] 同源 KCC (collide-and-slide + Swept CCD + 三段迈步 + 45°坡度 + MTD 去嵌)
   function moveAndSlideKCC(ent, moveDX, moveDZ, r, yBase, height, dt) {
     if (!Number.isFinite(r)) r = (ent && Number.isFinite(ent.radius)) ? ent.radius : 0.30;
@@ -1660,6 +1674,7 @@ const Physics3D = (() => {
       if (!dc) continue;
       // 可踩踏表面在迈步高度内 (<= 0.52m) 或球冠岩石由 queryClimbableTopY 承托，绝不作水平阻挡墙！
       if (dc.kind === 'climbable' && dc.y1 <= yBase + 0.52) continue;
+      if (_isWalkableClimbableRamp(dc, ent.x, ent.z, yBase)) continue;
       if (dc.shape === 'cylinder' || dc.shape === 'capsule') {
         const p0x = dc.p0 ? dc.p0.x : dc.ax;
         const p0y = dc.p0 ? dc.p0.y : dc.y0;
@@ -3488,8 +3503,9 @@ const FPController = (() => {
     }
 
     if (_onLadderNow) {
-      // 攀爬书架木梯：由共享 HKRuntime.protocols.stepLadder 驱动 W/S 上下 · A/D 滑移 · Space 跳离
-      window.HKRuntime.protocols.stepLadder(dt, keys, { fp, arbiter: window.HKRuntime.inputArbiter });
+      // 攀爬木梯（书架木梯 + parkSlide 滑梯爬梯）：由共享 HKRuntime.protocols.stepLadder 驱动 W/S 上下 · A/D 滑移 · Space 跳离
+      window.HKRuntime.protocols.stepLadder(keys, dt, { fp, arbiter: window.HKRuntime.inputArbiter });
+      fp._ladderStepFrame = window.__HIKARI_FRAME_ID || 0;
       fp.vy = 0;
       fp.onGround = true;
     } else if (fp.inSwim && nWater) {
@@ -3644,7 +3660,8 @@ const FPController = (() => {
 
     // 攀爬木梯最终位置以共享 stepLadder 输出为准（防 KCC/接触解算把玩家推离梯面）
     if (_onLadderNow && fp.onLadder && window.HKRuntime && HKRuntime.protocols && typeof HKRuntime.protocols.stepLadder === 'function') {
-      HKRuntime.protocols.stepLadder(0, {}, { fp, arbiter: HKRuntime.inputArbiter });
+      HKRuntime.protocols.stepLadder({}, 0, { fp, arbiter: HKRuntime.inputArbiter });
+      fp._ladderStepFrame = window.__HIKARI_FRAME_ID || 0;
     }
     // 纯手动蹲伏眼高 + 水下潜伏柔和眼高
     const targetEyeH = fp.crouch ? 0.78 : (fp.inSwim ? 1.25 : FP_KCC.standEyeH);

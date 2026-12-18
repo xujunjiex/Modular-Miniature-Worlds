@@ -3204,7 +3204,8 @@
 
       // Class A: Active ladder climbing (delegated to shared HKRuntime.protocols.stepLadder; Space dismounts!)
       if (state.onLadder && state.onLadder.lad && state.onLadder.root && window.HKRuntime && window.HKRuntime.protocols && typeof window.HKRuntime.protocols.stepLadder === 'function') {
-        window.HKRuntime.protocols.stepLadder(dt, keys, { state, fp: state, arbiter: window.HKRuntime.inputArbiter });
+        window.HKRuntime.protocols.stepLadder(keys, dt, { state, fp: state, arbiter: window.HKRuntime.inputArbiter });
+        state._ladderStepFrame = window.__HIKARI_FRAME_ID || 0;
       } else {
       // Vertical physics (gravity + jump + climbable / heavy-prop landing)
       const prevStY = state.y;

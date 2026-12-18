@@ -91,19 +91,50 @@
   // =========================================================================
   // 共享可攀爬木梯控制器（Orbit/FP/Seated/Ladder 显式模式栈唯一所有权）
   // =========================================================================
+  // 纯数组矩阵变换（列主序 Matrix4.elements），不依赖 THREE 构造器，最小无头上下文安全
+  function _applyMat4XYZ(mat, x, y, z) {
+    const e = mat && mat.elements;
+    if (!e || e.length < 16) return { x, y, z };
+    return {
+      x: e[0] * x + e[4] * y + e[8] * z + e[12],
+      y: e[1] * x + e[5] * y + e[9] * z + e[13],
+      z: e[2] * x + e[6] * y + e[10] * z + e[14],
+    };
+  }
+
   function enterLadder(root, lad, ctx) {
-    const c = ctx || {};
+    let c = ctx || {};
+    let ladder = lad || null;
+    // [Slice 3] Overload enterLadder(root, ctx): resolve root.userData.climbableLadder when only ctx is passed
+    if (ctx === undefined && ladder && typeof ladder === 'object' &&
+        !ladder.node && !ladder.axis && !ladder.topY &&
+        (ladder.fp || ladder.state || ladder.holder || ladder.ctx || ladder.arbiter)) {
+      c = ladder;
+      ladder = (root && root.userData && root.userData.climbableLadder) || null;
+    } else if (!ladder && ctx === undefined && root && root.userData && root.userData.climbableLadder) {
+      ladder = root.userData.climbableLadder;
+    }
     const holder = c.fp || c.state || c.holder || (c.ctx && (c.ctx.fp || c.ctx.state)) || null;
-    if (!root || !lad || !holder) return false;
+    if (!root || !ladder || !holder) return false;
     if (holder.onLadder) return false;
-    holder.onLadder = { root, lad };
+    let baseY = Number.isFinite(holder.y) ? holder.y : null;
+    try {
+      const anchor = (ladder.node && ladder.node.parent) ? ladder.node.parent : root;
+      if (anchor && typeof anchor.updateMatrixWorld === 'function') anchor.updateMatrixWorld(true);
+      if (baseY === null) {
+        const aw = _applyMat4XYZ(anchor && anchor.matrixWorld, 0, 0, 0);
+        if (Number.isFinite(aw.y)) baseY = aw.y;
+      }
+    } catch (_e) {}
+    if (baseY === null) baseY = 0;
+    holder.onLadder = { root, lad: ladder, baseY };
     if (Number.isFinite(holder.vy)) holder.vy = 0;
     if (typeof holder.onGround === 'boolean') holder.onGround = true;
     const arb = c.arbiter || HKRuntime.inputArbiter;
     if (arb && typeof arb.pushMode === 'function') {
-      arb.pushMode('ladder', { allowRmbDrag: true, allowPointerLock: true, allowWasd: true });
+      try { arb.pushMode('ladder', { allowRmbDrag: true, allowPointerLock: true, allowWasd: true }); } catch (_e) {}
     }
-    return true;
+    return { handled: true, kind: 'climbableLadder', action: 'enter', label: ladder.label || '木梯' };
   }
 
   function exitLadder(ctx) {
@@ -114,7 +145,9 @@
       if (c.boostJump && Number.isFinite(holder.vy)) holder.vy = 2.6;
     }
     const arb = c.arbiter || HKRuntime.inputArbiter;
-    if (arb && typeof arb.popMode === 'function') arb.popMode('ladder');
+    if (arb && typeof arb.popMode === 'function') {
+      try { arb.popMode('ladder'); } catch (_e) {}
+    }
     return true;
   }
 
@@ -135,12 +168,19 @@
     return false;
   }
 
-  function stepLadder(dt, keys, ctx) {
-    const T = _T();
+  function stepLadder(keys, dt, ctx) {
+    // Accept canonical (keys, dt, ctx) and legacy (dt, keys, ctx) call order safely
+    let K = keys, stepDt = dt;
+    if (typeof K === 'number' || (K !== undefined && K !== null && typeof K !== 'object')) {
+      const legacyDt = K;
+      K = stepDt;
+      stepDt = legacyDt;
+    }
+    K = K || {};
+    stepDt = Number.isFinite(stepDt) ? Math.max(0, stepDt) : 0;
     const c = ctx || {};
-    const holder = c.fp || c.state || c.holder || null;
-    if (!T || !holder || !holder.onLadder) return false;
-    const K = keys || {};
+    const holder = c.fp || c.state || c.holder || (c.ctx && (c.ctx.fp || c.ctx.state)) || null;
+    if (!holder || !holder.onLadder) return false;
     const lad = holder.onLadder.lad;
     const root = holder.onLadder.root;
     if (!root || !lad) { exitLadder(c); return false; }
@@ -151,30 +191,70 @@
     }
     const climbInput = ((K['KeyW'] || K['ArrowUp']) ? 1 : 0) - ((K['KeyS'] || K['ArrowDown']) ? 1 : 0);
     const slideInput = ((K['KeyD'] || K['ArrowRight']) ? 1 : 0) - ((K['KeyA'] || K['ArrowLeft']) ? 1 : 0);
-    const maxClimbY = Math.max(0.5, (lad.topY || 2.2) - 0.55);
+    const baseY = Number.isFinite(holder.onLadder.baseY) ? holder.onLadder.baseY
+      : (Number.isFinite(holder.y) ? holder.y : 0);
+    let localY = Math.max(0, (Number(holder.y) || 0) - baseY);
+    const isX = lad.axis === 'x';
+    const topY = Number.isFinite(lad.topY) ? lad.topY : 2.2;
+    const railY = Math.max(0.2, Number.isFinite(lad.railY) ? lad.railY : 2.0);
+    // X-axis parkSlide ladders allow climbing all the way to topY (auto-dismount); Z-axis bookshelf ladders keep 0.55m headroom stop
+    const maxClimbY = isX ? Math.max(0.5, topY) : Math.max(0.5, topY - 0.55);
     if (climbInput !== 0) {
-      holder.y = Math.max(0, Math.min(maxClimbY, (Number(holder.y) || 0) + climbInput * 1.45 * dt));
+      localY = Math.max(0, Math.min(maxClimbY, localY + climbInput * 1.45 * stepDt));
     }
+    const anchor = (lad.node && lad.node.parent) ? lad.node.parent : root;
+    if (typeof root.updateMatrixWorld === 'function') root.updateMatrixWorld(true);
+    if (anchor && anchor !== root && typeof anchor.updateMatrixWorld === 'function') anchor.updateMatrixWorld(true);
+    const mat = (anchor && anchor.matrixWorld) ? anchor.matrixWorld : (root && root.matrixWorld);
+    // [Slice 3] X-axis parkSlide ladder: auto-dismount onto the slide's top platform when reaching top
+    if (isX && climbInput > 0 && Array.isArray(lad.topPlatformPos) && lad.topPlatformPos.length >= 3 && localY >= topY - 0.12) {
+      const tp = lad.topPlatformPos;
+      const wp = _applyMat4XYZ(mat, Number(tp[0]) || 0, Number(tp[1]) || 0, Number(tp[2]) || 0);
+      holder.x = wp.x;
+      holder.y = wp.y;
+      holder.z = wp.z;
+      if (Number.isFinite(holder.vy)) holder.vy = 0;
+      holder.onGround = true;
+      exitLadder(c);
+      return true;
+    }
+    const exitingToGround = (localY <= 0.02 && climbInput < 0);
+    if (exitingToGround) localY = 0;
     holder.vy = 0;
     holder.onGround = true;
     if (slideInput !== 0 && lad.slideInteractable && typeof lad.slideInteractable.nudgeX === 'function') {
-      lad.slideInteractable.nudgeX(slideInput * 0.65 * dt);
+      lad.slideInteractable.nudgeX(slideInput * 0.65 * stepDt);
     }
-    const frac = Math.max(0, Math.min(1, (Number(holder.y) || 0) / Math.max(0.2, lad.railY || 2.0)));
-    const localX = lad.node ? lad.node.position.x : 0;
-    const localZ = (Number(lad.footZ) || 0) + ((Number(lad.railZ) || 0) - (Number(lad.footZ) || 0)) * frac + 0.34;
-    root.updateMatrixWorld(true);
-    const anchor = (lad.node && lad.node.parent) ? lad.node.parent : root;
-    if (anchor && anchor.matrixWorld) {
-      const wp = new T.Vector3(localX, Number(holder.y) || 0, localZ).applyMatrix4(anchor.matrixWorld);
-      holder.x = wp.x;
-      holder.z = wp.z;
+    const frac = Math.max(0, Math.min(1, localY / railY));
+    const footZ = Number.isFinite(lad.footZ) ? lad.footZ : 0;
+    const railZ = Number.isFinite(lad.railZ) ? lad.railZ : footZ;
+    const nodeX = (lad.node && lad.node.position && Number.isFinite(lad.node.position.x)) ? lad.node.position.x : 0;
+    const footX = Number.isFinite(lad.footX) ? lad.footX : nodeX;
+    const railX = Number.isFinite(lad.railX) ? lad.railX : nodeX;
+    let localX, localZ;
+    if (isX) {
+      // Interpolate localX footX -> railX and apply 0.30m standing clearance on the entry side (-X for parkSlide)
+      const entrySide = (footX > railX) ? 1 : -1;
+      localX = footX + (railX - footX) * frac + entrySide * 0.30;
+      localZ = footZ + (railZ - footZ) * frac;
+    } else {
+      localX = nodeX;
+      localZ = footZ + (railZ - footZ) * frac + 0.34;
     }
-    if ((Number(holder.y) || 0) <= 0.005 && climbInput < 0) {
+    const anchorWorld = _applyMat4XYZ(mat, 0, 0, 0);
+    const wp = _applyMat4XYZ(mat, localX, localY, localZ);
+    holder.x = wp.x;
+    holder.z = wp.z;
+    holder.y = wp.y + (baseY - anchorWorld.y);
+    if (exitingToGround) {
+      holder.y = baseY;
+      if (Number.isFinite(holder.vy)) holder.vy = 0;
+      holder.onGround = true;
       exitLadder(c);
+      return true;
     }
     const cam = c.camera || c.fpCamera || null;
-    if (cam && c.syncCamera === true) {
+    if (cam && c.syncCamera === true && cam.position && typeof cam.position.set === 'function') {
       cam.position.set(holder.x, holder.y + (holder.eyeH || 1.48), holder.z);
     }
     return true;

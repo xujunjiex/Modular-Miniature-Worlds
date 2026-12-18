@@ -332,5 +332,107 @@ console.log('\n=== Slice 2: Single-Engine FP Governor Dual-Host Parity & Legacy 
   check(!/toggleSit\s*\(\s*['"]swing['"]\s*\)/.test(sysSrc2), 'core/systems_core.js purged duplicate legacy swing toggleSit override');
 }
 
+// ============================================================================
+// SLICE 3 — Seam 3: Navigable Climbable Slide, Flush Grounding & Zone-04 Terrain
+// ============================================================================
+console.log('\n=== Slice 3: Navigable Climbable Slide, Flush Grounding & Zone-04 Terrain ===');
+{
+  const { win, ctx } = makeBaseSandbox();
+  // Minimal THREE stub needed by shared_props.js queryClimbableTopY / protocol_handlers.js
+  class Vec3 {
+    constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
+    set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }
+    copy(v) { this.x = v.x; this.y = v.y; this.z = v.z; return this; }
+    clone() { return new Vec3(this.x, this.y, this.z); }
+    add(v) { this.x += v.x; this.y += v.y; this.z += v.z; return this; }
+    sub(v) { this.x -= v.x; this.y -= v.y; this.z -= v.z; return this; }
+    subVectors(a, b) { this.x = a.x - b.x; this.y = a.y - b.y; this.z = a.z - b.z; return this; }
+    multiplyScalar(s) { this.x *= s; this.y *= s; this.z *= s; return this; }
+    length() { return Math.hypot(this.x, this.y, this.z); }
+    normalize() { const l = this.length() || 1; this.x /= l; this.y /= l; this.z /= l; return this; }
+    applyMatrix4(m) {
+      const e = m.elements || [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1];
+      const x = this.x, y = this.y, z = this.z;
+      this.x = e[0]*x + e[4]*y + e[8]*z + e[12];
+      this.y = e[1]*x + e[5]*y + e[9]*z + e[13];
+      this.z = e[2]*x + e[6]*y + e[10]*z + e[14];
+      return this;
+    }
+  }
+  class Mat4 { constructor() { this.elements = [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]; } }
+  class Quat { constructor() { this.x = 0; this.y = 0; this.z = 0; this.w = 1; } setFromEuler() { return this; } }
+  class Box3 { constructor() { this.min = new Vec3(); this.max = new Vec3(); } }
+  class Obj3D { constructor() { this.position = new Vec3(); this.rotation = { x:0, y:0, z:0 }; this.scale = new Vec3(1,1,1); this.quaternion = new Quat(); this.matrixWorld = new Mat4(); this.children = []; this.userData = {}; } updateMatrixWorld() {} }
+  win.THREE = win.T = { Vector3: Vec3, Matrix4: Mat4, Quaternion: Quat, Box3, Object3D: Obj3D, Group: Obj3D, Euler: class {}, Color: class {} };
+  win.HKProps = {};
+
+  loadScriptInSandbox('core/shared_props.js', ctx);
+  loadScriptInSandbox('core/runtime/input_arbiter.js', ctx);
+  loadScriptInSandbox('core/runtime/protocol_handlers.js', ctx);
+
+  // 3.1 Tilted chute OBB ramp height sampling in HKProps.queryClimbableTopY
+  const ang = Math.atan2(0.20 - 1.65, 1.54 - 0.0); // ~ -0.755 rad (exact parkSlide chute slope)
+  const ux = { x: Math.cos(ang), y: Math.sin(ang), z: 0 };
+  const uy = { x: -Math.sin(ang), y: Math.cos(ang), z: 0 };
+  const uz = { x: 0, y: 0, z: 1 };
+  const chuteLen = Math.hypot(1.54, 1.45);
+  const chuteCol = {
+    id: 'slide_chute',
+    kind: 'climbable',
+    shape: 'obb',
+    center: { x: 0.77, y: 0.925, z: 0 },
+    ux, uy, uz,
+    hx: chuteLen * 0.5, hy: 0.03, hz: 0.28,
+    x0: -0.05, x1: 1.60, y0: 0.15, y1: 1.72, z0: -0.30, z1: 0.30,
+  };
+  const midY = win.HKProps.queryClimbableTopY(0.77, 0.0, 0.90, 0.45, [chuteCol]);
+  check(Number.isFinite(midY) && midY > 0.85 && midY < 1.10,
+    `queryClimbableTopY samples sloped chute midpoint surface height ~0.96m instead of flat c.y1=1.72m (got ${midY})`);
+  const lowY = win.HKProps.queryClimbableTopY(1.35, 0.0, 0.25, 0.45, [chuteCol]);
+  check(Number.isFinite(lowY) && lowY > 0.30 && lowY < 0.55,
+    `queryClimbableTopY allows walking/sliding onto lower chute near exit (curY=0.25 -> surfY=${lowY})`);
+
+  // 3.2 protocolHandlers.stepLadder supports X-axis parkSlide ladder & auto-steps onto topPlatformPos at top
+  const ph = win.HKRuntime.protocols;
+  const slideRoot = new Obj3D();
+  const ladNode = new Obj3D();
+  ladNode.parent = slideRoot;
+  const slideLad = {
+    node: ladNode,
+    label: '滑梯爬梯',
+    axis: 'x',
+    topY: 1.69,
+    railY: 1.65,
+    footX: -0.95,
+    railX: -0.72,
+    footZ: 0,
+    railZ: 0,
+    topPlatformPos: [-0.35, 1.69, 0],
+  };
+  slideRoot.userData.climbableLadder = slideLad;
+  const fpStub = { x: -1.1, y: 0.075, z: 0, vy: 0, onGround: true, eyeH: 1.48 };
+  const entRes = ph.enterLadder(slideRoot, { fp: fpStub });
+  check(entRes && entRes.handled && fpStub.onLadder, 'enterLadder mounts parkSlide climbableLadder');
+  for (let s = 0; s < 40; s++) {
+    if (!fpStub.onLadder) break;
+    ph.stepLadder(fpStub.onLadder ? { KeyW: true } : {}, 0.05, { fp: fpStub });
+  }
+  check(!fpStub.onLadder && fpStub.y >= 1.55 && Math.abs(fpStub.x - (-0.35)) < 0.25,
+    `Climbing parkSlide ladder to top dismounts onto top platform (onLadder=${!!fpStub.onLadder}, x=${fpStub.x.toFixed(2)}, y=${fpStub.y.toFixed(2)})`);
+
+  // 3.3 buildParkSlide declares climbableLadder + open walkable platform deck + climbable chute
+  const ppSrc = fs.readFileSync(path.join(ROOT, 'core/props/park_playground.js'), 'utf8');
+  check(/climbableLadder/.test(ppSrc), 'core/props/park_playground.js buildParkSlide exposes climbableLadder protocol');
+
+  // 3.4 Zone-04 parkSlide is placed flat (zero floating tilt) & sandbox torus + 7 stepping slabs have floor height provider
+  const z04Src3 = fs.readFileSync(path.join(ROOT, 'zones/04_south_park_subway/layout.js'), 'utf8');
+  const slideCallMatch = z04Src3.match(/buildParkSlide\s*\([\s\S]{0,260}\)/);
+  const slideCall = slideCallMatch ? slideCallMatch[0] : '';
+  check(slideCall && !/rx:\s*0\.055/.test(slideCall) && !/rz:\s*-0\.092/.test(slideCall),
+    'Zone 04 buildParkSlide removes floating tilt (rx=0, rz=0, flush on park grass)');
+  check(/registerFloorProvider|queryFloorHeight|sandboxRim|steppingSlabs/.test(z04Src3),
+    'Zone 04 registers walkable heightfield support for sandbox stone ring & 7 stepping stone slabs');
+}
+
 console.log(`\nTDD SUMMARY: ${passed} passed, ${failures.length} failed`);
 process.exit(failures.length ? 1 : 0);

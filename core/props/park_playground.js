@@ -1007,7 +1007,8 @@
       cylinder(ladderG, blueMat, [RAIL_X, 1.12, lz], [PLAT_X0, 1.12, lz], 0.014, 6);
     }
     colliders.push(
-      { type: 'box', tag: 'bough', center: [PLAT_X0 - 0.08, 0.85, 0], size: [0.24, 1.74, 0.66] },
+      // 梯架只覆盖平台踏面以下 (y <= 1.24)，绝不挡住平台站立或从梯顶走向平台！
+      { type: 'box', tag: 'bough', kind: 'solid', center: [PLAT_X0 - 0.04, 0.62, 0], size: [0.12, 1.24, 0.66] },
       { type: 'box', tag: 'trunk', center: [PLAT_X0, 0.045, -HALF_W], size: [0.16, 0.09, 0.16] },
       { type: 'box', tag: 'trunk', center: [PLAT_X0, 0.045,  HALF_W], size: [0.16, 0.09, 0.16] },
       { type: 'box', tag: 'trunk', center: [PLAT_X1, 0.045, -HALF_W], size: [0.16, 0.09, 0.16] },
@@ -1033,7 +1034,12 @@
       // 中间安全副横杆
       cylinder(platformG, blueMat, [PLAT_X0, PLAT_Y + 0.21, lz], [PLAT_X1, PLAT_Y + 0.21, lz], 0.014, 6);
     }
-    colliders.push({ type: 'box', tag: 'trunk', center: [(PLAT_X0 + PLAT_X1) * 0.5, PLAT_Y + 0.18, 0], size: [0.72, 0.46, 0.66] });
+    colliders.push(
+      // 可行走顶平台踏面 + 左右薄护栏（梯口 PLAT_X0 与滑道口 PLAT_X1 100% 开放，不封堵上下平台！）
+      { type: 'box', tag: 'climbable', kind: 'climbable', center: [(PLAT_X0 + PLAT_X1) * 0.5, PLAT_Y, 0], size: [0.74, 0.08, 0.66] },
+      { type: 'box', tag: 'trunk', kind: 'solid', center: [(PLAT_X0 + PLAT_X1) * 0.5, PLAT_Y + 0.21, -HALF_W], size: [0.72, 0.42, 0.06] },
+      { type: 'box', tag: 'trunk', kind: 'solid', center: [(PLAT_X0 + PLAT_X1) * 0.5, PLAT_Y + 0.21,  HALF_W], size: [0.72, 0.42, 0.06] }
+    );
 
     // 5) chuteG: 精确衔接顶平台 (PLAT_X1, PLAT_Y) -> 落地段 (1.54, 0.20) + 前支腿贴地 y=0
     const dx = 1.54 - PLAT_X1;
@@ -1060,10 +1066,11 @@
       colliders.push({ type: 'cylinder', tag: 'trunk', a: [1.54, 0.0, lz], b: [1.54, 0.22, lz], radius: 0.036, radialSegs: 8 });
     }
     colliders.push(
-      { type: 'box', tag: 'branch', center: [0, 0, 0], size: [chuteLen, 0.06, 0.56], bindTo: chutePivot },
-      { type: 'box', tag: 'branch', center: [0, 0.095, -0.285], size: [chuteLen, 0.22, 0.05], bindTo: chutePivot },
-      { type: 'box', tag: 'branch', center: [0, 0.095,  0.285], size: [chuteLen, 0.22, 0.05], bindTo: chutePivot },
-      { type: 'box', tag: 'branch', center: [1.66, 0.20, 0], size: [0.28, 0.06, 0.56] }
+      // 斜向滑道底板与落地缓冲垫为可踩踏/滑行斜面 (kind: climbable)；两侧挡边为低矮薄实心导边
+      { type: 'box', tag: 'branch', kind: 'climbable', center: [0, 0, 0], size: [chuteLen, 0.06, 0.56], bindTo: chutePivot },
+      { type: 'box', tag: 'branch', kind: 'solid', center: [0, 0.095, -0.285], size: [chuteLen, 0.22, 0.05], bindTo: chutePivot },
+      { type: 'box', tag: 'branch', kind: 'solid', center: [0, 0.095,  0.285], size: [chuteLen, 0.22, 0.05], bindTo: chutePivot },
+      { type: 'box', tag: 'branch', kind: 'climbable', center: [1.66, 0.20, 0], size: [0.28, 0.06, 0.56] }
     );
     // 无沙坑底盘，对应碰撞体同步移除
 
@@ -1201,6 +1208,19 @@
     });
 
     HKP.bindColliders(root, colliders);
+    // [Slice 3] 可攀爬滑梯爬梯协议：X 轴向脚点->扶手插值、顶部自动踏上顶平台 (topPlatformPos)、Space/WASD 共享步进
+    root.userData.climbableLadder = {
+      node: ladderG,
+      label: '滑梯爬梯',
+      axis: 'x',
+      topY: PLAT_Y + 0.04,
+      railY: PLAT_Y,
+      footX: PLAT_X0 - 0.14,
+      railX: PLAT_X0 - 0.02,
+      footZ: 0,
+      railZ: 0,
+      topPlatformPos: [(PLAT_X0 + PLAT_X1) * 0.5, PLAT_Y + 0.04, 0],
+    };
     return HKP.finalizeProp(root, {
       footings: footingsG, legs: legsG, ladder: ladderG, platform: platformG, chute: chuteG,
     }, 'park_shrine/parkSlide', seed, weathering);

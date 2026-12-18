@@ -2209,6 +2209,14 @@
     const wrTick = _getWR();
     const fpSt = wrTick && wrTick.FPController && (wrTick.FPController.state || wrTick.FPController);
     const fpCam = wrTick && wrTick.fpCamera;
+    // [Slice 3] Main-world active ladder sync: when systems_core FPController has not stepped this frame,
+    // invoke shared HKRuntime.protocols.stepLadder so climbing stays identical across world hosts & Studio.
+    if (inFP && fpSt && fpSt.onLadder && window.HKRuntime && window.HKRuntime.protocols &&
+        typeof window.HKRuntime.protocols.stepLadder === 'function' &&
+        fpSt._ladderStepFrame !== (window.__HIKARI_FRAME_ID || 0)) {
+      window.HKRuntime.protocols.stepLadder({}, 0, { fp: fpSt, state: fpSt, arbiter: window.HKRuntime.inputArbiter });
+      fpSt._ladderStepFrame = window.__HIKARI_FRAME_ID || 0;
+    }
     if (inFP && fpSt && fpCam && !window.__hkBinocularActive) {
       const protoTick = window.HKRuntime && window.HKRuntime.protocols;
       if (_seatAnim && protoTick) {
