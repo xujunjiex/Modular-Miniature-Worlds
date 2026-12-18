@@ -434,5 +434,85 @@ console.log('\n=== Slice 3: Navigable Climbable Slide, Flush Grounding & Zone-04
     'Zone 04 registers walkable heightfield support for sandbox stone ring & 7 stepping stone slabs');
 }
 
+// ============================================================================
+// SLICE 4 — 12-Item Deep Parity & Legacy Purge Regression Gate
+// ============================================================================
+console.log('\n=== Slice 4: 12-Item Deep Parity & Legacy Purge Gate ===');
+{
+  const { win, ctx } = makeBaseSandbox();
+  loadScriptInSandbox('core/runtime/input_arbiter.js', ctx);
+  loadScriptInSandbox('core/runtime/interaction_router.js', ctx);
+  loadScriptInSandbox('core/runtime/held_controller.js', ctx);
+  loadScriptInSandbox('core/runtime/protocol_handlers.js', ctx);
+  loadScriptInSandbox('core/runtime/fp_governor.js', ctx);
+  const gov = win.HKRuntime.fpGovernor;
+
+  // 4.1 Smooth tween animation queue in fpGovernor (door/valve/lid must NOT snap 0->1 in 1 frame!)
+  check(typeof gov.tick === 'function' && typeof gov.animateInteractable === 'function',
+    'fpGovernor exposes smooth tween animation queue (animateInteractable & tick)');
+  if (typeof gov.tick === 'function' && typeof gov.animateInteractable === 'function') {
+    const vals = [];
+    const doorIt = { id: 'door', label: '电话亭折门', value: 0, setValue(v) { this.value = v; vals.push(v); } };
+    const doorRoot = { name: 'phoneBooth', visible: true, userData: { propSource: 'street_municipal/phoneBooth', interactables: [doorIt] } };
+    const act = gov.resolveAction({ root: doorRoot, hitObject: doorRoot, distance: 1.0, hostKind: 'world' });
+    gov.executeAction(act, { hostKind: 'world' });
+    gov.tick(0.05);
+    const midVal = doorIt.value;
+    for (let i = 0; i < 20; i++) gov.tick(0.05);
+    const endVal = doorIt.value;
+    check(midVal > 0.01 && midVal < 0.99 && Math.abs(endVal - 1.0) < 1e-3,
+      `fpGovernor animates mechanical door smoothly over time (mid=${midVal.toFixed(3)}, end=${endVal.toFixed(3)})`);
+  }
+
+  // 4.2 Swing soft-pass respected in Main World KCC + legacy swingSeat push loops purged
+  const sysSrc4 = fs.readFileSync(path.join(ROOT, 'core/systems_core.js'), 'utf8');
+  const unifSrc4 = fs.readFileSync(path.join(ROOT, 'core/hk_world_unifier.js'), 'utf8');
+  check(/swingPendulumId|_swingSoftPassIds/.test(unifSrc4) && /_swingSoftPassIds/.test(sysSrc4),
+    'Main World KCC & broadphase honor swingPendulumId / _swingSoftPassIds (no swing teleport bounce)');
+  check(!/fp\.swingHitCD\s*=\s*0\.45/.test(sysSrc4) && !/swingPhys\.omega\s*\+=\s*Math\.sin/.test(sysSrc4),
+    'systems_core.js purged duplicate legacy swingSeat bump & wind loops');
+
+  // 4.3 Legacy parkStool deleted from systems_core.js (Fig 1)
+  check(!/const\s+parkStool\s*=/.test(sysSrc4) && !/Physics3D\.addBody\(\s*parkStool\b/.test(sysSrc4),
+    'systems_core.js purged legacy parkStool wooden bench & Physics3D body (Fig 1)');
+
+  // 4.4 Park low wall staticBoxes match actual wall height 0.66m (not 0.95m, Fig 6) & coarse subway gate boxes deleted (Fig 7)
+  check(!/x0:\s*-6\.95,\s*x1:\s*-3\.88,\s*y0:\s*0\.0,\s*y1:\s*0\.95/.test(sysSrc4),
+    'systems_core.js park low wall staticBoxes trimmed from 0.95m to actual wall top 0.66m (Fig 6)');
+  check(!/关闭的\s*1\s*号红闸机/.test(sysSrc4) && !/关闭的\s*3、4\s*号红闸机/.test(sysSrc4),
+    'systems_core.js purged giant coarse staticBoxes covering subway turnstile gates (Fig 7)');
+
+  // 4.5 Overturned parkBench disables seatSpec (cannot sit on overturned broken bench!)
+  const smSrc4 = fs.readFileSync(path.join(ROOT, 'core/props/street_municipal.js'), 'utf8');
+  check(/if\s*\(\s*!isOverturned\s*\)\s*\{[\s\S]{0,400}seatSpec/.test(smSrc4) || /!isOverturned[\s\S]{0,120}seatSpec/.test(smSrc4),
+    'buildParkBench disables seatSpec when damageMode is overturned');
+
+  // 4.6 ParkSlide chute widened (>= 0.72m inner clearance for 0.60m FP player)
+  const ppSrc4 = fs.readFileSync(path.join(ROOT, 'core/props/park_playground.js'), 'utf8');
+  const halfWMatch = ppSrc4.match(/const\s+HALF_W\s*=\s*([0-9.]+)/);
+  const halfW = halfWMatch ? parseFloat(halfWMatch[1]) : 0;
+  check(halfW >= 0.40, `buildParkSlide HALF_W >= 0.40m so chute inner width > 0.72m (actual HALF_W=${halfW})`);
+
+  // 4.7 Primitive ButterflyFlower replaced with HKProps foliage_erosion in wildlife_engine.js (Fig 4)
+  const wildSrc4 = fs.readFileSync(path.join(ROOT, 'core/wildlife_engine.js'), 'utf8');
+  check(!/const\s+_bfFlowerCols\s*=/.test(wildSrc4),
+    'wildlife_engine.js replaced primitive ButterflyFlower geometry with HKProps foliage_erosion (Fig 4)');
+
+  // 4.8 Zone-04 legacy purge: produceCrate outside sandbox (Fig 2), no addPierCanEntry / flat leafInst confetti (Fig 5), real ticketGate (Fig 7)
+  const z04Src4 = fs.readFileSync(path.join(ROOT, 'zones/04_south_park_subway/layout.js'), 'utf8');
+  const basketMatch = z04Src4.match(/parkBasketV32[\s\S]{0,220}x:\s*([-0-9.]+)[\s\S]{0,80}z:\s*([-0-9.]+)/);
+  const bx = basketMatch ? parseFloat(basketMatch[1]) : -1.85;
+  const bz = basketMatch ? parseFloat(basketMatch[2]) : 10.65;
+  const distToSandbox = Math.hypot(bx - (-2.2), bz - 11.4);
+  check(distToSandbox > 1.65,
+    `Zone-04 parkBasketV32 moved outside sandbox ring (-2.2, 11.4, R=1.22): dist=${distToSandbox.toFixed(2)}m > 1.65m (Fig 2)`);
+  check(!/addPierCanEntry/.test(z04Src4),
+    'Zone-04 purged legacy addPierCanEntry yellow-box wrapper (Fig 5)');
+  check(!/const\s+leafGeo\s*=\s*new\s+T\.PlaneGeometry\(0\.095,\s*0\.056\)/.test(z04Src4),
+    'Zone-04 purged flat orange/red rectangle confetti InstancedMesh (Fig 5)');
+  check(/buildStationGateAndTicket/.test(z04Src4),
+    'Zone-04 replaced hand-built subway turnstiles with HKProps.buildStationGateAndTicket (Fig 7)');
+}
+
 console.log(`\nTDD SUMMARY: ${passed} passed, ${failures.length} failed`);
 process.exit(failures.length ? 1 : 0);
