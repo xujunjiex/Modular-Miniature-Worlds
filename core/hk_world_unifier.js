@@ -399,6 +399,7 @@
       }
 
       if (isDynamicProp) {
+        root.userData.__hkDynamicBody = true;
         // Keep fine-grained Collider IR entries (never collapse hollow containers/furniture into one solid brick!)
         const dynParts = [];
         if (ir && ir.count > 0) {
@@ -479,6 +480,11 @@
       _spatialHash.insertStatic(hkExactBoxes[i]);
     }
 
+    // 1c-2. 注册统一碰撞快照源（KCC 与 [B] 可视化共用同一空间哈希真源）
+    if (pbSync && typeof pbSync.setCollisionSnapshotSource === 'function') {
+      pbSync.setCollisionSnapshotSource({ spatialHash: _spatialHash, getStaticBoxes: () => legacyBoxes });
+    }
+
     // 1d. 挂载宽相查询到 Physics3D.moveAndSlideKCC（零 GC 加速）
     stats.spatialBuckets = (_spatialHash.staticBuckets ? _spatialHash.staticBuckets.size : 0) + (_spatialHash.dynamicBuckets ? _spatialHash.dynamicBuckets.size : 0);
     if (P3D && typeof P3D.moveAndSlideKCC === 'function' && !P3D._hkSpatialHashPatched) {
@@ -529,12 +535,20 @@
     const matDyn    = new T.LineBasicMaterial({ color: 0xfb923c, transparent: true, opacity: 0.90 });
 
     const addWire = (b, mat) => {
-      const w = Math.max(0.02, b.maxX - b.minX);
-      const h = Math.max(0.02, b.maxY - b.minY);
-      const d = Math.max(0.02, b.maxZ - b.minZ);
+      if (!b) return;
+      const minX = b.minX ?? b.x0;
+      const maxX = b.maxX ?? b.x1;
+      const minY = b.minY ?? b.y0;
+      const maxY = b.maxY ?? b.y1;
+      const minZ = b.minZ ?? b.z0;
+      const maxZ = b.maxZ ?? b.z1;
+      if (!Number.isFinite(minX) || !Number.isFinite(maxX) || !Number.isFinite(minY) || !Number.isFinite(maxY) || !Number.isFinite(minZ) || !Number.isFinite(maxZ)) return;
+      const w = Math.max(0.02, maxX - minX);
+      const h = Math.max(0.02, maxY - minY);
+      const d = Math.max(0.02, maxZ - minZ);
       const geo = new T.EdgesGeometry(new T.BoxGeometry(w, h, d));
       const ls = new T.LineSegments(geo, mat);
-      ls.position.set((b.minX + b.maxX) * 0.5, (b.minY + b.maxY) * 0.5, (b.minZ + b.maxZ) * 0.5);
+      ls.position.set((minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5);
       _debugGroup.add(ls);
     };
     const seen = new Set();

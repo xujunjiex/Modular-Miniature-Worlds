@@ -663,6 +663,26 @@
   // =========================================================================
   let _globalQueryStamp = 1;
 
+  // 统一包围盒字段归一：兼容旧式 {x0,x1,y0,y1,z0,z1} 与 {minX..maxZ}，
+  // 将缺失的 minX..maxZ 镜像回 b，保持原有 x0..z1 属性不变；XZ 边界非有限则返回 null。
+  function _normBounds(b) {
+    if (!b) return null;
+    const minX = b.minX ?? b.x0;
+    const maxX = b.maxX ?? b.x1;
+    const minY = b.minY ?? b.y0;
+    const maxY = b.maxY ?? b.y1;
+    const minZ = b.minZ ?? b.z0;
+    const maxZ = b.maxZ ?? b.z1;
+    if (!Number.isFinite(minX) || !Number.isFinite(maxX) || !Number.isFinite(minZ) || !Number.isFinite(maxZ)) return null;
+    if (b.minX == null) b.minX = minX;
+    if (b.maxX == null) b.maxX = maxX;
+    if (b.minY == null) b.minY = minY;
+    if (b.maxY == null) b.maxY = maxY;
+    if (b.minZ == null) b.minZ = minZ;
+    if (b.maxZ == null) b.maxZ = maxZ;
+    return b;
+  }
+
   class SpatialHash2D {
     constructor(cellSize = 4.0) {
       this.cellSize = Math.max(0.5, cellSize);
@@ -671,6 +691,7 @@
       this.dynamicBuckets = new Map();
       this.dynamicEntries = new Map(); // id -> { item, x0, x1, z0, z1, minX, maxX, minZ, maxZ }
       this.staticCount = 0;
+      this.version = 0;
     }
 
     _key(ix, iz) {
@@ -680,28 +701,32 @@
     clearStatic() {
       this.staticBuckets.clear();
       this.staticCount = 0;
+      this.version++;
     }
 
     clearDynamic() {
       this.dynamicBuckets.clear();
       this.dynamicEntries.clear();
+      this.version++;
     }
 
     insertStatic(box) {
-      if (!box) return;
-      const x0 = Math.floor(box.minX * this.invCell);
-      const x1 = Math.floor(box.maxX * this.invCell);
-      const z0 = Math.floor(box.minZ * this.invCell);
-      const z1 = Math.floor(box.maxZ * this.invCell);
+      const b = _normBounds(box);
+      if (!b) return;
+      const x0 = Math.floor(b.minX * this.invCell);
+      const x1 = Math.floor(b.maxX * this.invCell);
+      const z0 = Math.floor(b.minZ * this.invCell);
+      const z1 = Math.floor(b.maxZ * this.invCell);
       for (let ix = x0; ix <= x1; ix++) {
         for (let iz = z0; iz <= z1; iz++) {
           const k = this._key(ix, iz);
           let arr = this.staticBuckets.get(k);
           if (!arr) { arr = []; this.staticBuckets.set(k, arr); }
-          arr.push(box);
+          arr.push(b);
         }
       }
       this.staticCount++;
+      this.version++;
     }
 
     rebuildStatic(boxes) {
@@ -713,14 +738,28 @@
     }
 
     upsertDynamic(id, item) {
-      if (!item) return;
-      const x0 = Math.floor(item.minX * this.invCell);
-      const x1 = Math.floor(item.maxX * this.invCell);
-      const z0 = Math.floor(item.minZ * this.invCell);
-      const z1 = Math.floor(item.maxZ * this.invCell);
+      const b = _normBounds(item);
+      if (!b) return;
+      const x0 = Math.floor(b.minX * this.invCell);
+      const x1 = Math.floor(b.maxX * this.invCell);
+      const z0 = Math.floor(b.minZ * this.invCell);
+      const z1 = Math.floor(b.maxZ * this.invCell);
       const prev = this.dynamicEntries.get(id);
       if (prev && prev.x0 === x0 && prev.x1 === x1 && prev.z0 === z0 && prev.z1 === z1) {
-        prev.item = item;
+        if (prev.item !== b) {
+          // Same-cell reference swap: update every bucket array so stale refs can never leak out.
+          for (let ix = x0; ix <= x1; ix++) {
+            for (let iz = z0; iz <= z1; iz++) {
+              const arr = this.dynamicBuckets.get(this._key(ix, iz));
+              if (!arr) continue;
+              for (let k = 0; k < arr.length; k++) {
+                if (arr[k] === prev.item) arr[k] = b;
+              }
+            }
+          }
+          prev.item = b;
+        }
+        this.version++;
         return;
       }
       if (prev) this.removeDynamic(id);
@@ -729,10 +768,11 @@
           const k = this._key(ix, iz);
           let arr = this.dynamicBuckets.get(k);
           if (!arr) { arr = []; this.dynamicBuckets.set(k, arr); }
-          arr.push(item);
+          arr.push(b);
         }
       }
-      this.dynamicEntries.set(id, { item, x0, x1, z0, z1 });
+      this.dynamicEntries.set(id, { item: b, x0, x1, z0, z1 });
+      this.version++;
     }
 
     removeDynamic(id) {
@@ -749,25 +789,29 @@
         }
       }
       this.dynamicEntries.delete(id);
+      this.version++;
     }
 
     queryAABB(minX, maxX, minZ, maxZ, out = [], includeDynamic = true) {
       out.length = 0;
+      const q = _normBounds({ minX, maxX, minZ, maxZ });
+      if (!q) return out;
+      const qMinX = q.minX, qMaxX = q.maxX, qMinZ = q.minZ, qMaxZ = q.maxZ;
       const stamp = ++_globalQueryStamp;
-      const x0 = Math.floor(minX * this.invCell);
-      const x1 = Math.floor(maxX * this.invCell);
-      const z0 = Math.floor(minZ * this.invCell);
-      const z1 = Math.floor(maxZ * this.invCell);
+      const x0 = Math.floor(qMinX * this.invCell);
+      const x1 = Math.floor(qMaxX * this.invCell);
+      const z0 = Math.floor(qMinZ * this.invCell);
+      const z1 = Math.floor(qMaxZ * this.invCell);
       for (let ix = x0; ix <= x1; ix++) {
         for (let iz = z0; iz <= z1; iz++) {
           const k = this._key(ix, iz);
           const sArr = this.staticBuckets.get(k);
           if (sArr) {
             for (let i = 0; i < sArr.length; i++) {
-              const b = sArr[i];
-              if (b._hkStamp === stamp || b._suppressed) continue;
+              const b = _normBounds(sArr[i]);
+              if (!b || b._hkStamp === stamp || b._suppressed) continue;
               b._hkStamp = stamp;
-              if (b.maxX >= minX && b.minX <= maxX && b.maxZ >= minZ && b.minZ <= maxZ) {
+              if (b.maxX >= qMinX && b.minX <= qMaxX && b.maxZ >= qMinZ && b.minZ <= qMaxZ) {
                 out.push(b);
               }
             }
@@ -776,10 +820,10 @@
             const dArr = this.dynamicBuckets.get(k);
             if (dArr) {
               for (let i = 0; i < dArr.length; i++) {
-                const b = dArr[i];
-                if (b._hkStamp === stamp) continue;
+                const b = _normBounds(dArr[i]);
+                if (!b || b._hkStamp === stamp) continue;
                 b._hkStamp = stamp;
-                if (b.maxX >= minX && b.minX <= maxX && b.maxZ >= minZ && b.minZ <= maxZ) {
+                if (b.maxX >= qMinX && b.minX <= qMaxX && b.maxZ >= qMinZ && b.minZ <= qMaxZ) {
                   out.push(b);
                 }
               }
@@ -799,20 +843,22 @@
    * 中空/门洞类 HKProps 旧区块粗包络盒抑制判据（实验 B 验证：建筑外墙/地板 0 误杀）
    */
   function shouldSuppressLegacyCoarseBox(oldBox, propEnv) {
-    if (!oldBox || !propEnv) return false;
-    const ow = Math.max(1e-4, oldBox.maxX - oldBox.minX);
-    const oh = Math.max(1e-4, oldBox.maxY - oldBox.minY);
-    const od = Math.max(1e-4, oldBox.maxZ - oldBox.minZ);
-    const pw = Math.max(1e-4, propEnv.maxX - propEnv.minX);
-    const ph = Math.max(1e-4, propEnv.maxY - propEnv.minY);
-    const pd = Math.max(1e-4, propEnv.maxZ - propEnv.minZ);
+    const ob = _normBounds(oldBox);
+    const pe = _normBounds(propEnv);
+    if (!ob || !pe) return false;
+    const ow = Math.max(1e-4, ob.maxX - ob.minX);
+    const oh = Math.max(1e-4, ob.maxY - ob.minY);
+    const od = Math.max(1e-4, ob.maxZ - ob.minZ);
+    const pw = Math.max(1e-4, pe.maxX - pe.minX);
+    const ph = Math.max(1e-4, pe.maxY - pe.minY);
+    const pd = Math.max(1e-4, pe.maxZ - pe.minZ);
     // Guard 1: 绝不抑制大尺寸建筑墙体、屋顶或地面板
     if (Math.max(ow, od) > Math.max(pw, pd) * 1.65) return false;
     if (oh > ph * 1.55 || oh < 0.15) return false;
     // Guard 2: 要求高 XZ 面积包含率 (>= 0.65) 与竖向重叠 (>= 0.50)
-    const ix = Math.max(0, Math.min(oldBox.maxX, propEnv.maxX) - Math.max(oldBox.minX, propEnv.minX));
-    const iz = Math.max(0, Math.min(oldBox.maxZ, propEnv.maxZ) - Math.max(oldBox.minZ, propEnv.minZ));
-    const iy = Math.max(0, Math.min(oldBox.maxY, propEnv.maxY) - Math.max(oldBox.minY, propEnv.minY));
+    const ix = Math.max(0, Math.min(ob.maxX, pe.maxX) - Math.max(ob.minX, pe.minX));
+    const iz = Math.max(0, Math.min(ob.maxZ, pe.maxZ) - Math.max(ob.minZ, pe.minZ));
+    const iy = Math.max(0, Math.min(ob.maxY, pe.maxY) - Math.max(ob.minY, pe.minY));
     return ((ix * iz) / (ow * od)) >= 0.65 && (iy / oh) >= 0.50;
   }
 

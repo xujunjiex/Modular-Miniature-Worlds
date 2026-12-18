@@ -260,14 +260,13 @@ window.__hkPaSpeaker = paSpeaker;
 // 裂开的旧沙坑
 torus(southPark, M.concrete, -2.2, 0.20, 11.4, 1.22, 0.16, 20).rotation.x = Math.PI / 2;
 surface(southPark, M.dust, organicOutline(-2.2, 11.4, 1.15, 1.15, 18, 0.05), 0.18);
-// [HKProps v3.2] 公园蔬果周转筐 & 街边红陶花盆（替换旧的 hand-written parkBasket / parkPot 外观；
-// 两个旧全局变量的声明在只读的 systems_core.js 内，post-core 回调会把 v3.2 根节点 attach 进原组，符号本身零改动。）
+// [HKProps v3.2] 公园蔬果周转筐 & 街边红陶花盆直接落位于公园草地表面 y=0.075（无旧粗盒包装壳）
   const { root: parkBasketV32 } = zone04Adopt(southPark, HKProps.buildCratesAndBoxes(southPark, {
-    x: -1.85, y: 0.08, z: 10.65, ry: 0.22,
+    x: -1.85, y: 0.075, z: 10.65, ry: 0.22,
     variant: 'produceCrate', seed: 425, weathering: 0.72, name: '公园蔬果筐',
   }));
   const { root: parkPotV32 } = zone04Adopt(southPark, HKProps.buildDebrisScatter(southPark, {
-    x: -3.15, y: 0.08, z: 9.65, ry: -0.20,
+    x: -3.15, y: 0.075, z: 9.65, ry: -0.20,
     variant: 'pottedPlant', seed: 426, weathering: 0.68, name: '公园红陶花盆',
   }));
 // [HKProps v3.2] 倾倒昭和公园路灯：snappedPole 为断杆死灯——资产内部严格零 SpotLight / 零 PointLight /
@@ -736,19 +735,8 @@ if (typeof lightShaft === 'function') {
 // ----------------------------------------------------------------------------
 if (window.HikarizakaZoneAPI && typeof window.HikarizakaZoneAPI.onPostCoreReady === 'function') {
   window.HikarizakaZoneAPI.onPostCoreReady('04_south_park_subway', () => {
-    // [v3.2] systems_core.js 内旧 hand-written 公园木筐 / 陶盆：保留其全局变量与物理刚体，
-    // 清空旧低模网格后把上方 HKProps 根节点 attach 进同组（世界坐标不变），彻底消除双重网格重影。
-    try {
-      const adoptLegacy = (legacy, v32Root) => {
-        if (!legacy || !v32Root || typeof legacy.attach !== 'function') return;
-        while (legacy.children.length) legacy.remove(legacy.children[0]);
-        legacy.attach(v32Root);
-        // 旧组是可推动刚体：标记动态碰撞体，让 HKProps 世界碰撞随旧组平移实时重算（避免静态缓存错位）。
-        if (v32Root.userData) v32Root.userData.__hkDynamicBody = true;
-      };
-      if (typeof parkBasket !== 'undefined') adoptLegacy(parkBasket, parkBasketV32);
-      if (typeof parkPot !== 'undefined') adoptLegacy(parkPot, parkPotV32);
-    } catch (_e) { /* 单区预览无 systems_core 时安全跳过 */ }
+    // [Slice 1] 旧 hand-written parkBasket / parkPot 粗壳已移除，公园蔬果筐与红陶花盆由上方
+    // HKProps 根节点直接在公园坐标 (x:-1.85,z:10.65 / x:-3.15,z:9.65, y=0.075) 精确落位。
     const EP = window.__EP;
     const WP = window.__WP2;
     if (!EP || !WP) return;

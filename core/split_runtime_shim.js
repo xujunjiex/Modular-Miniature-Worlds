@@ -942,8 +942,16 @@
         built = true;
         const matStatic = new T.LineBasicMaterial({ color: 0x38e8c8, transparent: true, opacity: 0.85 });
         const matPush = new T.LineBasicMaterial({ color: 0xffa63d, transparent: true, opacity: 0.90 });
-        const boxes = (window.Hikarizaka && Hikarizaka.Physics3D && Hikarizaka.Physics3D.staticBoxes) || [];
+        const pbVis = window.HKRuntime && window.HKRuntime.physicsBridge;
+        let boxes = [];
+        if (pbVis && typeof pbVis.getCollisionSnapshot === 'function') {
+          const snap = pbVis.getCollisionSnapshot();
+          boxes = (snap && Array.isArray(snap.staticBoxes)) ? snap.staticBoxes : [];
+        } else if (window.Hikarizaka && Hikarizaka.Physics3D && Array.isArray(Hikarizaka.Physics3D.staticBoxes)) {
+          boxes = Hikarizaka.Physics3D.staticBoxes.filter(b => b && !b._suppressed);
+        }
         for (const b of boxes) {
+          if (!b || b._suppressed) continue;
           const x0 = b.x0 !== undefined ? b.x0 : b.minX;
           const x1 = b.x1 !== undefined ? b.x1 : b.maxX;
           const y0 = b.y0 !== undefined ? b.y0 : b.minY;

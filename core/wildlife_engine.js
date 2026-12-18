@@ -12171,8 +12171,16 @@ HKAnimalCtx.reg(__swallow_exports);             // 让后续模块能通过 ctx 
   const seenPhysBodies = new Set();
 
   function _hasAuthoredHKColliders(obj) {
-    if (!obj || !obj.userData) return false;
-    return Array.isArray(obj.userData.colliders) && obj.userData.colliders.length > 0;
+    if (!obj) return false;
+    if (obj.userData && Array.isArray(obj.userData.colliders) && obj.userData.colliders.length > 0) return true;
+    let found = false;
+    if (typeof obj.traverse === 'function') {
+      obj.traverse((child) => {
+        if (found || !child || child === obj || !child.userData) return;
+        if (Array.isArray(child.userData.colliders) && child.userData.colliders.length > 0) found = true;
+      });
+    }
+    return found;
   }
 
   function calcPropColSig(pr) {
@@ -12418,8 +12426,16 @@ HKAnimalCtx.reg(__swallow_exports);             // 让后续模块能通过 ctx 
       }
     }
 
-    // 2. Physics3D 第一人称静态碰撞盒 + HKProps v3.2 公共资产多原语 3D 碰撞体
-    const fpBoxes = (typeof Physics3D !== 'undefined' && Array.isArray(Physics3D.staticBoxes)) ? Physics3D.staticBoxes : [];
+    // 2. 统一碰撞快照静态建筑/地形盒（不含 _suppressed 与多原语 HKProp 静态盒，后者由 grpProps 绘制，KCC 1:1 零幽灵盒）
+    let fpBoxes = [];
+    if (window.HKRuntime && window.HKRuntime.physicsBridge && typeof window.HKRuntime.physicsBridge.getCollisionSnapshot === 'function') {
+      const snap = window.HKRuntime.physicsBridge.getCollisionSnapshot();
+      const snapBoxes = (snap && Array.isArray(snap.staticBoxes)) ? snap.staticBoxes : [];
+      fpBoxes = snapBoxes.filter(b => b && !b._isStaticHKProp && !b._suppressed);
+    } else {
+      const rawFpBoxes = (typeof Physics3D !== 'undefined' && Array.isArray(Physics3D.staticBoxes)) ? Physics3D.staticBoxes : [];
+      fpBoxes = rawFpBoxes.filter(b => b && !b._isStaticHKProp && !b._suppressed);
+    }
     const c2 = buildMergedBoxes(fpBoxes, 0x38bdf8, 0x0284c7, 0.10, grpFP);
     let cProps = 0;
     if (Array.isArray(window.__HIKARI_PROP_COLLIDER_ROOTS) && window.HKProps && typeof window.HKProps.buildColliderDebugGroup === 'function') {

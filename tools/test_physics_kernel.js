@@ -234,6 +234,27 @@ console.log('\n=== 5. SpatialHash2D Dual-Layer Broadphase & Hollow Suppression =
   const buildingWall = { minX: -3.0, maxX: 3.0, minY: 0, maxY: 3.8, minZ: -0.8, maxZ: -0.4 };
   assert(K.shouldSuppressLegacyCoarseBox(coarseWrap, boothEnv) === true, 'Coarse legacy wrap suppressed for hollow prop');
   assert(K.shouldSuppressLegacyCoarseBox(buildingWall, boothEnv) === false, 'Building wall NEVER suppressed (0 false positives)');
+
+  // [Slice 1 TDD] Legacy Physics3D.staticBoxes {x0,x1,y0,y1,z0,z1} schema parity + same-cell upsertDynamic replacement
+  const legacyWall = { x0: 2.0, x1: 2.4, y0: 0.0, y1: 2.6, z0: -1.0, z1: 3.0, name: 'subway_gate_wall' };
+  const legacyStationBooth = { x0: 5.0, x1: 6.5, y0: 0.0, y1: 2.8, z0: 1.0, z1: 2.5, name: 'station_booth' };
+  const shLegacy = new K.SpatialHash2D(4.0);
+  shLegacy.rebuildStatic([legacyWall, legacyStationBooth]);
+  const legacyOut = [];
+  shLegacy.queryCircle(2.2, 1.0, 0.5, legacyOut, false);
+  assert(legacyOut.includes(legacyWall), 'SpatialHash2D indexes legacy {x0,x1,z0,z1} staticBoxes without NaN drop');
+  shLegacy.queryAABB(4.8, 6.7, 0.8, 2.7, legacyOut, false);
+  assert(legacyOut.includes(legacyStationBooth), 'SpatialHash2D queryAABB returns legacy {x0,x1,z0,z1} boxes');
+
+  const legacyCoarseWrap = { x0: -0.54, x1: 0.54, y0: 0, y1: 2.35, z0: -0.54, z1: 0.54 };
+  assert(K.shouldSuppressLegacyCoarseBox(legacyCoarseWrap, boothEnv) === true, 'shouldSuppressLegacyCoarseBox accepts legacy {x0,x1,y0,y1,z0,z1} boxes');
+
+  const dynV1 = { id: 'door1', x0: 0.2, x1: 0.8, y0: 0, y1: 2.0, z0: 0.2, z1: 0.5, version: 1 };
+  const dynV2 = { id: 'door1', x0: 0.25, x1: 0.85, y0: 0, y1: 2.0, z0: 0.2, z1: 0.5, version: 2 };
+  shLegacy.upsertDynamic('door1', dynV1);
+  shLegacy.upsertDynamic('door1', dynV2);
+  shLegacy.queryCircle(0.5, 0.35, 0.5, legacyOut, true);
+  assert(legacyOut.includes(dynV2) && !legacyOut.includes(dynV1), 'upsertDynamic same-cell object swap replaces bucket reference (no stale ref)');
 }
 
 console.log(`\nSUMMARY: ${failures.length} failures`);

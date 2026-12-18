@@ -20,6 +20,8 @@
     world3d: null,
   };
 
+  let _collisionSnapshotSource = null;
+
   const KCC_CONSTANTS = { walkSpeed: 3.3, runSpeed: 5.0, standEyeH: 1.48, stepHeight: 0.34 };
   const DEFAULT_WORLD_BOUNDS = { kind: 'world', minX: -20, maxX: 36, minZ: -35, maxZ: 28 };
 
@@ -255,6 +257,96 @@
     return true;
   }
 
+  function isDynamicPropRoot(pr) {
+    const ud = pr && pr.userData;
+    if (!ud) return false;
+    return !!(
+      ud.__hkDynamicBody ||
+      ud.__vehiclePhysics ||
+      ud.__containerPhysics ||
+      ud.__tabletopPhysics ||
+      ud.__swingPhysics ||
+      ud.__hkPhysBody ||
+      ud.spillableContainer ||
+      ud.hkTippable
+    );
+  }
+
+  function setCollisionSnapshotSource(src) {
+    _collisionSnapshotSource = src || null;
+    return _collisionSnapshotSource;
+  }
+
+  // 将单个碰撞盒归一为同时携带 minX..maxZ 与 x0..z1 的快照记录（保持对象引用与 _obb2d 等元数据）
+  function _normalizeSnapshotBox(b) {
+    if (!b) return null;
+    const minX = b.minX != null ? b.minX : b.x0;
+    const maxX = b.maxX != null ? b.maxX : b.x1;
+    const minY = b.minY != null ? b.minY : b.y0;
+    const maxY = b.maxY != null ? b.maxY : b.y1;
+    const minZ = b.minZ != null ? b.minZ : b.z0;
+    const maxZ = b.maxZ != null ? b.maxZ : b.z1;
+    if (!Number.isFinite(minX) || !Number.isFinite(maxX) || !Number.isFinite(minY) || !Number.isFinite(maxY) || !Number.isFinite(minZ) || !Number.isFinite(maxZ)) return null;
+    b.minX = minX; b.maxX = maxX;
+    b.minY = minY; b.maxY = maxY;
+    b.minZ = minZ; b.maxZ = maxZ;
+    b.x0 = minX; b.x1 = maxX;
+    b.y0 = minY; b.y1 = maxY;
+    b.z0 = minZ; b.z1 = maxZ;
+    return b;
+  }
+
+  function getCollisionSnapshot() {
+    const staticBoxes = [];
+    const dynamicBoxes = [];
+    let version = 0;
+    const seenStatic = new Set();
+    const pushStatic = (raw) => {
+      if (!raw || raw._suppressed || seenStatic.has(raw)) return;
+      seenStatic.add(raw);
+      const b = _normalizeSnapshotBox(raw);
+      if (b) staticBoxes.push(b);
+    };
+    const src = _collisionSnapshotSource;
+    if (src) {
+      const sh = src.spatialHash;
+      if (sh) {
+        version = Number.isFinite(sh.version) ? sh.version : 0;
+        if (sh.staticBuckets && typeof sh.staticBuckets.forEach === 'function') {
+          sh.staticBuckets.forEach((arr) => {
+            if (!Array.isArray(arr)) return;
+            for (let i = 0; i < arr.length; i++) pushStatic(arr[i]);
+          });
+        }
+        if (sh.dynamicEntries && typeof sh.dynamicEntries.forEach === 'function') {
+          sh.dynamicEntries.forEach((ent) => {
+            const raw = ent && ent.item;
+            if (!raw || raw._suppressed) return;
+            const b = _normalizeSnapshotBox(raw);
+            if (b) dynamicBoxes.push(b);
+          });
+        }
+      } else {
+        const list = typeof src.getStaticBoxes === 'function' ? (src.getStaticBoxes() || []) : [];
+        for (let i = 0; i < list.length; i++) pushStatic(list[i]);
+      }
+    } else {
+      const p3d = hosts.world3d
+        || (global.__hkWorldRuntime && global.__hkWorldRuntime.Physics3D)
+        || global.Physics3D
+        || (global.Hikarizaka && global.Hikarizaka.Physics3D)
+        || null;
+      const list = (p3d && Array.isArray(p3d.staticBoxes)) ? p3d.staticBoxes : [];
+      for (let i = 0; i < list.length; i++) {
+        const raw = list[i];
+        if (!raw || raw._suppressed) continue;
+        pushStatic(raw);
+      }
+      if (p3d && p3d.spatialHash && Number.isFinite(p3d.spatialHash.version)) version = p3d.spatialHash.version;
+    }
+    return { version, staticBoxes, dynamicBoxes };
+  }
+
   function collectWorldColliders(out, opts) {
     const target = Array.isArray(out) ? out : [];
     const hkp = global.HKProps;
@@ -275,8 +367,8 @@
       const ud = pr.userData;
       if (ud) {
         if (!includeHeld && ud.__hkHeld) continue;
-        if (excludeDynamic && ud.__hkDynamicBody) continue;
       }
+      if (excludeDynamic && isDynamicPropRoot(pr)) continue;
       if (hasNear && !_rootNear2D(pr, o.nearX, o.nearZ, o.maxDist)) continue;
       hkp.getWorldColliders(pr, target);
       if (hasTriggers) hkp.getWorldTriggers(pr, triggersOut);
@@ -476,6 +568,9 @@
     clearDynamicHosts,
     registerKnockoverSim,
     unregisterKnockoverSim,
+    isDynamicPropRoot,
+    setCollisionSnapshotSource,
+    getCollisionSnapshot,
     getStageBounds,
     getKccConstants,
     querySurfaceY,

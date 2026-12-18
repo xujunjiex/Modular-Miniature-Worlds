@@ -678,14 +678,12 @@ const AssetRegistry = {
 const origMovableList = [bicycle, table, chair, stool, atticDesk, atticChair, looseTire, droppedLamp, vending, lights, dessertGlassLid, hatchLid, bChair, readDesk, ...cafeStools, ...baseCrates, ...origCrates.map(c => c.obj)];
 origMovableList.forEach(o => AssetRegistry.detachToDynamic(o));
 AssetRegistry.origMovables = origMovableList;
-const parkBasket   = crate(dynProps, -1.85, 0.09, 10.65, 0.56, 0.22);
 const streetBasket = crate(dynProps,  7.65, 0.09,  1.45, 0.52, -0.30);
 const parkStool    = group(dynProps,  0.25, 0.10, 11.45);
 rounded(parkStool, M.oak, 0, 0.42, 0, 1.15, 0.06, 0.36, 0.015);
 for (const sx of [-0.44, 0.44]) box(parkStool, M.steel, sx, 0.21, 0, 0.06, 0.42, 0.32);
 const roadCone1 = AssetRegistry.spawnRoadCone(5.65, 0.32, 2.35);
 const roadCone2 = AssetRegistry.spawnRoadCone(6.45, 0.32, 6.25);
-const parkPot   = AssetRegistry.spawnClayPot(-3.15, 0.26, 9.65);
 
 // ----------------------------------------------------------------------------
 // 街角小水塘与东侧积水池内的 4 条小锦鲤/青鳉鱼（踩水或丢东西入水时会惊慌躲避四散！）
@@ -1731,11 +1729,9 @@ if (window.HikarizakaZoneAPI) window.HikarizakaZoneAPI._drainStaticBoxes(Physics
 Physics3D.addBody(table,        { name: '翻倒木桌',     hx: 0.46, hy: 0.30, hz: 0.30, cy: 0.28, r: 0.50, mass: 1.8, matType: 'wood', mode: 'tippable', tipThreshold: 1.20 });
 Physics3D.addBody(chair,        { name: '旧木椅',       hx: 0.22, hy: 0.34, hz: 0.22, cy: 0.34, r: 0.34, mass: 0.7, matType: 'wood', mode: 'tippable', tipThreshold: 0.90 });
 Physics3D.addBody(parkStool,    { name: '公园木长凳',   hx: 0.56, hy: 0.22, hz: 0.19, cy: 0.22, r: 0.48, mass: 1.2, matType: 'wood', mode: 'tippable', tipThreshold: 1.15 });
-Physics3D.addBody(parkBasket,   { name: '公园木篮筐',   hx: 0.28, hy: 0.22, hz: 0.23, cy: 0.22, r: 0.34, mass: 0.65, matType: 'wood', buoyant: true });
 Physics3D.addBody(streetBasket, { name: '街角旧木箱',   hx: 0.26, hy: 0.20, hz: 0.21, cy: 0.20, r: 0.32, mass: 0.60, matType: 'wood', buoyant: true });
 Physics3D.addBody(roadCone1,    { name: '施工路障锥',   hx: 0.15, hy: 0.24, hz: 0.15, cy: 0.0,  r: 0.22, mass: 0.38, matType: 'can', mode: 'tippable', tipThreshold: 0.72 });
 Physics3D.addBody(roadCone2,    { name: '施工路障锥',   hx: 0.15, hy: 0.24, hz: 0.15, cy: 0.0,  r: 0.22, mass: 0.38, matType: 'can', mode: 'tippable', tipThreshold: 0.72 });
-Physics3D.addBody(parkPot,      { name: '破旧陶花盆',   hx: 0.17, hy: 0.15, hz: 0.17, cy: 0.0,  r: 0.24, mass: 0.55, matType: 'ceramic', restitution: 0.25 });
 Physics3D.addBody(bChair,       { name: '地下室木椅',   hx: 0.24, hy: 0.46, hz: 0.23, cy: 0.46, r: 0.34, mass: 0.75, density: 0.62, matType: 'wood', buoyant: true, mode: 'tippable', tipThreshold: 0.90 });
 Physics3D.addBody(readDesk,     { name: '三楼阅览桌',   hx: 0.54, hy: 0.36, hz: 0.34, cy: 0.36, r: 0.56, mass: 1.85, matType: 'wood', mode: 'tippable', tipThreshold: 1.15 });
 cafeStools.forEach((st, idx) => Physics3D.addBody(st, { name: '红绒高脚凳', hx: 0.19, hy: 0.32, hz: 0.19, cy: 0.32, r: 0.26, mass: 0.55, matType: 'metal', mode: 'tippable', tipThreshold: 0.85 }));
