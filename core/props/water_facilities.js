@@ -5,9 +5,9 @@
   if (!HKP) return;
   const {
     _wbRng,
-    _psRng, _psMetalTex, _psSteelSlideTex, _psWoodTex, _psStoneTex, _psLeafyVine, _psBindColliders, _psTag,
-    _slRng, _slMetalTex, _slWoodTex, _slLacquerTex, _slStoneTex, _slLeafyVine, _slGlowSprite, _slBindColliders, _slTag,
-    _iwRng, _iwPlankTex, _iwMetalTex, _iwBindColliders, _iwTag,
+    _psRng, _psMetalTex, _psSteelSlideTex, _psWoodTex, _psStoneTex, _psLeafyVine, _psTag,
+    _slRng, _slMetalTex, _slWoodTex, _slLacquerTex, _slStoneTex, _slLeafyVine, _slGlowSprite, _slTag,
+    _iwRng, _iwPlankTex, _iwMetalTex, _iwTag,
     _aRng, _toonMat, buildMilkBottle,
     _createBarrelMeshRig, buildCellarOakBarrel, _COFFEE_ORIGINS, _createSculptedBurlapSack, buildCoffeeBurlapSack,
   } = window._HKPackHelpers || {};
@@ -25,11 +25,11 @@
     const mooringG = group(root, 0, 0, 0, 'mooring');
     const detailsG = group(root, 0, 0, 0, 'details');
 
-    const cedarMat = new T.MeshToonMaterial({ map: _iwPlankTex(seed, tier, 0x8f6642, 5, false), color: 0xffffff, side: T.DoubleSide });
-    const trimMat  = new T.MeshToonMaterial({ map: _iwPlankTex(seed + 5, tier, 0x573a24, 4, false), color: 0xffffff });
-    const postMat  = new T.MeshToonMaterial({ map: _iwPlankTex(seed + 11, tier, 0x5e4735, 6, true), color: 0xffffff });
-    const ironMat  = new T.MeshToonMaterial({ map: _iwMetalTex(seed + 17, tier, 0x3b4044), color: 0xffffff });
-    const brassMat = new T.MeshToonMaterial({ map: _iwMetalTex(seed + 23, tier, 0xc09b4a), color: 0xffffff });
+    const cedarMat = HKP.makeToonMat({ map: _iwPlankTex(seed, tier, 0x8f6642, 5, false), color: 0xffffff, side: T.DoubleSide });
+    const trimMat  = HKP.makeToonMat({ map: _iwPlankTex(seed + 5, tier, 0x573a24, 4, false), color: 0xffffff });
+    const postMat  = HKP.makeToonMat({ map: _iwPlankTex(seed + 11, tier, 0x5e4735, 6, true), color: 0xffffff });
+    const ironMat  = HKP.makeToonMat({ map: _iwMetalTex(seed + 17, tier, 0x3b4044), color: 0xffffff });
+    const brassMat = HKP.makeToonMat({ map: _iwMetalTex(seed + 23, tier, 0xc09b4a), color: 0xffffff });
     const ropeMat  = toon(tier >= 2 ? 0x8a7954 : 0xc6b17a);
     const colliders = [];
 
@@ -249,7 +249,7 @@
     // 5) detailsG: 统一三渲二物理光学河道亲水舞台（河床鹅卵石 + 动态水位立体水断面 + 贴合船型接触泡沫）
     const waterStageG = group(detailsG, 0, 0, 0, 'waterStage');
     const stageW = 2.85, stageD = 3.30, stageCX = -0.18, stageCZ = 0.08;
-    const bedMat = new T.MeshToonMaterial({ color: tier >= 3 ? 0x8b7e62 : 0x7b755c });
+    const bedMat = HKP.makeToonMat({ color: tier >= 3 ? 0x8b7e62 : 0x7b755c });
     box(waterStageG, bedMat, stageCX, 0.008, stageCZ, stageW - 0.02, 0.016, stageD - 0.02, false);
     const pebbleMat1 = toon(0x7c7a6e), pebbleMat2 = toon(0x61645c);
     for (let pi = 0; pi < 22; pi++) {
@@ -492,7 +492,7 @@
       },
     });
 
-    _iwBindColliders(root, colliders);
+    HKP.bindColliders(root, colliders);
     return HKP.finalizeProp(root, {
       hull: hullG, seats: seatsG, oars: oarsG, mooring: mooringG, details: detailsG,
     }, 'scene_interiors_waterfront/woodenRowboat', seed, weathering);
@@ -518,12 +518,12 @@
     const ladleG      = group(root, 0, 0, 0, 'ladle');
     const waterG      = group(root, 0, 0, 0, 'water');
 
-    const stoneMat    = new T.MeshToonMaterial({ map: _psStoneTex(seed, tier, 0x7a7f76), color: 0xffffff });
-    const wetStoneMat = new T.MeshToonMaterial({ map: _psStoneTex(seed + 5, Math.min(3, tier + 1), 0x4c544e), color: 0xffffff });
+    const stoneMat    = HKP.makeToonMat({ map: _psStoneTex(seed, tier, 0x7a7f76), color: 0xffffff });
+    const wetStoneMat = HKP.makeToonMat({ map: _psStoneTex(seed + 5, Math.min(3, tier + 1), 0x4c544e), color: 0xffffff });
     const bamCols     = [0x6e8c4c, 0x868b4e, 0x8f7e4a, 0x6b5c3c];
-    const bambooMat   = new T.MeshToonMaterial({ map: _psWoodTex(seed + 9, tier, bamCols[tier]), color: 0xffffff });
+    const bambooMat   = HKP.makeToonMat({ map: _psWoodTex(seed + 9, tier, bamCols[tier]), color: 0xffffff });
     const ropeMat     = toon(tier >= 2 ? 0x262420 : 0x332d25);
-    const cedarMat    = new T.MeshToonMaterial({ map: _psWoodTex(seed + 17, tier, 0xb89668), color: 0xffffff });
+    const cedarMat    = HKP.makeToonMat({ map: _psWoodTex(seed + 17, tier, 0xb89668), color: 0xffffff });
     const colliders   = [];
 
     // 1) baseG: 砾石底座石块 + T2/T3 周边青苔簇（水平贴地 y=0.000）
@@ -584,7 +584,7 @@
       cylinder(lg, cedarMat, [0, 0, -0.02], [0, 0, 0.26], 0.009, 6);
       // 空心勺杯（外壁 + 底盘）
       const cupGeo = new T.CylinderGeometry(0.044, 0.040, 0.072, 12, 1, true);
-      const cupM = mesh(cupGeo, new T.MeshToonMaterial({ map: cedarMat.map, color: 0xffffff, side: T.DoubleSide }), lg, true, true);
+      const cupM = mesh(cupGeo, HKP.makeToonMat({ map: cedarMat.map, color: 0xffffff, side: T.DoubleSide }), lg, true, true);
       cupM.position.set(0, 0.022, -0.055);
       cylinder(lg, cedarMat, [0, -0.014, -0.055], [0, -0.002, -0.055], 0.040, 10);
       return lg;
@@ -966,7 +966,7 @@
       },
     });
 
-    _psBindColliders(root, colliders);
+    HKP.bindColliders(root, colliders);
     return HKP.finalizeProp(root, {
       base: baseG, basin: basinG, bambooPipe: bambooPipeG, ladleRack: ladleRackG, ladle: ladleG, water: waterG,
     }, 'park_shrine/chozubachi', seed, weathering);
@@ -986,10 +986,10 @@
     const waterG = group(root, 0, 0, 0, 'water');
 
     // 程序化材质（昭和墨绿铸铁泵体 + 深铁配件 + 苔藓风化水泥基座）
-    const concMat = new T.MeshToonMaterial({ map: _psStoneTex(seed + 11, tier, tier >= 2 ? 0x8f8e83 : 0xa8a69d), color: 0xffffff });
+    const concMat = HKP.makeToonMat({ map: _psStoneTex(seed + 11, tier, tier >= 2 ? 0x8f8e83 : 0xa8a69d), color: 0xffffff });
     const pumpHex = tier === 0 ? 0x325a4d : tier === 1 ? 0x36564a : tier === 2 ? 0x425249 : 0x4a4741;
-    const pumpMat = new T.MeshToonMaterial({ map: _psMetalTex(seed + 22, tier, pumpHex), color: 0xffffff });
-    const ironMat = new T.MeshToonMaterial({ map: _psMetalTex(seed + 33, Math.min(3, tier + 1), 0x3c4044), color: 0xffffff });
+    const pumpMat = HKP.makeToonMat({ map: _psMetalTex(seed + 22, tier, pumpHex), color: 0xffffff });
+    const ironMat = HKP.makeToonMat({ map: _psMetalTex(seed + 33, Math.min(3, tier + 1), 0x3c4044), color: 0xffffff });
     const rodMat  = toon(tier >= 3 ? 0x6b5849 : tier >= 2 ? 0x8f8a82 : 0xb8bec2);
     const gripMat = toon(tier >= 3 ? 0x5c4230 : 0x7b4c2e);
 
@@ -1164,7 +1164,7 @@
       : null;
 
     // 落点水花微珠池（细碎半透明水花，从落点 (IMPACT_X, 0.068, 0) 四周弹起；T3 仅渗出几滴锈水）
-    const splashMat = new T.MeshToonMaterial({
+    const splashMat = HKP.makeToonMat({
       color: tier >= 3 ? 0x8d633f : tier >= 2 ? 0x9aa494 : 0xd6f3f2,
       transparent: true,
       opacity: tier >= 3 ? 0.85 : 0.72,
@@ -1214,7 +1214,7 @@
       }
       // 柔性藤蔓不设碰撞体
     }
-    _psBindColliders(root, wpCols);
+    HKP.bindColliders(root, wpCols);
 
     _psTag(root, { base: baseG, body: bodyG, spout: spoutG, lever: leverG, water: waterG });
 
@@ -1425,7 +1425,7 @@
       if (extra.repeat) tex.repeat.set(extra.repeat[0], extra.repeat[1]);
       _texCache[key] = tex;
     }
-    const mat = new T.MeshToonMaterial({
+    const mat = HKP.makeToonMat({
       map: tex,
       gradientMap: HKP.toonRamp || null,
       side: extra.doubleSide ? T.DoubleSide : T.FrontSide,
@@ -1880,6 +1880,10 @@
         polygonOffsetFactor: -1,
         uniforms: {
           uTime: { value: 0 },
+          // 与双宿主统一天气 Uniform 同源：夜晚变暗 + 雨滴扰动波纹（Studio / 主世界一致）
+          uWindTime: (window.HKWeatherUniforms && window.HKWeatherUniforms.uWindTime) || { value: 0 },
+          uNightMix: (window.HKWeatherUniforms && window.HKWeatherUniforms.uNightMix) || { value: 0 },
+          uRainLevel: (window.HKWeatherUniforms && window.HKWeatherUniforms.uRainLevel) || { value: 0 },
           uWaterFill: { value: opts.initialWet || 0.0 },
           uStainFill: { value: opts.initialWet || 0.0 },
           uDirty: { value: dirtyK },
@@ -1899,6 +1903,9 @@
         `,
         fragmentShader: `
           uniform float uTime;
+          uniform float uWindTime;
+          uniform float uNightMix;
+          uniform float uRainLevel;
           uniform float uWaterFill;
           uniform float uStainFill;
           uniform float uDirty;
@@ -2006,6 +2013,17 @@
             waterCol += vec3(0.20, 0.24, 0.26) * meniscus * (1.0 - uDirty * 0.5);
             waterCol += vec3(0.85, 0.94, 0.98) * ripHighlight * (1.0 - uDirty * 0.4);
 
+            // 夜晚压暗 + 雨滴扰动波纹（与 HKWeatherUniforms 双宿主同源）
+            float nightDim = 1.0 - clamp(uNightMix, 0.0, 1.0) * 0.62;
+            waterCol *= nightDim;
+            stainCol *= (1.0 - clamp(uNightMix, 0.0, 1.0) * 0.35);
+            if (uRainLevel > 0.01) {
+              vec2 rp = vUv * 22.0 + vec2(uWindTime * 1.7, -uWindTime * 1.1);
+              float ring = sin(length(p) * 26.0 - uWindTime * 6.2 + fbm(rp) * 4.0);
+              float rainRipple = smoothstep(0.72, 0.98, ring) * clamp(uRainLevel, 0.0, 1.0) * waterMask;
+              waterCol += vec3(0.72, 0.86, 0.94) * rainRipple * 0.26 * nightDim;
+            }
+
             float waterAlpha = waterMask * (0.48 + 0.32 * depthK);
             float outA = max(stainAlpha, waterAlpha);
             vec3 outCol = mix(stainCol, waterCol, clamp(waterAlpha / max(0.001, outA), 0.0, 1.0));
@@ -2037,7 +2055,7 @@
     g.add(foamPatch);
 
     // 3) 速度拉伸抛物线飞溅水珠（从液面接触点 r=0.004~0.010, y=0.001 真实溅起！）
-    const beadMat = new T.MeshToonMaterial({
+    const beadMat = HKP.makeToonMat({
       color: dirtyK > 0.6 ? 0xc2cbbd : 0xeafaff,
       transparent: true,
       opacity: 0.88,
@@ -2103,6 +2121,16 @@
         if (puddleMesh && puddleMat) {
           puddleMesh.visible = st.stainFill > 0.015 || st.waterFill > 0.015;
           if (puddleMesh.visible) {
+            const wx = window.HKWeatherUniforms || {};
+            if (wx.uWindTime && puddleMat.uniforms.uWindTime !== wx.uWindTime) {
+              puddleMat.uniforms.uWindTime.value = Number(wx.uWindTime.value) || 0;
+            }
+            if (wx.uNightMix && puddleMat.uniforms.uNightMix !== wx.uNightMix) {
+              puddleMat.uniforms.uNightMix.value = Number(wx.uNightMix.value) || 0;
+            }
+            if (wx.uRainLevel && puddleMat.uniforms.uRainLevel !== wx.uRainLevel) {
+              puddleMat.uniforms.uRainLevel.value = Number(wx.uRainLevel.value) || 0;
+            }
             puddleMat.uniforms.uTime.value = st.tAcc;
             puddleMat.uniforms.uWaterFill.value = st.waterFill;
             puddleMat.uniforms.uStainFill.value = st.stainFill;
@@ -2145,7 +2173,7 @@
   function createResidualDripper(parent, getSpoutPos, floorY, opts = {}) {
     const dirtyK = opts.dirty || 0.15;
     const onHit = opts.onHit || null;
-    const dropMat = new T.MeshToonMaterial({
+    const dropMat = HKP.makeToonMat({
       color: dirtyK > 0.6 ? 0x9b7a54 : 0xdff7ff,
       transparent: true,
       opacity: 0.88,
@@ -2595,7 +2623,7 @@
       lowBowl.position.set(0.28, 0, -0.04);
       lowBasinG.add(lowBowl);
       // 干涸潮湿底渍（替代破口悬空水面）
-      const dampMat = new T.MeshToonMaterial({ color: 0x3b4438, transparent: true, opacity: 0.48, depthWrite: false });
+      const dampMat = HKP.makeToonMat({ color: 0x3b4438, transparent: true, opacity: 0.48, depthWrite: false });
       const dampDisc = new T.Mesh(new T.CircleGeometry(0.104, 24), dampMat);
       dampDisc.rotation.x = -Math.PI * 0.5;
       dampDisc.position.set(0.28, 0.486, -0.04);
@@ -2768,7 +2796,7 @@
       onHit: () => { if (tier >= 3) lowImpact.pulseWet(0.10); else lowWaterMat.userData.spawnRipple(0, 0, 0.48); },
     });
 
-    const beadMat = new T.MeshToonMaterial({ color: tier >= 2 ? 0x9aa48a : 0xe4f7ff, transparent: true, opacity: 0.78 });
+    const beadMat = HKP.makeToonMat({ color: tier >= 2 ? 0x9aa48a : 0xe4f7ff, transparent: true, opacity: 0.78 });
     const beads = Array.from({ length: 10 }, (_, i) => {
       const b = new T.Mesh(new T.SphereGeometry(0.0042, 6, 6), beadMat);
       b.position.y = 0.82; b.visible = false; waterG.add(b);
@@ -2948,7 +2976,7 @@
       panMesh.position.set(-0.04, 0.030, 0.105);
       panG.add(panMesh);
       // 干涸潮湿深色底渍
-      const panDamp = new T.Mesh(new T.CircleGeometry(0.195, 28), new T.MeshToonMaterial({ color: 0x353c32, transparent: true, opacity: 0.45, depthWrite: false }));
+      const panDamp = new T.Mesh(new T.CircleGeometry(0.195, 28), HKP.makeToonMat({ color: 0x353c32, transparent: true, opacity: 0.45, depthWrite: false }));
       panDamp.rotation.x = -Math.PI * 0.5;
       panDamp.scale.set(1.04, 0.84, 1);
       panDamp.position.set(-0.04, 0.068, 0.105);
@@ -3244,7 +3272,7 @@
       onHit: () => { if (gunImpact) gunImpact.pulseWet(0.08); },
     }) : null;
 
-    const sprayMat = new T.MeshToonMaterial({ color: 0xeafaff, transparent: true, opacity: 0.72 });
+    const sprayMat = HKP.makeToonMat({ color: 0xeafaff, transparent: true, opacity: 0.72 });
     const sprayDrops = Array.from({ length: 32 }, (_, i) => {
       const m = new T.Mesh(new T.SphereGeometry(0.0034, 5, 5), sprayMat);
       m.position.y = 0.55; m.visible = false; waterG.add(m);
@@ -3759,8 +3787,8 @@
         g.beginPath(); g.moveTo(0, i); g.lineTo(w, i); g.stroke();
       }
     }, { transparent: true, doubleSide: true });
-    const glassMat = new T.MeshToonMaterial({ color: 0xd6eff8, transparent: true, opacity: 0.38 });
-    const gaugeWaterMat = new T.MeshToonMaterial({ color: tier >= 2 ? 0x6b8468 : 0x55b4d6, transparent: true, opacity: 0.72 });
+    const glassMat = HKP.makeToonMat({ color: 0xd6eff8, transparent: true, opacity: 0.38 });
+    const gaugeWaterMat = HKP.makeToonMat({ color: tier >= 2 ? 0x6b8468 : 0x55b4d6, transparent: true, opacity: 0.72 });
 
     // 辅助函数：真厚壁 U 型半圆天沟（ExtrudeGeometry，壁厚 8mm，绝对告别隐形细线！）
     function makeThickGutterSegment(length) {
@@ -4219,9 +4247,9 @@
     defaultEnabled: true,
     description: '统一接入三渲二物理水体（HKProps.Water v1.1）的滨水设施、饮水排水与庭院微水景资产',
     items: [
-      {"id": "woodenRowboat", "fnName": "buildWoodenRowboat", "label": "昭和河道和船木舟与系泊桩", "variants": ["riverWasen"], "parts": ["hull", "seats", "oars", "mooring", "details"]},
-      {"id": "chozubachi", "fnName": "buildChozubachi", "label": "竹笕细水流手水舍", "variants": ["bambooBasin"], "parts": ["base", "basin", "bambooPipe", "ladleRack", "ladle", "water"]},
-      {"id": "waterPumpWell", "fnName": "buildWaterPumpWell", "label": "手压铸铁老水井与排水池", "variants": ["castIronPump"], "parts": ["base", "body", "spout", "lever", "water"]},
+      {"id": "woodenRowboat", "fnName": "buildWoodenRowboat", "label": "昭和河道和船木舟与系泊桩", "variants": ["riverWasen"], "parts": ["hull", "seats", "oars", "mooring", "details"], "mountType": "water"},
+      {"id": "chozubachi", "fnName": "buildChozubachi", "label": "竹笕细水流手水舍", "variants": ["bambooBasin"], "parts": ["base", "basin", "bambooPipe", "ladleRack", "ladle", "water"], "mountType": "ground"},
+      {"id": "waterPumpWell", "fnName": "buildWaterPumpWell", "label": "手压铸铁老水井与排水池", "variants": ["castIronPump"], "parts": ["base", "body", "spout", "lever", "water"], "mountType": "ground"},
       { id: 'parkDrinkingFountain', fnName: 'buildParkDrinkingFountain', label: '昭和公园圆弧水磨石直饮水台', variants: ['terrazzoDual'], approxSize: [0.94, 1.02, 0.70], parts: ['base', 'column', 'highBasin', 'lowBasin', 'faucets', 'water'], wearLevel: 'L3', mountType: 'ground', usageNote: '细腻昭和水磨石收腰台体 + 马赛克瓷砖腰带 + 防滑踏阶/条栅地漏 + 双真中空圆碗与 45° 弧形直饮喷泉。' },
       { id: 'gardenStandpipe', fnName: 'buildGardenStandpipe', label: '日式红砖立水栓与浇花软管盘', variants: ['dualTapStandpipe'], approxSize: [0.80, 0.87, 0.76], parts: ['pad', 'pillar', 'pan', 'faucet', 'hose', 'water'], wearLevel: 'L3', mountType: 'ground', usageNote: '昭和红砖砌筑双龙头立水栓 + 零穿模分层软管盘与扳机喷枪 + 椭圆鹅卵石真中空石水钵。' },
       { id: 'rainwaterBarrelSet', fnName: 'buildRainwaterBarrelSet', label: '昭和屋檐天沟雨水收集桶站', variants: ['eaveCollector'], approxSize: [1.14, 1.52, 0.78], parts: ['eaveWall', 'stand', 'barrel', 'downspout', 'tap', 'bucket', 'water'], wearLevel: 'L3', mountType: 'ground', usageNote: '3D 烧杉下见板与波纹铁皮屋檐背墙 + 无缝天沟落水管 + 半开滤网视水桶与液位管 + 正中对齐复用打水桶。' },

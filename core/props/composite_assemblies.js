@@ -5,9 +5,9 @@
   if (!HKP) return;
   const {
     _wbRng,
-    _psRng, _psMetalTex, _psSteelSlideTex, _psWoodTex, _psStoneTex, _psLeafyVine, _psBindColliders, _psTag,
-    _slRng, _slMetalTex, _slWoodTex, _slLacquerTex, _slStoneTex, _slLeafyVine, _slGlowSprite, _slBindColliders, _slTag,
-    _iwRng, _iwPlankTex, _iwMetalTex, _iwBindColliders, _iwTag,
+    _psRng, _psMetalTex, _psSteelSlideTex, _psWoodTex, _psStoneTex, _psLeafyVine, _psTag,
+    _slRng, _slMetalTex, _slWoodTex, _slLacquerTex, _slStoneTex, _slLeafyVine, _slGlowSprite, _slTag,
+    _iwRng, _iwPlankTex, _iwMetalTex, _iwTag,
     _aRng, _toonMat, buildMilkBottle,
     _createBarrelMeshRig, buildCellarOakBarrel, _COFFEE_ORIGINS, _createSculptedBurlapSack, buildCoffeeBurlapSack,
   } = window._HKPackHelpers || {};
@@ -33,7 +33,7 @@
     const detailsG = group(root, 0, 0, 0, 'details');
     const waterG   = group(root, 0, 0, 0, 'water');
 
-    const palMat = new T.MeshToonMaterial({ map: _iwPlankTex(seed + 7, tier, 0x5f4a34, 4, false), color: 0xffffff });
+    const palMat = HKP.makeToonMat({ map: _iwPlankTex(seed + 7, tier, 0x5f4a34, 4, false), color: 0xffffff });
     const colliders = [];
 
     // 1) palletG: 稳固防潮木栈板（严密落地 y=0..0.090，T3 前角断板，零悬空斑点！）
@@ -507,7 +507,7 @@
       },
     });
 
-    _iwBindColliders(root, colliders);
+    HKP.bindColliders(root, colliders);
     return HKP.finalizeProp(root, {
       pallet: palletG, barrels: barrelsG, sacks: sacksG, crates: cratesG, details: detailsG, water: waterG,
     }, 'scene_interiors_waterfront/cellarBarrelStack', seed, weathering);
@@ -677,18 +677,18 @@
       const t = tileBaseTex.clone();
       t.needsUpdate = true;
       t.repeat.set(Math.max(0.5, uLen / 0.52), Math.max(0.5, vLen / 0.52));
-      return new T.MeshToonMaterial({ map: t, gradientMap: toonRamp });
+      return HKP.makeToonMat({ map: t, gradientMap: toonRamp });
     };
-    const tinRoofMat = new T.MeshToonMaterial({ map: _makeTinRoofTex(seed, tier), gradientMap: toonRamp });
-    const woodMat    = new T.MeshToonMaterial({ map: _makeTimberTex(seed, tier), gradientMap: toonRamp });
+    const tinRoofMat = HKP.makeToonMat({ map: _makeTinRoofTex(seed, tier), gradientMap: toonRamp });
+    const woodMat    = HKP.makeToonMat({ map: _makeTimberTex(seed, tier), gradientMap: toonRamp });
     const noticeTex  = _makeWashNoticeTex(seed, tier);
     const legMat     = tier >= 2 ? M.concrete : M.concrete;
     const padMat     = tier >= 2 ? M.concrete : M.slab;
     const copingMat  = tier >= 2 ? M.concrete : M.slab;
     const metalMat   = tier >= 3 ? M.rust : (tier === 2 ? M.dark : M.steel);
-    const brassTarnish = new T.MeshToonMaterial({ color: 0xa6833c, gradientMap: toonRamp });
+    const brassTarnish = HKP.makeToonMat({ color: 0xa6833c, gradientMap: toonRamp });
     const brassMat   = tier >= 3 ? M.rust : (tier === 2 ? brassTarnish : M.yellow);
-    const vineMat    = new T.MeshToonMaterial({ color: 0x435a33, gradientMap: toonRamp });
+    const vineMat    = HKP.makeToonMat({ color: 0x435a33, gradientMap: toonRamp });
 
     // ==================== PART 1: legs（3 座水平贴地混凝土支墩 + 地面排水地漏） ====================
     for (const lz of LEG_ZS) {
@@ -938,7 +938,7 @@
 
     // ==================== 统一 HKP.Water 流动水柱 Shader + 真实重力物理水滴飞溅系统 ====================
     const waterPhysMat = HKP.Water.createFlowMaterial({ dirty: tier >= 2 ? 0.48 : 0.0, speed: 7.2 });
-    const rustDustMat = new T.MeshToonMaterial({ color: 0x8f4e27, gradientMap: toonRamp });
+    const rustDustMat = HKP.makeToonMat({ color: 0x8f4e27, gradientMap: toonRamp });
     const dropGeo = new T.SphereGeometry(0.011, 8, 8);
     const beadGeo = new T.SphereGeometry(0.007, 6, 6);
     const streamH = SPOUT_Y - BASIN_FLOOR_Y - 0.01;
@@ -1405,6 +1405,7 @@
       "id": "cellarBarrelStack",
       "fnName": "buildCellarBarrelStack",
       "label": "地下室酒窖储物组合",
+      "mountType": "ground",
       "variants": [
         "coffeeCellar"
       ],
@@ -1421,6 +1422,7 @@
       "id": "schoolWashbasin",
       "fnName": "buildSchoolWashbasin",
       "label": "4 龙头瓷砖户外洗手池（复合设施组）",
+      "mountType": "ground",
       "variants": [
         "concreteTrough"
       ],

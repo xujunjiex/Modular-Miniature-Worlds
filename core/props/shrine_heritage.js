@@ -5,12 +5,39 @@
   if (!HKP) return;
   const {
     _wbRng,
-    _psRng, _psMetalTex, _psSteelSlideTex, _psWoodTex, _psStoneTex, _psLeafyVine, _psBindColliders, _psTag,
-    _slRng, _slMetalTex, _slWoodTex, _slLacquerTex, _slStoneTex, _slLeafyVine, _slGlowSprite, _slBindColliders, _slTag,
-    _iwRng, _iwPlankTex, _iwMetalTex, _iwBindColliders, _iwTag,
+    _psRng, _psMetalTex, _psSteelSlideTex, _psWoodTex, _psStoneTex, _psLeafyVine, _psTag,
+    _slRng, _slMetalTex, _slWoodTex, _slLacquerTex, _slStoneTex, _slLeafyVine, _slGlowSprite, _slTag,
+    _iwRng, _iwPlankTex, _iwMetalTex, _iwTag,
     _aRng, _toonMat, buildMilkBottle,
     _createBarrelMeshRig, buildCellarOakBarrel, _COFFEE_ORIGINS, _createSculptedBurlapSack, buildCoffeeBurlapSack,
   } = window._HKPackHelpers || {};
+  // 将 hk_bridge_water.createAnimeCandle 内部遗留的 raw MeshToonMaterial 升级为统一 paint_unified_v1 材质
+  // （保持原 color/map/side/transparent/opacity 等参数，蜡烛蜡面不覆盖积雪）。
+  function _unifyCandleMaterials(candleObj) {
+    if (!candleObj || !candleObj.group) return;
+    candleObj.group.traverse((o) => {
+      if (!o || !o.isMesh || !o.material) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (let i = 0; i < mats.length; i++) {
+        const m = mats[i];
+        if (!m || !m.isMeshToonMaterial) continue;
+        const unified = typeof m.customProgramCacheKey === 'function' && m.customProgramCacheKey() === 'paint_unified_v1';
+        if (unified) continue;
+        const next = HKP.makeToonMat({
+          color: m.color ? m.color.getHex() : 0xffffff,
+          map: m.map || undefined,
+          side: m.side,
+          transparent: m.transparent,
+          opacity: m.opacity,
+          depthWrite: m.depthWrite,
+          alphaTest: m.alphaTest,
+          noSnow: true,
+        });
+        if (Array.isArray(o.material)) o.material[i] = next;
+        else o.material = next;
+      }
+    });
+  }
   function buildToriiGate(parent, opts = {}) {
     const seed = opts.seed ?? 101;
     const weathering = opts.weathering ?? 0.35;
@@ -25,10 +52,10 @@
     const plaqueG  = group(root, 0, 0, 0, 'plaque');
     const detailsG = group(root, 0, 0, 0, 'details');
 
-    const vermMat  = new T.MeshToonMaterial({ map: _slLacquerTex(seed, tier, 0xc93b2a), color: 0xffffff });
-    const capMat   = new T.MeshToonMaterial({ map: _slStoneTex(seed + 5, tier, 0x2c3033), color: 0xffffff });
-    const stoneMat = new T.MeshToonMaterial({ map: _slStoneTex(seed + 11, tier, 0x626660), color: 0xffffff });
-    const darkWood = new T.MeshToonMaterial({ map: _slWoodTex(seed + 17, tier, 0x352923, true), color: 0xffffff });
+    const vermMat  = HKP.makeToonMat({ map: _slLacquerTex(seed, tier, 0xc93b2a), color: 0xffffff });
+    const capMat   = HKP.makeToonMat({ map: _slStoneTex(seed + 5, tier, 0x2c3033), color: 0xffffff });
+    const stoneMat = HKP.makeToonMat({ map: _slStoneTex(seed + 11, tier, 0x626660), color: 0xffffff });
+    const darkWood = HKP.makeToonMat({ map: _slWoodTex(seed + 17, tier, 0x352923, true), color: 0xffffff });
     const ropeMat  = toon(tier >= 2 ? 0x8e7c52 : 0xc8b278);
     const shideMat = toon(tier >= 3 ? 0xc8bfa6 : 0xf4efe2, { side: T.DoubleSide });
     const colliders = [];
@@ -138,7 +165,7 @@
     hengaku.rotation.set(-0.08, 0, tier >= 3 ? 0.14 : 0);
     box(hengaku, darkWood, 0, 0, 0, 0.42, 0.54, 0.06, true);
     colliders.push({ type: 'box', tag: 'branch', center: [0, 0, 0], size: [0.44, 0.56, 0.08], bindTo: hengaku });
-    box(hengaku, new T.MeshToonMaterial({ map: plTex, color: 0xffffff }), 0, 0, 0.032, 0.34, 0.46, 0.01);
+    box(hengaku, HKP.makeToonMat({ map: plTex, color: 0xffffff }), 0, 0, 0.032, 0.34, 0.46, 0.01);
 
     // 注连绳 + 可随风摆动的纸垂（T3 断绳受重力自然沿左柱垂落，纸垂紧贴绳身）
     const shidePivots = [];
@@ -219,7 +246,7 @@
       },
     });
 
-    _slBindColliders(root, colliders);
+    HKP.bindColliders(root, colliders);
     return HKP.finalizeProp(root, {
       base: baseG, pillars: pillarsG, lintel: lintelG, plaque: plaqueG, details: detailsG,
     }, 'scene_landmarks/toriiGate', seed, weathering);
@@ -242,8 +269,8 @@
     const fireboxG  = group(root, 0, 0, 0, 'firebox');
     const roofG     = group(root, 0, 0, 0, 'roof');
 
-    const stoneDarkMat  = new T.MeshToonMaterial({ map: _psStoneTex(seed, tier, 0x767a72), color: 0xffffff });
-    const stoneLightMat = new T.MeshToonMaterial({ map: _psStoneTex(seed + 11, tier, 0x999b91), color: 0xffffff });
+    const stoneDarkMat  = HKP.makeToonMat({ map: _psStoneTex(seed, tier, 0x767a72), color: 0xffffff });
+    const stoneLightMat = HKP.makeToonMat({ map: _psStoneTex(seed + 11, tier, 0x999b91), color: 0xffffff });
     const paperMat      = new T.MeshBasicMaterial({ color: tier === 0 ? 0xffe6b0 : tier === 1 ? 0xebd198 : 0xd6b880, transparent: true, opacity: 0.78, side: T.DoubleSide });
     const flameMat      = new T.MeshBasicMaterial({ color: 0xffb845 });
     const colliders     = [];
@@ -287,6 +314,7 @@
         radius: 0.024,
         lit,
       });
+      _unifyCandleMaterials(candleObj);
     }
 
     if (tier < 3) {
@@ -406,7 +434,7 @@
       },
     });
 
-    _psBindColliders(root, colliders);
+    HKP.bindColliders(root, colliders);
     return HKP.finalizeProp(root, {
       base: baseG, shaft: shaftG, platform: platformG, firebox: fireboxG, roof: roofG,
     }, 'park_shrine/stoneLantern', seed, weathering);
@@ -427,10 +455,10 @@
     const railsG   = group(root, 0, 0, 0, 'rails');
     const plaquesG = group(root, 0, 0, 0, 'plaques');
 
-    const stoneMat = new T.MeshToonMaterial({ map: _psStoneTex(seed, tier, 0x7c8078), color: 0xffffff });
-    const woodMat  = new T.MeshToonMaterial({ map: _psWoodTex(seed + 5, tier, 0x7a563b), color: 0xffffff });
-    const darkWood = new T.MeshToonMaterial({ map: _psWoodTex(seed + 13, tier, 0x4f3827), color: 0xffffff });
-    const roofMat  = new T.MeshToonMaterial({ map: _psStoneTex(seed + 19, tier, 0x424a4f), color: 0xffffff });
+    const stoneMat = HKP.makeToonMat({ map: _psStoneTex(seed, tier, 0x7c8078), color: 0xffffff });
+    const woodMat  = HKP.makeToonMat({ map: _psWoodTex(seed + 5, tier, 0x7a563b), color: 0xffffff });
+    const darkWood = HKP.makeToonMat({ map: _psWoodTex(seed + 13, tier, 0x4f3827), color: 0xffffff });
+    const roofMat  = HKP.makeToonMat({ map: _psStoneTex(seed + 19, tier, 0x424a4f), color: 0xffffff });
     const cordMat  = toon(tier >= 2 ? 0x8b3a34 : 0xc63a2e);
     const colliders = [];
 
@@ -460,7 +488,7 @@
         }
       }
       const tex = new T.CanvasTexture(c); tex.colorSpace = T.SRGBColorSpace;
-      return new T.MeshToonMaterial({ map: tex, color: 0xffffff });
+      return HKP.makeToonMat({ map: tex, color: 0xffffff });
     });
 
     // 五边形绘马几何（绕顶部挂孔 (0, 0, 0) 向下延伸，方便绕绳孔自然摆动）
@@ -589,7 +617,7 @@
       },
     });
 
-    _psBindColliders(root, colliders);
+    HKP.bindColliders(root, colliders);
     return HKP.finalizeProp(root, {
       base: baseG, posts: postsG, roof: roofG, rails: railsG, plaques: plaquesG,
     }, 'park_shrine/emaRack', seed, weathering);
@@ -610,10 +638,10 @@
     const statueG = group(root, 0, 0, 0, 'statue');
     const detailG = group(root, 0, 0, 0, 'detail');
 
-    const stoneDarkMat  = new T.MeshToonMaterial({ map: _psStoneTex(seed, tier, 0x7a7e76), color: 0xffffff });
-    const stoneLightMat = new T.MeshToonMaterial({ map: _psStoneTex(seed + 7, tier, 0x9b9d94), color: 0xffffff });
-    const woodMat       = new T.MeshToonMaterial({ map: _psWoodTex(seed + 13, tier, 0x7b5c40), color: 0xffffff });
-    const roofMat       = new T.MeshToonMaterial({ map: _psStoneTex(seed + 19, tier, 0x454d52), color: 0xffffff });
+    const stoneDarkMat  = HKP.makeToonMat({ map: _psStoneTex(seed, tier, 0x7a7e76), color: 0xffffff });
+    const stoneLightMat = HKP.makeToonMat({ map: _psStoneTex(seed + 7, tier, 0x9b9d94), color: 0xffffff });
+    const woodMat       = HKP.makeToonMat({ map: _psWoodTex(seed + 13, tier, 0x7b5c40), color: 0xffffff });
+    const roofMat       = HKP.makeToonMat({ map: _psStoneTex(seed + 19, tier, 0x454d52), color: 0xffffff });
     const bibCols       = [0xc8372d, 0xb23e34, 0x8e3b33, 0x6b3530];
     const bibMat        = toon(bibCols[tier], { side: T.DoubleSide });
     const strawMat      = toon(tier >= 2 ? 0x8c7b52 : 0xc2ab72);
@@ -648,7 +676,7 @@
       fx.fillStyle = '#2d322e'; fx.font = 'bold 34px serif'; fx.textAlign = 'center';
       fx.fillText('奉', 48, 52); fx.fillText('納', 48, 98);
       const fTex = new T.CanvasTexture(fc); fTex.colorSpace = T.SRGBColorSpace;
-      box(frameG, new T.MeshToonMaterial({ map: fTex, color: 0xffffff }), 0, 0.29, 0.312, 0.22, 0.34, 0.012);
+      box(frameG, HKP.makeToonMat({ map: fTex, color: 0xffffff }), 0, 0.29, 0.312, 0.22, 0.34, 0.012);
       box(frameG, stoneLightMat, 0, 0.61, 0, 0.48, 0.10, 0.48, true);
 
       if (tier >= 3) {
@@ -797,6 +825,7 @@
         const cObj = HKP.createAnimeCandle(detailG, {
           position: [cs.x, 0.434, cs.z], height: cs.h, radius: cs.r, scale: cs.sc, lit: cs.lit,
         });
+        _unifyCandleMaterials(cObj);
         candles.push(cObj);
       });
 
@@ -916,7 +945,7 @@
       },
     });
 
-    _psBindColliders(root, colliders);
+    HKP.bindColliders(root, colliders);
     return HKP.finalizeProp(root, {
       plinth: plinthG, frame: frameG, roof: roofG, statue: statueG, detail: detailG,
     }, 'park_shrine/jizoAndFox', seed, weathering);
@@ -999,6 +1028,7 @@
       "id": "toriiGate",
       "fnName": "buildToriiGate",
       "label": "明神朱红鸟居",
+      "mountType": "ground",
       "variants": [
         "myojin"
       ],
@@ -1014,6 +1044,7 @@
       "id": "stoneLantern",
       "fnName": "buildStoneLantern",
       "label": "日式石灯笼",
+      "mountType": "ground",
       "variants": [
         "standing"
       ],
@@ -1029,6 +1060,7 @@
       "id": "emaRack",
       "fnName": "buildEmaRack",
       "label": "神社绘马架",
+      "mountType": "ground",
       "variants": [
         "shrineEma"
       ],
@@ -1044,6 +1076,7 @@
       "id": "jizoAndFox",
       "fnName": "buildJizoAndFox",
       "label": "莲座地藏小龛与蹲坐狛狐",
+      "mountType": "ground",
       "variants": [
         "jizoShrine",
         "komainuFox"
@@ -1060,6 +1093,7 @@
       "id": "stoneStairs",
       "fnName": "buildStoneStairs",
       "label": "山道风化石阶（逐级 climbable OBB）",
+      "mountType": "ground",
       "variants": [
         "curvedPath"
       ],

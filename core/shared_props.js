@@ -546,14 +546,17 @@
       matOpts.alphaTest = opts.alphaTest != null ? opts.alphaTest : (style === 'mesh' ? 0.25 : 0);
       if (opts.opacity != null) matOpts.opacity = opts.opacity;
     }
-    const mat = new T.MeshToonMaterial(matOpts);
+    const mat = makeToonMat({
+      map: tex,
+      color: 0xffffff,
+      gradientMap: toonRamp,
+      side,
+      transparent: matOpts.transparent,
+      alphaTest: matOpts.alphaTest,
+      opacity: matOpts.opacity,
+      noSnow,
+    });
     if (noSnow) mat.userData.noSnow = true;
-    // 复用缓存的统一三渲二风雪着色器钩子（避免每次切换 seed/weathering 重编 GLSL 导致卡顿）
-    const hook = getCachedToonHook(noSnow);
-    if (hook) {
-      mat.onBeforeCompile = hook.fn;
-      mat.customProgramCacheKey = hook.key;
-    }
 
     if (TEX_CACHE.size >= MAX_CACHE) {
       const firstKey = TEX_CACHE.keys().next().value;
@@ -563,6 +566,81 @@
     }
     TEX_CACHE.set(key, { mat, tex });
     return mat;
+  }
+
+  /**
+   * 统一三渲二材质工厂：所有资产包材质 100% 经由 engine_core toon(color, opts) 的
+   * paint_unified_v1 着色器（积雪/湿润/透明度/双面），同时精确保留调用方原有的
+   * map / emissive / depthWrite / polygonOffset / alphaTest / vertexColors 等选项。
+   * 支持 makeToonMat(color, opts) 与 makeToonMat(MeshToonMaterialSpecObject) 两种调用形态。
+   */
+  function makeToonMat(colorOrOpts, opts = {}) {
+    let spec;
+    let baseColor;
+    if (colorOrOpts && typeof colorOrOpts === 'object') {
+      spec = colorOrOpts;
+      baseColor = (spec.color !== undefined && spec.color !== null) ? spec.color : 0xffffff;
+    } else {
+      spec = (opts && typeof opts === 'object') ? opts : {};
+      if (colorOrOpts !== undefined && colorOrOpts !== null) baseColor = colorOrOpts;
+      else baseColor = (spec.color !== undefined && spec.color !== null) ? spec.color : 0xffffff;
+    }
+    const noSnow = !!spec.noSnow;
+    const transparent = !!spec.transparent;
+    const opacityNum = Number(spec.opacity);
+    const opacity = Number.isFinite(opacityNum) ? opacityNum : 1.0;
+    const side = (spec.side !== undefined && spec.side !== null) ? spec.side : T.FrontSide;
+    const paint = spec.paint || 'plain';
+    let wind = (spec.wind !== undefined && spec.wind !== null && Number.isFinite(Number(spec.wind))) ? Number(spec.wind) : 0;
+    const vertices = !!(spec.vertices || spec.vertexColors);
+    const toonOpts = {
+      paint,
+      wind,
+      vertices,
+      side,
+      noSnow,
+      unique: true,
+      transparent,
+      opacity,
+    };
+    // toon() 对 noSnow+plain 的无风快路径会跳过 paint_unified_v1 着色器；使用低于顶点形变阈值
+    // (uWindAmp > 0.0001) 的极小 wind 值绕过快路径，保持零形变但统一挂载着色器钩子。
+    if (noSnow && paint === 'plain' && !wind) toonOpts.wind = 0.000001;
+    let mat;
+    if (typeof toon === 'function') {
+      mat = toon(baseColor, toonOpts);
+    } else {
+      mat = new T.MeshToonMaterial({
+        color: baseColor,
+        gradientMap: toonRamp,
+        vertexColors: vertices,
+        side,
+        transparent,
+        opacity,
+      });
+    }
+    const extra = {};
+    for (const k of Object.keys(spec)) {
+      if (k === 'color' || k === 'paint' || k === 'wind' || k === 'unique' || k === 'noSnow' || k === 'vertices') continue;
+      if (spec[k] === undefined) continue;
+      extra[k] = spec[k];
+    }
+    if (Object.keys(extra).length) {
+      if (typeof mat.setValues === 'function') mat.setValues(extra);
+      else {
+        for (const k of Object.keys(extra)) {
+          if (k in mat) mat[k] = extra[k];
+        }
+      }
+    }
+    if (!mat.userData) mat.userData = {};
+    if (noSnow) mat.userData.noSnow = true;
+    return mat;
+  }
+
+  const CANONICAL_MOUNT_TYPES = ['ground', 'surface', 'wall', 'ceiling', 'water'];
+  function normalizeMountType(v) {
+    return CANONICAL_MOUNT_TYPES.includes(v) ? v : 'ground';
   }
 
   function tagPropSource(node, propSource) {
@@ -885,6 +963,71 @@
     if (opts.node) e.node = opts.node;
     if (opts.linkedInteractable) e.linkedInteractable = opts.linkedInteractable;
     return e;
+  }
+
+  /**
+   * 统一碰撞体绑定入口（单一真源，所有 12 包与 runtime 均通过 HKProps.bindColliders 调用）：
+   * 将包内声明的 box/capsule/cylinder/frustum/tube/sphere 规格归一化为标准多图元碰撞体，
+   * 写入 root.userData.colliders 并失效碰撞体缓存（引擎空闲/缓存路径同步刷新）。
+   */
+  function bindColliders(root, list) {
+    if (!root || !Array.isArray(list)) return;
+    const out = [];
+    let seq = 0;
+    const mapKind = (c) => {
+      if (c.kind) return c.kind;
+      const t = c.tag || '';
+      if (t === 'ladder') return 'climbable';
+      if (t === 'door' || t === 'lid') return 'door';
+      if (t === 'trigger') return 'trigger';
+      return 'solid';
+    };
+    for (const c of list) {
+      if (!c || typeof c !== 'object') continue;
+      if (c.shape === 'obb' || c.shape === 'capsule' || c.shape === 'cylinder' || c.shape === 'sphere') {
+        out.push(c);
+        continue;
+      }
+      const id = c.id || `${c.tag || 'col'}_${seq++}`;
+      const kind = mapKind(c);
+      const node = c.node || c.bindTo || null;
+      const opts = node ? { kind, node } : { kind };
+      const _copyExtra = (entry) => {
+        if (c.swingPendulumId) entry.swingPendulumId = c.swingPendulumId;
+        if (c.isSwingSeat) entry.isSwingSeat = true;
+        if (c.isSwingChain) entry.isSwingChain = true;
+        return entry;
+      };
+      if (c.type === 'box' && Array.isArray(c.center) && Array.isArray(c.size)) {
+        const entry = {
+          id, kind, shape: 'obb',
+          center: [+c.center[0], +c.center[1], +c.center[2]],
+          size: [Math.max(0.012, +c.size[0]), Math.max(0.012, +c.size[1]), Math.max(0.012, +c.size[2])],
+        };
+        if (Array.isArray(c.rotation) && c.rotation.length >= 3) entry.rot = [+c.rotation[0], +c.rotation[1], +c.rotation[2]];
+        else if (Array.isArray(c.rot) && c.rot.length >= 3) entry.rot = [+c.rot[0], +c.rot[1], +c.rot[2]];
+        if (node) entry.node = node;
+        out.push(_copyExtra(entry));
+      } else if (c.type === 'capsule' && c.a && c.b) {
+        out.push(_copyExtra(colliderCapsule(id, c.a, c.b, c.radius ?? 0.04, opts)));
+      } else if (c.type === 'cylinder' && c.a && c.b) {
+        out.push(_copyExtra(colliderCylinder(id, c.a, c.b, c.radius ?? 0.05, opts)));
+      } else if (c.type === 'frustum' && c.a && c.b) {
+        const rA = c.rA ?? c.radiusBottom ?? c.radius ?? 0.05;
+        const rB = c.rB ?? c.radiusTop ?? c.radius ?? 0.05;
+        out.push(colliderCylinder(id, c.a, c.b, Math.max(rA, rB), {
+          ...opts, radiusBottom: rA, radiusTop: rB,
+        }));
+      } else if (c.type === 'tube' && Array.isArray(c.points) && c.points.length >= 2) {
+        const segs = colliderFromCurve(c.points, c.radius ?? 0.025, { ...opts, id });
+        for (const s of segs) out.push(s);
+      } else if (c.type === 'sphere' && c.center) {
+        out.push(colliderSphere(id, c.center, c.radius ?? 0.05, opts));
+      }
+    }
+    if (!root.userData) root.userData = {};
+    root.userData.colliders = out;
+    invalidateColliderCache(root);
   }
 
   function computePropColliders(root) {
@@ -1807,14 +1950,45 @@
     return apiCtrl;
   }
 
+  function _resolveItemFnName(it) {
+    if (it && typeof it.fnName === 'string' && it.fnName) return it.fnName;
+    const raw = it && typeof it.fn === 'string' ? it.fn : '';
+    const m = raw.match(/HKProps\.(\w+)/);
+    return m ? m[1] : undefined;
+  }
+
+  function resolveMountType(packId, propId, opts) {
+    const rec = BUILDERS.get(`${packId}/${propId}`);
+    const meta = rec && rec.meta;
+    const variant = opts && opts.variant != null ? String(opts.variant) : '';
+    let mt = null;
+    if (meta && variant && meta.variantMountTypes && meta.variantMountTypes[variant]) {
+      mt = meta.variantMountTypes[variant];
+    }
+    if (!mt && meta && meta.mountType) mt = meta.mountType;
+    return normalizeMountType(mt || 'ground');
+  }
+
   function registerPack(packMeta, buildersObj) {
     if (!packMeta || !packMeta.id) return;
     const packId = packMeta.id;
-    const normalizedItems = (packMeta.items || []).map((it) => ({
-      ...it,
-      packId,
-      propSource: `${packId}/${it.id}`,
-    }));
+    const normalizedItems = (packMeta.items || []).map((it) => {
+      const out = {
+        ...it,
+        fnName: _resolveItemFnName(it),
+        packId,
+        propSource: `${packId}/${it.id}`,
+        mountType: normalizeMountType(it.mountType || 'ground'),
+      };
+      if (it.variantMountTypes && typeof it.variantMountTypes === 'object') {
+        const vmt = {};
+        for (const k of Object.keys(it.variantMountTypes)) {
+          vmt[k] = normalizeMountType(it.variantMountTypes[k]);
+        }
+        out.variantMountTypes = vmt;
+      }
+      return out;
+    });
     const rec = {
       id: packId,
       label: packMeta.label || packId,
@@ -1917,6 +2091,18 @@
     if (typeof window !== 'undefined' && window.HKPhysicsKernel && typeof window.HKPhysicsKernel.compileColliderIR === 'function') {
       ud.colliderIR = window.HKPhysicsKernel.compileColliderIR(root);
     }
+    // Canonical mountType propagation (builder may override; otherwise resolve from pack item metadata + variant)
+    if (!ud.mountType || !CANONICAL_MOUNT_TYPES.includes(ud.mountType)) {
+      ud.mountType = resolveMountType(packId, propId, opts);
+    }
+    // Unified capability contract: canonical active protocol names stamped on every built prop
+    if (typeof window !== 'undefined' && window.HKRuntime && window.HKRuntime.protocols &&
+        typeof window.HKRuntime.protocols.inspectAssetProtocols === 'function') {
+      try {
+        const inspected = window.HKRuntime.protocols.inspectAssetProtocols(root);
+        ud.capabilities = Array.isArray(inspected && inspected.active) ? inspected.active.slice() : [];
+      } catch (_capErr) {}
+    }
     // Re-sync HKRuntime.lifecycle registration AFTER all runtimePost physics/interactables/update are attached
     if (typeof window !== 'undefined' && window.HKRuntime && window.HKRuntime.lifecycle) {
       window.HKRuntime.lifecycle.registerProp(root, {
@@ -1990,13 +2176,17 @@
       if (opts.alphaTest != null) matOpts.alphaTest = opts.alphaTest;
       if (opts.opacity != null) matOpts.opacity = opts.opacity;
     }
-    const mat = new T.MeshToonMaterial(matOpts);
+    const mat = makeToonMat({
+      map: tex,
+      color: 0xffffff,
+      gradientMap: toonRamp,
+      side,
+      transparent: !!opts.transparent,
+      alphaTest: opts.alphaTest,
+      opacity: opts.opacity,
+      noSnow,
+    });
     if (noSnow) mat.userData.noSnow = true;
-    const hook = getCachedToonHook(noSnow);
-    if (hook) {
-      mat.onBeforeCompile = hook.fn;
-      mat.customProgramCacheKey = hook.key;
-    }
     TEX_CACHE.set(matKey, { mat, tex });
     return mat;
   }
@@ -2056,6 +2246,7 @@
     getWearTier,
     quantizeWeathering,
     makeWeatheredMat,
+    makeToonMat,
     makePrintTex,
     makePrintMat,
     exactWorldBounds,
@@ -2075,6 +2266,7 @@
     colliderHollowBox,
     colliderHollowCylinder,
     colliderQuadObb,
+    bindColliders,
     computePropColliders,
     getWorldColliders,
     getWorldColliderBoxes,

@@ -2822,20 +2822,20 @@
     const scoreG = group(root, 0, 0, 0, 'score');
     const stoolG = group(root, 0, 0, 0, 'stool');
 
-    const bodyWoodMat  = new T.MeshToonMaterial({ map: _ifWoodTex(seed + 11, tier, 0x5c3020), color: 0xffffff });
-    const trimWoodMat  = new T.MeshToonMaterial({ map: _ifWoodTex(seed + 23, tier, 0x3b1e14), color: 0xffffff });
-    const panelWoodMat = new T.MeshToonMaterial({ map: _ifWoodTex(seed + 37, tier, 0x6e3b26), color: 0xffffff });
+    const bodyWoodMat  = HKP.makeToonMat({ map: _ifWoodTex(seed + 11, tier, 0x5c3020), color: 0xffffff });
+    const trimWoodMat  = HKP.makeToonMat({ map: _ifWoodTex(seed + 23, tier, 0x3b1e14), color: 0xffffff });
+    const panelWoodMat = HKP.makeToonMat({ map: _ifWoodTex(seed + 37, tier, 0x6e3b26), color: 0xffffff });
     const rawWoodMat   = toon(0x9a7e5c);
-    const brassMat     = new T.MeshToonMaterial({ map: _ifMetalTex(seed + 41, tier, tier >= 3 ? 0x7a6034 : 0xc8a44e), color: 0xffffff });
-    const harpGoldMat  = new T.MeshToonMaterial({ map: _ifMetalTex(seed + 71, tier, tier >= 3 ? 0x8f7438 : 0xd4b054), color: 0xffffff });
+    const brassMat     = HKP.makeToonMat({ map: _ifMetalTex(seed + 41, tier, tier >= 3 ? 0x7a6034 : 0xc8a44e), color: 0xffffff });
+    const harpGoldMat  = HKP.makeToonMat({ map: _ifMetalTex(seed + 71, tier, tier >= 3 ? 0x8f7438 : 0xd4b054), color: 0xffffff });
     const darkIntMat   = toon(0x1f1916);
     const ivoryMat     = toon(tier === 0 ? 0xf8f4e8 : tier === 1 ? 0xeee5ca : tier === 2 ? 0xdcc99c : 0xc2ab74);
     const dirtyIvory   = toon(0x9c885c);
     const ebonyMat     = toon(tier >= 3 ? 0x342f2b : 0x1e1d1c);
     const feltMat      = toon(tier >= 3 ? 0x5c2b28 : 0x9b2824);
     const hammerFelt   = toon(tier >= 3 ? 0xc2b69e : 0xf0eadc);
-    const velvetMat    = new T.MeshToonMaterial({ map: _ifVelvetTex(seed + 59, tier, 0x9e2f2a), color: 0xffffff });
-    const scoreMat     = new T.MeshToonMaterial({ map: _ifScoreTex(tier), color: 0xffffff, side: T.DoubleSide });
+    const velvetMat    = HKP.makeToonMat({ map: _ifVelvetTex(seed + 59, tier, 0x9e2f2a), color: 0xffffff });
+    const scoreMat     = HKP.makeToonMat({ map: _ifScoreTex(tier), color: 0xffffff, side: T.DoubleSide });
 
     // 1) bodyG: 主立柜（上半部做真内凹弦室，T3 前板垮塌直接露出金色铸铁响板、断弦与击弦槌！）
     // 下半部实心立柜 (y=0..0.78)
@@ -3224,7 +3224,7 @@
       cx.fillStyle = '#' + fl.accent.toString(16).padStart(6, '0');
       cx.font = 'bold 18px sans-serif'; cx.textAlign = 'center'; cx.fillText(fl.label, 64, 42);
       const cupTex = new T.CanvasTexture(cupC); cupTex.colorSpace = T.SRGBColorSpace;
-      const cupMat = new T.MeshToonMaterial({ map: cupTex, color: 0xffffff });
+      const cupMat = HKP.makeToonMat({ map: cupTex, color: 0xffffff });
       const cupMesh = new T.Mesh(new T.CylinderGeometry(0.036, 0.027, 0.056, 16), cupMat);
       cupMesh.position.y = 0.028; bodyG.add(cupMesh);
       const rim = new T.Mesh(new T.TorusGeometry(0.0365, 0.0026, 8, 18), toon(0xffffff));
@@ -3288,10 +3288,10 @@
     const fxG    = group(root, 0, 0, 0, 'fx');
 
     // 程序化材质（冷灰白珐琅机身 + 翡翠绿饰带 + 不锈钢顶框 + 霜冻内胆 + 玻璃裂纹贴图）
-    const bodyMat  = new T.MeshToonMaterial({ map: _ifMetalTex(seed + 11, tier, 0xd4dce0), color: 0xffffff });
-    const steelMat = new T.MeshToonMaterial({ map: _ifMetalTex(seed + 23, tier, 0x9aa4aa), color: 0xffffff });
-    const jadeMat  = new T.MeshToonMaterial({ map: _ifMetalTex(seed + 37, tier, tier >= 3 ? 0x4f6d63 : 0x5d9c88), color: 0xffffff });
-    const innerMat = new T.MeshToonMaterial({ map: _ifMetalTex(seed + 49, tier, tier >= 3 ? 0x9da2a0 : 0xdcebf0), color: 0xffffff });
+    const bodyMat  = HKP.makeToonMat({ map: _ifMetalTex(seed + 11, tier, 0xd4dce0), color: 0xffffff });
+    const steelMat = HKP.makeToonMat({ map: _ifMetalTex(seed + 23, tier, 0x9aa4aa), color: 0xffffff });
+    const jadeMat  = HKP.makeToonMat({ map: _ifMetalTex(seed + 37, tier, tier >= 3 ? 0x4f6d63 : 0x5d9c88), color: 0xffffff });
+    const innerMat = HKP.makeToonMat({ map: _ifMetalTex(seed + 49, tier, tier >= 3 ? 0x9da2a0 : 0xdcebf0), color: 0xffffff });
     const darkMat  = toon(0x282c30);
     const wireMat  = toon(tier >= 3 ? 0x6e5a4b : 0xb8c2c8);
 
@@ -3728,9 +3728,9 @@
   if (!HKP) return;
   const {
     _wbRng,
-    _psRng, _psMetalTex, _psSteelSlideTex, _psWoodTex, _psStoneTex, _psLeafyVine, _psBindColliders, _psTag,
-    _slRng, _slMetalTex, _slWoodTex, _slLacquerTex, _slStoneTex, _slLeafyVine, _slGlowSprite, _slBindColliders, _slTag,
-    _iwRng, _iwPlankTex, _iwMetalTex, _iwBindColliders, _iwTag,
+    _psRng, _psMetalTex, _psSteelSlideTex, _psWoodTex, _psStoneTex, _psLeafyVine, _psTag,
+    _slRng, _slMetalTex, _slWoodTex, _slLacquerTex, _slStoneTex, _slLeafyVine, _slGlowSprite, _slTag,
+    _iwRng, _iwPlankTex, _iwMetalTex, _iwTag,
     _aRng, _toonMat, buildMilkBottle,
     _createBarrelMeshRig, buildCellarOakBarrel, _COFFEE_ORIGINS, _createSculptedBurlapSack, buildCoffeeBurlapSack,
   } = window._HKPackHelpers || {};
@@ -3748,9 +3748,9 @@
     const dessertsG = group(root, 0, 0, 0, 'desserts');
     const glassG    = group(root, 0, 0, 0, 'glass');
 
-    const woodMat  = new T.MeshToonMaterial({ map: _slWoodTex(seed, tier, 0x4b2e1e, false), color: 0xffffff });
-    const brassMat = new T.MeshToonMaterial({ map: _slMetalTex(seed + 5, tier, 0xb8964e), color: 0xffffff });
-    const silverM  = new T.MeshToonMaterial({ map: _slMetalTex(seed + 11, tier, 0xbec6ca), color: 0xffffff });
+    const woodMat  = HKP.makeToonMat({ map: _slWoodTex(seed, tier, 0x4b2e1e, false), color: 0xffffff });
+    const brassMat = HKP.makeToonMat({ map: _slMetalTex(seed + 5, tier, 0xb8964e), color: 0xffffff });
+    const silverM  = HKP.makeToonMat({ map: _slMetalTex(seed + 11, tier, 0xbec6ca), color: 0xffffff });
     const chinaMat = toon(tier >= 3 ? 0xd2cbb8 : 0xf6f2e8);
     const colliders = [];
 
@@ -3860,14 +3860,14 @@
         cylinder(glassSub, strawMat, [0.022, 0.128, -0.004], [0.044, 0.118, -0.006], 0.0024, 8);
       } else {
         // 完好态：半透明翡翠哈密瓜苏打 / 冰咖啡液面 + 冰块 + 香草雪糕球 + 红樱桃 + 条纹吸管
-        const liqMat = new T.MeshToonMaterial({
+        const liqMat = HKP.makeToonMat({
           color: isMelon ? 0x34b872 : 0x422212,
           transparent: true, opacity: isMelon ? 0.82 : 0.90,
         });
         const liq = mesh(new T.CylinderGeometry(0.031, 0.020, 0.056, 20), liqMat, glassSub, false, false);
         liq.position.y = 0.075;
         // 冰块 ×2
-        const iceMat = new T.MeshToonMaterial({ color: 0xe6f8ff, transparent: true, opacity: 0.65 });
+        const iceMat = HKP.makeToonMat({ color: 0xe6f8ff, transparent: true, opacity: 0.65 });
         for (const [ix, iy, iz, ry] of [[-0.008, 0.088, 0.006, 0.4], [0.010, 0.080, -0.006, 1.1]]) {
           const ic = mesh(new T.BoxGeometry(0.014, 0.014, 0.014), iceMat, glassSub, false, false);
           ic.position.set(ix, iy, iz); ic.rotation.set(0.3, ry, 0.25);
@@ -4018,16 +4018,10 @@
       },
     });
 
-    _slBindColliders(root, colliders);
+    HKP.bindColliders(root, colliders);
     return HKP.finalizeProp(root, {
       base: baseG, frame: frameG, shelves: shelvesG, desserts: dessertsG, glass: glassG,
     }, 'interior_furnishings/cafeShowcase', seed, weathering);
   }
   HKP.buildCafeShowcase = buildCafeShowcase;
-  const pk = HKP.listPacks().find(p => p.id === 'interior_furnishings');
-  if (pk && Array.isArray(pk.items) && !pk.items.some(x => x.id === 'cafeShowcase')) {
-    const it = {"id": "cafeShowcase", "fnName": "buildCafeShowcase", "label": "纯喫茶玻璃甜品展示柜（复用甜品小组件）", "variants": ["retroCafe"], "parts": ["base", "frame", "shelves", "desserts", "glass"]};
-    pk.items.push(it);
-    HKP.CATALOG.push({ packId: 'interior_furnishings', packLabel: pk.label, ...it });
-  }
 })();

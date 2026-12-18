@@ -55,6 +55,17 @@ const FORBIDDEN_HOST_PROPS = new Set([
   '__schoolEqBoxState',
 ]);
 
+// [R5] Stage 4 pack unification redline constants (strict 0-tolerance, no ratchet)
+const FORBIDDEN_PACK_TOKENS = [
+  '_psBindColliders',
+  '_slBindColliders',
+  '_iwBindColliders',
+  '_snapGroupToGround',
+  '__hkOrigRegisterPack',
+];
+const RAW_TOON_CONSTRUCTOR_RE = /new\s+(?:T|THREE)\.MeshToonMaterial\b/g;
+const CANONICAL_MOUNT_TYPES = new Set(['ground', 'surface', 'wall', 'ceiling', 'water']);
+
 const FORBIDDEN_ZONE_UD_WRITES = new Set([
   'hkTipHandler',
   'toggleLid',
@@ -758,6 +769,90 @@ function enforceRatchet(kind, actualByFile, baselineByFile) {
   return { regressions, debtDetails, actualTotal, baselineTotal };
 }
 
+// ==================== R5: Stage 4 pack unification redline gate (zero tolerance, no ratchet) ====================
+function auditPackUnification() {
+  const violations = [];
+  const packDir = path.join(ROOT, 'core', 'props');
+  const packFiles = fs.existsSync(packDir)
+    ? fs.readdirSync(packDir).filter((f) => f.endsWith('.js')).sort()
+    : [];
+  let legacyTokenHits = 0;
+  let rawToonHits = 0;
+  for (const name of packFiles) {
+    const rel = `core/props/${name}`;
+    const lines = fs.readFileSync(path.join(packDir, name), 'utf8').split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      for (const tok of FORBIDDEN_PACK_TOKENS) {
+        if (line.includes(tok)) {
+          legacyTokenHits++;
+          violations.push(`[R5] ${rel}:${i + 1}: 禁止残留旧代别名/私有补丁 '${tok}' -> 请使用 HKProps.bindColliders / HKP.snapToGround`);
+        }
+      }
+      RAW_TOON_CONSTRUCTOR_RE.lastIndex = 0;
+      let m;
+      while ((m = RAW_TOON_CONSTRUCTOR_RE.exec(line)) !== null) {
+        rawToonHits++;
+        violations.push(`[R5] ${rel}:${i + 1}: 禁止直构 raw MeshToonMaterial -> 请改用 HKProps.makeToonMat(...) 统一 paint_unified_v1 着色器`);
+      }
+    }
+  }
+
+  const manifestPath = path.join(packDir, 'manifest.json');
+  let manifest = null;
+  try {
+    manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  } catch (e) {
+    violations.push(`[R5] core/props/manifest.json: JSON 解析失败 -> ${e.message}`);
+  }
+  let manifestItems = 0;
+  let manifestPacks = 0;
+  let fnNameCovered = 0;
+  let mountTypeCovered = 0;
+  if (manifest && Array.isArray(manifest.packs)) {
+    manifestPacks = manifest.packs.length;
+    for (const pack of manifest.packs) {
+      for (const item of (pack.items || [])) {
+        manifestItems++;
+        const id = `${pack.id}/${item.id}`;
+        if (typeof item.fnName === 'string' && /^build[A-Za-z0-9_$]+$/.test(item.fnName)) {
+          fnNameCovered++;
+        } else {
+          violations.push(`[R5] core/props/manifest.json:${id}: 缺少合法 fnName (实际=${JSON.stringify(item.fnName)})`);
+        }
+        if (typeof item.mountType === 'string' && CANONICAL_MOUNT_TYPES.has(item.mountType)) {
+          mountTypeCovered++;
+        } else {
+          violations.push(`[R5] core/props/manifest.json:${id}: mountType 非法或缺失 (实际=${JSON.stringify(item.mountType)})`);
+        }
+        if (item.variantMountTypes && typeof item.variantMountTypes === 'object') {
+          for (const [variant, mt] of Object.entries(item.variantMountTypes)) {
+            if (typeof mt !== 'string' || !CANONICAL_MOUNT_TYPES.has(mt)) {
+              violations.push(`[R5] core/props/manifest.json:${id}:${variant}: variantMountTypes 值非法 (${JSON.stringify(mt)})`);
+            }
+          }
+        }
+      }
+    }
+    if (manifestItems !== 66) {
+      violations.push(`[R5] core/props/manifest.json: 期望 66 个资产族，实际 ${manifestItems}`);
+    }
+    if (manifestPacks !== 12) {
+      violations.push(`[R5] core/props/manifest.json: 期望 12 个资产包，实际 ${manifestPacks}`);
+    }
+  }
+  return {
+    violations,
+    packsScanned: packFiles.length,
+    legacyTokenHits,
+    rawToonHits,
+    manifestPacks,
+    manifestItems,
+    fnNameCovered,
+    mountTypeCovered,
+  };
+}
+
 // ==================== R3: 201-variant public prop contract gate ====================
 function auditPropContracts() {
   const violations = [];
@@ -816,6 +911,14 @@ function auditPropContracts() {
         if (Boolean(ud1.electronic) !== Boolean(ud1.electronicInteract)) {
           violations.push(`[R3] ${id}: electronic 与 electronicInteract 未双向同步`);
         }
+        if (typeof ud1.mountType !== 'string' || !CANONICAL_MOUNT_TYPES.has(ud1.mountType)) {
+          violations.push(`[R3] ${id}: root.userData.mountType 缺失或非规范 (${JSON.stringify(ud1.mountType)})`);
+        }
+        if (typeof ud2.mountType !== 'string' || !CANONICAL_MOUNT_TYPES.has(ud2.mountType)) {
+          violations.push(`[R3] ${id}: buildById root.userData.mountType 缺失或非规范 (${JSON.stringify(ud2.mountType)})`);
+        } else if (ud1.mountType && ud1.mountType !== ud2.mountType) {
+          violations.push(`[R3] ${id}: buildXxx vs buildById mountType 分叉 (${ud1.mountType} vs ${ud2.mountType})`);
+        }
       }
     }
   }
@@ -827,10 +930,16 @@ function main() {
   const vHost = auditHosts();
   const zoneRes = auditZones();
   const r4Counts = auditRuntimeHostFork();
+  const r5Res = auditPackUnification();
   const cRes = skipContracts ? { checked: 0, violations: [] } : auditPropContracts();
   const ratchet = loadRatchet();
   const r2Ratchet = enforceRatchet('r2Bypass', zoneRes.bypassByFile, ratchet.r2Bypass || {});
   const r4Ratchet = enforceRatchet('r4HostFork', r4Counts, ratchet.r4HostFork || {});
+  console.log(
+    `[R5_PACK_UNIFICATION] packs=${r5Res.packsScanned}/12 legacyAliases=${r5Res.legacyTokenHits} ` +
+    `rawMeshToonMaterial=${r5Res.rawToonHits} manifest=${r5Res.manifestPacks}/12 packs ${r5Res.manifestItems}/66 items ` +
+    `fnName=${r5Res.fnNameCovered}/66 mountType=${r5Res.mountTypeCovered}/66 violations=${r5Res.violations.length}`
+  );
   console.log(
     `[REDLINE_RATCHET] R2-bypass remaining debt=${r2Ratchet.actualTotal} (baseline=${r2Ratchet.baselineTotal}) | ` +
     `R4-host-fork remaining debt=${r4Ratchet.actualTotal} (baseline=${r4Ratchet.baselineTotal})`
@@ -845,6 +954,7 @@ function main() {
     ...vHost,
     ...zoneRes.violations,
     ...cRes.violations,
+    ...r5Res.violations,
     ...r2Ratchet.regressions,
     ...r4Ratchet.regressions,
   ];
@@ -852,7 +962,7 @@ function main() {
     console.log(
       `[REDLINE_GATE] PASS | hosts=${HOST_FILES.length} zones=${ZONE_FILES.length} ` +
       `runtime=${Object.keys(r4Counts).length} contracts=${cRes.checked}/201 | ` +
-      `R1/directR2/R3=0 | ratchet debt R2-bypass=${r2Ratchet.actualTotal} R4-host-fork=${r4Ratchet.actualTotal}`
+      `R1/directR2/R3/R5=0 | ratchet debt R2-bypass=${r2Ratchet.actualTotal} R4-host-fork=${r4Ratchet.actualTotal}`
     );
     process.exit(0);
   }

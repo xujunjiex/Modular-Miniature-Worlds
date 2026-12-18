@@ -5,9 +5,9 @@
   if (!HKP) return;
   const {
     _wbRng,
-    _psRng, _psMetalTex, _psSteelSlideTex, _psWoodTex, _psStoneTex, _psLeafyVine, _psBindColliders, _psTag,
-    _slRng, _slMetalTex, _slWoodTex, _slLacquerTex, _slStoneTex, _slLeafyVine, _slGlowSprite, _slBindColliders, _slTag,
-    _iwRng, _iwPlankTex, _iwMetalTex, _iwBindColliders, _iwTag,
+    _psRng, _psMetalTex, _psSteelSlideTex, _psWoodTex, _psStoneTex, _psLeafyVine, _psTag,
+    _slRng, _slMetalTex, _slWoodTex, _slLacquerTex, _slStoneTex, _slLeafyVine, _slGlowSprite, _slTag,
+    _iwRng, _iwPlankTex, _iwMetalTex, _iwTag,
     _aRng, _toonMat, buildMilkBottle,
     _createBarrelMeshRig, buildCellarOakBarrel, _COFFEE_ORIGINS, _createSculptedBurlapSack, buildCoffeeBurlapSack,
   } = window._HKPackHelpers || {};
@@ -25,12 +25,12 @@
     const leftSwingG  = group(root, 0, 0, 0, 'leftSwing');
     const rightSwingG = group(root, 0, 0, 0, 'rightSwing');
 
-    const yellowMat = new T.MeshToonMaterial({ map: _psMetalTex(seed, tier, 0xd8a634), color: 0xffffff });
-    const topBarMat = new T.MeshToonMaterial({ map: _psMetalTex(seed + 5, tier, 0x8e5638), color: 0xffffff });
-    const chainMat  = new T.MeshToonMaterial({ map: _psMetalTex(seed + 9, tier, 0x6f797d), color: 0xffffff });
-    const seatMat   = new T.MeshToonMaterial({ map: _psWoodTex(seed + 13, tier, 0x9b7148), color: 0xffffff });
-    const concMat   = new T.MeshToonMaterial({ map: _psStoneTex(seed + 17, tier, 0x929188), color: 0xffffff });
-    const darkIron  = new T.MeshToonMaterial({ map: _psMetalTex(seed + 23, tier, 0x353c40), color: 0xffffff });
+    const yellowMat = HKP.makeToonMat({ map: _psMetalTex(seed, tier, 0xd8a634), color: 0xffffff });
+    const topBarMat = HKP.makeToonMat({ map: _psMetalTex(seed + 5, tier, 0x8e5638), color: 0xffffff });
+    const chainMat  = HKP.makeToonMat({ map: _psMetalTex(seed + 9, tier, 0x6f797d), color: 0xffffff });
+    const seatMat   = HKP.makeToonMat({ map: _psWoodTex(seed + 13, tier, 0x9b7148), color: 0xffffff });
+    const concMat   = HKP.makeToonMat({ map: _psStoneTex(seed + 17, tier, 0x929188), color: 0xffffff });
+    const darkIron  = HKP.makeToonMat({ map: _psMetalTex(seed + 23, tier, 0x353c40), color: 0xffffff });
     const colliders = [];
 
     const TOP_Y = 2.08;
@@ -915,7 +915,7 @@
       }),
     };
 
-    _psBindColliders(root, colliders);
+    HKP.bindColliders(root, colliders);
     return HKP.finalizeProp(root, {
       footings: footingsG, frame: frameG, hardware: hardwareG, leftSwing: leftSwingG, rightSwing: rightSwingG,
     }, 'park_shrine/parkSwing', seed, weathering);
@@ -937,10 +937,10 @@
     const chuteG    = group(root, 0, 0, 0, 'chute');
 
     // 经典昭和公园配色：青蓝烤漆平台/挡边 + 褪色芥末黄立柱 + 拉丝不锈钢滑道
-    const blueMat   = new T.MeshToonMaterial({ map: _psMetalTex(seed, tier, 0x457c9e), color: 0xffffff });
-    const steelMat  = new T.MeshToonMaterial({ map: _psSteelSlideTex(seed + 7, tier), color: 0xffffff });
-    const frameMat  = new T.MeshToonMaterial({ map: _psMetalTex(seed + 13, tier, 0xb8823c), color: 0xffffff });
-    const concMat   = new T.MeshToonMaterial({ map: _psStoneTex(seed + 19, tier, 0x919087), color: 0xffffff });
+    const blueMat   = HKP.makeToonMat({ map: _psMetalTex(seed, tier, 0x457c9e), color: 0xffffff });
+    const steelMat  = HKP.makeToonMat({ map: _psSteelSlideTex(seed + 7, tier), color: 0xffffff });
+    const frameMat  = HKP.makeToonMat({ map: _psMetalTex(seed + 13, tier, 0xb8823c), color: 0xffffff });
+    const concMat   = HKP.makeToonMat({ map: _psStoneTex(seed + 19, tier, 0x919087), color: 0xffffff });
     const colliders = [];
 
     const PLAT_Y = 1.42;
@@ -1197,7 +1197,7 @@
       },
     });
 
-    _psBindColliders(root, colliders);
+    HKP.bindColliders(root, colliders);
     return HKP.finalizeProp(root, {
       footings: footingsG, legs: legsG, ladder: ladderG, platform: platformG, chute: chuteG,
     }, 'park_shrine/parkSlide', seed, weathering);
@@ -1219,9 +1219,9 @@
     const lensesG  = group(root, 0, 0, 0, 'lenses');
 
     // 程序化材质（保留昭和青灰烤漆铸铁识别度，杜绝纯棕换色）
-    const bodyMat   = new T.MeshToonMaterial({ map: _psMetalTex(seed, tier, 0x627378), color: 0xffffff });
-    const darkMat   = new T.MeshToonMaterial({ map: _psMetalTex(seed + 5, tier, 0x30383b), color: 0xffffff });
-    const woodMat   = new T.MeshToonMaterial({ map: _psWoodTex(seed + 11, tier, 0x8b6b49), color: 0xffffff });
+    const bodyMat   = HKP.makeToonMat({ map: _psMetalTex(seed, tier, 0x627378), color: 0xffffff });
+    const darkMat   = HKP.makeToonMat({ map: _psMetalTex(seed + 5, tier, 0x30383b), color: 0xffffff });
+    const woodMat   = HKP.makeToonMat({ map: _psWoodTex(seed + 11, tier, 0x8b6b49), color: 0xffffff });
     const brassMat  = toon(tier >= 2 ? 0x7b6338 : 0xb39452);
     const rustBolt  = toon(tier >= 2 ? 0x764026 : 0x56483e);
 
@@ -1242,7 +1242,7 @@
       }
     }
     const plaqueTex = new T.CanvasTexture(plC); plaqueTex.colorSpace = T.SRGBColorSpace;
-    const plaqueMat = new T.MeshToonMaterial({ map: plaqueTex, color: 0xffffff });
+    const plaqueMat = HKP.makeToonMat({ map: plaqueTex, color: 0xffffff });
 
     // 物镜玻璃纹理（T3 右镜片蛛网碎裂）
     function makeLensMat(cracked) {
@@ -1261,7 +1261,7 @@
         lx.beginPath(); lx.ellipse(44, 42, 16, 8, -0.5, 0, Math.PI * 2); lx.fill();
       }
       const lt = new T.CanvasTexture(lc); lt.colorSpace = T.SRGBColorSpace;
-      return new T.MeshToonMaterial({ map: lt, color: 0xffffff });
+      return HKP.makeToonMat({ map: lt, color: 0xffffff });
     }
     const lensMatL = makeLensMat(false);
     const lensMatR = makeLensMat(tier >= 3);
@@ -1559,7 +1559,7 @@
       },
     });
 
-    _psBindColliders(root, colliders);
+    HKP.bindColliders(root, colliders);
     return HKP.finalizeProp(root, {
       base: baseG, pillar: pillarG, coinBox: coinBoxG, head: headG, lenses: lensesG,
     }, 'park_shrine/coinTelescope', seed, weathering);
@@ -1576,6 +1576,7 @@
       "id": "parkSwing",
       "fnName": "buildParkSwing",
       "label": "公园破损双人秋千架",
+      "mountType": "ground",
       "variants": [
         "doubleSwing"
       ],
@@ -1591,6 +1592,7 @@
       "id": "parkSlide",
       "fnName": "buildParkSlide",
       "label": "锈蚀儿童滑梯",
+      "mountType": "ground",
       "variants": [
         "metalSlide"
       ],
@@ -1606,6 +1608,7 @@
       "id": "coinTelescope",
       "fnName": "buildCoinTelescope",
       "label": "展望台投币双筒望远镜",
+      "mountType": "ground",
       "variants": [
         "overlook"
       ],

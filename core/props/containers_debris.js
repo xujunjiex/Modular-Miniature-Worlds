@@ -1379,9 +1379,9 @@
   if (!HKP) return;
   const {
     _wbRng,
-    _psRng, _psMetalTex, _psSteelSlideTex, _psWoodTex, _psStoneTex, _psLeafyVine, _psBindColliders, _psTag,
-    _slRng, _slMetalTex, _slWoodTex, _slLacquerTex, _slStoneTex, _slLeafyVine, _slGlowSprite, _slBindColliders, _slTag,
-    _iwRng, _iwPlankTex, _iwMetalTex, _iwBindColliders, _iwTag,
+    _psRng, _psMetalTex, _psSteelSlideTex, _psWoodTex, _psStoneTex, _psLeafyVine, _psTag,
+    _slRng, _slMetalTex, _slWoodTex, _slLacquerTex, _slStoneTex, _slLeafyVine, _slGlowSprite, _slTag,
+    _iwRng, _iwPlankTex, _iwMetalTex, _iwTag,
     _aRng, _toonMat, buildMilkBottle,
     _createBarrelMeshRig, buildCellarOakBarrel, _COFFEE_ORIGINS, _createSculptedBurlapSack, buildCoffeeBurlapSack,
   } = window._HKPackHelpers || {};
@@ -1579,7 +1579,6 @@
   }
 
   if (typeof HKP.buildMilkBottle !== 'function') HKP.buildMilkBottle = buildMilkBottle;
-  if (typeof buildProduceItems === "function") HKP.buildProduceItems = buildProduceItems;
   HKP.buildPaperAndTrash = buildPaperAndTrash;
   HKP.buildCleaningTools = buildCleaningTools;
 })();
@@ -1618,17 +1617,6 @@
     }
     return HKP.buildCleaningTools(parent, opts);
   };
-
-  const pk = HKP.listPacks().find(p => p.id === 'containers_debris');
-  if (pk && Array.isArray(pk.items)) {
-    const extraItems = [{"id": "cellarStorageItems", "fnName": "buildCellarStorageItems", "label": "酒窖仓储单品（橡木酒桶 / 珈琲豆袋）", "variants": ["comboScene", "standingBarrel", "horizontalBarrel", "burlapSack"], "parts": ["barrel", "water", "sack"]}, {"id": "cleaningAndPaper", "fnName": "buildCleaningAndPaper", "label": "清扫工具与废纸回收（6 款小件）", "variants": ["comboScene", "soapNet", "woodenMop", "scrubBrush", "newspaper", "paperWad", "cardboardPile"], "parts": ["main", "detail"]}];
-    for (const it of extraItems) {
-      if (!pk.items.some(x => x.id === it.id)) pk.items.push(it);
-      if (!HKP.CATALOG.some(x => x.packId === 'containers_debris' && x.id === it.id)) {
-        HKP.CATALOG.push({ packId: 'containers_debris', packLabel: pk.label, ...it });
-      }
-    }
-  }
 })();
 // ============================================================================
 // [HERO REBUILD v2] cleaning_paper_hero.js — 清扫工具与废纸回收（6 款高精重制 + 真 3D 废土态）
@@ -1663,7 +1651,7 @@
     const tex = new T.CanvasTexture(c);
     tex.colorSpace = T.SRGBColorSpace;
     tex.needsUpdate = true;
-    return new T.MeshToonMaterial(Object.assign({ map: tex }, extra));
+    return HKP.makeToonMat(Object.assign({ map: tex }, extra));
   }
 
   function buildCleaningAndPaperHero(parent, opts = {}) {

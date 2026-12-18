@@ -19,63 +19,8 @@
     return out;
   }
 
-  function bindColliders(root, list) {
-    if (!root || !Array.isArray(list)) return;
-    const out = [];
-    let seq = 0;
-    const mapKind = (c) => {
-      if (c.kind) return c.kind;
-      const t = c.tag || '';
-      if (t === 'ladder') return 'climbable';
-      if (t === 'door' || t === 'lid') return 'door';
-      if (t === 'trigger') return 'trigger';
-      return 'solid';
-    };
-    for (const c of list) {
-      if (!c || typeof c !== 'object') continue;
-      if (c.shape === 'obb' || c.shape === 'capsule' || c.shape === 'cylinder' || c.shape === 'sphere') {
-        out.push(c);
-        continue;
-      }
-      const id = c.id || `${c.tag || 'col'}_${seq++}`;
-      const kind = mapKind(c);
-      const node = c.node || c.bindTo || null;
-      const opts = node ? { kind, node } : { kind };
-      const _copyExtra = (entry) => {
-        if (c.swingPendulumId) entry.swingPendulumId = c.swingPendulumId;
-        if (c.isSwingSeat) entry.isSwingSeat = true;
-        if (c.isSwingChain) entry.isSwingChain = true;
-        return entry;
-      };
-      if (c.type === 'box' && Array.isArray(c.center) && Array.isArray(c.size)) {
-        const entry = {
-          id, kind, shape: 'obb',
-          center: [+c.center[0], +c.center[1], +c.center[2]],
-          size: [Math.max(0.012, +c.size[0]), Math.max(0.012, +c.size[1]), Math.max(0.012, +c.size[2])],
-        };
-        if (Array.isArray(c.rotation) && c.rotation.length >= 3) entry.rot = [+c.rotation[0], +c.rotation[1], +c.rotation[2]];
-        else if (Array.isArray(c.rot) && c.rot.length >= 3) entry.rot = [+c.rot[0], +c.rot[1], +c.rot[2]];
-        if (node) entry.node = node;
-        out.push(_copyExtra(entry));
-      } else if (c.type === 'capsule' && c.a && c.b) {
-        out.push(_copyExtra(HKP.colliderCapsule(id, c.a, c.b, c.radius ?? 0.04, opts)));
-      } else if (c.type === 'cylinder' && c.a && c.b) {
-        out.push(_copyExtra(HKP.colliderCylinder(id, c.a, c.b, c.radius ?? 0.05, opts)));
-      } else if (c.type === 'frustum' && c.a && c.b) {
-        const rA = c.rA ?? c.radiusBottom ?? c.radius ?? 0.05;
-        const rB = c.rB ?? c.radiusTop ?? c.radius ?? 0.05;
-        out.push(HKP.colliderCylinder(id, c.a, c.b, Math.max(rA, rB), {
-          ...opts, radiusBottom: rA, radiusTop: rB,
-        }));
-      } else if (c.type === 'tube' && Array.isArray(c.points) && c.points.length >= 2) {
-        const segs = HKP.colliderFromCurve(c.points, c.radius ?? 0.025, { ...opts, id });
-        for (const s of segs) out.push(s);
-      } else if (c.type === 'sphere' && c.center) {
-        out.push(HKP.colliderSphere(id, c.center, c.radius ?? 0.05, opts));
-      }
-    }
-    root.userData.colliders = out;
-  }
+  // Canonical HKProps.bindColliders is implemented in core/shared_props.js (single source of truth).
+  // This bridge only retains a thin compat shim if shared_props.js has not been loaded.
 
   function _v31Rng(seed) {
     let s = (Math.abs(Math.floor(seed || 101)) * 9301 + 49297) % 233280;
@@ -636,7 +581,14 @@
   }
 
   if (!HKP.sampleCurvePoints) HKP.sampleCurvePoints = sampleCurvePoints;
-  if (!HKP.bindColliders) HKP.bindColliders = bindColliders;
+  if (typeof HKP.bindColliders !== 'function') {
+    HKP.bindColliders = function bindCollidersCompat(root, list) {
+      if (!root || !Array.isArray(list)) return;
+      if (!root.userData) root.userData = {};
+      root.userData.colliders = list.slice();
+      if (typeof HKP.invalidateColliderCache === 'function') HKP.invalidateColliderCache(root);
+    };
+  }
   if (!HKP.drawShatteredGlass) HKP.drawShatteredGlass = drawShatteredGlass;
   if (!HKP.createAnimeCandle) HKP.createAnimeCandle = createAnimeCandle;
   if (!HKP.createClothRibbon) HKP.createClothRibbon = createClothRibbon;

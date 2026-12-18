@@ -5,9 +5,9 @@
   if (!HKP) return;
   const {
     _wbRng,
-    _psRng, _psMetalTex, _psSteelSlideTex, _psWoodTex, _psStoneTex, _psLeafyVine, _psBindColliders, _psTag,
-    _slRng, _slMetalTex, _slWoodTex, _slLacquerTex, _slStoneTex, _slLeafyVine, _slGlowSprite, _slBindColliders, _slTag,
-    _iwRng, _iwPlankTex, _iwMetalTex, _iwBindColliders, _iwTag,
+    _psRng, _psMetalTex, _psSteelSlideTex, _psWoodTex, _psStoneTex, _psLeafyVine, _psTag,
+    _slRng, _slMetalTex, _slWoodTex, _slLacquerTex, _slStoneTex, _slLeafyVine, _slGlowSprite, _slTag,
+    _iwRng, _iwPlankTex, _iwMetalTex, _iwTag,
     _aRng, _toonMat, buildMilkBottle,
     _createBarrelMeshRig, buildCellarOakBarrel, _COFFEE_ORIGINS, _createSculptedBurlapSack, buildCoffeeBurlapSack,
   } = window._HKPackHelpers || {};
@@ -211,15 +211,15 @@
     const noticeTex   = _makePaNoticeTex(seed, tier);
     const solarTex    = _makePaSolarTex(seed, tier);
 
-    const poleMat      = new T.MeshToonMaterial({ map: poleTex, color: 0xffffff });
-    const hornOuterMat = new T.MeshToonMaterial({ map: hornTex, color: 0xffffff, side: T.DoubleSide });
-    const fallenHornMat= new T.MeshToonMaterial({ map: fallenTex, color: 0xffffff, side: T.DoubleSide });
+    const poleMat      = HKP.makeToonMat({ map: poleTex, color: 0xffffff });
+    const hornOuterMat = HKP.makeToonMat({ map: hornTex, color: 0xffffff, side: T.DoubleSide });
+    const fallenHornMat= HKP.makeToonMat({ map: fallenTex, color: 0xffffff, side: T.DoubleSide });
     const hornInnerMat = toon(tier >= 2 ? 0x3e4744 : 0x46524e, { side: T.DoubleSide });
-    const darkMetalMat = new T.MeshToonMaterial({ map: metalDarkTex, color: 0xffffff });
-    const boxSteelMat  = new T.MeshToonMaterial({ map: boxTex, color: 0xffffff });
-    const noticeMat    = new T.MeshToonMaterial({ map: noticeTex, color: 0xffffff });
-    const solarCellMat = new T.MeshToonMaterial({ map: solarTex, color: 0xffffff });
-    const concMat      = new T.MeshToonMaterial({ map: _makePaMetalTex(seed + 19, Math.min(tier, 2), 0x949288), color: 0xffffff });
+    const darkMetalMat = HKP.makeToonMat({ map: metalDarkTex, color: 0xffffff });
+    const boxSteelMat  = HKP.makeToonMat({ map: boxTex, color: 0xffffff });
+    const noticeMat    = HKP.makeToonMat({ map: noticeTex, color: 0xffffff });
+    const solarCellMat = HKP.makeToonMat({ map: solarTex, color: 0xffffff });
+    const concMat      = HKP.makeToonMat({ map: _makePaMetalTex(seed + 19, Math.min(tier, 2), 0x949288), color: 0xffffff });
     const rustBoltMat  = toon(tier >= 2 ? 0x764126 : 0x5c4738);
 
     const waveSources = [];
@@ -711,10 +711,10 @@
     const roofG    = group(root, 0, 0, 0, 'roof');
     const noticesG = group(root, 0, 0, 0, 'notices');
 
-    const concMat  = new T.MeshToonMaterial({ map: _slStoneTex(seed, tier, 0x8f9088), color: 0xffffff });
-    const woodMat  = new T.MeshToonMaterial({ map: _slWoodTex(seed + 5, tier, 0x624632, true), color: 0xffffff });
-    const tinMat   = new T.MeshToonMaterial({ map: _slMetalTex(seed + 11, tier, 0x45695b), color: 0xffffff });
-    const ridgeMat = new T.MeshToonMaterial({ map: _slMetalTex(seed + 17, Math.min(3, tier + 1), 0x6c4c38), color: 0xffffff });
+    const concMat  = HKP.makeToonMat({ map: _slStoneTex(seed, tier, 0x8f9088), color: 0xffffff });
+    const woodMat  = HKP.makeToonMat({ map: _slWoodTex(seed + 5, tier, 0x624632, true), color: 0xffffff });
+    const tinMat   = HKP.makeToonMat({ map: _slMetalTex(seed + 11, tier, 0x45695b), color: 0xffffff });
+    const ridgeMat = HKP.makeToonMat({ map: _slMetalTex(seed + 17, Math.min(3, tier + 1), 0x6c4c38), color: 0xffffff });
     const colliders = [];
 
     const leanZ = tier <= 1 ? 0 : tier === 2 ? 0.022 : 0.052;
@@ -923,7 +923,7 @@
       boardTex.needsUpdate = true;
     }
     drawPoster(0);
-    const faceMat = new T.MeshToonMaterial({ map: boardTex, color: 0xffffff });
+    const faceMat = HKP.makeToonMat({ map: boardTex, color: 0xffffff });
     box(brdUp, faceMat, 0, 1.18,  0.048, 1.32, 0.80, 0.008);
     box(brdUp, faceMat, 0, 1.18, -0.048, 1.32, 0.80, 0.008);
     const bc = new T.Vector3(0, 1.18, 0).applyMatrix4(postUp.matrix);
@@ -978,7 +978,7 @@
       _drawHanko(ctx, 206, 244, 18, stampTxt);
       _drawOrganicStains(ctx, 256, 288, mSeed, tier);
       const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace;
-      return new T.MeshToonMaterial({ map: t, color: 0xffffff, side: T.DoubleSide });
+      return HKP.makeToonMat({ map: t, color: 0xffffff, side: T.DoubleSide });
     };
     const memoMat = makeMemoMat(
       variant === 'town' ? '町内連絡メモ' : '落とし物連絡',
@@ -1058,7 +1058,7 @@
       },
     });
 
-    _slBindColliders(root, colliders);
+    HKP.bindColliders(root, colliders);
     return HKP.finalizeProp(root, {
       base: baseG, posts: postsG, board: boardG, roof: roofG, notices: noticesG,
     }, 'scene_landmarks/noticeBoard', seed, weathering);
@@ -1081,12 +1081,12 @@
     const dialsG   = group(root, 0, 0, 0, 'dials');
     const glassG   = group(root, 0, 0, 0, 'glass');
 
-    const stone1Mat = new T.MeshToonMaterial({ map: _slStoneTex(seed, tier, 0x8a8c84), color: 0xffffff });
-    const stone2Mat = new T.MeshToonMaterial({ map: _slStoneTex(seed + 5, tier, 0xa2a298), color: 0xffffff });
-    const woodDark  = new T.MeshToonMaterial({ map: _slWoodTex(seed + 11, tier, 0x523b2a, true), color: 0xffffff });
-    const woodTrim  = new T.MeshToonMaterial({ map: _slWoodTex(seed + 17, tier, 0x7a593e, false), color: 0xffffff });
-    const tinGreen  = new T.MeshToonMaterial({ map: _slMetalTex(seed + 23, tier, 0x456e5f), color: 0xffffff });
-    const ironDark  = new T.MeshToonMaterial({ map: _slMetalTex(seed + 29, tier, 0x30363a), color: 0xffffff });
+    const stone1Mat = HKP.makeToonMat({ map: _slStoneTex(seed, tier, 0x8a8c84), color: 0xffffff });
+    const stone2Mat = HKP.makeToonMat({ map: _slStoneTex(seed + 5, tier, 0xa2a298), color: 0xffffff });
+    const woodDark  = HKP.makeToonMat({ map: _slWoodTex(seed + 11, tier, 0x523b2a, true), color: 0xffffff });
+    const woodTrim  = HKP.makeToonMat({ map: _slWoodTex(seed + 17, tier, 0x7a593e, false), color: 0xffffff });
+    const tinGreen  = HKP.makeToonMat({ map: _slMetalTex(seed + 23, tier, 0x456e5f), color: 0xffffff });
+    const ironDark  = HKP.makeToonMat({ map: _slMetalTex(seed + 29, tier, 0x30363a), color: 0xffffff });
     const dialMat   = toon(tier >= 3 ? 0xd2cab4 : 0xf4eee0);
     const colliders = [];
 
@@ -1120,7 +1120,7 @@
     dnX.fillText('昭和五十二年', 48, 86);
     dnX.fillText('卒業生一同', 48, 114);
     const dnTex = new T.CanvasTexture(dnC); dnTex.colorSpace = T.SRGBColorSpace;
-    box(columnG, new T.MeshToonMaterial({ map: dnTex, color: 0xffffff }), 0, 1.50, 0.116, 0.18, 0.28, 0.01);
+    box(columnG, HKP.makeToonMat({ map: dnTex, color: 0xffffff }), 0, 1.50, 0.116, 0.18, 0.28, 0.01);
     if (tier >= 3) {
       _slLeafyVine(columnG, [[0.36, 0.04, 0.16], [0.22, 0.42, 0.14], [0.13, 1.05, 0.13], [0.12, 1.72, -0.02]], rnd, 0.85);
     }
@@ -1277,7 +1277,7 @@
       },
     });
 
-    _slBindColliders(root, colliders);
+    HKP.bindColliders(root, colliders);
     return HKP.finalizeProp(root, {
       plinth: plinthG, column: columnG, housing: housingG, dials: dialsG, glass: glassG,
     }, 'scene_landmarks/schoolClockTower', seed, weathering);
@@ -1294,10 +1294,10 @@
     const rnd = _slRng(seed * 61 + tier * 127 + (variant === 'ticketMachine' ? 31 : 7));
     const root = HKP.createPropRoot(parent, opts, `prop_station_${variant}_t${tier}`);
 
-    const steelMat = new T.MeshToonMaterial({ map: _slMetalTex(seed, tier, 0x9aa4a8), color: 0xffffff });
-    const tealMat  = new T.MeshToonMaterial({ map: _slMetalTex(seed + 7, tier, 0x3b6c61), color: 0xffffff });
-    const darkMat  = new T.MeshToonMaterial({ map: _slMetalTex(seed + 13, tier, 0x2d3438), color: 0xffffff });
-    const flapMat  = new T.MeshToonMaterial({ color: tier >= 3 ? 0x823630 : 0xc8382e, transparent: true, opacity: 0.88 });
+    const steelMat = HKP.makeToonMat({ map: _slMetalTex(seed, tier, 0x9aa4a8), color: 0xffffff });
+    const tealMat  = HKP.makeToonMat({ map: _slMetalTex(seed + 7, tier, 0x3b6c61), color: 0xffffff });
+    const darkMat  = HKP.makeToonMat({ map: _slMetalTex(seed + 13, tier, 0x2d3438), color: 0xffffff });
+    const flapMat  = HKP.makeToonMat({ color: tier >= 3 ? 0x823630 : 0xc8382e, transparent: true, opacity: 0.88 });
     const colliders = [];
 
     if (variant === 'ticketMachine') {
@@ -1321,7 +1321,7 @@
       hdX.font = 'bold 14px sans-serif';
       hdX.fillText('ひかり坂駅 · 180円 / 240円 / 320円', 128, 58);
       const hdTex = new T.CanvasTexture(hdC); hdTex.colorSpace = T.SRGBColorSpace;
-      box(chassisG, new T.MeshToonMaterial({ map: hdTex, color: 0xffffff }), 0, 1.38, 0.252, 0.64, 0.18, 0.01);
+      box(chassisG, HKP.makeToonMat({ map: hdTex, color: 0xffffff }), 0, 1.38, 0.252, 0.64, 0.18, 0.01);
 
       // 3) screenG: 复古 CRT 票价屏幕（T3 蛛网碎裂）
       box(screenG, darkMat, -0.04, 1.00, 0.228, 0.46, 0.34, 0.025);
@@ -1409,7 +1409,7 @@
         },
       });
 
-      _slBindColliders(root, colliders);
+      HKP.bindColliders(root, colliders);
       return HKP.finalizeProp(root, {
         base: baseG, chassis: chassisG, screen: screenG, controls: controlsG, dispenser: dispenserG,
       }, 'scene_landmarks/stationGateAndTicket', seed, weathering);
@@ -1430,7 +1430,7 @@
     rX.fillStyle = '#f2f8f4'; rX.font = 'bold 20px sans-serif'; rX.textAlign = 'center'; rX.fillText('IC / 切符', 64, 48);
     rX.fillStyle = '#c8d2d6'; rX.fillRect(28, 86, 72, 16);
     const readerTex = new T.CanvasTexture(readerC); readerTex.colorSpace = T.SRGBColorSpace;
-    const readerMat = new T.MeshToonMaterial({ map: readerTex, color: 0xffffff });
+    const readerMat = HKP.makeToonMat({ map: readerTex, color: 0xffffff });
 
     const ledMats = [];
     // 宽通道无障碍自动改札机（双机箱内壁净宽 0.78m > 玩家胶囊直径 0.60m + 18cm 余量，开门即可丝滑通过）
@@ -1467,7 +1467,7 @@
       fx.strokeStyle = 'rgba(255,235,230,0.45)'; fx.lineWidth = 6;
       fx.strokeRect(3, 3, 250, 250);
       const ft = new T.CanvasTexture(fc); ft.colorSpace = T.SRGBColorSpace;
-      return new T.MeshToonMaterial({ map: ft, color: 0xffffff, transparent: true, opacity: 0.90 });
+      return HKP.makeToonMat({ map: ft, color: 0xffffff, transparent: true, opacity: 0.90 });
     };
     const flapTexL = makeFlapTex(true);
     const flapTexR = makeFlapTex(false);
@@ -1572,7 +1572,7 @@
       },
     });
 
-    _slBindColliders(root, colliders);
+    HKP.bindColliders(root, colliders);
     return HKP.finalizeProp(root, {
       base: baseG, chassis: chassisG, topPanel: topPanelG, flaps: flapsG, indicator: indicatorG,
     }, 'scene_landmarks/stationGateAndTicket', seed, weathering);
@@ -1595,10 +1595,10 @@
     const brakeG    = group(root, 0, 0, 0, 'brake');
     const stoolG    = group(root, 0, 0, 0, 'stool');
 
-    const tealSteel = new T.MeshToonMaterial({ map: _iwMetalTex(seed, tier, 0x315652), color: 0xffffff });
-    const darkSteel = new T.MeshToonMaterial({ map: _iwMetalTex(seed + 7, tier, 0x252c30), color: 0xffffff });
-    const brassMat  = new T.MeshToonMaterial({ map: _iwMetalTex(seed + 13, tier, 0xc49c48), color: 0xffffff });
-    const chromeMat = new T.MeshToonMaterial({ map: _iwMetalTex(seed + 19, tier, 0xb2bcc0), color: 0xffffff });
+    const tealSteel = HKP.makeToonMat({ map: _iwMetalTex(seed, tier, 0x315652), color: 0xffffff });
+    const darkSteel = HKP.makeToonMat({ map: _iwMetalTex(seed + 7, tier, 0x252c30), color: 0xffffff });
+    const brassMat  = HKP.makeToonMat({ map: _iwMetalTex(seed + 13, tier, 0xc49c48), color: 0xffffff });
+    const chromeMat = HKP.makeToonMat({ map: _iwMetalTex(seed + 19, tier, 0xb2bcc0), color: 0xffffff });
     const copperMat = toon(0xb46234);
     const colliders = [];
 
@@ -1608,10 +1608,10 @@
     // 前下方检修门（T0~T2 闭合带锁扣；T3 弹开露出真 5 壁内凹工业配电检修腔：DIN 导轨 + 断路器组 + 铜接线排 + 工业扎带线束！）
     if (tier >= 3) {
       const cabG = group(consoleG, 0, 0.34, 0.195, 'maintenanceCabinet');
-      const cabBackMat = new T.MeshToonMaterial({ map: _iwMetalTex(seed + 41, tier, 0x2a3136), color: 0xffffff });
-      const dinRailMat = new T.MeshToonMaterial({ map: _iwMetalTex(seed + 43, Math.max(0, tier - 1), 0x8e969a), color: 0xffffff });
-      const breakerBodyMat = new T.MeshToonMaterial({ color: 0x343a40 });
-      const bakeliteMat = new T.MeshToonMaterial({ color: 0x4e3528 });
+      const cabBackMat = HKP.makeToonMat({ map: _iwMetalTex(seed + 41, tier, 0x2a3136), color: 0xffffff });
+      const dinRailMat = HKP.makeToonMat({ map: _iwMetalTex(seed + 43, Math.max(0, tier - 1), 0x8e969a), color: 0xffffff });
+      const breakerBodyMat = HKP.makeToonMat({ color: 0x343a40 });
+      const bakeliteMat = HKP.makeToonMat({ color: 0x4e3528 });
       // 外框翻边 + 真 5 壁深凹金属箱腔（突出表面 10mm 外框 + 内部实体四壁与背板，彻底告别纯黑平贴片！）
       box(cabG, darkSteel,  0,     0.172, 0.008, 0.46, 0.018, 0.028, true); // 上边框
       box(cabG, darkSteel,  0,    -0.172, 0.008, 0.46, 0.018, 0.028, true); // 下边框
@@ -1683,7 +1683,7 @@
         schX.strokeRect(42 + (ly % 3) * 18, ly - 5, 22, 10);
       }
       const schTex = new T.CanvasTexture(schC);
-      const schPlaque = new T.Mesh(new T.PlaneGeometry(0.24, 0.16), new T.MeshToonMaterial({ map: schTex }));
+      const schPlaque = new T.Mesh(new T.PlaneGeometry(0.24, 0.16), HKP.makeToonMat({ map: schTex }));
       schPlaque.position.set(0.22, 0.01, -0.0085);
       schPlaque.rotation.y = Math.PI;
       openDoorG.add(schPlaque);
@@ -1717,7 +1717,7 @@
     npX.fillStyle = '#e6ecee'; npX.font = 'bold 14px serif'; npX.textAlign = 'center';
     npX.fillText('昭和47年 光坂車両', 80, 29);
     const npTex = new T.CanvasTexture(npC); npTex.colorSpace = T.SRGBColorSpace;
-    box(consoleG, new T.MeshToonMaterial({ map: npTex, color: 0xffffff }), 0, 0.755, 0.235, 0.16, 0.008, 0.044);
+    box(consoleG, HKP.makeToonMat({ map: npTex, color: 0xffffff }), 0, 0.755, 0.235, 0.16, 0.008, 0.044);
 
     // 2) gaugesG: 正向高清 CircleGeometry 双圆表盘（速度計 / 双针圧力計）+ 镀铬带铭牌指示灯
     const makeDialMat = (title, unit, ticks) => {
@@ -1742,7 +1742,7 @@
       dx.font = 'bold 20px sans-serif'; dx.fillText(title, 128, 96);
       dx.font = 'bold 16px monospace'; dx.fillText(unit, 128, 174);
       const dt = new T.CanvasTexture(dc); dt.colorSpace = T.SRGBColorSpace;
-      return new T.MeshToonMaterial({ map: dt, color: 0xffffff });
+      return HKP.makeToonMat({ map: dt, color: 0xffffff });
     };
     const makeGaugeGlass = (shattered) => {
       const gc = document.createElement('canvas'); gc.width = 256; gc.height = 256;
@@ -1901,7 +1901,7 @@
       },
     });
 
-    _iwBindColliders(root, colliders);
+    HKP.bindColliders(root, colliders);
     return HKP.finalizeProp(root, {
       console: consoleG, gauges: gaugesG, throttle: throttleG, brake: brakeG, stool: stoolG,
     }, 'station_campus/trainControlDesk', seed, weathering);
@@ -1934,9 +1934,9 @@
 
     const paperMat = toon(tier >= 2 ? 0xe4dcc4 : 0xf2ecda, { paint: 'rough', noSnow: true });
     const creamMat = toon(tier >= 2 ? 0xe0d8c2 : 0xf4eee0, { paint: 'rough', noSnow: true });
-    const woodDark = new T.MeshToonMaterial({ map: _slWoodTex(seed + 3, tier, 0x563d28, false), color: 0xffffff });
-    const woodLite = new T.MeshToonMaterial({ map: _slWoodTex(seed + 7, tier, 0x9c7a4c, false), color: 0xffffff });
-    const ironDark = new T.MeshToonMaterial({ map: _slMetalTex(seed + 11, tier, 0x2f3438), color: 0xffffff });
+    const woodDark = HKP.makeToonMat({ map: _slWoodTex(seed + 3, tier, 0x563d28, false), color: 0xffffff });
+    const woodLite = HKP.makeToonMat({ map: _slWoodTex(seed + 7, tier, 0x9c7a4c, false), color: 0xffffff });
+    const ironDark = HKP.makeToonMat({ map: _slMetalTex(seed + 11, tier, 0x2f3438), color: 0xffffff });
     const brassMat = toon(0xb89642, { paint: 'rough', noSnow: true });
     const bookColors = [0x3b6382, 0xb85d3b, 0x4b7454, 0x8a6b48, 0xc8a45c];
 
@@ -1992,7 +1992,7 @@
         g.fillStyle = '#2d2824'; g.font = 'bold 46px serif'; g.fillText('15', 38, 86);
         g.fillStyle = '#7c7060'; g.font = '12px sans-serif'; g.fillText('日 月 火 水 木 金 土', 10, 114);
       });
-      const pageMat = new T.MeshToonMaterial({ map: calTex, color: 0xffffff });
+      const pageMat = HKP.makeToonMat({ map: calTex, color: 0xffffff });
       const pageM = box(detailG, pageMat, 0, 0.068, -0.006, 0.118, 0.108, 0.012, true);
       pageM.rotation.x = -0.24;
       outline(pageM, lineInk, 34);
@@ -2049,7 +2049,7 @@
       }
     }
 
-    _slBindColliders(root, colliders);
+    HKP.bindColliders(root, colliders);
     _slTag(root, 'campusStationery', variant, tier, { seed, weathering, portable: true });
     return HKP.finalizeProp(root, { body: bodyG, detail: detailG }, 'station_campus/campusStationery', seed, weathering);
   }
@@ -2129,7 +2129,7 @@
     const colliders = [
       { id: 'uwabaki_body', shape: 'obb', kind: 'solid', center: [0, 0.028, 0], size: [0.084, 0.056, 0.210] }
     ];
-    _slBindColliders(root, colliders);
+    HKP.bindColliders(root, colliders);
     _slTag(root, 'uwabakiShoes', variant, tier, { seed, weathering, portable: true });
     return HKP.finalizeProp(root, { sole: soleG, upper: upperG, strap: strapG }, 'station_campus/uwabakiShoes', seed, weathering);
   }
@@ -2151,12 +2151,12 @@
     const lidPivot = group(root, 0, 0.70, -0.32, 'lid');
     lidPivot.userData.noMerge = true;
 
-    const woodDark = new T.MeshToonMaterial({ map: _slWoodTex(seed + 1, tier, 0x563c27, true), color: 0xffffff });
-    const woodMid  = new T.MeshToonMaterial({ map: _slWoodTex(seed + 5, tier, 0x875f3c, true), color: 0xffffff });
-    const woodLite = new T.MeshToonMaterial({ map: _slWoodTex(seed + 9, tier, 0xa2774c, false), color: 0xffffff });
+    const woodDark = HKP.makeToonMat({ map: _slWoodTex(seed + 1, tier, 0x563c27, true), color: 0xffffff });
+    const woodMid  = HKP.makeToonMat({ map: _slWoodTex(seed + 5, tier, 0x875f3c, true), color: 0xffffff });
+    const woodLite = HKP.makeToonMat({ map: _slWoodTex(seed + 9, tier, 0xa2774c, false), color: 0xffffff });
     const innerMat = toon(0x4a3826, { paint: 'rough', noSnow: true });
-    const ironDark = new T.MeshToonMaterial({ map: _slMetalTex(seed + 13, tier, 0x2d3236), color: 0xffffff });
-    const rustMat  = new T.MeshToonMaterial({ map: _slMetalTex(seed + 17, Math.min(3, tier + 1), 0x8a482c), color: 0xffffff });
+    const ironDark = HKP.makeToonMat({ map: _slMetalTex(seed + 13, tier, 0x2d3236), color: 0xffffff });
+    const rustMat  = HKP.makeToonMat({ map: _slMetalTex(seed + 17, Math.min(3, tier + 1), 0x8a482c), color: 0xffffff });
     const redMat   = toon(0xb84238, { paint: 'rough', noSnow: true });
     const blueMat  = toon(0x3f698c, { paint: 'rough', noSnow: true });
     const creamMat = toon(0xefe8d4, { paint: 'rough', noSnow: true });
@@ -2255,7 +2255,7 @@
       ...HKP.colliderHollowBox('chest_hull', -0.58, 0.58, 0.0, 0.70, -0.33, 0.33, { wallT: 0.05, openTop: true }),
       { id: 'chest_lid', shape: 'obb', kind: 'climbable', node: lidPivot, center: [0, 0.036, 0.33], size: [1.24, 0.068, 0.70] },
     ];
-    _slBindColliders(root, colliders);
+    HKP.bindColliders(root, colliders);
     _slTag(root, 'sportsEquipmentBox', variant, tier, { seed, weathering, hollow: true });
     return HKP.finalizeProp(root, { hull: hullG, hardware: hardwareG, contents: contentsG, lid: lidPivot }, 'station_campus/sportsEquipmentBox', seed, weathering);
   }
@@ -2281,10 +2281,10 @@
     const colliders = [];
 
     if (variant === 'chalkLineCart') {
-      const mBody = new T.MeshToonMaterial({ map: _slMetalTex(seed + 1, tier, 0x3b607e), color: 0xffffff });
-      const mRim  = new T.MeshToonMaterial({ map: _slMetalTex(seed + 5, tier, 0x8b9496), color: 0xffffff });
-      const mIron = new T.MeshToonMaterial({ map: _slMetalTex(seed + 9, tier, 0x2c3135), color: 0xffffff });
-      const mRust = new T.MeshToonMaterial({ map: _slMetalTex(seed + 13, Math.min(3, tier + 1), 0x8c4728), color: 0xffffff });
+      const mBody = HKP.makeToonMat({ map: _slMetalTex(seed + 1, tier, 0x3b607e), color: 0xffffff });
+      const mRim  = HKP.makeToonMat({ map: _slMetalTex(seed + 5, tier, 0x8b9496), color: 0xffffff });
+      const mIron = HKP.makeToonMat({ map: _slMetalTex(seed + 9, tier, 0x2c3135), color: 0xffffff });
+      const mRust = HKP.makeToonMat({ map: _slMetalTex(seed + 13, Math.min(3, tier + 1), 0x8c4728), color: 0xffffff });
       const mTire = toon(0x282d2b, { paint: 'rough', noSnow: true });
       const mChalk = toon(0xf1efe6, { paint: 'rough', noSnow: true });
       const wy = 0.125;
@@ -2336,7 +2336,7 @@
         for (let x = 0; x <= w; x += w / 6) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); }
         g.fillStyle = 'rgba(130,108,78,0.18)'; g.fillRect(0, 0, w, h);
       });
-      const ball = mesh(new T.SphereGeometry(0.135, 18, 14), new T.MeshToonMaterial({ map: vbTex, color: 0xffffff }), mainG, true, true);
+      const ball = mesh(new T.SphereGeometry(0.135, 18, 14), HKP.makeToonMat({ map: vbTex, color: 0xffffff }), mainG, true, true);
       ball.position.y = 0.135;
       outline(ball, lineInk, 34);
       colliders.push(HKP.colliderSphere('volleyball', [0, 0.135, 0], 0.135));
@@ -2357,7 +2357,7 @@
       colliders.push(HKP.colliderCapsule('baton', [-0.15, 0.019, 0], [0.15, 0.019, 0], 0.021));
     }
 
-    _slBindColliders(root, colliders);
+    HKP.bindColliders(root, colliders);
     _slTag(root, 'campusSportsGear', variant, tier, { seed, weathering, portable: !!root.userData.hkPortable });
     return HKP.finalizeProp(root, { main: mainG, detail: detailG }, 'station_campus/campusSportsGear', seed, weathering);
   }
@@ -2372,6 +2372,7 @@
       "id": "noticeBoard",
       "fnName": "buildNoticeBoard",
       "label": "昭和木质公告栏",
+      "mountType": "ground",
       "variants": [
         "school",
         "town"
@@ -2388,6 +2389,7 @@
       "id": "schoolClockTower",
       "fnName": "buildSchoolClockTower",
       "label": "校庭双面机械时钟塔",
+      "mountType": "ground",
       "variants": [
         "campusClock"
       ],
@@ -2403,6 +2405,7 @@
       "id": "stationGateAndTicket",
       "fnName": "buildStationGateAndTicket",
       "label": "地下铁改札闸机与售票机",
+      "mountType": "ground",
       "variants": [
         "ticketGate",
         "ticketMachine"
@@ -2419,6 +2422,8 @@
       "id": "paHornSpeaker",
       "fnName": "buildPaHornSpeaker",
       "label": "昭和广播号角与防灾电线杆",
+      "mountType": "ground",
+      "variantMountTypes": { "wallHorn": "wall", "parkPole": "ground" },
       "variants": [
         "wallHorn",
         "parkPole"
@@ -2435,6 +2440,7 @@
       "id": "trainControlDesk",
       "fnName": "buildTrainControlDesk",
       "label": "昭和地下铁驾驶操纵台",
+      "mountType": "ground",
       "variants": [
         "subwayCab"
       ],
@@ -2450,6 +2456,7 @@
       "id": "campusStationery",
       "fnName": "buildCampusStationery",
       "label": "教职员室与教室便携文具餐具组",
+      "mountType": "surface",
       "variants": [
         "teacupSaucer",
         "penCup",
@@ -2466,6 +2473,7 @@
       "id": "uwabakiShoes",
       "fnName": "buildUwabakiShoes",
       "label": "高精日式校园室内鞋（上履き）",
+      "mountType": "ground",
       "variants": [
         "redToe",
         "blueToe"
@@ -2480,6 +2488,7 @@
       "id": "sportsEquipmentBox",
       "fnName": "buildSportsEquipmentBox",
       "label": "真中空可开合昭和小学体育用具箱",
+      "mountType": "ground",
       "variants": [
         "schoolChest"
       ],
@@ -2494,6 +2503,7 @@
       "id": "campusSportsGear",
       "fnName": "buildCampusSportsGear",
       "label": "操场体育器材组（石灰划线车 / 排球 / 接力棒）",
+      "mountType": "ground",
       "variants": [
         "chalkLineCart",
         "volleyball",

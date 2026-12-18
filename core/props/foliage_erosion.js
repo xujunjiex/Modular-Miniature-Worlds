@@ -11,7 +11,7 @@
   let _sharedLeafMat = null;
   function getLeafMat() {
     if (_sharedLeafMat) return _sharedLeafMat;
-    const mat = new T.MeshToonMaterial({ vertexColors: true, gradientMap: toonRamp, side: T.DoubleSide });
+    const mat = HKP.makeToonMat({ vertexColors: true, gradientMap: toonRamp, side: T.DoubleSide });
     if (typeof toon === 'function') {
       const sample = toon(0xffffff);
       if (sample && sample.onBeforeCompile) {
@@ -627,7 +627,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
   function _getVineLeafMat() {
     if (_vineLeafMat) return _vineLeafMat;
     const tex = _getVineLeafAtlasTex();
-    const mat = new T.MeshToonMaterial({
+    const mat = HKP.makeToonMat({
       map: tex,
       vertexColors: true,
       gradientMap: toonRamp,
@@ -672,7 +672,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
 
   function _getVineFlowerMat() {
     if (_vineFlowerMat) return _vineFlowerMat;
-    const mat = new T.MeshToonMaterial({ vertexColors: true, gradientMap: toonRamp, side: T.DoubleSide });
+    const mat = HKP.makeToonMat({ vertexColors: true, gradientMap: toonRamp, side: T.DoubleSide });
     _injectVineWindShader(mat, true, true, false);
     _vineFlowerMat = mat;
     return mat;
@@ -1851,7 +1851,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
 
   function _getGroundFloraLeafMat() {
     if (_gfLeafMat) return _gfLeafMat;
-    const mat = new T.MeshToonMaterial({
+    const mat = HKP.makeToonMat({
       map: _getGroundFloraAtlasTex(),
       vertexColors: true,
       gradientMap: toonRamp,
@@ -1878,7 +1878,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
 
   function _getGroundFloraBendMat() {
     if (_gfBendLeafMat) return _gfBendLeafMat;
-    const mat = new T.MeshToonMaterial({
+    const mat = HKP.makeToonMat({
       map: _getGroundFloraAtlasTex(),
       vertexColors: true,
       gradientMap: toonRamp,
@@ -1905,7 +1905,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
 
   function _getGrassBladeWindMat() {
     if (_gfGrassMat) return _gfGrassMat;
-    const mat = new T.MeshToonMaterial({
+    const mat = HKP.makeToonMat({
       vertexColors: true,
       gradientMap: toonRamp,
       side: T.DoubleSide,
@@ -1925,7 +1925,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
 
   function _getPappusWindMat() {
     if (_gfPappusMat) return _gfPappusMat;
-    const mat = new T.MeshToonMaterial({
+    const mat = HKP.makeToonMat({
       vertexColors: true,
       gradientMap: toonRamp,
       side: T.DoubleSide,
@@ -2761,7 +2761,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
     if (_bioCapMat) return _bioCapMat;
     const wx = _getWxUniforms();
     const uNight = wx.uNightMix || { value: 0.0 };
-    const mat = new T.MeshToonMaterial({
+    const mat = HKP.makeToonMat({
       color: 0xffffff,
       vertexColors: true,
       gradientMap: toonRamp,
@@ -2851,7 +2851,7 @@ vAllowSnow = aSway.z;
     if (_bioStemMat) return _bioStemMat;
     const wx = _getWxUniforms();
     const uNight = wx.uNightMix || { value: 0.0 };
-    const mat = new T.MeshToonMaterial({
+    const mat = HKP.makeToonMat({
       color: 0xffffff,
       vertexColors: true,
       gradientMap: toonRamp,
@@ -4073,34 +4073,34 @@ float hkCanopyNoise(vec3 p) {
   function _getHeroCoreMat(species) {
     if (species === 'ginkgo') {
       if (!_ginkgoCoreMat) {
-        _ginkgoCoreMat = new T.MeshToonMaterial({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp });
+        _ginkgoCoreMat = HKP.makeToonMat({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp });
         _injectMainSceneCanopyPaint(_ginkgoCoreMat, 'canopy', [0.40, 0.34, 0.08], false, false);
       }
       return _ginkgoCoreMat;
     }
     if (species === 'sakura') {
       if (!_sakuraCoreMat) {
-        _sakuraCoreMat = new T.MeshToonMaterial({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp });
+        _sakuraCoreMat = HKP.makeToonMat({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp });
         _injectMainSceneCanopyPaint(_sakuraCoreMat, 'canopy', [0.46, 0.24, 0.30], false, false);
       }
       return _sakuraCoreMat;
     }
     if (species === 'maple') {
       if (!_mapleCoreMat) {
-        _mapleCoreMat = new T.MeshToonMaterial({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp });
+        _mapleCoreMat = HKP.makeToonMat({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp });
         _injectMainSceneCanopyPaint(_mapleCoreMat, 'canopy', [0.48, 0.16, 0.06], false, false);
       }
       return _mapleCoreMat;
     }
     if (species === 'bush') {
       if (!_bushCoreMat) {
-        _bushCoreMat = new T.MeshToonMaterial({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp });
+        _bushCoreMat = HKP.makeToonMat({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp });
         _injectMainSceneCanopyPaint(_bushCoreMat, 'canopy', [0.30, 0.44, 0.14], false, false);
       }
       return _bushCoreMat;
     }
     if (!_pineCoreMat) {
-      _pineCoreMat = new T.MeshToonMaterial({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp });
+      _pineCoreMat = HKP.makeToonMat({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp });
       _injectMainSceneCanopyPaint(_pineCoreMat, 'canopy', [0.28, 0.42, 0.14], false, false);
     }
     return _pineCoreMat;
@@ -4108,7 +4108,7 @@ float hkCanopyNoise(vec3 p) {
 
   function _getHero3DLeafMats(species) {
     const makePair = (rimRGB) => {
-      const m = new T.MeshToonMaterial({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp, side: T.DoubleSide });
+      const m = HKP.makeToonMat({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp, side: T.DoubleSide });
       _injectMainSceneCanopyPaint(m, 'leaf', rimRGB, true, true);
       const dm = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking, side: T.DoubleSide });
       _injectVineWindShader(dm, false, true, true, false);
@@ -4676,7 +4676,7 @@ float hkCanopyNoise(vec3 p) {
       const tex = getHeroBarkTex(species);
       const c = new T.Color(tintHex);
       if (darkShift !== 0) c.offsetHSL(0, -weathering * 0.06, darkShift);
-      const mat = new T.MeshToonMaterial({
+      const mat = HKP.makeToonMat({
         color: c,
         map: tex,
         gradientMap: toonRamp,
@@ -4686,7 +4686,7 @@ float hkCanopyNoise(vec3 p) {
       return mat;
     };
 
-    const mossCardMat = new T.MeshToonMaterial({
+    const mossCardMat = HKP.makeToonMat({
       color: 0xffffff,
       map: getHeroFoliageTex('moss'),
       alphaTest: 0.38,
@@ -5869,12 +5869,12 @@ float hkCanopyNoise(vec3 p) {
         }
       };
       const woodHex = tier === 0 ? 0x8b7358 : tier === 1 ? 0xa3927d : tier === 2 ? 0xb5a896 : 0xc2b8a8;
-      const woodMat = new T.MeshToonMaterial({
+      const woodMat = HKP.makeToonMat({
         color: woodHex,
         map: getHeroBarkTex('driftwood'),
         gradientMap: toonRamp,
       });
-      const mossCardMat = new T.MeshToonMaterial({
+      const mossCardMat = HKP.makeToonMat({
         color: tier >= 3 ? 0x9aa85c : 0x7ea84c,
         map: getHeroFoliageTex('moss'),
         alphaTest: 0.36,
@@ -6066,18 +6066,18 @@ float hkCanopyNoise(vec3 p) {
       };
     } else if (variant === 'reedClump') {
       // ==================== 2. 水岸芦苇丛（彻底重构：零圆锥雪糕穗！真实多枝羽状蓬松苇穗 + 48株分层弯折苇秆 + 3D带状拱叶 + 顶点波浪风场） ====================
-      const stalkMat = new T.MeshToonMaterial({
+      const stalkMat = HKP.makeToonMat({
         color: tier === 0 ? 0x5c8442 : tier === 1 ? 0x768a46 : tier === 2 ? 0x9c884c : 0xb29860,
         gradientMap: toonRamp
       });
       _injectVineWindShader(stalkMat, true, false, false, false);
 
-      const leafMat = new T.MeshToonMaterial({
+      const leafMat = HKP.makeToonMat({
         vertexColors: true, side: T.DoubleSide, gradientMap: toonRamp
       });
       _injectVineWindShader(leafMat, true, false, false, false);
 
-      const plumeMat = new T.MeshToonMaterial({
+      const plumeMat = HKP.makeToonMat({
         vertexColors: true, side: T.DoubleSide, gradientMap: toonRamp
       });
       _injectVineWindShader(plumeMat, true, false, false, false);
@@ -6302,7 +6302,7 @@ float hkCanopyNoise(vec3 p) {
       const leafAcc = { pos: [], norm: [], col: [], sway: [], pivot: [], drop: [] };
 
       const stalkHex = tier === 0 ? 0x6a8646 : tier === 1 ? 0x9aa052 : tier === 2 ? 0xa48e4e : 0x827048;
-      const stalkMat = new T.MeshToonMaterial({ color: stalkHex, gradientMap: toonRamp });
+      const stalkMat = HKP.makeToonMat({ color: stalkHex, gradientMap: toonRamp });
       _injectVineWindShader(stalkMat, true, false, false, false);
 
       // 底部高分段柔缓河岸土丘 + 贴地自然卵石
@@ -6414,7 +6414,7 @@ float hkCanopyNoise(vec3 p) {
 
     } else if (variant === 'wildRoseBush') {
       // ==================== 4. 水岸野蔷薇灌木（零西兰花绿球！15条喷泉拱形蔷薇蔓 + 羽状复叶 + 双层杯状重瓣野蔷薇花序 + 蔷薇红果） ====================
-      const caneMat = new T.MeshToonMaterial({ color: tier >= 2 ? 0x5c4c3c : 0x485e36, gradientMap: toonRamp });
+      const caneMat = HKP.makeToonMat({ color: tier >= 2 ? 0x5c4c3c : 0x485e36, gradientMap: toonRamp });
       _injectVineWindShader(caneMat, true, false, false, false);
       const stemAcc = { pos: [], norm: [], uv: [], sway: [], idx: [] };
       const leafAcc = { pos: [], norm: [], col: [], sway: [], pivot: [], drop: [] };
@@ -6601,7 +6601,7 @@ float hkCanopyNoise(vec3 p) {
         : (weathering > 0.6 ? 0x697062 : 0x7a8072));
     const rockMat = HKP.makeWeatheredMat
       ? HKP.makeWeatheredMat(baseHex, { seed, weathering, style: isRubble ? 'concrete' : 'stone' })
-      : new T.MeshToonMaterial({ color: baseHex, gradientMap: toonRamp });
+      : HKP.makeToonMat({ color: baseHex, gradientMap: toonRamp });
 
     const isChunky = variant === 'landslideRock' || isRubble;
     const geo = new T.IcosahedronGeometry(0.5, isChunky ? 1 : 2);
@@ -6628,7 +6628,7 @@ float hkCanopyNoise(vec3 p) {
 
     // 青苔巨石顶部增加有机苔藓盖帽与小碎石点缀
     if (variant === 'mossBoulder') {
-      const mossMat = new T.MeshToonMaterial({
+      const mossMat = HKP.makeToonMat({
         color: weathering > 0.65 ? 0x5c7f3b : 0x6c9144,
         gradientMap: toonRamp,
       });
@@ -6703,19 +6703,19 @@ float hkCanopyNoise(vec3 p) {
       {
         id: 'wallVinesAndIvy', fnName: 'buildWallVinesAndIvy', label: '攀墙与悬垂藤蔓类',
         variants: ['wallClimber', 'hangingCurtain', 'cornerWrap', 'witheredLattice'], approxSize: [1.45, 2.35, 0.45],
-        parts: ['stems', 'rootlets', 'leaves', 'flowers'],
+        parts: ['stems', 'rootlets', 'leaves', 'flowers'], mountType: 'wall',
         usageNote: '512 手绘透明叶片图集 + 3D 柔弧弯曲叶面 + 镂空真叶影 + GPU 天气风动循环动画（实时响应晴/雨/雷暴/强风/飘雪/雪后）。',
       },
       {
         id: 'groundFlora', fnName: 'buildGroundFlora', label: '地表植被类（灌木 / 蕨类 / 野草 / 蒲公英 / 青苔）',
         variants: ['wildShrub', 'fern', 'grassTuft', 'dandelion', 'moss'], approxSize: [0.90, 0.56, 0.90],
-        parts: ['stems', 'foliage', 'blossoms'],
+        parts: ['stems', 'foliage', 'blossoms'], mountType: 'ground',
         usageNote: '512 地表植被手绘透明图集 + 一体板根有机土床 + 3D 曲率蕨叶/V脊草叶/飘散蒲公英绒球/孢子苔毯 + GPU 七天气风动。',
       },
       {
         id: 'bioMushrooms', fnName: 'buildBioMushrooms', label: '幽微荧光菌菇群',
         variants: ['cluster', 'shelfBracket', 'bellLantern', 'sporeLog'], approxSize: [0.64, 0.42, 0.56],
-        parts: ['mossBase', 'stems', 'caps', 'spores'],
+        parts: ['mossBase', 'stems', 'caps', 'spores'], mountType: 'ground',
         usageNote: '支持 mode: bio（洞穴/桥底荧光态·不覆雪·含呼吸微光与飘浮孢子）与 mode: normal（户外普通野生菌·无荧光·完整积雪 v2.0 联动），零 PointLight，3~5 Draw Calls。',
       },
       {

@@ -27,7 +27,10 @@
       "items": [
         {
           "id": "bottlesAndCans",
+          "fnName": "buildBottlesAndCans",
           "fn": "HKProps.buildBottlesAndCans(parent, opts)",
+          "mountType": "surface",
+          "variantMountTypes": { "comboScene": "ground" },
           "label": "瓶罐与牛乳组（清酒 / 汽水 / 咖啡 / 光坂牛乳）",
           "variants": [
             "comboScene",
@@ -47,7 +50,10 @@
         },
         {
           "id": "frozenTreats",
+          "fnName": "buildFrozenTreats",
           "fn": "HKProps.buildFrozenTreats(parent, opts)",
+          "mountType": "surface",
+          "variantMountTypes": { "comboScene": "ground" },
           "label": "昭和冷饮冰品（冰棍 / 纸杯 / 甜筒）",
           "variants": [
             "comboScene",
@@ -61,7 +67,10 @@
         },
         {
           "id": "cafeDessertSet",
+          "fnName": "buildCafeDessertSet",
           "fn": "HKProps.buildCafeDessertSet(parent, opts)",
+          "mountType": "surface",
+          "variantMountTypes": { "comboScene": "ground" },
           "label": "纯喫茶甜品与餐具组（布丁 / 蛋糕 / 吐司 / 保温杯）",
           "variants": [
             "comboScene",
@@ -77,7 +86,10 @@
         },
         {
           "id": "produceItems",
+          "fnName": "buildProduceItems",
           "fn": "HKProps.buildProduceItems(parent, opts)",
+          "mountType": "surface",
+          "variantMountTypes": { "comboScene": "ground" },
           "label": "昭和八百屋蔬果生鲜（8 品类：蜜柑 / 卷心菜 / 苹果 / 萝卜 / 西瓜 / 胡萝卜 / 茄子 / 南瓜）",
           "variants": [
             "comboScene",
@@ -109,7 +121,10 @@
       "items": [
         {
           "id": "cratesAndBoxes",
+          "fnName": "buildCratesAndBoxes",
           "fn": "HKProps.buildCratesAndBoxes(parent, opts)",
+          "mountType": "ground",
+          "variantMountTypes": { "woodCrate": "ground", "beerCrate": "ground", "cardboardBox": "ground", "produceCrate": "ground", "jerryCan": "ground", "milkBox": "wall" },
           "label": "箱筐与储液箱（6 款·复用牛乳/蔬果）",
           "variants": [
             "comboScene",
@@ -129,7 +144,9 @@
         },
         {
           "id": "utilityBins",
+          "fnName": "buildUtilityBins",
           "fn": "HKProps.buildUtilityBins(parent, opts)",
+          "mountType": "ground",
           "label": "桶锥 / 分类垃圾箱 / 油桶（6 款）",
           "variants": [
             "comboScene",
@@ -148,7 +165,9 @@
         },
         {
           "id": "cellarStorageItems",
+          "fnName": "buildCellarStorageItems",
           "fn": "HKProps.buildCellarStorageItems(parent, opts)",
+          "mountType": "ground",
           "label": "酒窖仓储单品（橡木酒桶 / 珈琲豆袋）",
           "variants": [
             "comboScene",
@@ -164,7 +183,9 @@
         },
         {
           "id": "cleaningAndPaper",
+          "fnName": "buildCleaningAndPaper",
           "fn": "HKProps.buildCleaningAndPaper(parent, opts)",
+          "mountType": "ground",
           "label": "清扫工具与废纸回收（6 款小件）",
           "variants": [
             "comboScene",
@@ -182,7 +203,10 @@
         },
         {
           "id": "debrisScatter",
+          "fnName": "buildDebrisScatter",
           "fn": "HKProps.buildDebrisScatter(parent, opts)",
+          "mountType": "ground",
+          "variantMountTypes": { "bookStack": "surface", "umbrella": "ground", "pottedPlant": "ground", "tire": "ground" },
           "label": "街角生活散件（旧书堆 / 塑料伞 / 花盆 / 轮胎 / 灭火器 / 信封）",
           "variants": [
             "comboScene",
@@ -214,7 +238,9 @@
       "items": [
         {
           "id": "wallVinesAndIvy",
+          "fnName": "buildWallVinesAndIvy",
           "fn": "HKProps.buildWallVinesAndIvy(parent, opts)",
+          "mountType": "wall",
           "label": "攀墙与悬垂藤蔓类",
           "variants": [
             "wallClimber",
@@ -231,7 +257,9 @@
         },
         {
           "id": "groundFlora",
+          "fnName": "buildGroundFlora",
           "fn": "HKProps.buildGroundFlora(parent, opts)",
+          "mountType": "ground",
           "label": "地表植被类（灌木 / 蕨类 / 野草 / 蒲公英 / 青苔）",
           "variants": [
             "wildShrub",
@@ -248,7 +276,9 @@
         },
         {
           "id": "bioMushrooms",
+          "fnName": "buildBioMushrooms",
           "fn": "HKProps.buildBioMushrooms(parent, opts)",
+          "mountType": "ground",
           "label": "幽微荧光菌菇群",
           "variants": [
             "cluster",
@@ -265,7 +295,9 @@
         },
         {
           "id": "heroTrees",
+          "fnName": "buildHeroTrees",
           "fn": "HKProps.buildHeroTrees(parent, opts)",
+          "mountType": "ground",
           "label": "英雄树种（古银杏 / 苍松 / 枯死老树 / 老樱树 / 红枫）",
           "variants": [
             "ginkgo",
@@ -284,7 +316,9 @@
         },
         {
           "id": "riverbankProps",
+          "fnName": "buildRiverbankProps",
           "fn": "HKProps.buildRiverbankProps(parent, opts)",
+          "mountType": "ground",
           "label": "水岸自然小件（漂流木 / 芦苇丛 / 芒草丛 / 野蔷薇灌木）",
           "variants": [
             "driftwood",
@@ -300,6 +334,7 @@
         {
           "id": "landscapeRocks",
           "fn": "HKProps.buildLandscapeRocks(parent, opts)",
+          "mountType": "ground",
           "fnName": "buildLandscapeRocks",
           "label": "自然景观岩石（青苔巨石 / 塌方棱角巨岩）",
           "variants": [
@@ -323,7 +358,9 @@
       "items": [
         {
           "id": "guardrail",
+          "fnName": "buildGuardrail",
           "fn": "HKProps.buildGuardrail(parent, opts)",
+          "mountType": "ground",
           "label": "市政管状护栏",
           "variants": [
             "standard",
@@ -339,7 +376,9 @@
         },
         {
           "id": "parkBench",
+          "fnName": "buildParkBench",
           "fn": "HKProps.buildParkBench(parent, opts)",
+          "mountType": "ground",
           "label": "昭和木钢长椅",
           "variants": [
             "classicIron",
@@ -355,7 +394,9 @@
         },
         {
           "id": "chainFence",
+          "fnName": "buildChainFence",
           "fn": "HKProps.buildChainFence(parent, opts)",
+          "mountType": "ground",
           "label": "昭和铁丝网围栏",
           "variants": [
             "standard",
@@ -371,7 +412,9 @@
         },
         {
           "id": "streetPost",
+          "fnName": "buildStreetPost",
           "fn": "HKProps.buildStreetPost(parent, opts)",
+          "mountType": "ground",
           "label": "断电路灯 / 站牌 / 警示牌",
           "variants": [
             "streetLamp",
@@ -387,7 +430,9 @@
         },
         {
           "id": "vendingMachine",
+          "fnName": "buildVendingMachine",
           "fn": "HKProps.buildVendingMachine(parent, opts)",
+          "mountType": "ground",
           "label": "断电自动贩卖机",
           "variants": [
             "drinkTall",
@@ -404,7 +449,9 @@
         },
         {
           "id": "streetLandmarks",
+          "fnName": "buildStreetLandmarks",
           "fn": "HKProps.buildStreetLandmarks(parent, opts)",
+          "mountType": "ground",
           "label": "街角标志设施（凸面镜 / 邮筒 / 消火栓）",
           "variants": [
             "convexMirror",
@@ -421,7 +468,10 @@
         },
         {
           "id": "phoneBooth",
+          "fnName": "buildPhoneBooth",
           "fn": "HKProps.buildPhoneBooth(parent, opts)",
+          "mountType": "ground",
+          "variantMountTypes": { "greenGlass": "ground", "openHood": "wall" },
           "label": "昭和旧式公用电话亭",
           "variants": [
             "greenGlass",
@@ -437,7 +487,9 @@
         },
         {
           "id": "roadSurfaceProps",
+          "fnName": "buildRoadSurfaceProps",
           "fn": "HKProps.buildRoadSurfaceProps(parent, opts)",
+          "mountType": "ground",
           "label": "路面井盖与排水件",
           "variants": [
             "manholeRound",
@@ -451,7 +503,9 @@
         },
         {
           "id": "trafficSignal",
+          "fnName": "buildTrafficSignal",
           "fn": "HKProps.buildTrafficSignal(parent, opts)",
+          "mountType": "ground",
           "label": "日式街角交通信号灯（精修版）",
           "variants": [
             "standard"
@@ -465,7 +519,10 @@
         },
         {
           "id": "retroSignboard",
+          "fnName": "buildRetroSignboard",
           "fn": "HKProps.buildRetroSignboard(parent, opts)",
+          "mountType": "ground",
+          "variantMountTypes": { "kissaNeon": "ground", "kawamatsuriPoster": "ground", "subwayPylon": "ground", "busStop": "ground", "cafeSign": "wall", "storefront": "wall" },
           "label": "主场景昭和招牌与站牌组（6 款原版）",
           "variants": [
             "kissaNeon",
@@ -494,7 +551,9 @@
       "items": [
         {
           "id": "bicycle",
+          "fnName": "buildBicycle",
           "fn": "HKProps.buildBicycle(parent, opts)",
+          "mountType": "ground",
           "label": "昭和通勤旧自行车（4 款）",
           "variants": [
             "mamachari",
@@ -515,7 +574,10 @@
         },
         {
           "id": "shoppingCart",
+          "fnName": "buildShoppingCart",
           "fn": "HKProps.buildShoppingCart(parent, opts)",
+          "mountType": "ground",
+          "variantMountTypes": { "cartStandard": "ground", "handBasket": "surface", "basketStack": "ground" },
           "label": "超市金属手推车 / 手提篮",
           "variants": [
             "cartStandard",
@@ -532,7 +594,9 @@
         },
         {
           "id": "handTruck",
+          "fnName": "buildHandTruck",
           "fn": "HKProps.buildHandTruck(parent, opts)",
+          "mountType": "ground",
           "label": "杂货 / 工地手推车（3 款）",
           "variants": [
             "flatCart",
@@ -566,7 +630,9 @@
       "items": [
         {
           "id": "tablesAndDesks",
+          "fnName": "buildTablesAndDesks",
           "fn": "HKProps.buildTablesAndDesks(parent, opts)",
+          "mountType": "ground",
           "label": "桌案类（4 款）",
           "variants": [
             "schoolDesk",
@@ -582,7 +648,9 @@
         },
         {
           "id": "seating",
+          "fnName": "buildSeating",
           "fn": "HKProps.buildSeating(parent, opts)",
+          "mountType": "ground",
           "label": "椅凳与卡座沙发（6 款）",
           "variants": [
             "woodChair",
@@ -600,7 +668,9 @@
         },
         {
           "id": "shelvingAndStorage",
+          "fnName": "buildShelvingAndStorage",
           "fn": "HKProps.buildShelvingAndStorage(parent, opts)",
+          "mountType": "ground",
           "label": "柜架与储物（7 款）",
           "variants": [
             "bookshelf",
@@ -620,7 +690,10 @@
         },
         {
           "id": "retroAppliances",
+          "fnName": "buildRetroAppliances",
           "fn": "HKProps.buildRetroAppliances(parent, opts)",
+          "mountType": "surface",
+          "variantMountTypes": { "woodRadio": "surface", "bankerLamp": "surface", "wallClock": "wall", "pendantLamp": "ceiling", "crtTV": "surface", "deskFan": "surface", "rotaryPhone": "surface", "keroseneHeater": "ground" },
           "label": "昭和断电旧家电（8 款）",
           "variants": [
             "woodRadio",
@@ -640,7 +713,9 @@
         },
         {
           "id": "oldPiano",
+          "fnName": "buildOldPiano",
           "fn": "HKProps.buildOldPiano(parent, opts)",
+          "mountType": "ground",
           "label": "昭和立式旧钢琴",
           "variants": [
             "upright"
@@ -656,7 +731,9 @@
         },
         {
           "id": "chestFreezer",
+          "fnName": "buildChestFreezer",
           "fn": "HKProps.buildChestFreezer(parent, opts)",
+          "mountType": "ground",
           "label": "商店卧式玻璃冰柜（复用冷饮/饮料小组件）",
           "variants": [
             "shopFreezer"
@@ -671,7 +748,9 @@
         },
         {
           "id": "cafeShowcase",
+          "fnName": "buildCafeShowcase",
           "fn": "HKProps.buildCafeShowcase(parent, opts)",
+          "mountType": "ground",
           "label": "纯喫茶甜品冷藏展示柜（复用甜点小组件）",
           "variants": [
             "cafe"
@@ -702,7 +781,9 @@
       "items": [
         {
           "id": "concretePipes",
+          "fnName": "buildConcretePipes",
           "fn": "HKProps.buildConcretePipes(parent, opts)",
+          "mountType": "ground",
           "label": "钟口水泥涵管（单管 / 三管叠堆）",
           "variants": [
             "single",
@@ -718,7 +799,10 @@
         },
         {
           "id": "pipesAndValves",
+          "fnName": "buildPipesAndValves",
           "fn": "HKProps.buildPipesAndValves(parent, opts)",
+          "mountType": "ground",
+          "variantMountTypes": { "valveAssembly": "ground", "breakerBox": "ground", "wallMeterBox": "wall" },
           "label": "工业管阀 / 配电箱 / 壁挂表箱",
           "variants": [
             "valveAssembly",
@@ -736,7 +820,10 @@
         },
         {
           "id": "acOutdoorUnit",
+          "fnName": "buildAcOutdoorUnit",
           "fn": "HKProps.buildAcOutdoorUnit(parent, opts)",
+          "mountType": "ground",
+          "variantMountTypes": { "floorSingle": "ground", "stackedDouble": "ground", "wallBracket": "wall" },
           "label": "昭和空调外机（落地 / 双层 / 壁挂）",
           "variants": [
             "floorSingle",
@@ -752,7 +839,10 @@
         },
         {
           "id": "wallUtilities",
+          "fnName": "buildWallUtilities",
           "fn": "HKProps.buildWallUtilities(parent, opts)",
+          "mountType": "ground",
+          "variantMountTypes": { "propaneTwin": "ground", "drainPipeSet": "wall", "rooftopVent": "ground" },
           "label": "外墙煤气钢瓶 / 落水管 / 屋顶排烟",
           "variants": [
             "propaneTwin",
@@ -767,7 +857,9 @@
         },
         {
           "id": "utilityPole",
+          "fnName": "buildUtilityPole",
           "fn": "HKProps.buildUtilityPole(parent, opts)",
+          "mountType": "ground",
           "label": "日式电线杆与柱上变压器",
           "variants": [
             "concretePole",
@@ -782,7 +874,9 @@
         },
         {
           "id": "railAndWorkYard",
+          "fnName": "buildRailAndWorkYard",
           "fn": "HKProps.buildRailAndWorkYard(parent, opts)",
+          "mountType": "ground",
           "label": "工务构件（工具箱 / 枕木 / 线盘 / 施工围挡）",
           "variants": [
             "toolBox",
@@ -809,7 +903,9 @@
       "items": [
         {
           "id": "parkSwing",
+          "fnName": "buildParkSwing",
           "fn": "HKProps.buildParkSwing(parent, opts)",
+          "mountType": "ground",
           "label": "公园破损双人秋千架",
           "variants": [
             "doubleSwing"
@@ -824,7 +920,9 @@
         },
         {
           "id": "parkSlide",
+          "fnName": "buildParkSlide",
           "fn": "HKProps.buildParkSlide(parent, opts)",
+          "mountType": "ground",
           "label": "锈蚀儿童滑梯",
           "variants": [
             "metalSlide"
@@ -839,7 +937,9 @@
         },
         {
           "id": "coinTelescope",
+          "fnName": "buildCoinTelescope",
           "fn": "HKProps.buildCoinTelescope(parent, opts)",
+          "mountType": "ground",
           "label": "展望台投币双筒望远镜",
           "variants": [
             "overlook"
@@ -863,7 +963,9 @@
       "items": [
         {
           "id": "toriiGate",
+          "fnName": "buildToriiGate",
           "fn": "HKProps.buildToriiGate(parent, opts)",
+          "mountType": "ground",
           "label": "明神朱红鸟居",
           "variants": [
             "myojin"
@@ -878,7 +980,9 @@
         },
         {
           "id": "stoneLantern",
+          "fnName": "buildStoneLantern",
           "fn": "HKProps.buildStoneLantern(parent, opts)",
+          "mountType": "ground",
           "label": "日式石灯笼",
           "variants": [
             "standing"
@@ -893,7 +997,9 @@
         },
         {
           "id": "emaRack",
+          "fnName": "buildEmaRack",
           "fn": "HKProps.buildEmaRack(parent, opts)",
+          "mountType": "ground",
           "label": "神社绘马架",
           "variants": [
             "shrineEma"
@@ -908,7 +1014,9 @@
         },
         {
           "id": "jizoAndFox",
+          "fnName": "buildJizoAndFox",
           "fn": "HKProps.buildJizoAndFox(parent, opts)",
+          "mountType": "ground",
           "label": "莲座地藏小龛与蹲坐狛狐",
           "variants": [
             "jizoShrine",
@@ -925,6 +1033,7 @@
         {
           "id": "stoneStairs",
           "fn": "HKProps.buildStoneStairs(parent, opts)",
+          "mountType": "ground",
           "fnName": "buildStoneStairs",
           "label": "山道风化石阶（逐级 climbable OBB）",
           "variants": [
@@ -945,7 +1054,9 @@
       "items": [
         {
           "id": "noticeBoard",
+          "fnName": "buildNoticeBoard",
           "fn": "HKProps.buildNoticeBoard(parent, opts)",
+          "mountType": "ground",
           "label": "昭和木质公告栏",
           "variants": [
             "school",
@@ -961,7 +1072,9 @@
         },
         {
           "id": "schoolClockTower",
+          "fnName": "buildSchoolClockTower",
           "fn": "HKProps.buildSchoolClockTower(parent, opts)",
+          "mountType": "ground",
           "label": "校庭双面机械时钟塔",
           "variants": [
             "campusClock"
@@ -976,7 +1089,9 @@
         },
         {
           "id": "stationGateAndTicket",
+          "fnName": "buildStationGateAndTicket",
           "fn": "HKProps.buildStationGateAndTicket(parent, opts)",
+          "mountType": "ground",
           "label": "地下铁改札闸机与售票机",
           "variants": [
             "ticketGate",
@@ -992,7 +1107,10 @@
         },
         {
           "id": "paHornSpeaker",
+          "fnName": "buildPaHornSpeaker",
           "fn": "HKProps.buildPaHornSpeaker(parent, opts)",
+          "mountType": "ground",
+          "variantMountTypes": { "wallHorn": "wall", "parkPole": "ground" },
           "label": "昭和广播号角与防灾电线杆",
           "variants": [
             "wallHorn",
@@ -1008,7 +1126,9 @@
         },
         {
           "id": "trainControlDesk",
+          "fnName": "buildTrainControlDesk",
           "fn": "HKProps.buildTrainControlDesk(parent, opts)",
+          "mountType": "ground",
           "label": "昭和地下铁驾驶操纵台",
           "variants": [
             "subwayCab"
@@ -1023,7 +1143,9 @@
         },
         {
           "id": "campusStationery",
+          "fnName": "buildCampusStationery",
           "fn": "HKProps.buildCampusStationery(parent, opts)",
+          "mountType": "surface",
           "label": "教职员室与教室便携文具餐具组",
           "variants": [
             "teacupSaucer",
@@ -1039,7 +1161,9 @@
         },
         {
           "id": "uwabakiShoes",
+          "fnName": "buildUwabakiShoes",
           "fn": "HKProps.buildUwabakiShoes(parent, opts)",
+          "mountType": "ground",
           "label": "高精日式校园室内鞋（上履き）",
           "variants": [
             "redToe",
@@ -1053,7 +1177,9 @@
         },
         {
           "id": "sportsEquipmentBox",
+          "fnName": "buildSportsEquipmentBox",
           "fn": "HKProps.buildSportsEquipmentBox(parent, opts)",
+          "mountType": "ground",
           "label": "真中空可开合昭和小学体育用具箱",
           "variants": [
             "schoolChest"
@@ -1067,7 +1193,9 @@
         },
         {
           "id": "campusSportsGear",
+          "fnName": "buildCampusSportsGear",
           "fn": "HKProps.buildCampusSportsGear(parent, opts)",
+          "mountType": "ground",
           "label": "操场体育器材组（石灰划线车 / 排球 / 接力棒）",
           "variants": [
             "chalkLineCart",
@@ -1090,7 +1218,9 @@
       "items": [
         {
           "id": "woodenRowboat",
+          "fnName": "buildWoodenRowboat",
           "fn": "HKProps.buildWoodenRowboat(parent, opts)",
+          "mountType": "water",
           "label": "昭和河道和船木舟与系泊桩",
           "variants": [
             "riverWasen"
@@ -1105,7 +1235,9 @@
         },
         {
           "id": "chozubachi",
+          "fnName": "buildChozubachi",
           "fn": "HKProps.buildChozubachi(parent, opts)",
+          "mountType": "ground",
           "label": "竹笕细水流手水舍",
           "variants": [
             "bambooBasin"
@@ -1121,7 +1253,9 @@
         },
         {
           "id": "waterPumpWell",
+          "fnName": "buildWaterPumpWell",
           "fn": "HKProps.buildWaterPumpWell(parent, opts)",
+          "mountType": "ground",
           "label": "手压铸铁老水井与排水池",
           "variants": [
             "castIronPump"
@@ -1136,7 +1270,9 @@
         },
         {
           "id": "parkDrinkingFountain",
+          "fnName": "buildParkDrinkingFountain",
           "fn": "HKProps.buildParkDrinkingFountain(parent, opts)",
+          "mountType": "ground",
           "label": "昭和公园圆弧水磨石直饮水台",
           "variants": [
             "terrazzoDual"
@@ -1152,7 +1288,9 @@
         },
         {
           "id": "gardenStandpipe",
+          "fnName": "buildGardenStandpipe",
           "fn": "HKProps.buildGardenStandpipe(parent, opts)",
+          "mountType": "ground",
           "label": "日式红砖立水栓与浇花软管盘",
           "variants": [
             "dualTapStandpipe"
@@ -1168,7 +1306,9 @@
         },
         {
           "id": "rainwaterBarrelSet",
+          "fnName": "buildRainwaterBarrelSet",
           "fn": "HKProps.buildRainwaterBarrelSet(parent, opts)",
+          "mountType": "ground",
           "label": "昭和屋檐天沟雨水收集桶站",
           "variants": [
             "eaveCollector"
@@ -1194,7 +1334,9 @@
       "items": [
         {
           "id": "cellarBarrelStack",
+          "fnName": "buildCellarBarrelStack",
           "fn": "HKProps.buildCellarBarrelStack(parent, opts)",
+          "mountType": "ground",
           "label": "地下室酒窖储物组合",
           "variants": [
             "coffeeCellar"
@@ -1210,7 +1352,9 @@
         },
         {
           "id": "schoolWashbasin",
+          "fnName": "buildSchoolWashbasin",
           "fn": "HKProps.buildSchoolWashbasin(parent, opts)",
+          "mountType": "ground",
           "label": "4 龙头瓷砖户外洗手池（复合设施组）",
           "variants": [
             "concreteTrough"

@@ -209,6 +209,7 @@ PROBE_201_JS = r"""
       directMatch: false,
       propSource: null,
       contractVer: null,
+      mountType: null,
       colliderCount: 0,
       irSig: 'none',
       caps: {},
@@ -227,6 +228,7 @@ PROBE_201_JS = r"""
       const ud = (root && root.userData) || {};
       rec.propSource = ud.propSource || null;
       rec.contractVer = ud.__hkContractVersion || null;
+      rec.mountType = ud.mountType || null;
       rec.colliderCount = Array.isArray(ud.colliders) ? ud.colliders.length : 0;
       rec.irSig = irSig(ud.colliderIR);
 
@@ -258,6 +260,7 @@ PROBE_201_JS = r"""
         rec.directMatch = !!(
           dRoot &&
           dUd.propSource === ud.propSource &&
+          dUd.mountType === ud.mountType &&
           (Array.isArray(dUd.colliders) ? dUd.colliders.length : 0) === rec.colliderCount &&
           irSig(dUd.colliderIR) === rec.irSig &&
           Boolean(dUd.__vehiclePhysics) === rec.caps.hasVehiclePhysics &&
@@ -862,6 +865,73 @@ PARITY_SCORECARD_JS = r"""
     errors.push('interactionStage3: ' + interactionStage3.error);
   }
 
+  // ---- Stage 4: Unified 12-pack contract (mountType / colliderIR / unified shader materials) ----
+  const packContractStage4 = { error: null, props: {} };
+  try {
+    const stage4Specs = [
+      ['park_playground', 'parkSlide', 'metalSlide', 'ground'],
+      ['shrine_heritage', 'stoneLantern', 'standing', 'ground'],
+      ['station_campus', 'schoolClockTower', 'campusClock', 'ground'],
+      ['water_facilities', 'waterPumpWell', 'castIronPump', 'ground'],
+      ['composite_assemblies', 'schoolWashbasin', 'concreteTrough', 'ground'],
+      ['industrial_infra', 'pipesAndValves', 'wallMeterBox', 'wall'],
+    ];
+    const validMount = ['ground', 'surface', 'wall', 'ceiling', 'water'];
+    for (const [pack, family, variant, expectedMount] of stage4Specs) {
+      const key = `${pack}/${family}:${variant}`;
+      const holder = makeHolder(`stage4_${family}`);
+      let root = null;
+      const rec = {
+        expectedMountType: expectedMount,
+        mountType: null,
+        mountTypeOk: false,
+        hasColliderIR: false,
+        colliderIRCount: 0,
+        toonMaterials: 0,
+        unifiedShaderMaterials: 0,
+        rawShaderlessToonMaterials: 0,
+        capabilities: [],
+        capabilitiesOk: false,
+        error: null,
+      };
+      try {
+        const res = HKP.buildById(pack, family, holder, { variant, seed: 42, weathering: 0.35 });
+        root = res && res.root;
+        if (!root) throw new Error('missing root');
+        const ud = root.userData || {};
+        rec.mountType = ud.mountType || null;
+        rec.mountTypeOk = typeof ud.mountType === 'string' && validMount.indexOf(ud.mountType) >= 0 && ud.mountType === expectedMount;
+        const ir = ud.colliderIR;
+        rec.hasColliderIR = !!(ir && typeof ir === 'object');
+        rec.colliderIRCount = ir ? (Number(ir.count) || (Array.isArray(ir.primitives) ? ir.primitives.length : 0)) : 0;
+        rec.capabilities = Array.isArray(ud.capabilities) ? ud.capabilities.slice() : [];
+        rec.capabilitiesOk = Array.isArray(ud.capabilities) && ud.capabilities.indexOf('colliders') >= 0;
+        root.traverse((n) => {
+          if (!n || !n.isMesh) return;
+          const mats = Array.isArray(n.material) ? n.material : [n.material];
+          for (const m of mats) {
+            if (!m || !m.isMeshToonMaterial) continue;
+            rec.toonMaterials++;
+            const unified = typeof m.onBeforeCompile === 'function' &&
+              typeof m.customProgramCacheKey === 'function' &&
+              m.customProgramCacheKey() === 'paint_unified_v1';
+            if (unified) rec.unifiedShaderMaterials++;
+            else rec.rawShaderlessToonMaterials++;
+          }
+        });
+      } catch (e4) {
+        rec.error = String((e4 && e4.message) || e4);
+        errors.push(`${key}: ${rec.error}`);
+      } finally {
+        disposeClean(holder, root);
+      }
+      packContractStage4.props[key] = rec;
+    }
+  } catch (e4b) {
+    packContractStage4.error = String((e4b && e4b.message) || e4b);
+    errors.push('packContractStage4: ' + packContractStage4.error);
+  }
+
   return {
     host: hostName,
     uniformBusState,
@@ -875,6 +945,7 @@ PARITY_SCORECARD_JS = r"""
       doubleCollisionGuard,
     },
     interactionStage3,
+    packContractStage4,
     errors,
   };
 }
@@ -1027,6 +1098,13 @@ def diff_hosts(studio_res: dict, world_res: dict):
                 reasons.append(f"world_not_ok(shape={w['shapeOk']},direct={w['directMatch']},ray={w['raycastHit']},unmount={w['unmountClean']})")
             if s.get("propSource") != w.get("propSource"):
                 reasons.append(f"propSource:{s.get('propSource')}!={w.get('propSource')}")
+            if s.get("mountType") != w.get("mountType"):
+                reasons.append(f"mountType:{s.get('mountType')}!={w.get('mountType')}")
+            valid_mounts = {"ground", "surface", "wall", "ceiling", "water"}
+            if s.get("mountType") not in valid_mounts:
+                reasons.append(f"studio_mountType_invalid:{s.get('mountType')!r}")
+            if w.get("mountType") not in valid_mounts:
+                reasons.append(f"world_mountType_invalid:{w.get('mountType')!r}")
             if s.get("colliderCount") != w.get("colliderCount"):
                 reasons.append(f"colliders:{s.get('colliderCount')}!={w.get('colliderCount')}")
             if s.get("irSig") != w.get("irSig"):
@@ -1060,7 +1138,7 @@ def flatten_metrics(value, prefix=""):
 
 
 def compute_parity_debt(studio_score: dict, world_score: dict):
-    sections = ("uniformBusState", "litPropLights", "routerPromptParity", "physicsStage2", "interactionStage3")
+    sections = ("uniformBusState", "litPropLights", "routerPromptParity", "physicsStage2", "interactionStage3", "packContractStage4")
     diffs = []
     for sec in sections:
         s_flat = flatten_metrics(studio_score.get(sec, {}), sec)
@@ -1256,6 +1334,36 @@ def compute_strict_parity_violations(scorecard: dict, host_label: str):
     ):
         if is3.get(flag) is not True:
             violations.append(f"{host_label}: interactionStage3.{flag}={is3.get(flag)!r} (require true)")
+
+    # ---- Stage 4 unified 12-pack contract invariants ----
+    pcs4 = sc.get("packContractStage4") or {}
+    if pcs4.get("error"):
+        violations.append(f"{host_label}: packContractStage4 error={pcs4.get('error')}")
+    props4 = pcs4.get("props") or {}
+    if len(props4) < 5:
+        violations.append(f"{host_label}: packContractStage4 representative props missing ({len(props4)})")
+    for key, rec in sorted(props4.items()):
+        if not isinstance(rec, dict):
+            violations.append(f"{host_label}: packContractStage4[{key}] malformed")
+            continue
+        if rec.get("error"):
+            violations.append(f"{host_label}: packContractStage4[{key}] error={rec.get('error')}")
+            continue
+        if rec.get("mountTypeOk") is not True:
+            violations.append(f"{host_label}: packContractStage4[{key}].mountType={rec.get('mountType')!r} (expected {rec.get('expectedMountType')!r})")
+        if rec.get("hasColliderIR") is not True or not (isinstance(rec.get("colliderIRCount"), (int, float)) and rec.get("colliderIRCount") > 0):
+            violations.append(f"{host_label}: packContractStage4[{key}] colliderIR missing/empty (count={rec.get('colliderIRCount')!r})")
+        toon_n = rec.get("toonMaterials")
+        unified_n = rec.get("unifiedShaderMaterials")
+        raw_n = rec.get("rawShaderlessToonMaterials")
+        if not (isinstance(toon_n, (int, float)) and toon_n > 0):
+            violations.append(f"{host_label}: packContractStage4[{key}] toonMaterials={toon_n!r} (require > 0)")
+        if raw_n != 0:
+            violations.append(f"{host_label}: packContractStage4[{key}] rawShaderlessToonMaterials={raw_n!r} (require 0)")
+        if not (isinstance(unified_n, (int, float)) and unified_n == toon_n):
+            violations.append(f"{host_label}: packContractStage4[{key}] unifiedShaderMaterials={unified_n!r} != toonMaterials={toon_n!r}")
+        if rec.get("capabilitiesOk") is not True:
+            violations.append(f"{host_label}: packContractStage4[{key}] capabilities={rec.get('capabilities')!r} (require includes 'colliders')")
     return violations
 
 
@@ -1266,7 +1374,7 @@ def print_scorecard(studio_res: dict, world_res: dict, debt: list, strict_parity
         f"[PARITY_DEBT_SCORECARD] Studio vs World | parityDebt={len(debt)} | "
         f"strict={'on' if strict_parity else 'off'}"
     )
-    for sec in ("uniformBusState", "litPropLights", "routerPromptParity", "physicsStage2", "interactionStage3"):
+    for sec in ("uniformBusState", "litPropLights", "routerPromptParity", "physicsStage2", "interactionStage3", "packContractStage4"):
         s_txt = json.dumps(s_sc.get(sec, {}), ensure_ascii=False, sort_keys=True)
         w_txt = json.dumps(w_sc.get(sec, {}), ensure_ascii=False, sort_keys=True)
         print(f"  {sec}: Studio={s_txt} | World={w_txt}")
@@ -1293,7 +1401,7 @@ def main():
     ap.add_argument("--studio", type=Path, default=STUDIO_HTML)
     ap.add_argument("--world", type=Path, default=WORLD_HTML)
     ap.add_argument("--limit", type=int, default=0, help="仅调试用：限制变体数（0=全量 201）")
-    ap.add_argument("--strict-parity", action="store_true", help="将 Stage 1-3 Parity Debt Scorecard 的任意差异升级为硬失败")
+    ap.add_argument("--strict-parity", action="store_true", help="将 Stage 1-4 Parity Debt Scorecard 的任意差异升级为硬失败")
     args = ap.parse_args()
 
     items = load_all_variants()

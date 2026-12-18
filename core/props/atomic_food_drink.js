@@ -5,9 +5,9 @@
   if (!HKP) return;
   const {
     _wbRng,
-    _psRng, _psMetalTex, _psSteelSlideTex, _psWoodTex, _psStoneTex, _psLeafyVine, _psBindColliders, _psTag,
-    _slRng, _slMetalTex, _slWoodTex, _slLacquerTex, _slStoneTex, _slLeafyVine, _slGlowSprite, _slBindColliders, _slTag,
-    _iwRng, _iwPlankTex, _iwMetalTex, _iwBindColliders, _iwTag,
+    _psRng, _psMetalTex, _psSteelSlideTex, _psWoodTex, _psStoneTex, _psLeafyVine, _psTag,
+    _slRng, _slMetalTex, _slWoodTex, _slLacquerTex, _slStoneTex, _slLeafyVine, _slGlowSprite, _slTag,
+    _iwRng, _iwPlankTex, _iwMetalTex, _iwTag,
     _aRng, _toonMat, buildMilkBottle,
     _createBarrelMeshRig, buildCellarOakBarrel, _COFFEE_ORIGINS, _createSculptedBurlapSack, buildCoffeeBurlapSack,
   } = window._HKPackHelpers || {};
@@ -140,8 +140,6 @@
     HKP.snapToGround(root, 0);
     return HKP.finalizeProp(root, { sakeBottle: bAG, ramuneBottle: bBG, sodaCan: sodaG, coffeeCan: coffeeG }, 'atomic_food_drink/bottlesAndCans', seed, weathering);
   }
-  HKP.buildBottlesAndCans = buildBottlesAndCans;
-
   // ==================== 2. 箱筐与储液桶（cratesAndBoxes · 7款 · L2 四级） ====================
   function _makeCitrusPeelMat(seed, tier) {
     return HKP.makePrintMat(`mikan_peel_${seed % 5}_${tier}`, 128, 128, (g, w, h) => {
@@ -362,8 +360,6 @@
   // 3. 废纸与回收小组件（paperAndTrash）
   //    variants: newspaper | paperWad | cardboardPile
   // --------------------------------------------------------------------------
-  HKP.buildBottlesAndCans = buildBottlesAndCans;
-  HKP.buildProduceItems = buildProduceItems;
   HKP.registerPack({
   "id": "atomic_food_drink",
   "label": "饮食与生鲜小件包",
@@ -374,6 +370,8 @@
       "id": "bottlesAndCans",
       "fnName": "buildBottlesAndCans",
       "label": "瓶罐与牛乳组（清酒 / 汽水 / 咖啡 / 光坂牛乳）",
+      "mountType": "surface",
+      "variantMountTypes": { "comboScene": "ground" },
       "variants": [
         "comboScene",
         "sakeBottle",
@@ -394,6 +392,8 @@
       "id": "frozenTreats",
       "fnName": "buildFrozenTreats",
       "label": "昭和冷饮冰品（冰棍 / 纸杯 / 甜筒）",
+      "mountType": "surface",
+      "variantMountTypes": { "comboScene": "ground" },
       "variants": [
         "comboScene",
         "popsicle",
@@ -408,6 +408,8 @@
       "id": "cafeDessertSet",
       "fnName": "buildCafeDessertSet",
       "label": "纯喫茶甜品与餐具组（布丁 / 蛋糕 / 吐司 / 保温杯）",
+      "mountType": "surface",
+      "variantMountTypes": { "comboScene": "ground" },
       "variants": [
         "comboScene",
         "pudding",
@@ -424,6 +426,8 @@
       "id": "produceItems",
       "fnName": "buildProduceItems",
       "label": "昭和八百屋蔬果生鲜（8 品类：蜜柑 / 卷心菜 / 苹果 / 萝卜 / 西瓜 / 胡萝卜 / 茄子 / 南瓜）",
+      "mountType": "surface",
+      "variantMountTypes": { "comboScene": "ground" },
       "variants": [
         "comboScene",
         "mikan",
@@ -545,7 +549,7 @@
         new T.Vector2(0.0172, 0.301 * hScale),
         new T.Vector2(0.0125, 0.301 * hScale),
       ];
-      const glassMat = new T.MeshToonMaterial({
+      const glassMat = HKP.makeToonMat({
         color: isWaste ? pal.wasteCol : pal.col,
         transparent: true, opacity: isWaste ? 0.90 : 0.85, side: T.DoubleSide,
       });
@@ -555,7 +559,7 @@
 
       // 废土态瓶肩积灰层（日常态靠玻璃材质自然反光，不叠加遮挡酒标的竖条贴片）
       if (isWaste) {
-        const dustMat = new T.MeshToonMaterial({ color: 0x9e957e, transparent: true, opacity: 0.52, depthWrite: false });
+        const dustMat = HKP.makeToonMat({ color: 0x9e957e, transparent: true, opacity: 0.52, depthWrite: false });
         const dustShoulder = new T.Mesh(new T.CylinderGeometry(0.019, 0.041, 0.052 * hScale, 20, 1, true), dustMat);
         dustShoulder.position.y = 0.205 * hScale;
         bodyG.add(dustShoulder);
@@ -570,7 +574,7 @@
         new T.Vector2(isWaste ? 0.036 : 0.018, liqTop),
         new T.Vector2(0.000, liqTop),
       ];
-      liquidG.add(new T.Mesh(new T.LatheGeometry(liqPts, 20), new T.MeshToonMaterial({
+      liquidG.add(new T.Mesh(new T.LatheGeometry(liqPts, 20), HKP.makeToonMat({
         color: isWaste ? 0xc29848 : pal.liq, transparent: true, opacity: 0.78,
       })));
 
@@ -644,7 +648,7 @@
         new T.Vector2(0.0192, 0.204),
         new T.Vector2(0.0155, 0.208),
       ];
-      const glassMat = new T.MeshToonMaterial({
+      const glassMat = HKP.makeToonMat({
         color: isWaste ? pal.wasteGlass : pal.glass, transparent: true,
         opacity: isWaste ? 0.62 : 0.44, depthWrite: false, side: T.DoubleSide,
       });
@@ -666,7 +670,7 @@
         new T.Vector2(isWaste ? 0.025 : 0.0145, liqH),
         new T.Vector2(0.000, liqH),
       ];
-      liquidG.add(new T.Mesh(new T.LatheGeometry(liqPts, 20), new T.MeshToonMaterial({
+      liquidG.add(new T.Mesh(new T.LatheGeometry(liqPts, 20), HKP.makeToonMat({
         color: pal.liq, transparent: true, opacity: isWaste ? 0.52 : 0.66,
       })));
       const bubMat = new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: isWaste ? 0.32 : 0.68 });
@@ -679,7 +683,7 @@
       }
 
       // 弹珠 + 塑料盖
-      const marbleOuter = new T.Mesh(new T.SphereGeometry(0.0092, 16, 16), new T.MeshToonMaterial({ color: 0xb8f2ff, transparent: true, opacity: 0.85 }));
+      const marbleOuter = new T.Mesh(new T.SphereGeometry(0.0092, 16, 16), HKP.makeToonMat({ color: 0xb8f2ff, transparent: true, opacity: 0.85 }));
       marbleOuter.position.set(0.002, 0.168, 0.001);
       bodyG.add(marbleOuter);
       const marbleGlint = new T.Mesh(new T.SphereGeometry(0.0034, 10, 10), new T.MeshBasicMaterial({ color: 0xffffff }));
@@ -890,7 +894,7 @@
       new T.Vector2(0.0156, 0.156), new T.Vector2(0.0200, 0.164),
       new T.Vector2(0.0200, 0.172), new T.Vector2(0.0145, 0.172),
     ];
-    const glassMat = new T.MeshToonMaterial({
+    const glassMat = HKP.makeToonMat({
       color: isWaste ? 0xc2c6b8 : 0xeef7f9, transparent: true,
       opacity: isWaste ? 0.50 : 0.34, depthWrite: false, side: T.DoubleSide,
     });
@@ -923,7 +927,7 @@
         new T.Vector2(0.0255, 0.095), new T.Vector2(0.0225, 0.112),
         new T.Vector2(0.0146, topY), new T.Vector2(0.000, topY),
       ];
-      const liqMesh = new T.Mesh(new T.LatheGeometry(liqPts, 20), new T.MeshToonMaterial({ color: cfg.liquid }));
+      const liqMesh = new T.Mesh(new T.LatheGeometry(liqPts, 20), HKP.makeToonMat({ color: cfg.liquid }));
       liqMesh.castShadow = true;
       liquidG.add(liqMesh);
     }
@@ -1034,7 +1038,7 @@
       stickTip.position.set(0, 0.005, 0);
       detailG.add(stickTip);
 
-      const wrapMat = new T.MeshToonMaterial({ color: isWaste ? 0xb6a888 : 0xffffff, transparent: true, opacity: isWaste ? 0.56 : 0.30, side: T.DoubleSide });
+      const wrapMat = HKP.makeToonMat({ color: isWaste ? 0xb6a888 : 0xffffff, transparent: true, opacity: isWaste ? 0.56 : 0.30, side: T.DoubleSide });
       const wrap = new T.Mesh(new T.CylinderGeometry(0.033, 0.022, 0.048, 16, 1, true), wrapMat);
       wrap.scale.set(isWaste ? 0.96 : 1.0, 1.0, isWaste ? 0.38 : 0.52);
       wrap.position.set(0, 0.072, 0);
@@ -2479,7 +2483,7 @@
         }
       });
       // 腐烂凹坑内长出 2 团 3D 灰绿霉斑凸起
-      const moldMat = new T.MeshToonMaterial({ color: 0x6f7c62 });
+      const moldMat = HKP.makeToonMat({ color: 0x6f7c62 });
       for (let m = 0; m < 2; m++) {
         const mR = bRad * (0.16 + m * 0.06);
         const mGeo = new T.DodecahedronGeometry(mR, 1);
@@ -2888,18 +2892,8 @@
       };
     }
 
-    // Intercept HKP.buildById so atomic_food_drink + comboScene always dispatches to our combo builders
-    if (typeof origBuildById === 'function') {
-      HKP.buildById = function (packId, propId, parent, opts = {}) {
-        if (packId === 'atomic_food_drink' && opts && opts.variant === 'comboScene') {
-          if (propId === 'bottlesAndCans') return HKP.buildBottlesAndCans(parent, opts);
-          if (propId === 'frozenTreats')   return HKP.buildFrozenTreats(parent, opts);
-          if (propId === 'cafeDessertSet') return HKP.buildCafeDessertSet(parent, opts);
-          if (propId === 'produceItems')   return HKP.buildProduceItems(parent, opts);
-        }
-        return origBuildById(packId, propId, parent, opts);
-      };
-    }
+    // ComboScene builders are installed above through the canonical HKProps.<fnName> property
+    // setters, so HKP.buildById dispatches them directly without overriding the global buildById.
   }
 
   if (window.THREE && window.HKProps) installFoodComboScenes();

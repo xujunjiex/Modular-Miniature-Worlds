@@ -7,31 +7,6 @@
   const HKP = window.HKProps;
   if (!HKP) return;
 
-  // 共享辅助：遍历真实世界顶点计算精确 minY（避免 Box3.setFromObject 旋转后 AABB 空角虚高导致悬空！）
-  function _exactWorldMinY(obj) {
-    obj.updateMatrixWorld(true);
-    let minY = Infinity;
-    obj.traverse(ch => {
-      if (ch.isMesh && ch.geometry && ch.geometry.attributes.position) {
-        const p = ch.geometry.attributes.position;
-        const e = ch.matrixWorld.elements;
-        for (let i = 0; i < p.count; i++) {
-          const wy = e[1] * p.getX(i) + e[5] * p.getY(i) + e[9] * p.getZ(i) + e[13];
-          if (wy < minY) minY = wy;
-        }
-      }
-    });
-    return minY;
-  }
-
-  function _snapGroupToGround(grp, targetMinY = 0) {
-    const my = _exactWorldMinY(grp);
-    if (isFinite(my)) {
-      grp.position.y += (targetMinY - my);
-      grp.updateMatrixWorld(true);
-    }
-  }
-
   // ==================== 显式精雕碰撞辅助（v3.2 多图元 3D 碰撞契约：OBB / 胶囊 / 圆柱 / 球体） ====================
   // 沿真实样条生成连接 3D 胶囊体链（圆管/护栏/弯臂零阶梯膨胀！）
   function _pushCurveCapsules(out, id, curve, u0, u1, radius, kind = 'solid', segs = 4, node = null) {
@@ -248,7 +223,7 @@
       );
       const cm = mesh(cGeo, concMat, cg, true, true);
       cm.rotation.set(rn() * 0.4, rn() * TAU, rn() * 0.4);
-      _snapGroupToGround(cg, 0);
+      HKP.snapToGround(cg, 0);
     }
     return fg;
   }
@@ -404,7 +379,7 @@
     tex.colorSpace = T.SRGBColorSpace;
     tex.needsUpdate = true;
 
-    const mat = new T.MeshToonMaterial({
+    const mat = HKP.makeToonMat({
       map: tex,
       gradientMap: toonRamp,
       side: T.DoubleSide,
@@ -762,7 +737,7 @@
         const rCurve = new T.CatmullRomCurve3([new T.Vector3(-0.24, 0, 0), new T.Vector3(0, 0, 0.03), new T.Vector3(0.24, 0, -0.02)]);
         const rMesh = mesh(_buildWaveBeamAlongCurve(rCurve, 8, () => Math.PI * 0.5, () => 0.35), railMatAlt, remG, true, true);
         rMesh.rotation.y = (rn() - 0.5) * 0.5;
-        _snapGroupToGround(remG, 0);
+        HKP.snapToGround(remG, 0);
         // 悬臂波形板（朝向切线的薄板 OBB）+ 地面脱落立柱胶囊体 + 地面撕落残片 OBB（掉落件 100% 必包！）
         _pushCurveRibbonObbs(gCols, 'beam_cantilever', c3, 0, 1, 0.145, 0.048, 'solid', 4);
         gCols.push(HKP.colliderCapsule('fallen_post_debris', fpA, fpB, postR + 0.008));
@@ -1089,7 +1064,7 @@
       const geo = _buildSplinteredPlankGeo(plankLen, 0.032, plankW, breakSide, rn);
       const pm = mesh(geo, mat, pg, true, true);
       pm.rotation.y = rotY;
-      _snapGroupToGround(pg, baseY);
+      HKP.snapToGround(pg, baseY);
       fallenPlankMeshes.push(pm);
       return pg;
     }
@@ -1181,7 +1156,7 @@
           const cg = group(lg, (rn() - 0.5) * 0.16, 0, 0.24 + c * 0.09);
           const cGeo = new T.DodecahedronGeometry(0.032 + rn() * 0.018, 0);
           mesh(cGeo, concMat, cg, true, true);
-          _snapGroupToGround(cg, 0);
+          HKP.snapToGround(cg, 0);
           concreteChunkNodes.push(cg);
         }
       }
@@ -1446,7 +1421,7 @@
         }
         bodyG.rotation.order = 'YXZ';
         bodyG.rotation.y = (rn() - 0.5) * 0.18;
-        _snapGroupToGround(bodyG, 0);
+        HKP.snapToGround(bodyG, 0);
         // 翻倒椅旁平躺 1 根摔落的断板
         dropFallenPlank((rn() - 0.5) * 0.30, 0.46 + rn() * 0.12, 0.72 + rn() * 0.26, 0.088, (rn() - 0.5) * 0.48, woodRot, 'both', 0);
       }
@@ -1579,10 +1554,10 @@
           // 缺口旁 2 块真实贴地水泥碎块（掉落残件必包！）
           const r1 = group(curbG, cx - 0.06, 0, 0.22);
           mesh(new T.DodecahedronGeometry(0.048, 0), curbMat, r1, true, true);
-          _snapGroupToGround(r1, 0);
+          HKP.snapToGround(r1, 0);
           const r2 = group(curbG, cx + 0.12, 0, -0.20);
           mesh(new T.DodecahedronGeometry(0.038, 0), curbMat, r2, true, true);
-          _snapGroupToGround(r2, 0);
+          HKP.snapToGround(r2, 0);
           cfExtraCols.push(HKP.colliderSphere('curb_rubble_0', [cx - 0.06, 0.045, 0.22], 0.050));
           cfExtraCols.push(HKP.colliderSphere('curb_rubble_1', [cx + 0.12, 0.036, -0.20], 0.040));
         } else {
@@ -1981,7 +1956,7 @@
           }
         }
       });
-      return new T.MeshToonMaterial({ map: tex, gradientMap: toonRamp, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+      return HKP.makeToonMat({ map: tex, gradientMap: toonRamp, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
     }
 
     // 工具：高精昭和公交时刻表贴图
@@ -2010,7 +1985,7 @@
           g.fillStyle = grd; g.fillRect(0, h - 90, w, 90);
         }
       });
-      return new T.MeshToonMaterial({ map: tex, gradientMap: toonRamp, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+      return HKP.makeToonMat({ map: tex, gradientMap: toonRamp, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
     }
 
     // 工具：高精道路警示牌贴图
@@ -2033,7 +2008,7 @@
           }
         }
       });
-      return new T.MeshToonMaterial({ map: tex, gradientMap: toonRamp, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+      return HKP.makeToonMat({ map: tex, gradientMap: toonRamp, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
     }
 
     // 工具：路灯杆编号牌印刷贴图
@@ -2053,7 +2028,7 @@
           g.fillRect(0, h - 64, w, 64);
         }
       });
-      return new T.MeshToonMaterial({ map: tex, gradientMap: toonRamp, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+      return HKP.makeToonMat({ map: tex, gradientMap: toonRamp, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
     }
 
     const poleH = variant === 'streetLamp' ? 3.55 : (variant === 'busStop' ? 1.82 : 2.12);
@@ -2393,7 +2368,7 @@
         fallenTop.rotation.y = -1.25;
         fallenTop.rotation.x = -Math.PI * 0.5;
       }
-      _snapGroupToGround(fallenTop, 0);
+      HKP.snapToGround(fallenTop, 0);
       // 彻底修复截图 6：整根倒地断杆挂在 fallenTop 上生成全长 3D 胶囊体（弯臂与灯罩已由 buildHeadInto 同步挂入！）
       spCols.push(HKP.colliderCapsule('fallen_pole', [0, 0, 0], [0, remLen, 0], poleR + 0.008, { node: fallenTop }));
 
@@ -2442,7 +2417,7 @@
         buildHeadInto(fShade, 0, true, true, false);
         fShade.rotation.order = 'YXZ';
         fShade.rotation.set(Math.PI - 0.52, 0.45, 0.0);
-        _snapGroupToGround(fShade, 0);
+        HKP.snapToGround(fShade, 0);
       } else if (variant === 'busStop') {
         // 立柱顶端留空抱箍，站牌圆盘平躺地面，时刻表歪斜保留
         const hPiv = group(headG, 0, baseTopY, 0); hPiv.rotation.z = tiltA;
@@ -2452,7 +2427,7 @@
         const fDisc = group(fallenG, 0.34, 0, 0.26);
         buildHeadInto(fDisc, 0, false, true);
         fDisc.rotation.order = 'YXZ'; fDisc.rotation.y = 0.4; fDisc.rotation.x = Math.PI * 0.5;
-        _snapGroupToGround(fDisc, 0);
+        HKP.snapToGround(fDisc, 0);
       } else {
         const hPiv = group(headG, 0, baseTopY, 0); hPiv.rotation.z = tiltA;
         buildHeadInto(hPiv, headY - baseTopY, false, false);
@@ -2462,7 +2437,7 @@
         const fPlate = group(fallenG, 0.32, 0, 0.30);
         buildSignInto(fPlate, 0, false, true);
         fPlate.rotation.order = 'YXZ'; fPlate.rotation.y = -0.35; fPlate.rotation.x = -Math.PI * 0.5;
-        _snapGroupToGround(fPlate, 0);
+        HKP.snapToGround(fPlate, 0);
       }
 
     } else {
@@ -4021,15 +3996,15 @@
     const lampG = group(upperTilt, 0, 0, 0, 'lamps');
 
     // 每状态随机程序化材质
-    const poleMat = new T.MeshToonMaterial({ map: _makeSignalPoleTex(seed, tier), gradientMap: toonRamp });
-    const bodyMat = new T.MeshToonMaterial({ map: _makeSignalBodyTex(seed, tier), gradientMap: toonRamp });
+    const poleMat = HKP.makeToonMat({ map: _makeSignalPoleTex(seed, tier), gradientMap: toonRamp });
+    const bodyMat = HKP.makeToonMat({ map: _makeSignalBodyTex(seed, tier), gradientMap: toonRamp });
     const ctrlFrontTex = _makeCtrlBoxTex(seed, tier);
     const clampMat = tier >= 2 ? M.rust : M.dark;
     const boltMat  = tier >= 2 ? M.rust : M.steel;
-    const wireRedMat = new T.MeshToonMaterial({ color: 0xb83a2d, gradientMap: toonRamp });
-    const wireYelMat = new T.MeshToonMaterial({ color: 0xc99c2e, gradientMap: toonRamp });
-    const wireBluMat = new T.MeshToonMaterial({ color: 0x2d6898, gradientMap: toonRamp });
-    const vineMat    = new T.MeshToonMaterial({ color: tier >= 3 ? 0x455834 : 0x526b3a, gradientMap: toonRamp });
+    const wireRedMat = HKP.makeToonMat({ color: 0xb83a2d, gradientMap: toonRamp });
+    const wireYelMat = HKP.makeToonMat({ color: 0xc99c2e, gradientMap: toonRamp });
+    const wireBluMat = HKP.makeToonMat({ color: 0x2d6898, gradientMap: toonRamp });
+    const vineMat    = HKP.makeToonMat({ color: tier >= 3 ? 0x455834 : 0x526b3a, gradientMap: toonRamp });
 
     // ==================== PART 1: pole（水平贴地水泥墩 + 碎块/藤蔓 + 倾斜立柱/检修门 + 共面弧形悬臂） ====================
     // 1) 八角水泥地基（固定在未倾斜的 poleG 根部，底面永远严密贴平 y=0，绝不悬空！）
@@ -4700,19 +4675,19 @@
       {
         id: 'guardrail', fnName: 'buildGuardrail', label: '市政管状护栏',
         variants: ['standard', 'curvedEnd', 'waveBeam'], approxSize: [1.45, 0.78, 0.20],
-        parts: ['leftPost', 'rightPost', 'rails', 'concreteFoot'],
+        parts: ['leftPost', 'rightPost', 'rails', 'concreteFoot'], mountType: 'ground',
         usageNote: '3 原厂款（双横管 / 路口弯管收口 / W型波纹钢板）× 4 态风化；废土毁坏态由 seed 随机生成中段撞断、连根撬翻或整段倾倒。',
       },
       {
         id: 'parkBench', fnName: 'buildParkBench', label: '昭和木钢长椅',
         variants: ['classicIron', 'concreteBase', 'backless'], approxSize: [1.58, 0.86, 0.58],
-        parts: ['legsL', 'legsR', 'seatSlats', 'backSlats'],
+        parts: ['legsL', 'legsR', 'seatSlats', 'backSlats'], mountType: 'ground',
         usageNote: '3 原厂款（S形铸铁曲线腿 / 水泥预制双脚 / 无靠背木凳）× 4 态风化；废土毁坏态随 seed 随机断板塌陷、靠背脱落或单侧沉陷。',
       },
       {
         id: 'chainFence', fnName: 'buildChainFence', label: '昭和铁丝网围栏',
         variants: ['standard', 'barbedTop', 'lowGuard'], approxSize: [2.80, 2.04, 0.24],
-        parts: ['curb', 'posts', 'topBar', 'meshPanel'],
+        parts: ['curb', 'posts', 'topBar', 'meshPanel'], mountType: 'ground',
         usageNote: '3 原厂款（标准菱形网 / 顶部45°刺丝 / 半高护栏）× 4 态风化；镂空真影、网面防糊雪，废土毁坏态随 seed 随机破洞翻卷、弯柱压塌或底边掀起。',
       },
       {
@@ -4992,7 +4967,7 @@
         new T.Vector3(startPt.x + 0.010, startPt.y - dropY * 0.48, startPt.z + 0.016),
         new T.Vector3(startPt.x + 0.004, startPt.y - dropY, startPt.z + 0.012),
       ]);
-      const wireMat = new T.MeshToonMaterial({ color: 0x202224 });
+      const wireMat = HKP.makeToonMat({ color: 0x202224 });
       lg.add(new T.Mesh(new T.TubeGeometry(wireCurve, 12, 0.0032, 6, false), wireMat));
       const hangG = new T.Group();
       hangG.position.set(startPt.x + 0.004, startPt.y - dropY - 0.008, startPt.z + 0.012);
@@ -5039,7 +5014,7 @@
     const woodWarmMat = HKP.makeWeatheredMat(isWaste ? 0x634b35 : 0x8f623c, { seed: seed + 6, weathering: wMat, style: 'wood' });
     const shadeMat = HKP.makeWeatheredMat(isWaste ? 0x544134 : 0x2f5a4a, { seed: seed + 7, weathering: wMat, style: 'metal', doubleSide: true });
     const ceramicMat = HKP.makeWeatheredMat(0xe8e4d8, { seed: seed + 8, weathering: wMat, style: 'stone' });
-    const darkWireMat = new T.MeshToonMaterial({ color: 0x222528 });
+    const darkWireMat = HKP.makeToonMat({ color: 0x222528 });
 
     // ========================================================================
     // 1. kissaNeon (ground) — 昭和喫茶立式霓虹灯箱招牌
@@ -5587,7 +5562,7 @@
       const doorPiv = new T.Group();
       doorPiv.position.set(-0.18, caseY, 0.098);
       if (isWaste) doorPiv.rotation.y = -0.70;
-      const glassPane = new T.Mesh(new T.PlaneGeometry(0.34, 0.42), new T.MeshToonMaterial({ color: 0xdff2f8, transparent: true, opacity: isWaste ? 0.24 : 0.34, side: T.DoubleSide }));
+      const glassPane = new T.Mesh(new T.PlaneGeometry(0.34, 0.42), HKP.makeToonMat({ color: 0xdff2f8, transparent: true, opacity: isWaste ? 0.24 : 0.34, side: T.DoubleSide }));
       glassPane.position.set(0.18, 0, 0);
       doorPiv.add(glassPane);
       makeBox(doorPiv, steelMat, 0.18,  0.215, 0, 0.36, 0.014, 0.014, false, false);
@@ -5896,6 +5871,3 @@
   HKP.buildRetroSignboardHero = buildRetroSignboardHero;
 })();
 
-
-// 恢复原生 registerPack，并按三层分类体系精确注册 4 个扩展包 + 将 cafeShowcase 归入 interior_furnishings
-window.HKProps.registerPack = (window.__hkOrigRegisterPack || window.HKProps.registerPack.bind(window.HKProps));
