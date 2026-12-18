@@ -473,11 +473,138 @@ PARITY_SCORECARD_JS = r"""
     }
     routerPromptParity[key] = rec;
   }
+
+  // ---- Stage 2: Unified physics kernel parity (TabletopPhysics / container ctx / KCC constants / stage bounds / double collision) ----
+  const pb = rt.physicsBridge || null;
+  const kccBridge = (pb && typeof pb.getKccConstants === 'function') ? pb.getKccConstants() : null;
+  const kccStudio = (window.__hkFP && typeof window.__hkFP.getKccConstants === 'function')
+    ? window.__hkFP.getKccConstants()
+    : null;
+  const kccWorld = (window.__hkWorldRuntime && window.__hkWorldRuntime.kccConstants) || null;
+  const kccEq = (a, b) => !!(a && b) &&
+    a.walkSpeed === b.walkSpeed && a.runSpeed === b.runSpeed &&
+    a.standEyeH === b.standEyeH && a.stepHeight === b.stepHeight;
+  const kccConstants = {
+    bridge: kccBridge ? { walkSpeed: kccBridge.walkSpeed, runSpeed: kccBridge.runSpeed, standEyeH: kccBridge.standEyeH, stepHeight: kccBridge.stepHeight } : null,
+    studio: kccStudio ? { walkSpeed: kccStudio.walkSpeed, runSpeed: kccStudio.runSpeed, standEyeH: kccStudio.standEyeH, stepHeight: kccStudio.stepHeight } : null,
+    world: kccWorld ? { walkSpeed: kccWorld.walkSpeed, runSpeed: kccWorld.runSpeed, standEyeH: kccWorld.standEyeH, stepHeight: kccWorld.stepHeight } : null,
+    equal: kccEq(kccBridge, kccBridge) && (!kccStudio || kccEq(kccBridge, kccStudio)) && (!kccWorld || kccEq(kccBridge, kccWorld)),
+  };
+  const stageBounds = (pb && typeof pb.getStageBounds === 'function') ? pb.getStageBounds() : null;
+  const containerPhysics = {};
+  const containerProbeSpecs = [
+    ['containers_debris', 'utilityBins', 'trashBin'],
+    ['containers_debris', 'cratesAndBoxes', 'woodCrate'],
+  ];
+  for (const [pack, family, variant] of containerProbeSpecs) {
+    const key = `${pack}/${family}:${variant}`;
+    const holder = makeHolder(`container_${variant}`);
+    let root = null;
+    const rec = { hasCtx: false, hasPopulate: false, hasPopulateFn: false, ctxKey: null, ctxDistinct: false, error: null };
+    try {
+      const res = HKP.buildById(pack, family, holder, { variant, seed: 42, weathering: 0.35 });
+      root = res && res.root;
+      if (!root) throw new Error('missing root');
+      const ctxA = root.userData && root.userData.__hkContainerCtx;
+      rec.hasCtx = !!ctxA;
+      rec.ctxKey = ctxA && ctxA.cKey ? String(ctxA.cKey) : null;
+      rec.hasPopulate = !!(ctxA && typeof ctxA.populate === 'function');
+      rec.hasPopulateFn = !!(typeof HKP.populateContainer === 'function' || (HKP.ContainerPhysics && typeof HKP.ContainerPhysics.populateContainer === 'function'));
+      if (variant === 'trashBin') {
+        const holder2 = makeHolder(`container_${variant}_b`);
+        let root2 = null;
+        try {
+          const res2 = HKP.buildById(pack, family, holder2, { variant, seed: 43, weathering: 0.35 });
+          root2 = res2 && res2.root;
+          const ctxB = root2 && root2.userData && root2.userData.__hkContainerCtx;
+          rec.ctxDistinct = !!(ctxA && ctxB && ctxA !== ctxB && ctxA.root === root && ctxB.root === root2);
+        } finally {
+          disposeClean(holder2, root2);
+        }
+      }
+    } catch (e) {
+      rec.error = String((e && e.message) || e);
+      errors.push(`${key}: ${rec.error}`);
+    } finally {
+      disposeClean(holder, root);
+    }
+    containerPhysics[key] = rec;
+  }
+  const doubleCollisionGuard = { applicable: false, ok: true, skipped: 0, collected: 0, error: null };
+  try {
+    const P3D = window.Physics3D;
+    if (P3D && typeof P3D.moveAndSlideKCC === 'function' && typeof P3D.getKccDiag === 'function') {
+      doubleCollisionGuard.applicable = true;
+      const holderP = makeHolder('kcc_skip_probe');
+      let rootP = null;
+      try {
+        const resP = HKP.buildById('shrine_heritage', 'stoneLantern', holderP, { variant: 'standing', seed: 42, weathering: 0.10 });
+        rootP = resP && resP.root;
+        if (!rootP) throw new Error('missing probe root');
+        rootP.updateMatrixWorld(true);
+        let wx = 0, wz = 0;
+        const irP = (window.HKPhysicsKernel && typeof window.HKPhysicsKernel.compileColliderIR === 'function')
+          ? window.HKPhysicsKernel.compileColliderIR(rootP) : null;
+        if (irP && typeof window.HKPhysicsKernel.refreshColliderIRWorldBounds === 'function') {
+          window.HKPhysicsKernel.refreshColliderIRWorldBounds(irP);
+        }
+        if (irP && irP.count > 0) {
+          const wb = irP.worldBounds;
+          wx = (wb[0] + wb[1]) * 0.5;
+          wz = (wb[4] + wb[5]) * 0.5;
+        } else {
+          const bb = new T.Box3().setFromObject(rootP);
+          const ctr = bb.getCenter(new T.Vector3());
+          wx = ctr.x; wz = ctr.z;
+        }
+        if (window.HKWorldUnifier && typeof window.HKWorldUnifier.syncScene === 'function') {
+          window.HKWorldUnifier.syncScene(targetScene, holderP);
+        }
+        P3D.moveAndSlideKCC({ x: wx, y: 0, z: wz, vy: 0, radius: 0.30 }, 0.001, 0, 0.30, 0, 1.48, 1 / 60);
+        const diag = P3D.getKccDiag();
+        doubleCollisionGuard.skipped = Number(diag && diag.staticBoxSkipped) || 0;
+        doubleCollisionGuard.collected = Number(diag && diag.hkPropCollected) || 0;
+        doubleCollisionGuard.ok = doubleCollisionGuard.skipped > 0 && doubleCollisionGuard.collected > 0;
+      } finally {
+        disposeClean(holderP, rootP);
+        try {
+          if (window.HKWorldUnifier && typeof window.HKWorldUnifier.syncScene === 'function') {
+            window.HKWorldUnifier.syncScene(targetScene, targetScene);
+          }
+        } catch (_) {}
+      }
+    }
+  } catch (e) {
+    doubleCollisionGuard.error = String((e && e.message) || e);
+    doubleCollisionGuard.ok = false;
+    errors.push('doubleCollisionGuard: ' + doubleCollisionGuard.error);
+  }
+  const physicsStage2 = {
+    tabletopPhysicsPresent: !!(window.HK && typeof window.HK.TabletopPhysics === 'function'),
+    tabletopHasBindBodyColliders: !!(window.HK && window.HK.TabletopPhysics && window.HK.TabletopPhysics.prototype && typeof window.HK.TabletopPhysics.prototype.bindBodyColliders === 'function'),
+    tabletopHasCollidePlayer: !!(window.HK && window.HK.TabletopPhysics && window.HK.TabletopPhysics.prototype && typeof window.HK.TabletopPhysics.prototype.collidePlayer === 'function'),
+    bridgeHasStepPlayerContacts: !!(pb && typeof pb.stepPlayerContacts === 'function'),
+    bridgeHasGetStageBounds: !!(pb && typeof pb.getStageBounds === 'function'),
+    bridgeHasRegisterKnockoverSim: !!(pb && typeof pb.registerKnockoverSim === 'function'),
+    bridgeKccConstants: kccConstants.bridge,
+    containers: {
+      'utilityBins:trashBin': { hasCtx: containerPhysics['containers_debris/utilityBins:trashBin'].hasCtx, hasPopulate: containerPhysics['containers_debris/utilityBins:trashBin'].hasPopulate, hasPopulateFn: containerPhysics['containers_debris/utilityBins:trashBin'].hasPopulateFn, ctxKey: containerPhysics['containers_debris/utilityBins:trashBin'].ctxKey, ctxDistinct: containerPhysics['containers_debris/utilityBins:trashBin'].ctxDistinct },
+      'cratesAndBoxes:woodCrate': { hasCtx: containerPhysics['containers_debris/cratesAndBoxes:woodCrate'].hasCtx, hasPopulate: containerPhysics['containers_debris/cratesAndBoxes:woodCrate'].hasPopulate, hasPopulateFn: containerPhysics['containers_debris/cratesAndBoxes:woodCrate'].hasPopulateFn, ctxKey: containerPhysics['containers_debris/cratesAndBoxes:woodCrate'].ctxKey },
+    },
+    doubleCollisionNoDup: !!doubleCollisionGuard.ok,
+  };
   return {
     host: hostName,
     uniformBusState,
     litPropLights,
     routerPromptParity,
+    physicsStage2,
+    physicsStage2Detail: {
+      kccConstants,
+      stageBounds,
+      containerPhysics,
+      doubleCollisionGuard,
+    },
     errors,
   };
 }
@@ -663,7 +790,7 @@ def flatten_metrics(value, prefix=""):
 
 
 def compute_parity_debt(studio_score: dict, world_score: dict):
-    sections = ("uniformBusState", "litPropLights", "routerPromptParity")
+    sections = ("uniformBusState", "litPropLights", "routerPromptParity", "physicsStage2")
     diffs = []
     for sec in sections:
         s_flat = flatten_metrics(studio_score.get(sec, {}), sec)
@@ -742,6 +869,80 @@ def compute_strict_parity_violations(scorecard: dict, host_label: str):
     errs = sc.get("errors") or []
     if errs:
         violations.append(f"{host_label}: scorecard errors={errs}")
+
+    # ---- Stage 2 physics parity invariants (TabletopPhysics / container ctx / KCC constants / double collision) ----
+    p2 = sc.get("physicsStage2") or {}
+    p2d = sc.get("physicsStage2Detail") or {}
+    for flag in (
+        "tabletopPhysicsPresent",
+        "tabletopHasBindBodyColliders",
+        "tabletopHasCollidePlayer",
+        "bridgeHasStepPlayerContacts",
+        "bridgeHasGetStageBounds",
+        "bridgeHasRegisterKnockoverSim",
+        "doubleCollisionNoDup",
+    ):
+        if p2.get(flag) is not True:
+            violations.append(f"{host_label}: physicsStage2.{flag}={p2.get(flag)!r} (require true)")
+    expected_kcc = {"walkSpeed": 3.3, "runSpeed": 5.0, "standEyeH": 1.48, "stepHeight": 0.34}
+    kcc = p2d.get("kccConstants") or {}
+    for label, vals in (
+        ("bridge", kcc.get("bridge")),
+        ("studioFP", kcc.get("studio")),
+        ("worldFP", kcc.get("world")),
+    ):
+        if vals is None:
+            if label == "bridge":
+                violations.append(f"{host_label}: kccConstants.{label} missing")
+            elif label == "studioFP" and host_label == "studio":
+                violations.append(f"{host_label}: kccConstants.{label} missing in Studio host")
+            elif label == "worldFP" and host_label == "world":
+                violations.append(f"{host_label}: kccConstants.{label} missing in World host")
+            continue
+        for k, exp in expected_kcc.items():
+            if vals.get(k) != exp:
+                violations.append(f"{host_label}: kccConstants.{label}.{k}={vals.get(k)!r} (expected {exp!r})")
+    if kcc.get("equal") is not True:
+        violations.append(f"{host_label}: kccConstants.equal={kcc.get('equal')!r}")
+    sb_info = p2d.get("stageBounds") or {}
+    exp_kind = "studio" if host_label == "studio" else "world"
+    if sb_info.get("kind") != exp_kind:
+        violations.append(f"{host_label}: physicsBridge.getStageBounds().kind={sb_info.get('kind')!r} (expected {exp_kind!r})")
+    if host_label == "studio":
+        if sb_info.get("radius") != 2.35:
+            violations.append(f"{host_label}: studio stage radius={sb_info.get('radius')!r} (expected 2.35)")
+    else:
+        for bkey in ("minX", "maxX", "minZ", "maxZ"):
+            if not isinstance(sb_info.get(bkey), (int, float)):
+                violations.append(f"{host_label}: world stage bounds.{bkey} missing/non-finite ({sb_info.get(bkey)!r})")
+    cp = p2d.get("containerPhysics") or {}
+    for key in ("containers_debris/utilityBins:trashBin", "containers_debris/cratesAndBoxes:woodCrate"):
+        rec = cp.get(key)
+        if not isinstance(rec, dict):
+            violations.append(f"{host_label}: containerPhysics[{key}] missing")
+            continue
+        if rec.get("error"):
+            violations.append(f"{host_label}: containerPhysics[{key}] error={rec.get('error')}")
+        if rec.get("hasCtx") is not True:
+            violations.append(f"{host_label}: containerPhysics[{key}].hasCtx={rec.get('hasCtx')!r} (require true)")
+        if rec.get("hasPopulate") is not True:
+            violations.append(f"{host_label}: containerPhysics[{key}].hasPopulate={rec.get('hasPopulate')!r} (require true)")
+        if rec.get("hasPopulateFn") is not True:
+            violations.append(f"{host_label}: containerPhysics[{key}].hasPopulateFn={rec.get('hasPopulateFn')!r} (require true)")
+        if not rec.get("ctxKey"):
+            violations.append(f"{host_label}: containerPhysics[{key}].ctxKey missing")
+        if key.endswith("utilityBins:trashBin") and rec.get("ctxDistinct") is not True:
+            violations.append(f"{host_label}: containerPhysics[{key}].ctxDistinct={rec.get('ctxDistinct')!r} (multi-container per-root ctx required)")
+    dcg = p2d.get("doubleCollisionGuard") or {}
+    if host_label == "world":
+        if dcg.get("applicable") is not True:
+            violations.append(f"{host_label}: doubleCollisionGuard probe not applicable in World host")
+        if dcg.get("skipped", 0) <= 0:
+            violations.append(f"{host_label}: doubleCollisionGuard skipped static HKProp boxes={dcg.get('skipped')!r} (expected > 0)")
+        if dcg.get("collected", 0) <= 0:
+            violations.append(f"{host_label}: doubleCollisionGuard collected static HKProp colliders={dcg.get('collected')!r} (expected > 0)")
+    if dcg.get("error"):
+        violations.append(f"{host_label}: doubleCollisionGuard error={dcg.get('error')}")
     return violations
 
 
@@ -752,10 +953,21 @@ def print_scorecard(studio_res: dict, world_res: dict, debt: list, strict_parity
         f"[PARITY_DEBT_SCORECARD] Studio vs World | parityDebt={len(debt)} | "
         f"strict={'on' if strict_parity else 'off'}"
     )
-    for sec in ("uniformBusState", "litPropLights", "routerPromptParity"):
+    for sec in ("uniformBusState", "litPropLights", "routerPromptParity", "physicsStage2"):
         s_txt = json.dumps(s_sc.get(sec, {}), ensure_ascii=False, sort_keys=True)
         w_txt = json.dumps(w_sc.get(sec, {}), ensure_ascii=False, sort_keys=True)
         print(f"  {sec}: Studio={s_txt} | World={w_txt}")
+    s_det = s_sc.get("physicsStage2Detail") or {}
+    w_det = w_sc.get("physicsStage2Detail") or {}
+    print(
+        "  [STAGE2_PHYSICS] Studio(bridge={" + json.dumps((s_sc.get("physicsStage2") or {}).get("bridgeKccConstants"), sort_keys=True)
+        + "}, stage=" + json.dumps(s_det.get("stageBounds"), sort_keys=True)
+        + ", doubleCollision=" + json.dumps((s_det.get("doubleCollisionGuard") or {}).get("ok"))
+        + ") | World(bridge={" + json.dumps((w_sc.get("physicsStage2") or {}).get("bridgeKccConstants"), sort_keys=True)
+        + "}, stage=" + json.dumps(w_det.get("stageBounds"), sort_keys=True)
+        + ", doubleCollision=" + json.dumps((w_det.get("doubleCollisionGuard") or {}).get("ok"))
+        + ")"
+    )
     if debt:
         for d in debt[:20]:
             print(f"  [PARITY_DEBT] {d['metric']}: Studio={d['studio']!r} != World={d['world']!r}")

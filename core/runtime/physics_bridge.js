@@ -14,8 +14,48 @@
     tabletop: new Set(),
     container: new Set(),
     vehicle: new Set(),
+    swing: new Set(),
+    foliage: new Set(),
+    knockover: new Set(),
     world3d: null,
   };
+
+  const KCC_CONSTANTS = { walkSpeed: 3.3, runSpeed: 5.0, standEyeH: 1.48, stepHeight: 0.34 };
+  const DEFAULT_WORLD_BOUNDS = { kind: 'world', minX: -20, maxX: 36, minZ: -35, maxZ: 28 };
+
+  function getKccConstants() {
+    return { walkSpeed: KCC_CONSTANTS.walkSpeed, runSpeed: KCC_CONSTANTS.runSpeed, standEyeH: KCC_CONSTANTS.standEyeH, stepHeight: KCC_CONSTANTS.stepHeight };
+  }
+
+  function getStageBounds() {
+    const cfg = global.HIKARI_STAGE_CONFIG;
+    if ((cfg && cfg.kind === 'studio') || global.HIKARI_PROP_STUDIO_MODE) {
+      return { kind: 'studio', radius: 2.35, furnitureRadius: 2.8, floorY: 0 };
+    }
+    const split = global.__HIKARI_SPLIT_ACTIVE_BOUNDS;
+    if (split && [split.x0, split.x1, split.z0, split.z1].every(Number.isFinite)) {
+      return { kind: 'world', minX: split.x0, maxX: split.x1, minZ: split.z0, maxZ: split.z1 };
+    }
+    let minX = DEFAULT_WORLD_BOUNDS.minX, maxX = DEFAULT_WORLD_BOUNDS.maxX;
+    let minZ = DEFAULT_WORLD_BOUNDS.minZ, maxZ = DEFAULT_WORLD_BOUNDS.maxZ;
+    const api = global.HikarizakaZoneAPI;
+    if (api && typeof api.getExtraWalkBounds === 'function') {
+      try {
+        const extras = api.getExtraWalkBounds();
+        if (Array.isArray(extras)) {
+          for (let i = 0; i < extras.length; i++) {
+            const b = extras[i];
+            if (!b) continue;
+            if (Number.isFinite(b.x0)) minX = Math.min(minX, b.x0);
+            if (Number.isFinite(b.x1)) maxX = Math.max(maxX, b.x1);
+            if (Number.isFinite(b.z0)) minZ = Math.min(minZ, b.z0);
+            if (Number.isFinite(b.z1)) maxZ = Math.max(maxZ, b.z1);
+          }
+        }
+      } catch (_) {}
+    }
+    return { kind: 'world', minX, maxX, minZ, maxZ };
+  }
 
   function registerHost(kind, hostObj) {
     if (!hostObj) return false;
@@ -38,47 +78,91 @@
     if (hosts[kind] && typeof hosts[kind].delete === 'function') {
       hosts[kind].delete(hostObj);
     }
+    if (hostObj && hostObj.__hkPropRoot) {
+      const stillUsed = hosts.tabletop.has(hostObj) || hosts.container.has(hostObj) || hosts.vehicle.has(hostObj) ||
+        hosts.swing.has(hostObj) || hosts.foliage.has(hostObj);
+      if (!stillUsed) delete hostObj.__hkPropRoot;
+    }
   }
+
+  const HOST_KIND_BY_UD = [
+    ['tabletop', '__tabletopPhysics'],
+    ['container', '__containerPhysics'],
+    ['vehicle', '__vehiclePhysics'],
+    ['swing', '__swingPhysics'],
+    ['foliage', '__foliagePhysics'],
+  ];
 
   function registerDynamicProp(root, opts) {
     if (!root || !root.userData) return 0;
     const ud = root.userData;
     const managedFlag = opts && opts.managedBy ? opts.managedBy : null;
     let count = 0;
-    if (ud.__tabletopPhysics) {
-      if (managedFlag) ud.__tabletopPhysics.__hkManagedBy = managedFlag;
-      registerHost('tabletop', ud.__tabletopPhysics);
-      count++;
-    }
-    if (ud.__containerPhysics) {
-      if (managedFlag) ud.__containerPhysics.__hkManagedBy = managedFlag;
-      registerHost('container', ud.__containerPhysics);
-      count++;
-    }
-    if (ud.__vehiclePhysics) {
-      if (managedFlag) ud.__vehiclePhysics.__hkManagedBy = managedFlag;
-      registerHost('vehicle', ud.__vehiclePhysics);
+    for (let i = 0; i < HOST_KIND_BY_UD.length; i++) {
+      const kind = HOST_KIND_BY_UD[i][0];
+      const field = HOST_KIND_BY_UD[i][1];
+      const host = ud[field];
+      if (!host) continue;
+      if (managedFlag) host.__hkManagedBy = managedFlag;
+      host.__hkPropRoot = root;
+      registerHost(kind, host);
       count++;
     }
     return count;
   }
 
+  function _unregisterRootPhysics(root) {
+    if (!root || !root.userData) return;
+    const ud = root.userData;
+    if (ud.__hkContainerCtx && ud.__hkContainerCtx.knockSim) {
+      unregisterKnockoverSim(ud.__hkContainerCtx.knockSim);
+    }
+    unregisterDynamicProp(root);
+    if (typeof root.traverse === 'function') {
+      root.traverse((n) => {
+        if (!n || n === root || !n.userData) return;
+        const nud = n.userData;
+        if (nud.__foliagePhysics || nud.__swingPhysics || nud.__tabletopPhysics || nud.__vehiclePhysics || nud.__containerPhysics) {
+          unregisterDynamicProp(n);
+        }
+      });
+    }
+  }
+
   function unregisterDynamicProp(root) {
     if (!root || !root.userData) return;
     const ud = root.userData;
-    if (ud.__tabletopPhysics) unregisterHost('tabletop', ud.__tabletopPhysics);
-    if (ud.__containerPhysics) unregisterHost('container', ud.__containerPhysics);
-    if (ud.__vehiclePhysics) unregisterHost('vehicle', ud.__vehiclePhysics);
+    for (let i = 0; i < HOST_KIND_BY_UD.length; i++) {
+      const host = ud[HOST_KIND_BY_UD[i][1]];
+      if (host) unregisterHost(HOST_KIND_BY_UD[i][0], host);
+    }
   }
 
   function clearDynamicHosts() {
     hosts.tabletop.clear();
     hosts.container.clear();
     hosts.vehicle.clear();
+    hosts.swing.clear();
+    hosts.foliage.clear();
+  }
+
+  function registerKnockoverSim(sim) {
+    if (!sim) return false;
+    hosts.knockover.add(sim);
+    return true;
+  }
+
+  function unregisterKnockoverSim(sim) {
+    if (!sim) return false;
+    return hosts.knockover.delete(sim);
   }
 
   function querySurfaceY(x, z, curY, forProp) {
     const refY = Number.isFinite(curY) ? curY : 0;
+    const stage = getStageBounds();
+    if (stage && stage.kind === 'studio') {
+      return Number.isFinite(stage.floorY) ? stage.floorY : 0;
+    }
     let bestY = -Infinity;
     const wr = global.__hkWorldRuntime;
     const p3d = hosts.world3d || (wr && wr.Physics3D) || global.Physics3D;
@@ -210,6 +294,114 @@
     return hkp.resolveCircleAgainstColliders(probe, r, py0, py1, cols) || { hit: false };
   }
 
+  function _hostRoot(host) {
+    if (!host) return null;
+    if (host.__hkPropRoot) return host.__hkPropRoot;
+    if (host.root && (host.root.isObject3D || host.root.position || host.root.matrixWorld)) return host.root;
+    return null;
+  }
+
+  function _rootWorldXZ(root, out) {
+    if (!root) return false;
+    const m = root.matrixWorld && root.matrixWorld.elements;
+    if (m && Number.isFinite(m[12]) && Number.isFinite(m[14])) {
+      out.x = m[12]; out.y = Number.isFinite(m[13]) ? m[13] : 0; out.z = m[14];
+      return true;
+    }
+    const p = root.position;
+    if (p && Number.isFinite(p.x) && Number.isFinite(p.z)) {
+      out.x = p.x; out.y = Number.isFinite(p.y) ? p.y : 0; out.z = p.z;
+      return true;
+    }
+    return false;
+  }
+
+  function stepPlayerContacts(playerState, rawDt) {
+    const st = playerState;
+    if (!st) return { moveMult: 1, moved: false, foliageHandled: false };
+    const dt = Math.min(Math.max(Number.isFinite(rawDt) ? rawDt : 0.016, 0.001), 0.05);
+    const radius = Number.isFinite(st.radius) ? st.radius : 0.30;
+    const height = Number.isFinite(st.height) ? st.height : 1.48;
+    const vx = Number.isFinite(st.vx) ? st.vx : 0;
+    const vz = Number.isFinite(st.vz) ? st.vz : 0;
+    const speed = Math.hypot(vx, vz);
+    const dirX = speed > 1e-4 ? vx / speed : 0;
+    const dirZ = speed > 1e-4 ? vz / speed : 0;
+    const playerSpd = speed > 0.01 ? speed : (st.isSprinting ? KCC_CONSTANTS.runSpeed : KCC_CONSTANTS.walkSpeed);
+    let moved = false;
+    let floorY = -Infinity;
+    let moveMult = 1.0;
+    let foliageHandled = false;
+    let softPassIds = null;
+    const swingToasts = [];
+    const tmp = { x: 0, y: 0, z: 0 };
+
+    // 1) Swings (parkSwing flexible chains): bump player & receive soft-pass flags / nudge
+    hosts.swing.forEach((host) => {
+      if (!host || typeof host.bumpFromPlayer !== 'function') return;
+      const root = _hostRoot(host);
+      if (root && _rootWorldXZ(root, tmp)) {
+        const dx = st.x - tmp.x, dz = st.z - tmp.z;
+        if (dx * dx + dz * dz > 36.0) return;
+      }
+      const res = host.bumpFromPlayer(st.x, st.y, st.z, vx, vz, radius, height, dt);
+      if (!res) return;
+      if (res.softPassIds) {
+        if (!softPassIds) softPassIds = {};
+        for (const k of Object.keys(res.softPassIds)) softPassIds[k] = res.softPassIds[k];
+      }
+      if (Number.isFinite(res.nudgeX) && Math.abs(res.nudgeX) > 1e-6) { st.x += res.nudgeX; moved = true; }
+      if (Number.isFinite(res.nudgeZ) && Math.abs(res.nudgeZ) > 1e-6) { st.z += res.nudgeZ; moved = true; }
+      if (res.statusText) swingToasts.push(res.statusText);
+    });
+
+    // 2) TabletopPhysics props: push / collide player body against tabletop items
+    hosts.tabletop.forEach((sim) => {
+      if (!sim || typeof sim.collidePlayer !== 'function') return;
+      const root = _hostRoot(sim);
+      if (root && _rootWorldXZ(root, tmp)) {
+        const dx = st.x - tmp.x, dz = st.z - tmp.z;
+        if (dx * dx + dz * dz > 64.0) return;
+      }
+      const adj = sim.collidePlayer(st.x, st.y, st.z, radius, dt, playerSpd, dirX, dirZ);
+      if (!adj) return;
+      if (adj.moved !== false && Number.isFinite(adj.x) && Number.isFinite(adj.z)) {
+        st.x = adj.x;
+        st.z = adj.z;
+        moved = true;
+      }
+      if (typeof adj.floorY === 'number' && Number.isFinite(adj.floorY) && adj.floorY > floorY) floorY = adj.floorY;
+    });
+
+    // 3) Foliage props (closest active roots within 2.6m): combined movement damping
+    hosts.foliage.forEach((host) => {
+      if (!host || typeof host.update !== 'function') return;
+      const root = _hostRoot(host);
+      if (root && root.visible === false) return;
+      if (root && _rootWorldXZ(root, tmp)) {
+        const dx = st.x - tmp.x, dz = st.z - tmp.z;
+        if (dx * dx + dz * dz > 2.6 * 2.6) return;
+      }
+      const res = host.update(dt, st.x, st.y, st.z, vx, vz, radius);
+      foliageHandled = true;
+      if (res && typeof res.moveMult === 'number' && Number.isFinite(res.moveMult)) {
+        moveMult = Math.min(moveMult, res.moveMult);
+      }
+    });
+
+    st._foliageMoveMult = moveMult;
+    return {
+      moveMult,
+      moved,
+      x: st.x,
+      z: st.z,
+      floorY: floorY > -900 ? floorY : undefined,
+      foliageHandled,
+      softPassIds,
+      swingToasts,
+    };
+  }
+
   function stepAll(rawDt, ctx) {
     const dt = Math.min(Math.max(Number.isFinite(rawDt) ? rawDt : 0.016, 0.001), 0.05);
     const stepSet = (set) => {
@@ -222,6 +414,11 @@
     stepSet(hosts.tabletop);
     stepSet(hosts.container);
     stepSet(hosts.vehicle);
+    hosts.knockover.forEach((sim) => {
+      if (!sim) return;
+      if (typeof sim.step === 'function') sim.step(dt, ctx);
+      else if (typeof sim.update === 'function') sim.update(dt, ctx);
+    });
   }
 
   function getStats() {
@@ -229,9 +426,47 @@
       tabletop: hosts.tabletop.size,
       container: hosts.container.size,
       vehicle: hosts.vehicle.size,
+      swing: hosts.swing.size,
+      foliage: hosts.foliage.size,
+      knockover: hosts.knockover.size,
       hasWorld3D: !!(hosts.world3d || global.Physics3D),
     };
   }
+
+  function _installLifecycleHooks() {
+    const lc = HKRuntime.lifecycle;
+    if (!lc || lc.__hkPhysicsBridgeHooked) return;
+    lc.__hkPhysicsBridgeHooked = true;
+    if (typeof lc.registerProp === 'function') {
+      const origReg = lc.registerProp;
+      lc.registerProp = function (root, opts) {
+        const rec = origReg.call(this, root, opts);
+        if (root && root.userData) {
+          const managed = (opts && opts.managedBy) || null;
+          registerDynamicProp(root, managed ? { managedBy: managed } : undefined);
+          const cctx = root.userData.__hkContainerCtx;
+          if (cctx && cctx.knockSim) registerKnockoverSim(cctx.knockSim);
+        }
+        return rec;
+      };
+    }
+    if (typeof lc.unregisterProp === 'function') {
+      const origUnreg = lc.unregisterProp;
+      lc.unregisterProp = function (root) {
+        _unregisterRootPhysics(root);
+        return origUnreg.call(this, root);
+      };
+    }
+    if (typeof lc.disposeProp === 'function') {
+      const origDispose = lc.disposeProp;
+      lc.disposeProp = function (root) {
+        _unregisterRootPhysics(root);
+        return origDispose.call(this, root);
+      };
+    }
+  }
+
+  _installLifecycleHooks();
 
   HKRuntime.physicsBridge = {
     registerHost,
@@ -239,10 +474,15 @@
     registerDynamicProp,
     unregisterDynamicProp,
     clearDynamicHosts,
+    registerKnockoverSim,
+    unregisterKnockoverSim,
+    getStageBounds,
+    getKccConstants,
     querySurfaceY,
     querySurfaceNormal,
     collectWorldColliders,
     resolveCircleCollisions,
+    stepPlayerContacts,
     stepAll,
     getStats,
   };

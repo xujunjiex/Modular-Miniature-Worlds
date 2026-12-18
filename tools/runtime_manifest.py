@@ -23,6 +23,7 @@ CORE_RUNTIME_FILES: List[str] = [
     "core/runtime/env_director.js",
     "core/runtime/input_arbiter.js",
     "core/runtime/physics_bridge.js",
+    "core/runtime/tabletop_physics.js",
     "core/runtime/interaction_router.js",
     "core/runtime/held_controller.js",
     "core/runtime/protocol_handlers.js",

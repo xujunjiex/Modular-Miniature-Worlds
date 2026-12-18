@@ -24,6 +24,7 @@ const bundleFiles = [
   'core/shared_props.js',
   'core/props/runtime/hk_bridge_water.js',
   'core/props/runtime/container_physics.js',
+  'core/runtime/tabletop_physics.js',
   'core/props/atomic_food_drink.js',
   'core/props/containers_debris.js',
   'core/props/interior_furnishings.js',

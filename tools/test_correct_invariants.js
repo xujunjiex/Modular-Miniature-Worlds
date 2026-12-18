@@ -238,6 +238,7 @@ console.log('\n=== [Class 6] TabletopPhysics.placeBodyAt Collider Separation & l
   runBundleInSandbox(sb, [
     ['core/hk_physics_kernel.js', fs.readFileSync(path.join(ROOT, 'core/hk_physics_kernel.js'), 'utf8')],
     ['core/props/runtime/hk_bridge_water.js', fs.readFileSync(path.join(ROOT, 'core/props/runtime/hk_bridge_water.js'), 'utf8')],
+    ['core/runtime/tabletop_physics.js', fs.readFileSync(path.join(ROOT, 'core/runtime/tabletop_physics.js'), 'utf8')],
     ['core/props/atomic_food_drink.js', fs.readFileSync(path.join(ROOT, 'core/props/atomic_food_drink.js'), 'utf8')],
   ]);
 
@@ -286,6 +287,7 @@ console.log('\n=== [Class 7] Single-Variant Origin & Collider Parity ===');
   runBundleInSandbox(sb, [
     ['core/hk_physics_kernel.js', fs.readFileSync(path.join(ROOT, 'core/hk_physics_kernel.js'), 'utf8')],
     ['core/props/runtime/hk_bridge_water.js', fs.readFileSync(path.join(ROOT, 'core/props/runtime/hk_bridge_water.js'), 'utf8')],
+    ['core/runtime/tabletop_physics.js', fs.readFileSync(path.join(ROOT, 'core/runtime/tabletop_physics.js'), 'utf8')],
     ['core/props/atomic_food_drink.js', fs.readFileSync(path.join(ROOT, 'core/props/atomic_food_drink.js'), 'utf8')],
   ]);
 
@@ -337,10 +339,10 @@ console.log('\n=== [Class 7] Single-Variant Origin & Collider Parity ===');
 // ---------------------------------------------------------------------------
 console.log('\n=== [Class 8] TabletopPhysics Anti-Snap Lock & Mounted tiltDir Sync ===');
 {
-  const afdSrc = fs.readFileSync(path.join(ROOT, 'core/props/atomic_food_drink.js'), 'utf8');
+  const afdSrc = fs.readFileSync(path.join(ROOT, 'core/runtime/tabletop_physics.js'), 'utf8');
   assert(
     /Slop \+ Baumgarte/.test(afdSrc) && /Low-speed zero-restitution/.test(afdSrc) && /Anti-Snap Lock/.test(afdSrc),
-    'atomic_food_drink.js TabletopPhysics enforces Slop+Baumgarte, low-speed zero-restitution, and tilt>=0.35 Anti-Snap Lock'
+    'core/runtime/tabletop_physics.js TabletopPhysics enforces Slop+Baumgarte, low-speed zero-restitution, and tilt>=0.35 Anti-Snap Lock'
   );
   const fsvSrc = fs.readFileSync(path.join(ROOT, 'core/props/runtime/fp_street_vehicles.js'), 'utf8');
   assert(
@@ -372,7 +374,8 @@ console.log('\n=== [Class 10 & 12] foldingChair Flat Coplanar Fold & Flat Body A
     'core/shared_props.js',
     'core/props/runtime/hk_bridge_water.js',
     'core/props/runtime/container_physics.js',
-    'core/props/atomic_food_drink.js',
+    'core/runtime/tabletop_physics.js',
+  'core/props/atomic_food_drink.js',
     'core/props/containers_debris.js',
     'core/props/interior_furnishings.js',
   'core/props/industrial_infra.js',
@@ -439,6 +442,7 @@ runBundleInSandbox(sb13, [
   'core/shared_props.js',
   'core/props/runtime/hk_bridge_water.js',
   'core/props/runtime/container_physics.js',
+  'core/runtime/tabletop_physics.js',
   'core/props/atomic_food_drink.js',
   'core/props/containers_debris.js',
   'core/props/interior_furnishings.js',
@@ -507,7 +511,7 @@ console.log('\n=== [Class 14] cafeShowcase Switch + SlideDoor + Dessert Pickup L
 // ---------------------------------------------------------------------------
 console.log('\n=== [Class 15] Default useKind==="none" & toolBox Upright-Only Lid + 3 Pickable Tools ===');
 {
-  const afSrc = fs.readFileSync(path.join(ROOT, 'core/props/atomic_food_drink.js'), 'utf8');
+  const afSrc = fs.readFileSync(path.join(ROOT, 'core/runtime/tabletop_physics.js'), 'utf8');
   assert(!/useKind:\s*cfg\.useKind\s*\|\|\s*'eat'/.test(afSrc), 'TabletopPhysics.addBody default useKind must NOT be "eat"');
   const gTB = new T.Group();
   const rTB = HKP.buildById('industrial_infra', 'railAndWorkYard', gTB, { variant: 'toolBox', seed: 101, weathering: 0.20 });
@@ -660,7 +664,7 @@ console.log('\n=== [Class 22] toolBox Closed-Lid Containment & Ground E Placemen
     const allStillShelved = tSim2.bodies.filter((b) => b.id.startsWith('tb_tool_')).every((b) => !!b.shelvedIn);
     assert(allStillShelved, 'toolBox closed-lid shelvedIn tools CANNOT be ejected by impact while lid is closed');
   }
-  const afdSrc = fs.readFileSync(path.join(ROOT, 'core/props/atomic_food_drink.js'), 'utf8');
+  const afdSrc = fs.readFileSync(path.join(ROOT, 'core/runtime/tabletop_physics.js'), 'utf8');
   assert(afdSrc.includes('Array.isArray(c.box) && c.box.length === 6'), 'TabletopPhysics Obstacle Resolver supports c.box colliders (tb_body)');
   const fpSrc = fs.readFileSync(path.join(ROOT, 'core/props/runtime/fp_studio_mode.js'), 'utf8');
   assert(fpSrc.includes('resolveHeldPlacement'), 'fp_studio_mode.js returnHeldToSim gates initShelvedIn snap-back behind crosshair hit via HKProps.resolveHeldPlacement');
@@ -706,7 +710,8 @@ console.log('\n=== [Class 24] Tipped-Over Vehicle/Bike Ground Clearance (Zero Tr
     'core/shared_materials.js',
     'core/shared_props.js',
     'core/props/runtime/hk_bridge_water.js',
-    'core/props/atomic_food_drink.js',
+    'core/runtime/tabletop_physics.js',
+  'core/props/atomic_food_drink.js',
     'core/props/containers_debris.js',
     'core/props/industrial_infra.js',
     'core/props/vehicles_mobility.js',
@@ -1329,7 +1334,7 @@ console.log('\n[Class 34] Climbable step-up horizontal pass-through & 05_west_sh
   // 34c. systems_core.js moveAndSlideKCC must read dc.p0/dc.p1/dc.radius (NOT undefined dc.ax/dc.bx -> NaN KCC freeze!) and skip climbable within step-up
   const sysSrc34 = fs.readFileSync(path.join(ROOT, 'core/systems_core.js'), 'utf8');
   const kccIdx = sysSrc34.indexOf('function moveAndSlideKCC');
-  const kccSlice = sysSrc34.slice(kccIdx, kccIdx + 4800);
+  const kccSlice = sysSrc34.slice(kccIdx, kccIdx + 6400);
   assert(
     !/p0x:\s*dc\.ax/.test(kccSlice) && /dc\.p0\.x/.test(kccSlice) && /dc\.kind\s*===\s*'climbable'/.test(kccSlice),
     'systems_core.js moveAndSlideKCC maps HKProps cylinder/capsule via dc.p0/dc.p1/dc.radius (zero NaN freeze) and skips climbable within step-up'

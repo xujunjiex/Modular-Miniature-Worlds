@@ -5,6 +5,75 @@
   const HKP = window.HKProps;
   if (!T || !HKP) return;
 
+  function _getPhysicsBridge() {
+    return (window.HKRuntime && window.HKRuntime.physicsBridge) || null;
+  }
+  function _getStageBoundsSafe() {
+    const pb = _getPhysicsBridge();
+    if (pb && typeof pb.getStageBounds === 'function') return pb.getStageBounds();
+    return { kind: 'studio', radius: 2.35, furnitureRadius: 2.8, floorY: 0 };
+  }
+  function _localSurfaceY(root, lx, lz, curY) {
+    const pb = _getPhysicsBridge();
+    if (!pb || typeof pb.querySurfaceY !== 'function') return 0;
+    const sb = _getStageBoundsSafe();
+    if (sb && sb.kind === 'studio') return Number.isFinite(sb.floorY) ? sb.floorY : 0;
+    root.updateMatrixWorld(true);
+    const m = root.matrixWorld;
+    const inv = new T.Matrix4().copy(m).invert();
+    const w = new T.Vector3(lx || 0, Number.isFinite(curY) ? curY : 0, lz || 0).applyMatrix4(m);
+    const wy = pb.querySurfaceY(w.x, w.z, w.y, true);
+    if (!Number.isFinite(wy)) return 0;
+    w.set(w.x, wy, w.z).applyMatrix4(inv);
+    return Number.isFinite(w.y) ? w.y : 0;
+  }
+  function _resolvePushableRig(root, rig, radius, sim) {
+    const sb = _getStageBoundsSafe();
+    if (!sb || sb.kind === 'studio') {
+      const maxR = sb && Number.isFinite(sb.furnitureRadius) ? sb.furnitureRadius : null;
+      if (maxR) {
+        const rDist = Math.hypot(rig.position.x, rig.position.z);
+        if (rDist > maxR) {
+          const k = maxR / rDist;
+          rig.position.x *= k; rig.position.z *= k;
+          if (sim) { sim.vx *= -0.15; sim.vz *= -0.15; }
+        }
+      }
+      return;
+    }
+    root.updateMatrixWorld(true);
+    const wP = new T.Vector3();
+    rig.getWorldPosition(wP);
+    const pb = _getPhysicsBridge();
+    const p3d = (window.__hkWorldRuntime && window.__hkWorldRuntime.Physics3D) || window.Physics3D;
+    const ent = { x: wP.x, z: wP.z };
+    let hit = false, hNx = 0, hNz = 0;
+    if (p3d && typeof p3d.resolveStaticCircle === 'function') {
+      const r1 = p3d.resolveStaticCircle(ent, radius, wP.y, 1.05);
+      if (r1 && r1.hit) { hit = true; hNx = r1.nx; hNz = r1.nz; }
+    } else if (pb && typeof pb.resolveCircleCollisions === 'function') {
+      const r2 = pb.resolveCircleCollisions(ent, radius, wP.y + 0.10, wP.y + 1.05, { ignoreRoot: root, nearX: wP.x, nearZ: wP.z, maxDist: 4.0 });
+      if (r2 && r2.hit) { hit = true; hNx = r2.nx; hNz = r2.nz; }
+    }
+    if (Number.isFinite(sb.minX) && Number.isFinite(sb.maxX) && Number.isFinite(sb.minZ) && Number.isFinite(sb.maxZ)) {
+      const margin = 0.35;
+      if (ent.x < sb.minX + margin) { ent.x = sb.minX + margin; hit = true; hNx = 1; hNz = 0; }
+      else if (ent.x > sb.maxX - margin) { ent.x = sb.maxX - margin; hit = true; hNx = -1; hNz = 0; }
+      if (ent.z < sb.minZ + margin) { ent.z = sb.minZ + margin; hit = true; hNx = 0; hNz = 1; }
+      else if (ent.z > sb.maxZ - margin) { ent.z = sb.maxZ - margin; hit = true; hNx = 0; hNz = -1; }
+    }
+    if (hit) {
+      const dxW = ent.x - wP.x, dzW = ent.z - wP.z;
+      const qW = new T.Quaternion();
+      root.getWorldQuaternion(qW);
+      qW.invert();
+      const vL = new T.Vector3(dxW, 0, dzW).applyQuaternion(qW);
+      rig.position.x += vL.x;
+      rig.position.z += vL.z;
+      if (sim) { sim.vx *= -0.15; sim.vz *= -0.15; }
+    }
+  }
+
   function _getTier(root, opts) {
     const w = (opts && opts.weathering != null) ? opts.weathering : (root && root.userData && root.userData.weathering != null ? root.userData.weathering : 0);
     if (typeof HKP.getWearTier === 'function') return HKP.getWearTier(w);
@@ -427,12 +496,8 @@
         rig.position.x += this.vx * cdt;
         rig.position.z += this.vz * cdt;
         this.yaw += this.yawVel * cdt;
-        const rDist = Math.hypot(rig.position.x, rig.position.z);
-        if (rDist > 2.8) {
-          const k = 2.8 / rDist;
-          rig.position.x *= k; rig.position.z *= k;
-          this.vx *= -0.15; this.vz *= -0.15;
-        }
+        _resolvePushableRig(root, rig, 0.50, this);
+        rig.position.y = _localSurfaceY(root, rig.position.x, rig.position.z, rig.position.y);
         rig.rotation.set(0, this.yaw, 0, 'YXZ');
       },
     };
@@ -574,10 +639,11 @@
           const p = Math.min(1, a.t / a.dur);
           const e = 1 - Math.pow(1 - p, 3);
           this.tilt = a.fromTilt * (1 - e);
-          rig.position.y = a.fromY * (1 - e);
+          const baseRightY = _localSurfaceY(root, rig.position.x, rig.position.z, rig.position.y);
+          rig.position.y = baseRightY + a.fromY * (1 - e);
           if (p >= 1) {
             this.tilt = 0;
-            rig.position.y = 0;
+            rig.position.y = baseRightY;
             this.rightingAnim = null;
           }
         } else {
@@ -602,14 +668,10 @@
           if (Math.hypot(this.vx, this.vz) < 0.01) { this.vx = 0; this.vz = 0; }
           rig.position.x += this.vx * cdt;
           rig.position.z += this.vz * cdt;
-          const rDist = Math.hypot(rig.position.x, rig.position.z);
-          if (rDist > 2.8) {
-            const k = 2.8 / rDist;
-            rig.position.x *= k; rig.position.z *= k;
-            this.vx *= -0.2; this.vz *= -0.2;
-          }
+          _resolvePushableRig(root, rig, 0.42, this);
           const tiltRatio = Math.min(1, Math.abs(this.tilt) / 1.48);
-          rig.position.y = tiltRatio * sideRestY;
+          const baseChairY = _localSurfaceY(root, rig.position.x, rig.position.z, rig.position.y);
+          rig.position.y = baseChairY + tiltRatio * sideRestY;
         }
         rig.rotation.set(
           Math.cos(this.tiltAxisAngle) * this.tilt,

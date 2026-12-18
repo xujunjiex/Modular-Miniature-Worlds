@@ -39,8 +39,8 @@
     "core/props/runtime/container_physics.js": {
       "__hkStudio": 0,
       "HIKARI_PROP_STUDIO_MODE": 0,
-      "parentParentScene": 1,
-      "directRequestAnimationFrame": 2
+      "parentParentScene": 0,
+      "directRequestAnimationFrame": 0
     },
     "core/props/runtime/fp_containers.js": {
       "__hkStudio": 3,
@@ -49,7 +49,7 @@
       "directRequestAnimationFrame": 0
     },
     "core/props/runtime/fp_foliage.js": {
-      "__hkStudio": 9,
+      "__hkStudio": 1,
       "HIKARI_PROP_STUDIO_MODE": 0,
       "parentParentScene": 0,
       "directRequestAnimationFrame": 0
@@ -61,7 +61,7 @@
       "directRequestAnimationFrame": 0
     },
     "core/props/runtime/fp_street_vehicles.js": {
-      "__hkStudio": 31,
+      "__hkStudio": 1,
       "HIKARI_PROP_STUDIO_MODE": 1,
       "parentParentScene": 0,
       "directRequestAnimationFrame": 0

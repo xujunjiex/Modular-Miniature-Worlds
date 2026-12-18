@@ -49,17 +49,14 @@
   function getItemIndex() {
     if (_itemIndex) return _itemIndex;
     _itemIndex = Object.create(null);
-    const el = document.getElementById('slot-prop-manifest');
-    if (!el) return _itemIndex;
-    try {
-      const packs = JSON.parse(el.textContent);
-      for (const p of packs) {
-        for (const it of (p.items || [])) {
-          if (it.tier !== 'atomic') continue;
-          for (const v of (it.variants || [])) {
-            const vm = VARIANT_META[v];
-            if (!vm) continue;
-            const key = `${it.id}:${v}`;
+    const packs = (HKP && typeof HKP.listPacks === 'function') ? HKP.listPacks() : [];
+    for (const p of packs) {
+      for (const it of (p.items || [])) {
+        for (const v of (it.variants || [])) {
+          const vm = VARIANT_META[v];
+          if (!vm) continue;
+          const key = `${it.id}:${v}`;
+          if (!_itemIndex[key]) {
             _itemIndex[key] = {
               key, packId: p.id, propId: it.id, variant: v,
               label: vm.label, pose: vm.pose, group: vm.group,
@@ -67,8 +64,6 @@
           }
         }
       }
-    } catch (e) {
-      console.warn('[HKContainerFillerV2] manifest scan error:', e);
     }
     return _itemIndex;
   }
@@ -273,13 +268,25 @@
   // ===========================================================================
   // 垃圾桶实时冲量物理碰撞推倒引擎（真实重力+角速度+地面反弹+球体排斥，非预设动画！）
   // ===========================================================================
-  let _activePhysicsSim = null;
+  function getPhysicsBridge() {
+    return (window.HKRuntime && window.HKRuntime.physicsBridge) || null;
+  }
 
-  function stopPhysicsSim() {
-    if (_activePhysicsSim && _activePhysicsSim.rafId) {
-      cancelAnimationFrame(_activePhysicsSim.rafId);
+  function stopPhysicsSim(ctx) {
+    const c = ctx || null;
+    const sim = c && c.knockSim;
+    if (sim) {
+      const pb = getPhysicsBridge();
+      if (pb && typeof pb.unregisterKnockoverSim === 'function') pb.unregisterKnockoverSim(sim);
+      if (sim.active !== undefined) sim.active = false;
     }
-    _activePhysicsSim = null;
+    if (c) c.knockSim = null;
+    if (HKP.ContainerPhysics && HKP.ContainerPhysics._activeKnockSim) {
+      const cur = HKP.ContainerPhysics._activeKnockSim;
+      const pb = getPhysicsBridge();
+      if (pb && typeof pb.unregisterKnockoverSim === 'function') pb.unregisterKnockoverSim(cur);
+      HKP.ContainerPhysics._activeKnockSim = null;
+    }
   }
 
   function getTubSpec(root, spec) {
@@ -295,7 +302,7 @@
   }
 
   function resetBinPose(ctx) {
-    stopPhysicsSim();
+    stopPhysicsSim(ctx);
     if (!ctx || !ctx.root) return;
     // 先置 false，防止调用 setOpen(0) 时触发包装回调造成无限递归报错！
     ctx.isKnocked = false;
@@ -316,12 +323,12 @@
       root.userData.colliders = ctx.origColliders.map(c => Object.assign({}, c));
     }
     populateContainer(root, parts, ctx.cKey, ctx.seed, ctx.weathering);
-    renderContainerMenu();
+    renderContainerMenu(ctx);
   }
 
   function triggerImpulseKnockover(ctx) {
     if (!ctx || !ctx.root) return;
-    stopPhysicsSim();
+    stopPhysicsSim(ctx);
     const { parts, root } = ctx;
     const spec = CONTAINER_SPECS[ctx.cKey];
     if (!spec || !spec.tub) return;
@@ -375,6 +382,21 @@
       settled: false,
     };
 
+    // 地面高程统一经 physicsBridge.querySurfaceY 查询（Studio 返回 0，World 返回真实地形/地板高度）
+    function _queryFloorLocal(lx, lz, curLocalY) {
+      const pb = getPhysicsBridge();
+      if (!pb || typeof pb.querySurfaceY !== 'function') return 0;
+      root.updateMatrixWorld(true);
+      const m = root.matrixWorld;
+      const inv = new T.Matrix4().copy(m).invert();
+      const w = new T.Vector3(lx || 0, Number.isFinite(curLocalY) ? curLocalY : 0, lz || 0).applyMatrix4(m);
+      const wy = pb.querySurfaceY(w.x, w.z, w.y, true);
+      if (!Number.isFinite(wy)) return 0;
+      w.set(w.x, wy, w.z).applyMatrix4(inv);
+      return Number.isFinite(w.y) ? w.y : 0;
+    }
+    const baseFloorLocal = _queryFloorLocal(0, 0, 0);
+
     // 桶内全部垃圾（废纸团 + 关键可拾取罐/瓶）均作为真实物理刚体随重力全部倾泻滚落！
     const trashBodies = [];
     const sortedChildren = Array.from(fillG.children).sort((a, b) => b.position.y - a.position.y);
@@ -394,7 +416,7 @@
         rad,
         isCyl,
         cylRad,
-        restY: isCyl ? cylRad : rad * 0.88,
+        restY: baseFloorLocal + (isCyl ? cylRad : rad * 0.88),
         restYaw: rn() * Math.PI * 2,
         detached: false,
         detachAngle: 0.55 + (1 - yNorm) * 0.55 + rn() * 0.08,
@@ -472,7 +494,7 @@
             lidState.rx *= 0.88; lidState.rz *= 0.88;
           }
           const lidTilt = Math.min(Math.PI * 0.5, Math.hypot(lidState.rx, lidState.rz));
-          const minLidY = lidR * Math.sin(lidTilt) + 0.002;
+          const minLidY = baseFloorLocal + lidR * Math.sin(lidTilt) + 0.002;
           if (lidState.y <= minLidY) {
             lidState.y = minLidY;
             lidState.wx = 0; lidState.wz = 0;
@@ -648,45 +670,65 @@
       return binState.settled && (!parts.lid || lidState.settled) && trashBodies.every(t => t.settled);
     }
 
-    function tickPhysics(now) {
-      const elapsed = Math.min(0.08, Math.max(0.008, (now - lastTs) / 1000));
-      lastTs = now;
-      const nSub = Math.max(1, Math.round(elapsed / subDt));
-      let allDone = false;
-      for (let s = 0; s < nSub; s++) {
-        allDone = stepOnce(subDt);
-        if (allDone || steps > 460) break;
-      }
-      if (allDone || steps > 460) {
-        // 最终贴地微调（桶盖完全平贴地面 y=0，所有地面关键物品底面精确落于 y=0）
-        if (parts.lid) {
-          lidState.rx = 0; lidState.rz = 0; lidState.y = 0.002;
-          parts.lid.position.set(lidState.x, lidState.y, lidState.z);
-          parts.lid.rotation.set(0, -dirAng, 0);
+    const sim = {
+      ctx,
+      active: true,
+      lastFrameId: null,
+      step(dt) {
+        if (!sim.active) return;
+        const fid = (typeof window !== 'undefined' && window.__HIKARI_FRAME_ID) || 0;
+        if (fid && sim.lastFrameId === fid) return;
+        if (fid) sim.lastFrameId = fid;
+        const elapsed = Math.min(0.08, Math.max(0.008, Number.isFinite(dt) ? dt : 0.016));
+        const nSub = Math.max(1, Math.round(elapsed / subDt));
+        let allDone = false;
+        for (let s = 0; s < nSub; s++) {
+          allDone = stepOnce(subDt);
+          if (allDone || steps > 460) break;
         }
-        for (const tb of trashBodies) {
-          if (tb.detached) {
-            if (tb.isCyl) {
-              tb.obj.rotation.order = 'YXZ';
-              tb.obj.rotation.x = Math.PI * 0.5;
-              tb.obj.rotation.z = 0;
-              const inner = tb.obj.children[0];
-              if (inner) { inner.rotation.x = 0; inner.rotation.z = 0; }
-            }
-            tb.obj.updateMatrixWorld(true);
-            const bb = new T.Box3().setFromObject(tb.obj);
-            tb.obj.position.y -= bb.min.y;
+        if (allDone || steps > 460) {
+          // 最终贴地微调统一经 physicsBridge.querySurfaceY（Studio=0 / World=真实地面高度）
+          if (parts.lid) {
+            lidState.rx = 0; lidState.rz = 0;
+            lidState.y = _queryFloorLocal(lidState.x, lidState.z, lidState.y) + 0.002;
+            parts.lid.position.set(lidState.x, lidState.y, lidState.z);
+            parts.lid.rotation.set(0, -dirAng, 0);
           }
+          const pbFloor = getPhysicsBridge();
+          for (const tb of trashBodies) {
+            if (tb.detached) {
+              if (tb.isCyl) {
+                tb.obj.rotation.order = 'YXZ';
+                tb.obj.rotation.x = Math.PI * 0.5;
+                tb.obj.rotation.z = 0;
+                const inner = tb.obj.children[0];
+                if (inner) { inner.rotation.x = 0; inner.rotation.z = 0; }
+              }
+              tb.obj.updateMatrixWorld(true);
+              const bb = new T.Box3().setFromObject(tb.obj);
+              const wp = new T.Vector3();
+              tb.obj.getWorldPosition(wp);
+              const floorW = (pbFloor && typeof pbFloor.querySurfaceY === 'function')
+                ? pbFloor.querySurfaceY(wp.x, wp.z, wp.y, true)
+                : 0;
+              const targetFloorW = Number.isFinite(floorW) ? floorW : 0;
+              tb.obj.position.y += (targetFloorW - bb.min.y);
+            }
+          }
+          sim.active = false;
+          ctx.knockSim = null;
+          if (pbFloor && typeof pbFloor.unregisterKnockoverSim === 'function') pbFloor.unregisterKnockoverSim(sim);
+          if (HKP.ContainerPhysics && HKP.ContainerPhysics._activeKnockSim === sim) HKP.ContainerPhysics._activeKnockSim = null;
         }
-        _activePhysicsSim = null;
-        return;
-      }
-      _activePhysicsSim.rafId = requestAnimationFrame(tickPhysics);
-    }
+      },
+    };
 
     ctx.isKnocked = true;
-    renderContainerMenu();
-    _activePhysicsSim = { rafId: requestAnimationFrame(tickPhysics) };
+    ctx.knockSim = sim;
+    const pbK = getPhysicsBridge();
+    if (pbK && typeof pbK.registerKnockoverSim === 'function') pbK.registerKnockoverSim(sim);
+    if (HKP.ContainerPhysics) HKP.ContainerPhysics._activeKnockSim = sim;
+    renderContainerMenu(ctx);
   }
 
   // ===========================================================================
@@ -724,7 +766,30 @@
 
   // 10 款容器核心装载算法
   // ===========================================================================
+  function areContainerItemsAvailable(cKey) {
+    const spec = CONTAINER_SPECS[cKey];
+    if (!spec) return false;
+    const idx = getItemIndex();
+    const keys = new Set();
+    const addKeys = (arr) => { if (Array.isArray(arr)) for (const k of arr) keys.add(String(k)); };
+    addKeys(spec.allowed);
+    addKeys(spec.defaults);
+    if (Array.isArray(spec.subModes)) {
+      for (const sm of spec.subModes) {
+        addKeys(sm.allowed);
+        addKeys(sm.defaults);
+      }
+    }
+    for (const k of keys) {
+      const variant = k.includes(':') ? k.split(':').pop() : k;
+      if (!VARIANT_META[variant]) continue;
+      if (!idx[k]) return false;
+    }
+    return true;
+  }
+
   function populateContainer(root, parts, cKey, seed, weathering) {
+    if (!areContainerItemsAvailable(cKey)) return;
     const spec = CONTAINER_SPECS[cKey];
     const cfg = getContainerConfig(cKey);
     if (!spec || !cfg || !root) return;
@@ -1380,67 +1445,94 @@
   // ===========================================================================
   // 钩挂 HKProps.buildById 与右侧容器配置菜单
   // ===========================================================================
-  let _activeCtx = null;
+  function resolveDefaultVariant(packId, propId) {
+    if (!HKP || typeof HKP.listPacks !== 'function') return '';
+    const packs = HKP.listPacks();
+    const pk = packs.find((p) => p && p.id === packId);
+    const item = (pk && Array.isArray(pk.items)) ? pk.items.find((x) => x && x.id === propId) : null;
+    if (item && Array.isArray(item.variants) && item.variants.length) return String(item.variants[0]);
+    return '';
+  }
+
+  function getRootContainerCtx(root) {
+    return (root && root.userData && root.userData.__hkContainerCtx) || null;
+  }
+
+  function ensureContainerTickHook(root) {
+    if (!root || !root.userData || root.userData.__hkContainerTickHooked) return;
+    root.userData.__hkContainerTickHooked = true;
+    const prevUp = root.userData.update;
+    root.userData.update = function (dt, t, ctx) {
+      if (typeof prevUp === 'function') prevUp(dt, t, ctx);
+      const cctx = getRootContainerCtx(root);
+      if (cctx && cctx.knockSim) cctx.knockSim.step(dt);
+    };
+    if (window.HKRuntime && window.HKRuntime.lifecycle && typeof window.HKRuntime.lifecycle.registerProp === 'function') {
+      window.HKRuntime.lifecycle.registerProp(root, { propSource: root.userData.propSource });
+    }
+  }
 
   const origBuildById = HKP.buildById.bind(HKP);
   HKP.buildById = function containerAwareBuildById(packId, propId, parent, opts) {
     const res = origBuildById(packId, propId, parent, opts);
-    const isStudioHolder = parent && typeof scene !== 'undefined' && parent.parent === scene;
-    if (isStudioHolder && res && res.root) {
-      stopPhysicsSim();
+    if (res && res.root && parent) {
       let vStr = (opts && opts.variant) ? String(opts.variant) : '';
-      if (!vStr) {
-        try {
-          const mel = document.getElementById('slot-prop-manifest');
-          if (mel) {
-            for (const pk of JSON.parse(mel.textContent)) {
-              const found = (pk.items || []).find(x => x.id === propId);
-              if (found && found.variants && found.variants.length) { vStr = String(found.variants[0]); break; }
-            }
-          }
-        } catch (_) {}
-      }
+      if (!vStr && res.root.userData && res.root.userData.variant) vStr = String(res.root.userData.variant);
+      if (!vStr) vStr = resolveDefaultVariant(packId, propId);
       const cKey = `${propId}:${vStr}`;
       if (CONTAINER_SPECS[cKey]) {
+        const root = res.root;
+        const prevCtx = getRootContainerCtx(root);
+        if (prevCtx) stopPhysicsSim(prevCtx);
         const seed = (opts && opts.seed != null) ? Number(opts.seed) : 101;
         const weathering = (opts && opts.weathering != null) ? Number(opts.weathering) : 0.38;
-        const origCols = Array.isArray(res.root.userData.colliders)
-          ? res.root.userData.colliders.map(c => Object.assign({}, c))
+        const origCols = Array.isArray(root.userData.colliders)
+          ? root.userData.colliders.map(c => Object.assign({}, c))
           : null;
-        _activeCtx = { cKey, root: res.root, parts: res.parts || {}, seed, weathering, origColliders: origCols, isKnocked: false };
-        if (CONTAINER_SPECS[cKey].supportsKnockover && Array.isArray(res.root.userData.interactables)) {
-          res.root.userData.interactables.forEach(it => {
+        const ctx = {
+          cKey, root, parts: res.parts || {}, seed, weathering,
+          origColliders: origCols, isKnocked: false, knockSim: null,
+          populate() { populateContainer(this.root, this.parts, this.cKey, this.seed, this.weathering); },
+        };
+        root.userData.__hkContainerCtx = ctx;
+        window.__hkContainerCtx = ctx;
+        _studioMenuCtx = ctx;
+        if (CONTAINER_SPECS[cKey].supportsKnockover && Array.isArray(root.userData.interactables)) {
+          root.userData.interactables.forEach(it => {
             if (it && it.id === 'lid' && typeof it.setValue === 'function' && !it._hkWrapped) {
               const origSet = it.setValue.bind(it);
               it.setValue = function(v) {
-                if (_activeCtx && _activeCtx.root === res.root && _activeCtx.isKnocked) {
-                  resetBinPose(_activeCtx);
-                }
+                if (ctx.isKnocked) resetBinPose(ctx);
                 origSet(v);
               };
               it._hkWrapped = true;
             }
           });
         }
-        populateContainer(res.root, res.parts || {}, cKey, seed, weathering);
-        queueMicrotask(renderContainerMenu);
-      } else {
-        _activeCtx = null;
-        queueMicrotask(removeContainerMenu);
+        populateContainer(root, res.parts || {}, cKey, seed, weathering);
+        ensureContainerTickHook(root);
+        (typeof queueMicrotask === 'function' ? queueMicrotask(() => renderContainerMenu(ctx)) : Promise.resolve().then(() => renderContainerMenu(ctx)));
       }
     }
     return res;
   };
+  if (typeof HKP.populateContainer !== 'function') HKP.populateContainer = populateContainer;
+  if (typeof HKP.getContainerContext !== 'function') {
+    HKP.getContainerContext = function (root) { return getRootContainerCtx(root) || (window.__hkContainerCtx || null); };
+  }
+
+  let _studioMenuCtx = null;
 
   function removeContainerMenu() {
     const old = document.getElementById('hkContainerFillCard');
     if (old) old.remove();
   }
 
-  function renderContainerMenu() {
+  function renderContainerMenu(ctxArg) {
+    const ctx = ctxArg || _studioMenuCtx;
     const insBody = document.getElementById('insBody');
-    if (!insBody || !_activeCtx) return;
-    const { cKey } = _activeCtx;
+    if (!insBody || !ctx) return;
+    const { cKey } = ctx;
     const spec = CONTAINER_SPECS[cKey];
     const cfg = getContainerConfig(cKey);
     if (!spec || !cfg) return;
@@ -1463,9 +1555,9 @@
     rerollBtn.style.cssText = 'padding:2px 6px;font-size:9.5px;white-space:nowrap;';
     rerollBtn.textContent = '🎲 随机摆放';
     rerollBtn.onclick = () => {
-      if (_activeCtx.isKnocked) resetBinPose(_activeCtx);
+      if (ctx.isKnocked) resetBinPose(ctx);
       cfg.rerollNonce++;
-      populateContainer(_activeCtx.root, _activeCtx.parts, _activeCtx.cKey, _activeCtx.seed, _activeCtx.weathering);
+      populateContainer(ctx.root, ctx.parts, ctx.cKey, ctx.seed, ctx.weathering);
     };
     topRow.appendChild(rerollBtn);
     card.appendChild(topRow);
@@ -1485,8 +1577,8 @@
         b.textContent = sm.label;
         b.onclick = () => {
           cfg.subModeId = sm.id;
-          populateContainer(_activeCtx.root, _activeCtx.parts, _activeCtx.cKey, _activeCtx.seed, _activeCtx.weathering);
-          renderContainerMenu();
+          populateContainer(ctx.root, ctx.parts, ctx.cKey, ctx.seed, ctx.weathering);
+          renderContainerMenu(ctx);
         };
         mBtns.appendChild(b);
       }
@@ -1507,11 +1599,11 @@
       b.style.cssText = 'white-space:nowrap;padding:2px 7px;font-size:10px;';
       b.textContent = lv.label;
       b.onclick = () => {
-        if (_activeCtx.isKnocked) resetBinPose(_activeCtx);
+        if (ctx.isKnocked) resetBinPose(ctx);
         cfg.fillLevel = lv.id;
         cfg.rerollNonce++;
-        populateContainer(_activeCtx.root, _activeCtx.parts, _activeCtx.cKey, _activeCtx.seed, _activeCtx.weathering);
-        renderContainerMenu();
+        populateContainer(ctx.root, ctx.parts, ctx.cKey, ctx.seed, ctx.weathering);
+        renderContainerMenu(ctx);
       };
       lvlBtns.appendChild(b);
     }
@@ -1543,12 +1635,12 @@
       inp.checked = checked;
       inp.style.margin = '0';
       inp.onchange = () => {
-        if (_activeCtx.isKnocked) resetBinPose(_activeCtx);
+        if (ctx.isKnocked) resetBinPose(ctx);
         if (rule.singleSelect) {
           sel.clear();
           sel.add(k);
-          populateContainer(_activeCtx.root, _activeCtx.parts, _activeCtx.cKey, _activeCtx.seed, _activeCtx.weathering);
-          renderContainerMenu();
+          populateContainer(ctx.root, ctx.parts, ctx.cKey, ctx.seed, ctx.weathering);
+          renderContainerMenu(ctx);
         } else {
           if (inp.checked) {
             if (rule.maxSelect && sel.size >= rule.maxSelect) {
@@ -1560,8 +1652,8 @@
           } else {
             if (sel.size > 1) sel.delete(k); // 至少保留 1 项避免空篮困惑
           }
-          populateContainer(_activeCtx.root, _activeCtx.parts, _activeCtx.cKey, _activeCtx.seed, _activeCtx.weathering);
-          renderContainerMenu();
+          populateContainer(ctx.root, ctx.parts, ctx.cKey, ctx.seed, ctx.weathering);
+          renderContainerMenu(ctx);
         }
       };
       lbl.appendChild(inp);
@@ -1579,14 +1671,14 @@
       knockBtn.className = 'btn';
       knockBtn.style.cssText = 'flex:1;padding:3px 6px;font-size:10px;font-weight:700;white-space:nowrap;';
       knockBtn.textContent = '💥 模拟撞击推倒';
-      knockBtn.onclick = () => triggerImpulseKnockover(_activeCtx);
+      knockBtn.onclick = () => triggerImpulseKnockover(ctx);
 
       const rstBtn = document.createElement('button');
       rstBtn.type = 'button';
       rstBtn.className = 'btn';
       rstBtn.style.cssText = 'padding:3px 7px;font-size:10px;white-space:nowrap;';
       rstBtn.textContent = '↺ 复位';
-      rstBtn.onclick = () => resetBinPose(_activeCtx);
+      rstBtn.onclick = () => resetBinPose(ctx);
 
       physRow.appendChild(knockBtn);
       physRow.appendChild(rstBtn);
@@ -1606,10 +1698,10 @@
     if (!insBody) return;
     let timer = null;
     const obs = new MutationObserver(() => {
-      if (!_activeCtx) return;
+      if (!_studioMenuCtx) return;
       if (document.getElementById('hkContainerFillCard')) return;
       if (timer) clearTimeout(timer);
-      timer = setTimeout(renderContainerMenu, 25);
+      timer = setTimeout(() => renderContainerMenu(_studioMenuCtx), 25);
     });
     obs.observe(insBody, { childList: true });
   }

@@ -5,18 +5,27 @@
 (() => {
   'use strict';
 
+  const _pbKccCfg = (() => {
+    try {
+      const pb = window.HKRuntime && window.HKRuntime.physicsBridge;
+      return (pb && typeof pb.getKccConstants === 'function') ? pb.getKccConstants() : null;
+    } catch (_) { return null; }
+  })();
   const FP_K = {
     gravity: 13.5,
     jumpVel: 4.65,
-    walkSpd: 2.2,
-    runSpd: 3.8,
+    walkSpeed: _pbKccCfg && Number.isFinite(_pbKccCfg.walkSpeed) ? _pbKccCfg.walkSpeed : 3.3,
+    runSpeed: _pbKccCfg && Number.isFinite(_pbKccCfg.runSpeed) ? _pbKccCfg.runSpeed : 5.0,
+    standEyeH: _pbKccCfg && Number.isFinite(_pbKccCfg.standEyeH) ? _pbKccCfg.standEyeH : 1.48,
+    stepHeight: _pbKccCfg && Number.isFinite(_pbKccCfg.stepHeight) ? _pbKccCfg.stepHeight : 0.34,
+    walkSpd: _pbKccCfg && Number.isFinite(_pbKccCfg.walkSpeed) ? _pbKccCfg.walkSpeed : 3.3,
+    runSpd: _pbKccCfg && Number.isFinite(_pbKccCfg.runSpeed) ? _pbKccCfg.runSpeed : 5.0,
     crouchMul: 0.65,
-    eyeStand: 1.48,
+    eyeStand: _pbKccCfg && Number.isFinite(_pbKccCfg.standEyeH) ? _pbKccCfg.standEyeH : 1.48,
     eyeCrouch: 0.78,
     eyeLerp: 10.0,
     radius: 0.30,
     headClearance: 0.16,
-    stepHeight: 0.28,
     bobAmp: 0.032,
     bobAmpCrouch: 0.016,
     bobFreq: 9.5,
@@ -1188,6 +1197,148 @@
     const _vWorld = new T.Vector3();
     const _p0 = new T.Vector3();
     const _p1 = new T.Vector3();
+
+    // ---- Stage 2: Unified KCC path (HKPhysicsKernel.moveAndSlideKCC + compiled colliderIR + FixedTimestepAccumulator) ----
+    const _K_KCC = (typeof window !== 'undefined' && window.HKPhysicsKernel) || null;
+    const _fpKccAcc = (_K_KCC && typeof _K_KCC.FixedTimestepAccumulator === 'function')
+      ? new _K_KCC.FixedTimestepAccumulator(1 / 120, 0.05, 8)
+      : null;
+    let _kccIrRoot = null;
+    let _kccIrColsRef = null;
+
+    function _ensureRootColliderIR(root) {
+      if (!root || !root.userData || !Array.isArray(root.userData.colliders) || !_K_KCC || typeof _K_KCC.compileColliderIR !== 'function') return null;
+      const cols = root.userData.colliders;
+      let ir = root.userData.colliderIR;
+      if (!ir || ir.count !== cols.length || _kccIrRoot !== root || _kccIrColsRef !== cols) {
+        ir = _K_KCC.compileColliderIR(root);
+        root.userData.colliderIR = ir;
+        _kccIrRoot = root;
+        _kccIrColsRef = cols;
+      }
+      root.updateMatrixWorld(true);
+      if (typeof _K_KCC.refreshColliderIRWorldBounds === 'function') _K_KCC.refreshColliderIRWorldBounds(ir);
+      return ir;
+    }
+
+    function _collectKccCollidersFromIR(ir, yBase, height) {
+      const out = [];
+      if (!ir || !_K_KCC) return out;
+      const K = _K_KCC;
+      const bandLo = yBase + 0.02;
+      const bandHi = yBase + Math.max(0.4, height);
+      const isHeldNode = (n) => {
+        if (!n) return false;
+        for (let o = n; o; o = o.parent) {
+          if (o === heldSlot) return true;
+          if (state.heldItem && o === state.heldItem.pivot) return true;
+        }
+        return false;
+      };
+      for (let i = 0; i < ir.count; i++) {
+        const shape = ir.meta[i * 4];
+        const kind = ir.meta[i * 4 + 1];
+        const flags = ir.meta[i * 4 + 3];
+        if (flags & 1) continue; // dynamicBody owned by TabletopPhysics / VehiclePhysics
+        if (flags & 4) continue; // disabled
+        if (ir.masks[i] === 0) continue; // trigger
+        const woff = i * 6;
+        const x0 = ir.worldBounds[woff], x1 = ir.worldBounds[woff + 1];
+        const y0 = ir.worldBounds[woff + 2], y1 = ir.worldBounds[woff + 3];
+        const z0 = ir.worldBounds[woff + 4], z1 = ir.worldBounds[woff + 5];
+        if (!Number.isFinite(x0) || !Number.isFinite(x1) || !Number.isFinite(y0) || !Number.isFinite(y1)) continue;
+        if (y1 < bandLo || y0 > bandHi) continue;
+        const node = ir.attachNodes[i];
+        if (node && ((node.userData && node.userData.__hkSkipCollide) || isHeldNode(node))) continue;
+        const climbable = kind === K.COLLIDER_KIND.CLIMBABLE;
+        const baseNoStep = kind === K.COLLIDER_KIND.HOLLOW_WALL || (y1 - yBase) > 0.48;
+        const off = i * 9;
+        if (shape === K.COLLIDER_SHAPE.OBB) {
+          const e = node && node.matrixWorld && node.matrixWorld.elements;
+          if (!e) continue;
+          const lx = ir.data[off], ly = ir.data[off + 1], lz = ir.data[off + 2];
+          const hx = Math.max(0.005, ir.data[off + 3]), hy = Math.max(0.005, ir.data[off + 4]), hz = Math.max(0.005, ir.data[off + 5]);
+          const rx = ir.data[off + 6], ry = ir.data[off + 7], rz = ir.data[off + 8];
+          let m00 = e[0], m01 = e[4], m02 = e[8];
+          let m10 = e[1], m11 = e[5], m12 = e[9];
+          let m20 = e[2], m21 = e[6], m22 = e[10];
+          if (rx !== 0 || ry !== 0 || rz !== 0) {
+            const cx = Math.cos(rx), sx = Math.sin(rx);
+            const cy = Math.cos(ry), sy = Math.sin(ry);
+            const cz = Math.cos(rz), sz = Math.sin(rz);
+            const r00 = cy * cz, r01 = -cy * sz, r02 = sy;
+            const r10 = sx * sy * cz + cx * sz, r11 = -sx * sy * sz + cx * cz, r12 = -sx * cy;
+            const r20 = -cx * sy * cz + sx * sz, r21 = cx * sy * sz + sx * cz, r22 = cx * cy;
+            const n00 = m00 * r00 + m01 * r10 + m02 * r20;
+            const n01 = m00 * r01 + m01 * r11 + m02 * r21;
+            const n02 = m00 * r02 + m01 * r12 + m02 * r22;
+            const n10 = m10 * r00 + m11 * r10 + m12 * r20;
+            const n11 = m10 * r01 + m11 * r11 + m12 * r21;
+            const n12 = m10 * r02 + m11 * r12 + m12 * r22;
+            const n20 = m20 * r00 + m21 * r10 + m22 * r20;
+            const n21 = m20 * r01 + m21 * r11 + m22 * r21;
+            const n22 = m20 * r02 + m21 * r12 + m22 * r22;
+            m00 = n00; m01 = n01; m02 = n02;
+            m10 = n10; m11 = n11; m12 = n12;
+            m20 = n20; m21 = n21; m22 = n22;
+          }
+          const syLen = Math.hypot(m01, m11, m21) || 1;
+          if (Math.abs(m11) / syLen > 0.94) {
+            const sxLen = Math.hypot(m00, m10, m20) || 1;
+            const szLen = Math.hypot(m02, m12, m22) || 1;
+            const cosY = m00 / sxLen;
+            const sinY = m20 / sxLen;
+            const cxW = e[0] * lx + e[4] * ly + e[8] * lz + e[12];
+            const czW = e[2] * lx + e[6] * ly + e[10] * lz + e[14];
+            if (Math.abs(sinY) > 1e-3 && Math.abs(cosY) > 1e-3) {
+              out.push({ kind: 'obb2d', cx: cxW, cz: czW, hx: hx * sxLen, hz: hz * szLen, cosY, sinY, minY: y0, maxY: y1, climbable, noStep: baseNoStep });
+            } else {
+              const ex = Math.abs(m00) * hx + Math.abs(m01) * hy + Math.abs(m02) * hz;
+              const ez = Math.abs(m20) * hx + Math.abs(m21) * hy + Math.abs(m22) * hz;
+              out.push({ kind: 'aabb', minX: cxW - ex, maxX: cxW + ex, minY: y0, maxY: y1, minZ: czW - ez, maxZ: czW + ez, climbable, noStep: baseNoStep });
+            }
+          }
+          // Non-upright OBBs (ramps/rails) stay on exact local-capsule solver in resolvePropColliders
+        } else if (shape === K.COLLIDER_SHAPE.CYLINDER || shape === K.COLLIDER_SHAPE.CAPSULE) {
+          const e = node && node.matrixWorld && node.matrixWorld.elements;
+          if (!e) continue;
+          const l0x = ir.data[off], l0y = ir.data[off + 1], l0z = ir.data[off + 2];
+          const l1x = ir.data[off + 3], l1y = ir.data[off + 4], l1z = ir.data[off + 5];
+          const sx = Math.hypot(e[0], e[1], e[2]) || 1;
+          const rad = Math.max(0.01, (ir.data[off + 6] || 0.05) * sx);
+          const p0x = e[0] * l0x + e[4] * l0y + e[8] * l0z + e[12];
+          const p0y = e[1] * l0x + e[5] * l0y + e[9] * l0z + e[13];
+          const p0z = e[2] * l0x + e[6] * l0y + e[10] * l0z + e[14];
+          const p1x = e[0] * l1x + e[4] * l1y + e[8] * l1z + e[12];
+          const p1y = e[1] * l1x + e[5] * l1y + e[9] * l1z + e[13];
+          const p1z = e[2] * l1x + e[6] * l1y + e[10] * l1z + e[14];
+          const dy = p1y - p0y;
+          let tMin = 0, tMax = 1;
+          if (Math.abs(dy) < 1e-6) {
+            if (p0y < bandLo - rad || p0y > bandHi + rad) continue;
+          } else {
+            const t0 = (bandLo - rad - p0y) / dy, t1 = (bandHi + rad - p0y) / dy;
+            tMin = Math.max(0, Math.min(t0, t1));
+            tMax = Math.min(1, Math.max(t0, t1));
+            if (tMin > tMax) continue;
+          }
+          const c0x = p0x + (p1x - p0x) * tMin, c0z = p0z + (p1z - p0z) * tMin;
+          const c1x = p0x + (p1x - p0x) * tMax, c1z = p0z + (p1z - p0z) * tMax;
+          out.push({ kind: 'segment2d', p0x: c0x, p0z: c0z, p1x: c1x, p1z: c1z, radius: rad, minY: y0, maxY: y1, climbable, noStep: baseNoStep });
+        } else if (shape === K.COLLIDER_SHAPE.SPHERE) {
+          const e = node && node.matrixWorld && node.matrixWorld.elements;
+          if (!e) continue;
+          const lx = ir.data[off], ly = ir.data[off + 1], lz = ir.data[off + 2];
+          const sx = Math.hypot(e[0], e[1], e[2]) || 1;
+          const rad = Math.max(0.01, (ir.data[off + 6] || 0.08) * sx);
+          const cxW = e[0] * lx + e[4] * ly + e[8] * lz + e[12];
+          const czW = e[2] * lx + e[6] * ly + e[10] * lz + e[14];
+          if (y1 < bandLo - rad || y0 > bandHi + rad) continue;
+          out.push({ kind: 'segment2d', p0x: cxW, p0z: czW, p1x: cxW, p1z: czW, radius: rad, minY: y0, maxY: y1, climbable, noStep: baseNoStep });
+        }
+      }
+      return out;
+    }
 
     function resolvePropColliders(root, moveInfo) {
       let floorY = 0;
@@ -2664,42 +2815,39 @@
       // Movement vector (identical formula to HK.FP.moveDirection)
       const fwdIn = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
       const strIn = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
-      const folMul = state._foliageMoveMult != null ? state._foliageMoveMult : 1.0;
-      const spd = (keys.ShiftLeft || keys.ShiftRight ? FP_K.runSpd : FP_K.walkSpd) * (state.crouch ? FP_K.crouchMul : 1.0) * folMul;
-
+      const isSprinting = !!(keys.ShiftLeft || keys.ShiftRight);
       let moving = false;
       let moveDirX = -Math.sin(state.yaw), moveDirZ = -Math.cos(state.yaw);
-      let stepDX = 0, stepDZ = 0;
       if (fwdIn !== 0 || strIn !== 0) {
         const len = Math.hypot(fwdIn, strIn);
         const fn = fwdIn / len, sn = strIn / len;
         const sinY = Math.sin(state.yaw), cosY = Math.cos(state.yaw);
         const mx = -sinY * fn + cosY * sn;
         const mz = -cosY * fn - sinY * sn;
-        stepDX = mx * spd * dt;
-        stepDZ = mz * spd * dt;
         moveDirX = mx;
         moveDirZ = mz;
         moving = true;
       }
 
-      // Circular studio turntable boundary (visible plinth top radius = 2.35m -> ZERO walking into empty void!)
-      let stageMaxPlayerR = 2.02;
+      const pbStage = window.HKRuntime && window.HKRuntime.physicsBridge;
+      const stageInfo = (pbStage && typeof pbStage.getStageBounds === 'function') ? pbStage.getStageBounds() : null;
+      const stageRadiusBase = (stageInfo && Number.isFinite(stageInfo.radius)) ? stageInfo.radius : 2.35;
+      // Circular studio turntable boundary unified via physicsBridge.getStageBounds()
+      let stageMaxPlayerR = Math.max(1.85, stageRadiusBase - 0.05 - FP_K.radius);
       if (root) {
         if (typeof root.userData.__fpStageRadius !== 'number') {
           const sb = new T.Box3().setFromObject(root);
           const propR = sb.isEmpty() ? 1.0 : Math.max(Math.abs(sb.min.x), Math.abs(sb.max.x), Math.abs(sb.min.z), Math.abs(sb.max.z));
-          root.userData.__fpStageRadius = propR > 2.35 ? Math.min(FP_K.floorLimit, propR + 1.15) : 2.30;
+          root.userData.__fpStageRadius = propR > stageRadiusBase ? Math.min(FP_K.floorLimit, propR + 1.15) : stageRadiusBase - 0.05;
         }
         stageMaxPlayerR = Math.max(1.85, root.userData.__fpStageRadius - FP_K.radius);
       }
       const clampPlayerToStage = () => {
-        // If grabbing a vehicle, keep BOTH player AND cart ahead of player strictly inside the visible 2.35m turntable!
         if (state.grabbed && state.grabbed.kind === 'vehicle' && state.grabbed.vSim) {
           const gDist = state.grabbed.vSim.grabDist || 0.92;
           const fx = -Math.sin(state.yaw), fz = -Math.cos(state.yaw);
           const cx = state.x + fx * gDist, cz = state.z + fz * gDist;
-          const maxCartR = Math.max(1.45, (root && root.userData.__fpStageRadius ? root.userData.__fpStageRadius : 2.30) - 0.46);
+          const maxCartR = Math.max(1.45, (root && root.userData.__fpStageRadius ? root.userData.__fpStageRadius : stageRadiusBase - 0.05) - 0.46);
           const cr = Math.hypot(cx, cz);
           if (cr > maxCartR && cr > 1e-4) {
             const k = maxCartR / cr;
@@ -2715,68 +2863,91 @@
         }
       };
 
-      // Anti-tunneling movement substepping (<= 0.07m per step -> thin chainFence panels can NEVER be tunneled!)
-      const moveDist = Math.hypot(stepDX, stepDZ);
-      const subSteps = Math.max(1, Math.min(6, Math.ceil(moveDist / 0.07)));
       let floorY = 0;
-      const swSim = root && root.userData && root.userData.__swingPhysics;
       let swSoftPass = null;
-      const moveVx = moving ? moveDirX * spd : 0;
-      const moveVz = moving ? moveDirZ * spd : 0;
-      for (let ss = 0; ss < subSteps; ss++) {
-        state.x += stepDX / subSteps;
-        state.z += stepDZ / subSteps;
-        clampPlayerToStage();
-        if (swSim && typeof swSim.bumpFromPlayer === 'function') {
-          const swRes = swSim.bumpFromPlayer(state.x, state.y, state.z, moveVx, moveVz, FP_K.radius, state.eyeH + FP_K.headClearance, dt / subSteps);
-          if (swRes) {
-            swSoftPass = swRes.softPassIds || null;
-            if (swRes.nudgeX || swRes.nudgeZ) {
-              state.x += swRes.nudgeX;
-              state.z += swRes.nudgeZ;
-              clampPlayerToStage();
+      const _pbContactApi = (window.HKRuntime && window.HKRuntime.physicsBridge) || null;
+      const _pbContactStep = (_pbContactApi && typeof _pbContactApi.stepPlayerContacts === 'function')
+        ? _pbContactApi.stepPlayerContacts.bind(_pbContactApi)
+        : null;
+
+      const applyFixedMove = (fdt) => {
+        const folMulNow = state._foliageMoveMult != null ? state._foliageMoveMult : 1.0;
+        const spdNow = (isSprinting ? FP_K.runSpeed : FP_K.walkSpeed) * (state.crouch ? FP_K.crouchMul : 1.0) * folMulNow;
+        const vxNow = moving ? moveDirX * spdNow : 0;
+        const vzNow = moving ? moveDirZ * spdNow : 0;
+        const dxNow = vxNow * fdt, dzNow = vzNow * fdt;
+        const playerHeight = state.crouch ? 0.85 : (FP_K.standEyeH + FP_K.headClearance);
+
+        if (moving && (Math.abs(dxNow) > 1e-7 || Math.abs(dzNow) > 1e-7)) {
+          if (_K_KCC && typeof _K_KCC.moveAndSlideKCC === 'function') {
+            const irNow = _ensureRootColliderIR(root);
+            const kccCols = _collectKccCollidersFromIR(irNow, state.y, playerHeight);
+            const kccRes = _K_KCC.moveAndSlideKCC(
+              { x: state.x, y: state.y, z: state.z, vy: state.vy || 0, radius: FP_K.radius, height: playerHeight },
+              dxNow, dzNow, kccCols,
+              { dt: fdt, skinWidth: 0.006, maxSlides: 4, stepHeight: FP_K.stepHeight, maxSlopeDeg: 45 }
+            );
+            if (kccRes && Number.isFinite(kccRes.x) && Number.isFinite(kccRes.z)) {
+              state.x = kccRes.x;
+              state.z = kccRes.z;
+              if (Number.isFinite(kccRes.floorY) && kccRes.floorY > floorY) floorY = kccRes.floorY;
+              if (kccRes.steppedUp && Number.isFinite(kccRes.y) && kccRes.y > state.y) state.y = kccRes.y;
             }
-            if (swRes.statusText) showToast('⛓️ ' + swRes.statusText, 1600);
+          } else {
+            state.x += dxNow;
+            state.z += dzNow;
           }
         }
-        const fy = resolvePropColliders(root, { moving, dirX: moveDirX, dirZ: moveDirZ, spd: moving ? spd : 0, swingSoftPass: swSoftPass });
+        clampPlayerToStage();
+
+        // Unified player contacts (swing + tabletop + foliage) via HKRuntime.physicsBridge.stepPlayerContacts
+        if (_pbContactStep) {
+          const stView = {
+            x: state.x, y: state.y, z: state.z,
+            vx: vxNow, vz: vzNow,
+            radius: FP_K.radius,
+            height: state.crouch ? 0.85 : FP_K.standEyeH,
+            isSprinting,
+          };
+          const cRes = _pbContactStep(stView, fdt);
+          if (cRes) {
+            if (cRes.moved && Number.isFinite(cRes.x) && Number.isFinite(cRes.z)) {
+              state.x = cRes.x;
+              state.z = cRes.z;
+            }
+            if (Number.isFinite(cRes.floorY) && cRes.floorY > floorY) floorY = cRes.floorY;
+            if (cRes.softPassIds) swSoftPass = cRes.softPassIds;
+            if (typeof cRes.moveMult === 'number') state._foliageMoveMult = cRes.moveMult;
+            if (cRes.swingToasts && cRes.swingToasts.length > 0 && (!state._swingToastT || (wxClock || 0) - state._swingToastT > 1.6)) {
+              state._swingToastT = wxClock || 0;
+              showToast(cRes.swingToasts[0], 1600);
+            }
+          } else {
+            state._foliageMoveMult = 1.0;
+          }
+        } else {
+          state._foliageMoveMult = 1.0;
+        }
+        clampPlayerToStage();
+
+        // Exact 3D tilted-OBB / climbable / vehicle-push / ref-wall fine solver
+        const fy = resolvePropColliders(root, { moving, dirX: moveDirX, dirZ: moveDirZ, spd: moving ? spdNow : 0, swingSoftPass: swSoftPass });
         if (fy > floorY) floorY = fy;
-      }
+      };
+
+      if (_fpKccAcc) _fpKccAcc.advance(dt, applyFixedMove);
+      else applyFixedMove(dt);
 
       if (root && root.userData && typeof root.userData.__tabletopExtraTick === 'function') root.userData.__tabletopExtraTick(dt);
       const tSim = root && root.userData && root.userData.__tabletopPhysics;
-      if (tSim) {
-        tSim.onEventToast = (msg) => showToast(msg, 2200);
-        if (typeof tSim.collidePlayer === 'function') {
-          const adj = tSim.collidePlayer(state.x, state.y, state.z, FP_K.radius, dt, moving ? spd : 0, moveDirX, moveDirZ);
-          if (adj) {
-            if (moving && adj.moved !== false) {
-              state.x = adj.x;
-              state.z = adj.z;
-              clampPlayerToStage();
-            }
-            if (typeof adj.floorY === 'number' && adj.floorY > floorY) {
-              floorY = adj.floorY;
-            }
-          }
-        }
-      }
+      if (tSim) tSim.onEventToast = (msg) => showToast(msg, 2200);
 
-      // Update GPU foliage player-parting uniform & step Pack 03 pure physical foliage reactions
+      // Update GPU foliage player-position uniform; foliage controller (via stepPlayerContacts) owns cfg/brush/mushroom uniforms
       if (window.HKWeatherUniforms) {
         if (!window.HKWeatherUniforms.uPlayerPos) {
           window.HKWeatherUniforms.uPlayerPos = { value: new T.Vector4(0, 0, 0, 0) };
         }
         window.HKWeatherUniforms.uPlayerPos.value.set(state.x, state.y, state.z, 0.95);
-      }
-      const folSim = root && root.userData && root.userData.__foliagePhysics;
-      if (folSim && typeof folSim.update === 'function') {
-        const vx = moving ? moveDirX * spd : 0;
-        const vz = moving ? moveDirZ * spd : 0;
-        const fRes = folSim.update(dt, state.x, state.y, state.z, vx, vz, FP_K.radius);
-        state._foliageMoveMult = (fRes && typeof fRes.moveMult === 'number') ? fRes.moveMult : 1.0;
-      } else {
-        state._foliageMoveMult = 1.0;
       }
 
       // Class A: Active ladder climbing (W/S moves smoothly up/down along live ladG slope; Space dismounts!)
@@ -3553,6 +3724,8 @@
       triggerPush,
       triggerUse,
       tossHeldItem,
+      getKccConstants: () => ({ walkSpeed: FP_K.walkSpeed, runSpeed: FP_K.runSpeed, standEyeH: FP_K.standEyeH, stepHeight: FP_K.stepHeight }),
+      kccConstants: () => ({ walkSpeed: FP_K.walkSpeed, runSpeed: FP_K.runSpeed, standEyeH: FP_K.standEyeH, stepHeight: FP_K.stepHeight }),
     };
   }
 

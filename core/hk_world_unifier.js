@@ -193,6 +193,11 @@
         }
       }
       const isDynamicProp = !!(root.userData.__vehiclePhysics || root.userData.__containerPhysics || root.userData.__tabletopPhysics || root.userData.__swingPhysics || root.userData.__hkPhysBody || root.userData.__hkDynamicBody || root.userData.spillableContainer || root.userData.hkTippable || isPortableHKProp(root));
+      if (pbSync && typeof pbSync.registerDynamicProp === 'function') {
+        if (isDynamicProp || root.userData.__foliagePhysics) {
+          pbSync.registerDynamicProp(root, { managedBy: 'world_unifier' });
+        }
+      }
 
       if (hasHollowOrDoor && ir && ir.count > 0) {
         _box3.setFromObject(root);
@@ -212,9 +217,6 @@
       }
 
       if (isDynamicProp) {
-        if (pbSync && typeof pbSync.registerDynamicProp === 'function') {
-          pbSync.registerDynamicProp(root, { managedBy: 'world_unifier' });
-        }
         // Keep fine-grained Collider IR entries (never collapse hollow containers/furniture into one solid brick!)
         const dynParts = [];
         if (ir && ir.count > 0) {
@@ -274,6 +276,7 @@
             _doorEntries.push({ id: did, root, ir, irIdx: ci, box: b, lastSig: '' });
             stats.hkPropDynamic++;
           } else {
+            b._isStaticHKProp = true;
             hkExactBoxes.push(b);
             stats.hkPropExact++;
           }
@@ -504,11 +507,11 @@
       _seatAnim = null;
       if (fp && s) {
         fp.x = s.standPos.x; fp.y = s.standPos.y; fp.z = s.standPos.z;
-        fp.eyeH = 1.62; fp.vy = 0; fp.onGround = true;
+        fp.eyeH = 1.48; fp.vy = 0; fp.onGround = true;
       }
       return true;
     }
-    _seatAnim = proto.createStandAnim(fp, s, { dur: 0.38, standEyeH: 1.62 });
+    _seatAnim = proto.createStandAnim(fp, s, { dur: 0.38, standEyeH: 1.48 });
     _toast(`正在起身离开「${s.seatName || '座椅'}」…`, 1200);
     return true;
   }
@@ -1510,9 +1513,10 @@
           }
         }
       }
-      // 15m 活跃簇跨载具/家具接触求解（仅在 >=2 活跃刚体时触发，零空转）
+      // 15m 活跃簇跨载具/静态墙接触求解（仅在有真实运动或周边静态墙时触发，零空转）
       if (_contactSolver) {
         const activeBodies = [];
+        const _wcTmp = { x: 0, z: 0 };
         for (let i = 0; i < _dynamicPropEntries.length; i++) {
           const ent = _dynamicPropEntries[i];
           if (!ent.vSim) continue;
@@ -1520,22 +1524,74 @@
           if (_v3A.distanceToSquared(_v3B) > 225) continue;
           const v = ent.vSim;
           if (Math.abs(v.vx) > 1e-4 || Math.abs(v.vz) > 1e-4 || v.grabbed) {
+            let cx = _v3B.x, cz = _v3B.z;
+            if (typeof v.getWorldCenterXZ === 'function') {
+              const wc = v.getWorldCenterXZ(_wcTmp) || _wcTmp;
+              cx = wc.x; cz = wc.z;
+            }
             activeBodies.push({
-              x: ent.root.position.x, z: ent.root.position.z,
-              hx: (v.halfW || 0.35), hz: (v.halfL || 0.55), yaw: ent.root.rotation.y || 0,
+              x: cx, z: cz,
+              hx: (v.halfW || 0.35), hz: (v.halfL || 0.55),
+              yaw: (v.yaw != null ? v.yaw : (ent.root.rotation.y || 0)),
               vx: v.vx || 0, vz: v.vz || 0, mass: v.mass || 18,
               layer: K.COLLISION_LAYER.VEHICLE, mask: K.COLLISION_MASK.VEHICLE, _ref: ent,
+              _startX: cx, _startZ: cz, _prevVx: v.vx || 0, _prevVz: v.vz || 0, _worldY: _v3B.y,
             });
           }
         }
-        if (activeBodies.length >= 2) {
-          _contactSolver.step(activeBodies, null, Math.min(dt || 0.016, 0.033));
+        // Gather nearby static wall boxes from the SpatialHash2D broadphase
+        const staticWalls = [];
+        if (_spatialHash && activeBodies.length > 0) {
+          const seenWall = new Set();
           for (let i = 0; i < activeBodies.length; i++) {
             const ab = activeBodies[i];
-            ab._ref.root.position.x = ab.x;
-            ab._ref.root.position.z = ab.z;
-            ab._ref.vSim.vx = ab.vx;
-            ab._ref.vSim.vz = ab.vz;
+            const reach = Math.max(ab.hx, ab.hz) + 1.2;
+            const q = _spatialHash.queryCircle(ab.x, ab.z, reach, [], false);
+            for (let qi = 0; qi < q.length; qi++) {
+              const sb = q[qi];
+              if (!sb || sb._suppressed || sb.isDynamic || seenWall.has(sb)) continue;
+              const bx0 = sb.minX != null ? sb.minX : sb.x0;
+              const bx1 = sb.maxX != null ? sb.maxX : sb.x1;
+              const bz0 = sb.minZ != null ? sb.minZ : sb.z0;
+              const bz1 = sb.maxZ != null ? sb.maxZ : sb.z1;
+              const by0 = sb.minY != null ? sb.minY : (sb.y0 != null ? sb.y0 : -1);
+              const by1 = sb.maxY != null ? sb.maxY : (sb.y1 != null ? sb.y1 : 4);
+              if (![bx0, bx1, bz0, bz1].every(Number.isFinite)) continue;
+              if (by1 < ab._worldY - 0.15 || by0 > ab._worldY + 1.45) continue;
+              seenWall.add(sb);
+              if (sb._obb2d && Number.isFinite(sb._obb2d.cx)) {
+                staticWalls.push({
+                  x: sb._obb2d.cx, z: sb._obb2d.cz,
+                  hx: sb._obb2d.hx, hz: sb._obb2d.hz,
+                  yaw: Math.atan2(sb._obb2d.sinY, sb._obb2d.cosY),
+                });
+              } else {
+                if (bx1 - bx0 < 1e-3 || bz1 - bz0 < 1e-3) continue;
+                staticWalls.push({
+                  x: (bx0 + bx1) * 0.5, z: (bz0 + bz1) * 0.5,
+                  hx: (bx1 - bx0) * 0.5, hz: (bz1 - bz0) * 0.5, yaw: 0,
+                });
+              }
+            }
+          }
+        }
+        if (activeBodies.length >= 2 || (activeBodies.length >= 1 && staticWalls.length > 0)) {
+          const simDt = Math.min(dt || 0.016, 0.033);
+          _contactSolver.step(activeBodies, staticWalls.length ? staticWalls : null, simDt);
+          for (let i = 0; i < activeBodies.length; i++) {
+            const ab = activeBodies[i];
+            const v = ab._ref.vSim;
+            // Solver already integrated prevVx * dt internally; apply only positional collision correction to rollG
+            const corrX = ab.x - (ab._startX + ab._prevVx * simDt);
+            const corrZ = ab.z - (ab._startZ + ab._prevVz * simDt);
+            if (typeof v.applyWorldCorrection === 'function') {
+              if (Math.abs(corrX) > 1e-6 || Math.abs(corrZ) > 1e-6) v.applyWorldCorrection(corrX, corrZ);
+            } else {
+              ab._ref.root.position.x += corrX;
+              ab._ref.root.position.z += corrZ;
+            }
+            v.vx = ab.vx;
+            v.vz = ab.vz;
           }
         }
       }

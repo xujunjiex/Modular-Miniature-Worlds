@@ -35,6 +35,7 @@ const sb = createHKThreeSandbox();
 const bundleFiles = [
   'core/hk_physics_kernel.js',
   'core/shared_props.js',
+  'core/runtime/tabletop_physics.js',
   'core/props/runtime/hk_bridge_water.js',
   'core/props/runtime/container_physics.js',
   ...manifest.packs.map((p) => p.file),

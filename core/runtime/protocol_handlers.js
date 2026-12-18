@@ -201,7 +201,7 @@
       fromX: fp.x, fromY: fp.y, fromZ: fp.z,
       fromEye: fp.eyeH, fromYaw: fp.yaw, fromPitch: fp.pitch,
       toX: tx, toY: ty, toZ: tz,
-      toEye: Number.isFinite(o.standEyeH) ? o.standEyeH : 1.62,
+      toEye: Number.isFinite(o.standEyeH) ? o.standEyeH : 1.48,
       toYaw: fp.yaw,
       toPitch: keepPitch,
       nextSeated: null,

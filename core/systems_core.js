@@ -745,6 +745,8 @@ animators.push((t) => {
 // [Module 4] Physics3D —— 轻量级 3D 刚体冲量物理内核 + 全图自动静态碰撞解算
 // ----------------------------------------------------------------------------
 const Physics3D = (() => {
+  // Stage 2 KCC diagnostics (double-collision skip visibility for parity scorecard / audits)
+  const kccDiag = { staticBoxSkipped: 0, staticBoxesScanned: 0, hkPropCollected: 0 };
   // 4A. 静态环境碰撞盒（手写关键建筑 + 自动场景树提取，100% 排除植被与通道！）
   const staticBoxes = [
     { x0: -6.22, x1:  1.58, y0: 0.0, y1: 7.6, z0: -6.25, z1: -5.88 },
@@ -1263,8 +1265,8 @@ const Physics3D = (() => {
 
   function addBody(obj, opts = {}) {
     if (!obj || (obj.userData && obj.userData.__hkStaticPreferred)) return null;
-    // [Single-Engine Ownership] 载具/推车已由 HKProps __vehiclePhysics 统一驱动，严禁 Physics3D 重复接管导致悬空与双引擎互殴
-    if (obj.userData && obj.userData.__vehiclePhysics) return null;
+    // [Single-Engine Ownership] 载具/桌面/容器已由 HKProps 对应专用物理引擎统一驱动，严禁 Physics3D 重复接管导致双引擎互殴
+    if (obj.userData && (obj.userData.__vehiclePhysics || obj.userData.__tabletopPhysics || obj.userData.__containerPhysics)) return null;
     if (obj.userData && obj.userData.__hkPhysBody) return obj.userData.__hkPhysBody;
     obj.userData = obj.userData || {};
     obj.userData.__hkDynamicBody = true;
@@ -1584,13 +1586,20 @@ const Physics3D = (() => {
       return resolveStaticCircle(ent, r, yBase, height);
     }
     const cols = [];
+    kccDiag.staticBoxSkipped = 0;
+    kccDiag.staticBoxesScanned = 0;
+    kccDiag.hkPropCollected = 0;
     const pad = Math.hypot(moveDX, moveDZ) + r + 0.6;
     const minQX = ent.x - pad, maxQX = ent.x + pad;
     const minQZ = ent.z - pad, maxQZ = ent.z + pad;
+    const pbKcc = window.HKRuntime && window.HKRuntime.physicsBridge;
     const py1 = yBase + height;
-    for (let i = 0; i < staticBoxes.length; i++) {
-      const c = staticBoxes[i];
+    const activeStaticBoxes = (this && Array.isArray(this.staticBoxes)) ? this.staticBoxes : staticBoxes;
+    for (let i = 0; i < activeStaticBoxes.length; i++) {
+      const c = activeStaticBoxes[i];
       if (!c || c._suppressed) continue;
+      if (c._isStaticHKProp && pbKcc && typeof pbKcc.collectWorldColliders === 'function') { kccDiag.staticBoxSkipped++; continue; }
+      kccDiag.staticBoxesScanned++;
       const cy0 = c.y0 != null ? c.y0 : c.minY;
       const cy1 = c.y1 != null ? c.y1 : c.maxY;
       const cx0 = c.x0 != null ? c.x0 : c.minX;
@@ -1616,9 +1625,9 @@ const Physics3D = (() => {
     // 同步纳入周边 HKProps 显式多原语碰撞体
     const dynPropCols = [];
     const nearTriggers = [];
-    const pbKcc = window.HKRuntime && window.HKRuntime.physicsBridge;
     if (pbKcc && typeof pbKcc.collectWorldColliders === 'function') {
       pbKcc.collectWorldColliders(dynPropCols, { nearX: ent.x, nearZ: ent.z, maxDist: 5.5, excludeDynamic: true, triggersOut: nearTriggers });
+      kccDiag.hkPropCollected = dynPropCols.length;
     } else if (Array.isArray(window.__HIKARI_PROP_COLLIDER_ROOTS) && window.HKProps && typeof window.HKProps.getWorldColliders === 'function') {
       for (const pr of window.__HIKARI_PROP_COLLIDER_ROOTS) {
         if (!pr || !pr.parent || !pr.visible || (pr.userData && pr.userData.__hkDynamicBody)) continue;
@@ -1709,7 +1718,7 @@ const Physics3D = (() => {
     return { hit: !!h0, nx: h0 ? h0.nx : 0, nz: h0 ? h0.nz : 0, floorY: res.floorY, steppedUp: res.steppedUp };
   }
 
-  return { bodies, staticBoxes, stairNoPropBoxes, buildStaticColliders, getFloorHeight, getFloorNormal, resolveStaticCircle, moveAndSlideKCC, resolveBodyStatic, addBody, wake, applyImpulse, step };
+  return { bodies, staticBoxes, stairNoPropBoxes, buildStaticColliders, getFloorHeight, getFloorNormal, resolveStaticCircle, moveAndSlideKCC, resolveBodyStatic, addBody, wake, applyImpulse, step, getKccDiag: () => ({ staticBoxSkipped: kccDiag.staticBoxSkipped, staticBoxesScanned: kccDiag.staticBoxesScanned, hkPropCollected: kccDiag.hkPropCollected }) };
 })();
 
 // 构建全图自动静态碰撞盒（必须在 batchStatic 之前执行！）
@@ -2815,11 +2824,22 @@ const InteractionSystem = (() => {
 // ----------------------------------------------------------------------------
 // [Module 6] FPController —— 第一人称角色控制器、防粘键、涉水特效与分材质脚步声
 // ----------------------------------------------------------------------------
+// 统一第一人称运动学常量 (Stage 2: 与 fp_studio_mode.js / protocol_handlers.js / hk_world_unifier.js 对齐)
+const FP_KCC = (() => {
+  const pb = window.HKRuntime && window.HKRuntime.physicsBridge;
+  const c = pb && typeof pb.getKccConstants === 'function' ? pb.getKccConstants() : null;
+  return {
+    walkSpeed: c && Number.isFinite(c.walkSpeed) ? c.walkSpeed : 3.3,
+    runSpeed: c && Number.isFinite(c.runSpeed) ? c.runSpeed : 5.0,
+    standEyeH: c && Number.isFinite(c.standEyeH) ? c.standEyeH : 1.48,
+    stepHeight: c && Number.isFinite(c.stepHeight) ? c.stepHeight : 0.34,
+  };
+})();
 const fp = {
   active: false,
   x: 4.2, y: 0.08, z: 4.8, vy: 0,
   yaw: 2.35, pitch: -0.04,
-  onGround: true, eyeH: 1.42, radius: 0.30, stepSmoothY: 0,
+  onGround: true, eyeH: FP_KCC.standEyeH, radius: 0.30, stepSmoothY: 0,
   held: null, dragging: false, lastX: 0, lastY: 0,
   egretFleeCD: 0, swingHitCD: 0, rustleCD: 0, stepDist: 0, lastT: 0,
 };
@@ -3161,7 +3181,7 @@ const FPController = (() => {
     if (fwd !== 0 || str !== 0) {
       const len = Math.hypot(fwd, str), fn = fwd / len, sn = str / len;
       const sinY = Math.sin(fp.yaw), cosY = Math.cos(fp.yaw);
-      const baseSpd = (keys['ShiftLeft'] || keys['ShiftRight']) ? 5.0 : 3.3;
+      const baseSpd = (keys['ShiftLeft'] || keys['ShiftRight']) ? FP_KCC.runSpeed : FP_KCC.walkSpeed;
       const speed = frozenIce ? baseSpd * 1.15 : (waterZone ? baseSpd * 0.74 : (inSnow ? baseSpd * 0.88 : baseSpd));
       tmvx = (-sinY * fn + cosY * sn) * speed;
       tmvz = (-cosY * fn - sinY * sn) * speed;
@@ -3248,7 +3268,35 @@ const FPController = (() => {
     }
     const _kccDX = fp.x - prevFpX, _kccDZ = fp.z - prevFpZ;
     fp.x = prevFpX; fp.z = prevFpZ;
-    Physics3D.moveAndSlideKCC(fp, _kccDX, _kccDZ, fp.radius, fp.y, fp.crouch ? 0.85 : 1.48, dt);
+    const _fpKccHeight = fp.crouch ? 0.85 : FP_KCC.standEyeH;
+    Physics3D.moveAndSlideKCC(fp, _kccDX, _kccDZ, fp.radius, fp.y, _fpKccHeight, dt);
+    // [Stage 2] Unified player-contact dispatch (swing/tabletop/foliage) shared with Studio fp_studio_mode.js
+    let _contactRes = null;
+    const _pbContacts = window.HKRuntime && window.HKRuntime.physicsBridge;
+    if (_pbContacts && typeof _pbContacts.stepPlayerContacts === 'function') {
+      fp._contactFloorY = -Infinity;
+      _contactRes = _pbContacts.stepPlayerContacts({
+        x: fp.x, y: fp.y, z: fp.z,
+        vx: mvx * moveSpdMul, vz: mvz * moveSpdMul,
+        radius: fp.radius, height: _fpKccHeight,
+        isSprinting: !!(keys['ShiftLeft'] || keys['ShiftRight']),
+      }, dt);
+      if (_contactRes) {
+        if (_contactRes.moved && Number.isFinite(_contactRes.x) && Number.isFinite(_contactRes.z)) {
+          fp.x = _contactRes.x; fp.z = _contactRes.z;
+        }
+        if (Number.isFinite(_contactRes.floorY)) fp._contactFloorY = _contactRes.floorY;
+        if (typeof _contactRes.moveMult === 'number' && Number.isFinite(_contactRes.moveMult)) {
+          fp._foliageMoveMult = Math.min(fp._foliageMoveMult != null ? fp._foliageMoveMult : 1.0, _contactRes.moveMult);
+        }
+        if (_contactRes.softPassIds) fp._swingSoftPassIds = _contactRes.softPassIds;
+        if (_contactRes.swingToasts && _contactRes.swingToasts.length > 0 && (!fp._swingToastT || t - fp._swingToastT > 1.6)) {
+          fp._swingToastT = t;
+          InteractionSystem.showToast('⛓️ ' + _contactRes.swingToasts[0], 1600);
+        }
+      }
+    }
+    const _foliageHandledByProp = !!(_contactRes && _contactRes.foliageHandled);
     // [Class 53] 实时向 HKWeatherUniforms 同步角色位置/速度，驱动工坊同款 GPU 植被分拨弯曲、落叶与菌菇微震！
     {
       const wx = window.HKWeatherUniforms;
@@ -3260,17 +3308,19 @@ const FPController = (() => {
         if (!wx.uBrushDrop) wx.uBrushDrop = { value: new T.Vector4(0, 0, -99, 0) };
         wx.uPlayerPos.value.set(fp.x, fp.y, fp.z, 0.95);
         wx.uPlayerVel.value.set(mvx, mvz, pSpd, Math.atan2(mvz, mvx));
-        wx.uFoliageCfg.value.set(0.82, 0.0, 1.35, 1.0);
-        const nowW = wx.uWindTime ? wx.uWindTime.value : t;
-        if (fp._touchedBrushDrop && pSpd > 0.15 && (!fp._brushDropT || nowW - fp._brushDropT > 4.5)) {
-          fp._brushDropT = nowW;
-          wx.uBrushDrop.value.set(fp.x, fp.z, nowW, 1.0);
-        }
-        if (fp._touchedMushroom && pSpd > 0.15 && (!fp._mushHitT || nowW - fp._mushHitT > 2.4)) {
-          fp._mushHitT = nowW;
-          if (!wx.uMushroomHit) wx.uMushroomHit = { value: new T.Vector4(0, -99, 0, -99) };
-          const mc = fp._touchedMushroom;
-          wx.uMushroomHit.value.set((mc.x0 + mc.x1) * 0.5, (mc.y0 + mc.y1) * 0.5, (mc.z0 + mc.z1) * 0.5, nowW);
+        if (!_foliageHandledByProp) {
+          wx.uFoliageCfg.value.set(0.82, 0.0, 1.35, 1.0);
+          const nowW = wx.uWindTime ? wx.uWindTime.value : t;
+          if (fp._touchedBrushDrop && pSpd > 0.15 && (!fp._brushDropT || nowW - fp._brushDropT > 4.5)) {
+            fp._brushDropT = nowW;
+            wx.uBrushDrop.value.set(fp.x, fp.z, nowW, 1.0);
+          }
+          if (fp._touchedMushroom && pSpd > 0.15 && (!fp._mushHitT || nowW - fp._mushHitT > 2.4)) {
+            fp._mushHitT = nowW;
+            if (!wx.uMushroomHit) wx.uMushroomHit = { value: new T.Vector4(0, -99, 0, -99) };
+            const mc = fp._touchedMushroom;
+            wx.uMushroomHit.value.set((mc.x0 + mc.x1) * 0.5, (mc.y0 + mc.y1) * 0.5, (mc.z0 + mc.z1) * 0.5, nowW);
+          }
         }
       }
     }
@@ -3348,7 +3398,11 @@ const FPController = (() => {
         }
       }
     }
-    const floorY = Physics3D.getFloorHeight(fp.x, fp.z, fp.y);
+    let floorY = Physics3D.getFloorHeight(fp.x, fp.z, fp.y);
+    if (Number.isFinite(fp._contactFloorY) && fp._contactFloorY > floorY && fp._contactFloorY <= fp.y + 0.48) {
+      floorY = fp._contactFloorY;
+    }
+    fp._contactFloorY = -Infinity;
     const nWater = (typeof window.__northWaterInfo === 'function') ? window.__northWaterInfo(fp.x, fp.z, fp.y) : null;
     const waterDepth = nWater ? (nWater.waterY - floorY) : 0;
     const inLowPipeNow = (fp.x > 10.65 && fp.x < 12.15 && fp.z < -7.08 && fp.z > -17.55 && fp.y < -1.45);
@@ -3512,7 +3566,7 @@ const FPController = (() => {
     }
 
     // 纯手动蹲伏眼高 + 水下潜伏柔和眼高
-    const targetEyeH = fp.crouch ? 0.78 : (fp.inSwim ? 1.25 : 1.48);
+    const targetEyeH = fp.crouch ? 0.78 : (fp.inSwim ? 1.25 : FP_KCC.standEyeH);
     fp.eyeH = mix(fp.eyeH, targetEyeH, Math.min(1, dt * 10.0));
     const walkBob = fp.inSwim ? Math.sin(t * 2.6) * 0.035 : (stepSpd > 0.2 && fp.onGround ? Math.sin(t * 9.5) * (fp.crouch ? 0.016 : 0.032) : 0);
     fpCamera.position.set(fp.x, fp.y + fp.eyeH + (fp.stepSmoothY || 0) + walkBob, fp.z);
@@ -5298,7 +5352,7 @@ const SnowDioramaSystem = (() => {
 })();
 
 // 统一导出全部 12 大高内聚低耦合模块，方便后续直接拆分为独立文件！
-window.__hkWorldRuntime = { fpCamera, camera, controls, heldSlot, dynProps, scene: (typeof scene !== 'undefined' ? scene : null), FPController, Physics3D, InteractionSystem };
+window.__hkWorldRuntime = { fpCamera, camera, controls, heldSlot, dynProps, scene: (typeof scene !== 'undefined' ? scene : null), FPController, Physics3D, InteractionSystem, kccConstants: FP_KCC };
 window.Hikarizaka = {
   TimeSystem, AudioEngine, VFXSystem, AssetRegistry, Physics3D, InteractionSystem, FPController,
   WorldState, NarrativeCodex, WeatherSystem, WildlifeSystem, AmbientSoundscape, SnowDioramaSystem,

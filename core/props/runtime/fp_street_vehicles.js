@@ -25,6 +25,20 @@
   const HKP = window.HKProps;
   if (!T || !HKP) return;
 
+  // Centralized Studio host compatibility shim (keeps gameplay code host-agnostic; World uses HKRuntime.physicsBridge)
+  function _getStudioHost() { return window.__hkStudio || null; }
+  function _refreshStudioColliders() {
+    const st = _getStudioHost();
+    if (st && typeof st.refreshColliders === 'function') st.refreshColliders();
+  }
+  function _getStageBounds() {
+    const pb = window.HKRuntime && window.HKRuntime.physicsBridge;
+    if (pb && typeof pb.getStageBounds === 'function') return pb.getStageBounds();
+    return _getStudioHost()
+      ? { kind: 'studio', radius: 2.35, furnitureRadius: 2.8, floorY: 0 }
+      : { kind: 'world', minX: -20, maxX: 36, minZ: -35, maxZ: 28 };
+  }
+
   function _getTier(root, weathering) {
     const m = (root && root.name || '').match(/_T([0-3])\b/);
     if (m) return parseInt(m[1], 10);
@@ -1218,9 +1232,7 @@
               body.tiltVel = 1.6;
               sim._syncTransform(body);
               sim.bindBodyColliders(body, root.userData.colliders, { prefix: 'dyn_vm' });
-              if (window.__hkStudio && typeof window.__hkStudio.refreshColliders === 'function') {
-                window.__hkStudio.refreshColliders();
-              }
+              _refreshStudioColliders();
             }
           }
           return resT;
@@ -1606,7 +1618,7 @@
   // in staged background slices right after startup so first-time prop switching has ZERO GLSL compile stutter!
   function _warmupStudioShaders() {
     if (!window.HIKARI_PROP_STUDIO_MODE) return;
-    const st = window.__hkStudio;
+    const st = _getStudioHost();
     if (!st || !st.renderer || !st.scene || !st.camera || typeof HKP.buildById !== 'function') {
       setTimeout(_warmupStudioShaders, 150);
       return;
@@ -2273,6 +2285,29 @@
                 const i1 = Math.min(_TILT_SAMPLES, i0 + 1);
                 const frac = f - i0;
                 return tbl[i0] + (tbl[i1] - tbl[i0]) * frac;
+              },
+              getWorldCenterXZ(out) {
+                rollG.updateWorldMatrix(true, false);
+                const e = rollG.matrixWorld.elements;
+                const res = out || {};
+                res.x = e[12]; res.z = e[14];
+                return res;
+              },
+              applyWorldCorrection(dx, dz) {
+                if (!rollG || !Number.isFinite(dx) || !Number.isFinite(dz)) return;
+                const parent = rollG.parent || r;
+                parent.updateWorldMatrix(true, false);
+                const qInv = new T.Quaternion();
+                parent.getWorldQuaternion(qInv);
+                qInv.invert();
+                const v = new T.Vector3(dx, 0, dz).applyQuaternion(qInv);
+                const pe = parent.matrixWorld.elements;
+                const sx = Math.hypot(pe[0], pe[1], pe[2]) || 1;
+                const sz = Math.hypot(pe[8], pe[9], pe[10]) || 1;
+                rollG.position.x += v.x / sx;
+                rollG.position.z += v.z / sz;
+                if (typeof rollG.updateWorldMatrix === 'function') rollG.updateWorldMatrix(false, false);
+                else rollG.updateMatrixWorld(true);
               },
               pushPitch: sp.pushPitch || 0,
               pushLiftY: sp.pushLiftY || 0,
@@ -3317,9 +3352,7 @@
                   this.mountBody(body, it.pos, it.yaw || 0);
                 }
                 this.getTotalMass();
-                if (window.__hkStudio && typeof window.__hkStudio.refreshColliders === 'function') {
-                  window.__hkStudio.refreshColliders();
-                }
+                _refreshStudioColliders();
               },
               resetAll() {
                 this.grabbed = false;
@@ -3332,9 +3365,7 @@
                 rollG.rotation.set(0, 0, 0);
                 if (this.cargoZone) this.loadCargoPreset(this.currentPreset || this.cargoZone.defaultPreset);
                 r.updateMatrixWorld(true);
-                if (window.__hkStudio && typeof window.__hkStudio.refreshColliders === 'function') {
-                  window.__hkStudio.refreshColliders();
-                }
+                _refreshStudioColliders();
               },
               spillContainerToTabletop() {
                 if (this._spilledContainer) return;
@@ -3483,13 +3514,26 @@
                 let targetX = playerX + fwdX * this.grabDist;
                 let targetZ = playerZ + fwdZ * this.grabDist;
                 let impactDv = 0;
-                if (window.__hkStudio) {
+                const _pushStage = _getStageBounds();
+                const _preClampX = targetX, _preClampZ = targetZ;
+                if (_pushStage && _pushStage.kind === 'studio') {
                   const cartHalfL = isCartStd ? 0.46 : (vName === 'flatCart' ? 0.42 : (vName === 'wheelbarrow' ? 0.48 : 0.30));
-                  const maxStageCartR = 2.28 - cartHalfL;
+                  const maxStageCartR = (Number.isFinite(_pushStage.radius) ? _pushStage.radius : 2.35) - 0.07 - cartHalfL;
                   const tRad = Math.hypot(targetX, targetZ);
                   if (tRad > maxStageCartR) {
                     const k = maxStageCartR / tRad;
                     targetX *= k; targetZ *= k;
+                    impactDv = Math.hypot(this.vx, this.vz);
+                  }
+                } else if (_pushStage) {
+                  const margin = 0.40;
+                  if (Number.isFinite(_pushStage.minX) && Number.isFinite(_pushStage.maxX)) {
+                    targetX = Math.max(_pushStage.minX + margin, Math.min(_pushStage.maxX - margin, targetX));
+                  }
+                  if (Number.isFinite(_pushStage.minZ) && Number.isFinite(_pushStage.maxZ)) {
+                    targetZ = Math.max(_pushStage.minZ + margin, Math.min(_pushStage.maxZ - margin, targetZ));
+                  }
+                  if (Math.abs(targetX - _preClampX) > 1e-4 || Math.abs(targetZ - _preClampZ) > 1e-4) {
                     impactDv = Math.hypot(this.vx, this.vz);
                   }
                 }
@@ -3551,9 +3595,7 @@
                 const cSim = r.userData && r.userData.__containerPhysics;
                 if (cSim && typeof cSim.wake === 'function') cSim.wake();
                 r.updateMatrixWorld(true);
-                if (window.__hkStudio && typeof window.__hkStudio.refreshColliders === 'function') {
-                  window.__hkStudio.refreshColliders();
-                }
+                _refreshStudioColliders();
                 return true;
               },
               updateCarried(dt, targetX, targetY, targetZ, targetYaw, swayZ = 0) {
@@ -3595,6 +3637,8 @@
                 const _fid = (typeof window !== 'undefined' && window.__HIKARI_FRAME_ID) || 0;
                 if (_fid && this.__hkLastTickFrame === _fid) return;
                 if (_fid) this.__hkLastTickFrame = _fid;
+                const _stage = _getStageBounds();
+                const _isStudioStage = !!(_stage && _stage.kind === 'studio');
                 if (this.kickNoShuntT > 0) this.kickNoShuntT = Math.max(0, this.kickNoShuntT - dt);
                 if (rollG.rotation.order !== 'YXZ') rollG.rotation.order = 'YXZ';
                 if ((isCartStd || isHandBasket || isBasketStack) && r.userData && r.userData.__containerPhysics) {
@@ -3619,9 +3663,7 @@
                   }
                   this.syncMountedCargo();
                   r.updateMatrixWorld(true);
-                  if (window.__hkStudio && typeof window.__hkStudio.refreshColliders === 'function') {
-                    window.__hkStudio.refreshColliders();
-                  }
+                  _refreshStudioColliders();
                   return;
                 }
 
@@ -3706,9 +3748,7 @@
                   rollG.rotation.set(this.tilt, this.yaw, this.pitch);
                   this.syncMountedCargo(dt);
                   r.updateMatrixWorld(true);
-                  if (window.__hkStudio && typeof window.__hkStudio.refreshColliders === 'function') {
-                    window.__hkStudio.refreshColliders();
-                  }
+                  _refreshStudioColliders();
                   return;
                 }
 
@@ -3744,9 +3784,9 @@
                   rollG.position.x += this.vx * dt;
                   rollG.position.z += this.vz * dt;
 
-                  if (window.__hkStudio) {
+                  if (_isStudioStage) {
                     const cartHalfLU = isCartStd ? 0.46 : (vName === 'flatCart' ? 0.42 : (vName === 'wheelbarrow' ? 0.48 : 0.30));
-                    const maxStageCartRU = 2.28 - cartHalfLU;
+                    const maxStageCartRU = (Number.isFinite(_stage.radius) ? _stage.radius : 2.35) - 0.07 - cartHalfLU;
                     const rDist = Math.hypot(rollG.position.x, rollG.position.z);
                     if (rDist > maxStageCartRU) {
                       const nx = -rollG.position.x / rDist;
@@ -3769,7 +3809,7 @@
                       }
                     }
                   } else if (!(r.userData && r.userData.__hkWaterFloating)) {
-                    // Main World: resolve against real static world colliders & full-world bounds (zero 2.28m studio cage!)
+                    // Main World: resolve against real static world colliders & unified stage bounds (zero 2.28m studio cage!)
                     r.updateMatrixWorld(true);
                     const wP = new T.Vector3();
                     rollG.getWorldPosition(wP);
@@ -3785,17 +3825,20 @@
                       const resB = pbW.resolveCircleCollisions(entW, vRad, wP.y + 0.12, wP.y + 1.05, { ignoreRoot: r, nearX: wP.x, nearZ: wP.z, maxDist: 4.0 });
                       if (resB && resB.hit) { hitW = true; hNx = resB.nx; hNz = resB.nz; }
                     }
-                    const maxZW = entW.x >= 19.55 ? 24.80 : 17.50;
-                    if (entW.x < -19.20) { entW.x = -19.20; hitW = true; hNx = 1; hNz = 0; }
-                    else if (entW.x > 34.80) { entW.x = 34.80; hitW = true; hNx = -1; hNz = 0; }
-                    if (entW.z < -33.50) { entW.z = -33.50; hitW = true; hNx = 0; hNz = 1; }
-                    else if (entW.z > maxZW) { entW.z = maxZW; hitW = true; hNx = 0; hNz = -1; }
+                    if (_stage && Number.isFinite(_stage.minX) && Number.isFinite(_stage.maxX) && Number.isFinite(_stage.minZ) && Number.isFinite(_stage.maxZ)) {
+                      const margin = 0.80;
+                      const minX = _stage.minX + margin, maxX = _stage.maxX - margin;
+                      const minZ = _stage.minZ + margin, maxZ = _stage.maxZ - margin;
+                      if (entW.x < minX) { entW.x = minX; hitW = true; hNx = 1; hNz = 0; }
+                      else if (entW.x > maxX) { entW.x = maxX; hitW = true; hNx = -1; hNz = 0; }
+                      if (entW.z < minZ) { entW.z = minZ; hitW = true; hNx = 0; hNz = 1; }
+                      else if (entW.z > maxZ) { entW.z = maxZ; hitW = true; hNx = 0; hNz = -1; }
+                    }
                     if (hitW) {
                       const dxW = entW.x - wP.x, dzW = entW.z - wP.z;
+                      if (typeof this.applyWorldCorrection === 'function') this.applyWorldCorrection(dxW, dzW);
                       const ryR = r.rotation ? (r.rotation.y || 0) : 0;
                       const cR = Math.cos(ryR), sR = Math.sin(ryR);
-                      rollG.position.x += dxW * cR - dzW * sR;
-                      rollG.position.z += dxW * sR + dzW * cR;
                       const lNx = hNx * cR - hNz * sR;
                       const lNz = hNx * sR + hNz * cR;
                       if (window.HKPhysicsKernel && typeof window.HKPhysicsKernel.resolveWallGlancingSlide === 'function') {
@@ -3830,7 +3873,7 @@
                 const cargoSettled = this.settleMountedCargo(dt) || cargoInertial;
                 // 4.5) Main World real terrain grounding & vertical gravity (never float in mid-air!)
                 let worldFloorOffY = 0;
-                if (!window.__hkStudio && !(r.userData && r.userData.__hkWaterFloating)) {
+                if (!_isStudioStage && !(r.userData && r.userData.__hkWaterFloating)) {
                   const pbG = window.HKRuntime && window.HKRuntime.physicsBridge;
                   const p3dG = (window.__hkWorldRuntime && window.__hkWorldRuntime.Physics3D) || window.Physics3D;
                   const qY = (pbG && typeof pbG.querySurfaceY === 'function')
@@ -3875,7 +3918,7 @@
                   const restY = this.getGroundRestY(this.tilt);
                   const pitchRatio = this.pushPitch ? Math.abs(this.pitch / this.pushPitch) : 0;
                   const minLocalY = worldFloorOffY + Math.max(restY, pitchRatio * this.pushLiftY);
-                  if (window.__hkStudio || (r.userData && r.userData.__hkWaterFloating)) {
+                  if (_isStudioStage || (r.userData && r.userData.__hkWaterFloating)) {
                     rollG.position.y = Math.max(restY, pitchRatio * this.pushLiftY);
                   } else if (rollG.position.y < minLocalY) {
                     rollG.position.y = minLocalY;
@@ -3885,15 +3928,11 @@
                   const cSim = r.userData && r.userData.__containerPhysics;
                   if (cSim && typeof cSim.wake === 'function') cSim.wake();
                   r.updateMatrixWorld(true);
-                  if (window.__hkStudio && typeof window.__hkStudio.refreshColliders === 'function') {
-                    window.__hkStudio.refreshColliders();
-                  }
+                  _refreshStudioColliders();
                 } else if (cargoSettled) {
                   this.syncMountedCargo(0);
                   r.updateMatrixWorld(true);
-                  if (window.__hkStudio && typeof window.__hkStudio.refreshColliders === 'function') {
-                    window.__hkStudio.refreshColliders();
-                  }
+                  _refreshStudioColliders();
                 }
               },
             };
@@ -4009,7 +4048,9 @@
     }
 
     const _bindModeAClick = () => {
-      const studio = window.__hkStudio;
+      const bindStage = _getStageBounds();
+      if (!bindStage || bindStage.kind !== 'studio') return;
+      const studio = _getStudioHost();
       const dom = studio && studio.renderer && studio.renderer.domElement;
       if (!dom) { setTimeout(_bindModeAClick, 250); return; }
       if (dom.__hkModeADoorBound) return;
@@ -4019,7 +4060,7 @@
         if (ev.button !== 0) return;
         if (window.__hkFP && window.__hkFP.active) return;
         if (Math.hypot(ev.clientX - _downX, ev.clientY - _downY) > 6) return;
-        const st = window.__hkStudio;
+        const st = _getStudioHost();
         const root = st && st.getRoot ? st.getRoot() : null;
         const cam = st && st.camera;
         if (!root || !cam) return;

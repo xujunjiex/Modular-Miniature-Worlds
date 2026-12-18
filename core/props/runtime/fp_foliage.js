@@ -19,6 +19,24 @@
   const HKP = window.HKProps;
   if (!T || !HKP) return;
 
+  function _getStudioHost() { return window.__hkStudio || null; }
+  function _getStudioElectronic(root) {
+    const st = _getStudioHost();
+    return (st && typeof st.getElectronic === 'function' && st.getElectronic()) || (root && root.userData && root.userData.electronic) || null;
+  }
+  function _findRefWall(root) {
+    const st = _getStudioHost();
+    if (st && st.holder && typeof st.holder.getObjectByName === 'function') {
+      const w = st.holder.getObjectByName('studio_ref_wall');
+      if (w) return w;
+    }
+    const sc = (root && root.parent && root.parent.isScene)
+      ? root.parent
+      : (window.scene || (st && st.scene) || null);
+    if (sc && typeof sc.getObjectByName === 'function') return sc.getObjectByName('studio_ref_wall');
+    return null;
+  }
+
   const SPORE_GEO = new T.IcosahedronGeometry(0.0085, 0);
 
   function getFoliageProfile(propId, variant, opts) {
@@ -183,8 +201,8 @@
       wx.uFoliageCfg.value.set(this.profile.maxBend, this.profile.archetype, yTopWorld, 1.0);
 
       let wallSet = false;
-      if (this.profile.wallMode && window.__hkStudio && window.__hkStudio.holder) {
-        const refWall = window.__hkStudio.holder.getObjectByName('studio_ref_wall');
+      if (this.profile.wallMode) {
+        const refWall = _findRefWall(root);
         if (refWall && refWall.visible) {
           refWall.updateMatrixWorld(true);
           if (this.profile.wallMode === 'corner') {
@@ -319,7 +337,7 @@
           }
           // Full leaf shower ONLY on heavy sprint impact!
           if (isSprint) {
-            const el = (window.__hkStudio && window.__hkStudio.getElectronic && window.__hkStudio.getElectronic()) || (root.userData && root.userData.electronic);
+            const el = _getStudioElectronic(root);
             if (el) {
               try { if (typeof el.trigger === 'function') el.trigger(); else if (typeof el.onTrigger === 'function') el.onTrigger(el); } catch (_) {}
             }
@@ -373,7 +391,7 @@
           }
         }
         if (!this._insideBrush && this.propId === 'riverbankProps' && this.variant !== 'driftwood') {
-          const el = (window.__hkStudio && window.__hkStudio.getElectronic && window.__hkStudio.getElectronic()) || (root.userData && root.userData.electronic);
+          const el = _getStudioElectronic(root);
           if (el) {
             try { if (typeof el.trigger === 'function') el.trigger(); else if (typeof el.onTrigger === 'function') el.onTrigger(el); } catch (_) {}
           }
@@ -408,6 +426,8 @@
       }
       if (!root.userData.__foliagePhysics) {
         root.userData.__foliagePhysics = new FoliagePhysicsController(root, propId, variant, opts);
+        const pb = window.HKRuntime && window.HKRuntime.physicsBridge;
+        if (pb && typeof pb.registerDynamicProp === 'function') pb.registerDynamicProp(root);
       }
       root.userData.noKeyInteract = true;
     }

@@ -24,6 +24,7 @@ const sb = createHKThreeSandbox();
 const bundleFiles = [
   'core/hk_physics_kernel.js',
   'core/shared_props.js',
+  'core/runtime/tabletop_physics.js',
   'core/props/runtime/hk_bridge_water.js',
   'core/props/runtime/container_physics.js',
   ...manifest.packs.map((p) => p.file),
@@ -202,8 +203,8 @@ assert(totalColliders > 2000, `Unexpectedly low collider count: ${totalColliders
   assert(fpSrc.includes('__hkCrossSolver'), 'Live cross-island UnifiedContactSolver hook missing in fp_studio_mode.js');
   const fcSrc = fs.readFileSync(path.join(ROOT, 'core/props/runtime/fp_containers.js'), 'utf8');
   assert(!fcSrc.includes('y0: -b.meta.halfH'), 'Legacy x/z/r/y0/y1 dialect regressed in fp_containers.js');
-  const afSrc = fs.readFileSync(path.join(ROOT, 'core/props/atomic_food_drink.js'), 'utf8');
-  assert(afSrc.includes('b.attachment.sync(b, this.root, T)'), 'Live AttachmentConstraint.sync missing in atomic_food_drink.js');
+  const afSrc = fs.readFileSync(path.join(ROOT, 'core/runtime/tabletop_physics.js'), 'utf8');
+  assert(afSrc.includes('b.attachment.sync(b, this.root, T)'), 'Live AttachmentConstraint.sync missing in core/runtime/tabletop_physics.js');
 }
 
 
