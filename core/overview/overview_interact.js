@@ -196,20 +196,24 @@
   function findPropRoot(obj) {
     let cur = obj;
     let best = null;
+    let sourceBest = null;
     while (cur) {
       const ud = cur.userData;
       if (ud && ud.hkPortable && !ud.__hkHeld) return cur;
+      // Authoritative lifecycle prop root (never let a stamped composite wrapper above it hijack resolution)
+      if (ud && ud.__hkLifecycleId) return cur;
       if (ud && (
-        ud.__hkLifecycleId || ud.propSource || ud.electronic || ud.electronicInteract || ud.electronicFX ||
+        ud.electronic || ud.electronicInteract || ud.electronicFX ||
         (Array.isArray(ud.interactables) && ud.interactables.length) ||
         (Array.isArray(ud.pickupables) && ud.pickupables.length) ||
         ud.hkPortable || ud.seatSpec || ud.handsetTether || ud.containerSpec
       )) {
         best = cur;
       }
+      if (ud && ud.propSource) sourceBest = cur;
       cur = cur.parent;
     }
-    return best;
+    return best || sourceBest;
   }
 
   function _findInteractTag(hitObject, root) {
@@ -410,9 +414,9 @@
     if (!dom || typeof dom.getBoundingClientRect !== 'function') return null;
     const rect = dom.getBoundingClientRect();
     if (!rect.width || !rect.height) return null;
+    const rc = _ensureRaycaster();
     _ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     _ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
-    const rc = _ensureRaycaster();
     rc.camera = _camera;
     rc.near = 0.05;
     rc.far = 400;

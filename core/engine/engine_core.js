@@ -274,7 +274,8 @@ function toon(color, options = {}) {
     transparent: !!transparent,
     opacity: _opacitySafe,
   });
-  if (noSnow && paint === 'plain' && !wind) { if (_tKey) _toonMatCache.set(_tKey, material); return material; }
+  // [Clean overview material unification] Every MeshToonMaterial (including noSnow plain)
+  // shares the single paint_unified_v1 program; never bypass onBeforeCompile.
   const paintModeVal = _PAINT_MODE_ID[paint] || 0;
   const windAmpVal = Number(wind) || 0;
   const noSnowVal = noSnow ? 1.0 : 0.0;

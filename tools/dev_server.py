@@ -97,7 +97,13 @@ def render_modular_index_html(zones_param: str = "") -> str:
     shell_head = (ROOT / SHELL_HEAD_FILE).read_text(encoding="utf-8")
     all_metas = load_all_zone_metas()
     all_zone_ids = [z["id"] for z in manifest.get("zones", [])]
-    valid_ids = set(all_zone_ids)
+    # Template-only zones (templateOnly=true) are not in the merged 8-zone manifest,
+    # but must still be directly loadable via /?zones=99_template_demo.
+    known_zone_ids = list(all_zone_ids)
+    for zm in all_metas:
+        if zm.get("id") and zm["id"] not in known_zone_ids:
+            known_zone_ids.append(zm["id"])
+    valid_ids = set(known_zone_ids)
 
     requested = [s.strip() for s in (zones_param or "").split(",") if s.strip()]
     is_subset = bool(requested)
@@ -105,7 +111,7 @@ def render_modular_index_html(zones_param: str = "") -> str:
         wanted = [z for z in requested if z in valid_ids]
         if not wanted:
             wanted = list(all_zone_ids)
-        active_ids = [zid for zid in all_zone_ids if zid in set(wanted)]
+        active_ids = [zid for zid in known_zone_ids if zid in set(wanted)]
     else:
         active_ids = list(all_zone_ids)
     active_ids = active_ids or list(all_zone_ids)

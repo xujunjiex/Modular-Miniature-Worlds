@@ -1117,7 +1117,7 @@
         const isLeaf = (i % 2 === 1);
         let pm;
         if (isLeaf) {
-          pm = new T.Mesh(_leafGeo, _leafMats[Math.floor(Math.random() * _leafMats.length)].clone());
+          pm = new T.Mesh(_leafGeo, HKP.cloneToonMaterial(_leafMats[Math.floor(Math.random() * _leafMats.length)]));
           pm.material.side = T.DoubleSide;
           pm.rotation.z = chuteAng;
         } else {

@@ -1904,7 +1904,7 @@
         new T.Vector2(0.034, -0.545),
       ];
       mesh(new T.LatheGeometry(outerShadePts, 24), greenShadeMat, hangPivot, true, true);
-      const pInnerMat = whiteEnamel.clone();
+      const pInnerMat = HKP.cloneToonMaterial(whiteEnamel);
       pInnerMat.emissive = new T.Color(0xffc864); pInnerMat.emissiveIntensity = 0;
       const innerReflectPts = [
         new T.Vector2(0.220, -0.635), new T.Vector2(0.152, -0.600),

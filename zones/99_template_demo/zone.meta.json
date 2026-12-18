@@ -1,0 +1,50 @@
+{
+  "id": "99_template_demo",
+  "num": 99,
+  "name": "零核心改动无限扩展模板演示区",
+  "templateOnly": true,
+  "bounds": {
+    "x": [
+      -6,
+      6
+    ],
+    "z": [
+      -6,
+      6
+    ],
+    "baseY": -4.75,
+    "streetY": 0.055
+  },
+  "uses": [],
+  "propPacks": [
+    "street_municipal",
+    "containers_debris",
+    "foliage_erosion"
+  ],
+  "defaultCamera": {
+    "pos": [
+      14.0,
+      12.0,
+      18.0
+    ],
+    "target": [
+      0.0,
+      1.0,
+      0.0
+    ],
+    "zoom": 1.6
+  },
+  "seams": {},
+  "color": "#a8d8b9",
+  "status": "template",
+  "assetsDir": "assets/",
+  "assetsManifest": "assets.manifest.json",
+  "entry": "layout.js",
+  "wildlifeSpawns": [],
+  "spawnPoint": {
+    "x": 0.0,
+    "y": 0.1,
+    "z": 0.0,
+    "yaw": 0.0
+  }
+}

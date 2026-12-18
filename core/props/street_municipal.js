@@ -2097,7 +2097,7 @@
       const rim = torus(targetG, accentMat, 0, -0.052, 0, 0.240, 0.010, 20);
       rim.rotation.x = Math.PI * 0.5;
       // 内侧浅白反光内碗（独立实例材质，通电时仅内碗暖亮，绝不穿透照亮绿色金属盖顶！）
-      const innerBowlMat = innerReflectMat.clone();
+      const innerBowlMat = HKP.cloneToonMaterial(innerReflectMat);
       const innerCone = mesh(new T.ConeGeometry(0.226, 0.102, 18, 1, true), innerBowlMat, targetG, false, true);
       innerCone.position.y = -0.002;
       // 陶瓷灯座
@@ -4977,7 +4977,7 @@
       lg.add(new T.Mesh(new T.TubeGeometry(armCurve, 16, 0.0072, 8, false), ironMat));
       const sy = underHood ? -0.010 : 0.036;
       const sz = underHood ? 0.205 : 0.225;
-      const outerShadeMat = shadeMat.clone();
+      const outerShadeMat = HKP.cloneToonMaterial(shadeMat);
       outerShadeMat.side = T.FrontSide;
       if (outerShadeMat.emissive) { outerShadeMat.emissive.setHex(0x000000); outerShadeMat.emissiveIntensity = 0; }
       const shade = new T.Mesh(new T.ConeGeometry(0.068, 0.044, 16, 1, true), outerShadeMat);

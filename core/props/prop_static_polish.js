@@ -846,7 +846,7 @@
         upperCollar.castShadow = true; upperCollar.receiveShadow = true;
         bodyG.add(upperCollar);
         // 3) Middle cylindrical arc with exact rear cutout matching 0.23m door width (zero side gaps!)
-        const redDouble = redMat.clone();
+        const redDouble = HKP.cloneToonMaterial(redMat);
         redDouble.side = T.DoubleSide;
         const halfGap = Math.asin(0.112 / 0.21); // ~0.562 rad each side of -Z
         const midArc = new T.Mesh(

@@ -4868,7 +4868,8 @@ function toon(color, options = {}) {
     transparent: !!transparent,
     opacity: _opacitySafe,
   });
-  if (noSnow && paint === 'plain' && !wind) { if (_tKey) _toonMatCache.set(_tKey, material); return material; }
+  // [Clean overview material unification] Every MeshToonMaterial (including noSnow plain)
+  // shares the single paint_unified_v1 program; never bypass onBeforeCompile.
   const paintModeVal = _PAINT_MODE_ID[paint] || 0;
   const windAmpVal = Number(wind) || 0;
   const noSnowVal = noSnow ? 1.0 : 0.0;
@@ -6798,6 +6799,255 @@ const glowStemMat = toon(0xd8efe6);
     getPreset,
     getWeatherTarget,
   };
+})(typeof window !== 'undefined' ? window : globalThis);
+
+/**
+ * Spec 05 controlled local light budget governor shared by Prop Studio, Main World,
+ * split previews and the world host sandbox:
+ *   - Hysteresis band (18m enter / 22m exit) around the orbit focus (controls.target)
+ *     so studio showcase lights are never culled by a distant orbit camera.
+ *   - Hard budget of at most 6 active local PointLight/SpotLight (plus pinned flashlight).
+ *   - Smooth proportional fade-in / fade-out in overview/world mode (no boundary pops).
+ *   - Tracks RectAreaLight / decay < 1.5 violations for strict parity gates.
+ * Exposes window.HKLightBudgetGovernor + HKRuntime.lightGovernor.
+ */
+(function installHKLightBudgetGovernor(global) {
+  'use strict';
+
+  const TT = (typeof T !== 'undefined')
+    ? T
+    : (global.THREE || (global.DioramaThree && global.DioramaThree.THREE));
+  const HKRuntime = (global.HKRuntime = global.HKRuntime || {});
+  const isStudio = !!(global.HIKARI_STAGE_CONFIG && global.HIKARI_STAGE_CONFIG.kind === 'studio');
+  const MAX_ACTIVE = 6;
+  const ENTER_DIST_SQ = 18.0 * 18.0;
+  const EXIT_DIST_SQ = 22.0 * 22.0;
+  const TAU_SEC = 0.25;
+
+  const stats = {
+    mode: isStudio ? 'studio' : 'world',
+    initialized: false,
+    maxActive: MAX_ACTIVE,
+    maxActiveBudget: MAX_ACTIVE,
+    activeCount: 0,
+    activeLocalLights: 0,
+    totalLocalLights: 0,
+    rectAreaLights: 0,
+    lowDecayLights: 0,
+    flashlightPinned: false,
+    maxLightDelta: 0,
+    registeredLights: 0,
+  };
+
+  const _registered = new Set();
+  let _records = [];
+  let _activeScene = null;
+  let _lastCollectAt = -Infinity;
+  const _focus = TT ? new TT.Vector3() : { x: 0, y: 0, z: 0 };
+
+  function _resolveScene(target) {
+    if (target && typeof target.traverse === 'function') return target;
+    if (global.scene && typeof global.scene.traverse === 'function') return global.scene;
+    try {
+      if (typeof scene !== 'undefined' && scene && typeof scene.traverse === 'function') return scene;
+    } catch (_e) {}
+    if (global.__hkStudio && global.__hkStudio.scene && typeof global.__hkStudio.scene.traverse === 'function') {
+      return global.__hkStudio.scene;
+    }
+    return null;
+  }
+
+  function registerLight(light, cfg) {
+    if (!light) return light;
+    _registered.add(light);
+    stats.registeredLights = _registered.size;
+    if (cfg && cfg.zoneId && light.userData) {
+      light.userData.__hkZoneLight = light.userData.__hkZoneLight || cfg.zoneId;
+    }
+    return light;
+  }
+
+  function collectLocalLights(targetScene) {
+    const sc = _resolveScene(targetScene) || _activeScene;
+    if (!sc) return stats;
+    _activeScene = sc;
+    _records = [];
+    stats.rectAreaLights = 0;
+    stats.lowDecayLights = 0;
+    const flash = global.fpFlashlight || null;
+    sc.traverse((o) => {
+      if (!o) return;
+      if (o.isRectAreaLight) stats.rectAreaLights++;
+      if (!o.isPointLight && !o.isSpotLight) return;
+      if (o.decay != null && o.decay < 1.5) stats.lowDecayLights++;
+      const initial = Number(o.intensity) || 0;
+      _records.push({
+        light: o,
+        targetIntensity: initial,
+        lastApplied: initial,
+        weight: initial > 0.001 ? 1.0 : 0.0,
+        inBand: false,
+        isFlashlight: o === flash,
+        distSq: 0,
+        pos: TT ? new TT.Vector3() : { x: 0, y: 0, z: 0 },
+      });
+    });
+    stats.totalLocalLights = _records.length;
+    stats.initialized = true;
+    _lastCollectAt = _nowMs();
+    return stats;
+  }
+
+  function _nowMs() {
+    return (typeof performance !== 'undefined' && typeof performance.now === 'function')
+      ? performance.now()
+      : Date.now();
+  }
+
+  function _resolveFocus(activeCam, opts) {
+    if (opts && opts.origin) {
+      _focus.set(Number(opts.origin.x) || 0, Number(opts.origin.y) || 0, Number(opts.origin.z) || 0);
+      return;
+    }
+    const ctrls = (global.__hkStudio && global.__hkStudio.controls)
+      || (typeof controls !== 'undefined' ? controls : null);
+    if (ctrls && ctrls.target) {
+      _focus.set(Number(ctrls.target.x) || 0, Number(ctrls.target.y) || 0, Number(ctrls.target.z) || 0);
+      return;
+    }
+    if (activeCam && typeof activeCam.getWorldPosition === 'function') {
+      activeCam.getWorldPosition(_focus);
+      return;
+    }
+    if (global.HKOverviewCamera && global.HKOverviewCamera.controls && global.HKOverviewCamera.controls.target) {
+      const t = global.HKOverviewCamera.controls.target;
+      _focus.set(Number(t.x) || 0, Number(t.y) || 0, Number(t.z) || 0);
+      return;
+    }
+    _focus.set(0, 0, 0);
+  }
+
+  function tick(dt, activeCam, opts) {
+    const cdt = Math.min(0.1, Math.max(0.001, Number(dt) || 0.016));
+    const now = _nowMs();
+    if (!_activeScene || now - _lastCollectAt > 350) collectLocalLights();
+    if (!_records.length) {
+      stats.activeCount = 0;
+      stats.activeLocalLights = 0;
+      return stats;
+    }
+    _resolveFocus(activeCam, opts);
+    const isStudioHost = stats.mode === 'studio';
+    const blend = Math.min(1, 1 - Math.exp(-cdt / TAU_SEC));
+
+    const candidates = [];
+    let pinnedCount = 0;
+    stats.flashlightPinned = false;
+    stats.maxLightDelta = 0;
+
+    for (let i = 0; i < _records.length; i++) {
+      const rec = _records[i];
+      const L = rec.light;
+      if (!L) continue;
+      const currentI = Number(L.intensity) || 0;
+      if (Math.abs(currentI - rec.lastApplied) > 1e-4) rec.targetIntensity = currentI;
+      if (rec.isFlashlight) {
+        if (rec.targetIntensity > 0.001) {
+          pinnedCount++;
+          stats.flashlightPinned = true;
+        }
+        rec.lastApplied = rec.targetIntensity;
+        L.intensity = rec.targetIntensity;
+        continue;
+      }
+      if (typeof L.getWorldPosition === 'function' && rec.pos && rec.pos.set) L.getWorldPosition(rec.pos);
+      else if (rec.pos) {
+        rec.pos.x = (L.position && L.position.x) || 0;
+        rec.pos.y = (L.position && L.position.y) || 0;
+        rec.pos.z = (L.position && L.position.z) || 0;
+      }
+      const dx = rec.pos.x - _focus.x, dy = rec.pos.y - _focus.y, dz = rec.pos.z - _focus.z;
+      rec.distSq = dx * dx + dy * dy + dz * dz;
+      if (!rec.inBand && rec.distSq <= ENTER_DIST_SQ) rec.inBand = true;
+      else if (rec.inBand && rec.distSq > EXIT_DIST_SQ) rec.inBand = false;
+      if (rec.inBand && rec.targetIntensity > 0.001) candidates.push(i);
+    }
+
+    candidates.sort((a, b) => _records[a].distSq - _records[b].distSq);
+    const remainSlots = Math.max(0, MAX_ACTIVE - pinnedCount);
+    const chosen = new Set();
+    for (let k = 0; k < Math.min(remainSlots, candidates.length); k++) chosen.add(candidates[k]);
+
+    let activeCount = pinnedCount;
+    for (let i = 0; i < _records.length; i++) {
+      const rec = _records[i];
+      if (rec.isFlashlight || !rec.light) continue;
+      const wantOn = chosen.has(i);
+      const targetW = wantOn ? 1.0 : 0.0;
+      let nextW = isStudioHost ? targetW : (rec.weight + (targetW - rec.weight) * blend);
+      if (!isStudioHost && Math.abs(nextW - rec.weight) > 0.12) {
+        nextW = rec.weight + Math.sign(nextW - rec.weight) * 0.12;
+      }
+      let nextI = rec.targetIntensity * nextW;
+      if (!isStudioHost) {
+        const maxStep = Math.max(0.12, Math.abs(rec.targetIntensity) * 0.12);
+        if (Math.abs(nextI - rec.lastApplied) > maxStep) {
+          nextI = rec.lastApplied + Math.sign(nextI - rec.lastApplied) * maxStep;
+        }
+      }
+      if (nextI < 0.002 && !wantOn) nextI = 0;
+      const deltaW = Math.abs(nextW - rec.weight);
+      if (deltaW > stats.maxLightDelta) stats.maxLightDelta = deltaW;
+      rec.weight = nextW;
+      rec.lastApplied = nextI;
+      rec.light.intensity = nextI;
+      if (nextI > 0.001) activeCount++;
+    }
+
+    if (activeCount > MAX_ACTIVE) {
+      let excess = activeCount - MAX_ACTIVE;
+      for (let i = _records.length - 1; i >= 0 && excess > 0; i--) {
+        const rec = _records[i];
+        if (!rec.isFlashlight && !chosen.has(i) && rec.light && rec.light.intensity > 0.001) {
+          rec.light.intensity = 0;
+          rec.lastApplied = 0;
+          rec.weight = 0;
+          excess--;
+          activeCount--;
+        }
+      }
+    }
+    stats.activeCount = activeCount;
+    stats.activeLocalLights = activeCount;
+    return stats;
+  }
+
+  function getStats() {
+    return {
+      mode: stats.mode,
+      initialized: stats.initialized,
+      maxActive: MAX_ACTIVE,
+      maxActiveBudget: MAX_ACTIVE,
+      activeCount: stats.activeCount,
+      activeLocalLights: stats.activeLocalLights,
+      totalLocalLights: stats.totalLocalLights,
+      rectAreaLights: stats.rectAreaLights,
+      lowDecayLights: stats.lowDecayLights,
+      flashlightPinned: stats.flashlightPinned,
+      maxLightDelta: stats.maxLightDelta,
+      registeredLights: stats.registeredLights,
+    };
+  }
+
+  const api = {
+    registerLight,
+    collectLocalLights,
+    tick,
+    getStats,
+    resolveScene: _resolveScene,
+  };
+  global.HKLightBudgetGovernor = api;
+  HKRuntime.lightGovernor = api;
 })(typeof window !== 'undefined' ? window : globalThis);
 
 // === [CORE:core/engine/uniform_bus.js] ===
@@ -8779,20 +9029,24 @@ function batchStatic(roots) {
   function findPropRoot(obj) {
     let cur = obj;
     let best = null;
+    let sourceBest = null;
     while (cur) {
       const ud = cur.userData;
       if (ud && ud.hkPortable && !ud.__hkHeld) return cur;
+      // Authoritative lifecycle prop root (never let a stamped composite wrapper above it hijack resolution)
+      if (ud && ud.__hkLifecycleId) return cur;
       if (ud && (
-        ud.__hkLifecycleId || ud.propSource || ud.electronic || ud.electronicInteract || ud.electronicFX ||
+        ud.electronic || ud.electronicInteract || ud.electronicFX ||
         (Array.isArray(ud.interactables) && ud.interactables.length) ||
         (Array.isArray(ud.pickupables) && ud.pickupables.length) ||
         ud.hkPortable || ud.seatSpec || ud.handsetTether || ud.containerSpec
       )) {
         best = cur;
       }
+      if (ud && ud.propSource) sourceBest = cur;
       cur = cur.parent;
     }
-    return best;
+    return best || sourceBest;
   }
 
   function _findInteractTag(hitObject, root) {
@@ -8993,9 +9247,9 @@ function batchStatic(roots) {
     if (!dom || typeof dom.getBoundingClientRect !== 'function') return null;
     const rect = dom.getBoundingClientRect();
     if (!rect.width || !rect.height) return null;
+    const rc = _ensureRaycaster();
     _ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     _ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
-    const rc = _ensureRaycaster();
     rc.camera = _camera;
     rc.near = 0.05;
     rc.far = 400;
@@ -9210,19 +9464,9 @@ function batchStatic(roots) {
     { x0: -5.58, x1: -3.22, y0: 0.0, y1: 1.5, z0:  4.22, z1:  5.72 }, // 旧红车
     // （自动贩卖机已接入 HKProps v3.1 动态碰撞体，不再硬编码旧方块）
     { x0: 15.20, x1: 18.60, y0: 0.0, y1: 1.8, z0:  4.65, z1:  8.65 }, // 坠落残桥
-    { x0: -7.25, x1: 19.50, y0: -4.4, y1: -0.8, z0: 7.42, z1: 7.85 }, // 地铁背墙
-    { x0: -6.82, x1: -5.42, y0: -3.9, y1: -1.5, z0: 15.10, z1: 15.32 },
-    { x0: -4.12, x1: -1.68, y0: -3.9, y1: -1.5, z0: 15.10, z1: 15.32 },
-    { x0: -0.38, x1:  1.02, y0: -3.9, y1: -1.5, z0: 15.10, z1: 15.32 },
-    { x0: -6.82, x1: -5.42, y0: -3.9, y1: -1.5, z0: 17.28, z1: 17.50 },
-    { x0: -4.12, x1: -1.68, y0: -3.9, y1: -1.5, z0: 17.28, z1: 17.50 },
-    { x0: -0.38, x1:  1.02, y0: -3.9, y1: -1.5, z0: 17.28, z1: 17.50 },
-    { x0:  0.88, x1:  1.12, y0: -3.9, y1: -1.5, z0: 15.10, z1: 17.50 },
-    // 第1节车厢西端与贯通幌门洞左右门垛（中间 z: 15.74..16.86 彻底留空通行！）
-    { x0: -6.88, x1: -6.68, y0: -3.9, y1: -1.5, z0: 15.10, z1: 15.72 },
-    { x0: -6.88, x1: -6.68, y0: -3.9, y1: -1.5, z0: 16.88, z1: 17.50 },
-    { x0: -7.56, x1: -6.76, y0: -3.9, y1: -1.5, z0: 15.10, z1: 15.62 },
-    { x0: -7.56, x1: -6.76, y0: -3.9, y1: -1.5, z0: 16.98, z1: 17.50 },
+    // 04_south_park_subway 全部建筑外壳静态盒已迁移至 zones/04_south_park_subway/layout.js 自注册（core 零硬编码）
+    // 03_viaduct_rail 东延段地铁背墙（04 区背墙由 zone04 layout 自注册）
+    { x0: 14.80, x1: 19.50, y0: -4.4, y1: -0.8, z0: 7.42, z1: 7.85 },
     { x0: -0.52, x1:  0.10, y0: -4.4, y1: -1.2, z0: -7.25, z1:  1.55 },
     { x0: -7.25, x1:  0.10, y0: -4.4, y1: -1.2, z0:  1.18, z1:  1.60 },
     { x0: -3.72, x1: -2.58, y0: -4.4, y1: -1.2, z0: -3.68, z1: -2.52 },
@@ -9238,29 +9482,10 @@ function batchStatic(roots) {
     { x0: 11.58, x1: 12.28, y0: 0.15, y1: 1.45, z0: -3.28, z1: -1.85 }, // 1F L型吧台竖段
     { x0:  8.12, x1: 10.68, y0: 0.15, y1: 2.05, z0: -5.95, z1: -5.54 }, // 1F 后墙咖啡柜薄背板（前架敞开可拾取）
     // （楼梯禁物改由 Physics3D.stairNoPropBoxes 专拦动态刚体，彻底撤除挡住楼梯下方的地面大蓝盒！）
-    // 公园围墙、电话亭、滑梯与地铁入口护墙/通风井
-    { x0: -6.95, x1: -3.88, y0: 0.0, y1: 0.95, z0:  9.00, z1:  9.30 },
-    { x0: -0.28, x1:  2.98, y0: 0.0, y1: 0.95, z0:  9.00, z1:  9.30 },
-    { x0: -7.05, x1: -6.78, y0: 0.0, y1: 0.95, z0:  9.10, z1: 14.10 },
-    // （电话亭已升级为 HKProps v3.1 真中空 3 面薄墙 + 动态开门碰撞，严禁再放实心方块堵死入口！）
-    // [HKProps Single Source of Truth] 04_south_park_subway 滑梯已由 HKProps.buildParkSlide 10 原语碰撞体接管
-    { x0:  4.22, x1:  9.00, y0: 0.0, y1: 1.10, z0:  8.38, z1:  8.66 }, // 地铁口北矮墙
-    { x0:  4.22, x1:  9.00, y0: 0.0, y1: 1.10, z0: 11.14, z1: 11.42 }, // 地铁口南矮墙
-    { x0:  8.76, x1:  9.06, y0: 0.0, y1: 1.10, z0:  8.40, z1: 11.40 }, // 地铁口东矮墙
-    { x0:  5.05, x1:  8.55, y0: 0.0, y1: 1.10, z0: 13.85, z1: 15.75 }, // 地铁通风井
-    // 地铁地下检票护栏、关闭的红色闸机（仅留第 2 通道 x: 11.50..12.18 自动开门通行！）、站务亭、立柱与长椅
-    { x0: -7.20, x1:  8.60, y0: -3.4, y1: -2.1, z0: 11.34, z1: 11.56 }, // 检票西护栏
-    { x0:  9.00, x1: 10.30, y0: -3.4, y1: -1.4, z0: 10.74, z1: 12.16 }, // 站务亭
-    { x0: 10.72, x1: 11.50, y0: -3.4, y1: -2.1, z0: 10.80, z1: 12.10 }, // 关闭的 1 号红闸机！
-    { x0: 12.18, x1: 13.78, y0: -3.4, y1: -2.1, z0: 10.80, z1: 12.10 }, // 关闭的 3、4 号红闸机！
-    { x0: 13.85, x1: 19.45, y0: -3.4, y1: -2.1, z0: 11.34, z1: 11.56 }, // 检票东护栏
-    { x0:  9.80, x1: 12.30, y0: -3.4, y1: -1.8, z0:  7.80, z1:  8.32 }, // 自动售票机
-    { x0: -5.75, x1: -5.25, y0: -3.4, y1: -0.8, z0: 12.30, z1: 12.80 },
-    { x0: -1.85, x1: -1.35, y0: -3.4, y1: -0.8, z0: 12.30, z1: 12.80 },
-    { x0:  2.05, x1:  2.55, y0: -3.4, y1: -0.8, z0: 12.30, z1: 12.80 },
-    { x0:  5.95, x1:  6.45, y0: -3.4, y1: -0.8, z0: 12.30, z1: 12.80 },
-    { x0:  9.85, x1: 10.35, y0: -3.4, y1: -0.8, z0: 12.30, z1: 12.80 },
-    { x0: 13.75, x1: 14.25, y0: -3.4, y1: -0.8, z0: 12.30, z1: 12.80 },
+    // 04_south_park_subway 公园低墙 / 地铁口护墙与通风井 / 检票护栏与闸机 / 站务亭 / 售票机 / 站台 6 立柱
+    // 全部外壳静态盒已迁移至 zones/04_south_park_subway/layout.js 自注册（core 零硬编码）
+    // 03_viaduct_rail 东延段检票东护栏与东端立柱
+    { x0: 14.80, x1: 19.40, y0: -3.32, y1: -2.40, z0: 11.39, z1: 11.51 },
     { x0: 17.65, x1: 18.15, y0: -3.4, y1: -0.8, z0: 12.30, z1: 12.80 },
     // （02_east_shops 地下室工作台与橡木酒桶已升级为 HKProps v3.2 显式多原语碰撞，移除旧硬编码块！）
     // [v3.3 贴合阶梯斜板碰撞体] 原建筑与东楼全部楼梯均仅包裹阶梯斜板厚度，彻底释放楼梯下方净空通行空间！
@@ -9363,9 +9588,27 @@ function batchStatic(roots) {
   let _built = false;
   let _sceneRef = null;
 
+  function _boxInSplitBounds(b) {
+    if (!b) return false;
+    const sb = window.__HIKARI_SPLIT_ACTIVE_BOUNDS;
+    if (!sb || !Number.isFinite(sb.x0) || !Number.isFinite(sb.x1) || !Number.isFinite(sb.z0) || !Number.isFinite(sb.z1)) return true;
+    const x0 = Number.isFinite(b.x0) ? b.x0 : b.minX;
+    const x1 = Number.isFinite(b.x1) ? b.x1 : b.maxX;
+    const z0 = Number.isFinite(b.z0) ? b.z0 : b.minZ;
+    const z1 = Number.isFinite(b.z1) ? b.z1 : b.maxZ;
+    if (!Number.isFinite(x0) || !Number.isFinite(x1) || !Number.isFinite(z0) || !Number.isFinite(z1)) return false;
+    return x1 > sb.x0 + 0.05 && x0 < sb.x1 - 0.05 && z1 > sb.z0 + 0.05 && z0 < sb.z1 - 0.05;
+  }
+
   function _drainPending() {
     if (window.HikarizakaZoneAPI && typeof window.HikarizakaZoneAPI._drainStaticBoxes === 'function') {
       try { window.HikarizakaZoneAPI._drainStaticBoxes(staticBoxes); } catch (_e) {}
+    }
+    const sb = window.__HIKARI_SPLIT_ACTIVE_BOUNDS;
+    if (sb && Number.isFinite(sb.x0)) {
+      for (let i = staticBoxes.length - 1; i >= 0; i--) {
+        if (!_boxInSplitBounds(staticBoxes[i])) staticBoxes.splice(i, 1);
+      }
     }
   }
   function _resolveGlobals() {
@@ -9796,7 +10039,7 @@ function batchStatic(roots) {
     if (_staticBuilt) return;
     _staticBuilt = true;
     _disposeGroupChildren(grpStatic);
-    const boxes = staticBoxes.filter((b) => b && !b._suppressed && !b._isStaticHKProp);
+    const boxes = staticBoxes.filter((b) => b && !b._suppressed && !b._isStaticHKProp && _boxInSplitBounds(b));
     _mergedBoxes(boxes, 0x38bdf8, 0x0284c7, 0.10, grpStatic);
     const el = document.getElementById('clCntFP');
     if (el) {
@@ -9880,8 +10123,9 @@ function batchStatic(roots) {
     if (_hkBuilt && _hkCount === boxes.length) return;
     _hkBuilt = true; _hkCount = boxes.length;
     _disposeGroupChildren(grpHK);
-    const solid = boxes.filter((b) => b && !b.aquaticPass);
-    const aqua = boxes.filter((b) => b && b.aquaticPass);
+    const inBounds = boxes.filter((b) => b && _boxInSplitBounds(b));
+    const solid = inBounds.filter((b) => !b.aquaticPass);
+    const aqua = inBounds.filter((b) => b.aquaticPass);
     const c1 = _mergedBoxes(solid, 0x22ff88, 0x16a34a, 0.16, grpHK);
     const c2 = _mergedBoxes(aqua, 0x2dd4bf, 0x0d9488, 0.08, grpHK);
     const el = document.getElementById('clCntHK');
@@ -11346,6 +11590,16 @@ function batchStatic(roots) {
     if (!mat.userData) mat.userData = {};
     if (noSnow) mat.userData.noSnow = true;
     return mat;
+  }
+
+  // Material.clone() drops custom onBeforeCompile / customProgramCacheKey; preserve the
+  // unified paint_unified_v1 shader contract on every cloned toon material.
+  function cloneToonMaterial(src) {
+    if (!src || typeof src.clone !== 'function') return src;
+    const c = src.clone();
+    if (typeof src.onBeforeCompile === 'function') c.onBeforeCompile = src.onBeforeCompile;
+    if (typeof src.customProgramCacheKey === 'function') c.customProgramCacheKey = src.customProgramCacheKey;
+    return c;
   }
 
   const CANONICAL_MOUNT_TYPES = ['ground', 'surface', 'wall', 'ceiling', 'water'];
@@ -13002,6 +13256,7 @@ function batchStatic(roots) {
     quantizeWeathering,
     makeWeatheredMat,
     makeToonMat,
+    cloneToonMaterial,
     makePrintTex,
     makePrintMat,
     exactWorldBounds,
@@ -14020,7 +14275,7 @@ function batchStatic(roots) {
     wg.addColorStop(1, '#cfc3a8');
     wctx.fillStyle = wg; wctx.fillRect(0, 0, 64, 128);
     const wTex = new T.CanvasTexture(wc); wTex.colorSpace = T.SRGBColorSpace;
-    const waxMat = new T.MeshToonMaterial({ map: wTex, color: 0xffffff });
+    const waxMat = HKP.makeToonMat({ map: wTex, color: 0xffffff });
 
     // 车削熔蜡轮廓（顶部带微凹熔蜡池）
     const waxPts = [
@@ -14190,7 +14445,7 @@ function batchStatic(roots) {
     basePos.set(pos.array);
     geo.computeVertexNormals();
 
-    const mat = opts.material ? opts.material.clone() : new T.MeshToonMaterial({ color: 0xb82e24 });
+    const mat = opts.material ? HKP.cloneToonMaterial(opts.material) : HKP.makeToonMat({ color: 0xb82e24 });
     mat.side = T.DoubleSide;
     const m = new T.Mesh(geo, mat);
     m.castShadow = true;
@@ -15745,7 +16000,7 @@ const EM = {
       new T.Vector2(0.0145, 0.171),
     ];
     const glassGeo = new T.LatheGeometry(pts, 20);
-    const glassMat = new T.MeshToonMaterial({
+    const glassMat = HKP.makeToonMat({
       color: tier >= 2 ? 0xd8e2de : 0xeef7f9,
       transparent: true,
       opacity: variant === 'emptyBottle' ? 0.42 : 0.34,
@@ -15789,7 +16044,7 @@ const EM = {
         new T.Vector2(0.000, 0.146),
       ];
       const liqGeo = new T.LatheGeometry(liqPts, 18);
-      const liqMat = new T.MeshToonMaterial({ color: cfg.liquid });
+      const liqMat = HKP.makeToonMat({ color: cfg.liquid });
       const liqMesh = new T.Mesh(liqGeo, liqMat);
       liqMesh.castShadow = true;
       liquidG.add(liqMesh);
@@ -15834,12 +16089,12 @@ const EM = {
     const tier = opts.tier ?? 1;
     const withSpigot = !!opts.withSpigot;
     const sprungHoop = !!opts.sprungHoop;
-    const staveMat = new T.MeshToonMaterial({ map: _iwPlankTex(seed, tier, 0x764c2c, 12, true), color: 0xffffff, side: T.DoubleSide });
-    const lidMat   = new T.MeshToonMaterial({ map: _iwPlankTex(seed + 3, tier, 0x6e4728, 5, false), color: 0xffffff, side: T.DoubleSide });
-    const palMat   = new T.MeshToonMaterial({ map: _iwPlankTex(seed + 7, tier, 0x5f4a34, 4, false), color: 0xffffff });
-    const ironMat  = new T.MeshToonMaterial({ map: _iwMetalTex(seed + 13, tier, 0x33373b), color: 0xffffff });
-    const brassMat = new T.MeshToonMaterial({ map: _iwMetalTex(seed + 19, tier, 0xc49c4a), color: 0xffffff });
-    const brassDarkMat = new T.MeshToonMaterial({ map: _iwMetalTex(seed + 23, Math.min(3, tier + 1), 0x8f6b2c), color: 0xffffff });
+    const staveMat = HKP.makeToonMat({ map: _iwPlankTex(seed, tier, 0x764c2c, 12, true), color: 0xffffff, side: T.DoubleSide });
+    const lidMat   = HKP.makeToonMat({ map: _iwPlankTex(seed + 3, tier, 0x6e4728, 5, false), color: 0xffffff, side: T.DoubleSide });
+    const palMat   = HKP.makeToonMat({ map: _iwPlankTex(seed + 7, tier, 0x5f4a34, 4, false), color: 0xffffff });
+    const ironMat  = HKP.makeToonMat({ map: _iwMetalTex(seed + 13, tier, 0x33373b), color: 0xffffff });
+    const brassMat = HKP.makeToonMat({ map: _iwMetalTex(seed + 19, tier, 0xc49c4a), color: 0xffffff });
+    const brassDarkMat = HKP.makeToonMat({ map: _iwMetalTex(seed + 23, Math.min(3, tier + 1), 0x8f6b2c), color: 0xffffff });
 
     // 顶/底对称双内壁折边（彻底修复倒地横躺时底端面透视穿帮！）
     const wallPts = [
@@ -15924,8 +16179,8 @@ const EM = {
       bg.rotation.z = Math.PI * 0.5;
       bg.position.set(0.35, 0.355, 0);
       const cradleG = group(bodyG, 0, 0, 0, 'oakCradle');
-      const crWood = new T.MeshToonMaterial({ map: _iwPlankTex(seed + 41, tier, 0x6b4728, 4, false), color: 0xffffff });
-      const crDark = new T.MeshToonMaterial({ color: tier >= 3 ? 0x3b2c1e : 0x523924, gradientMap: toonRamp });
+      const crWood = HKP.makeToonMat({ map: _iwPlankTex(seed + 41, tier, 0x6b4728, 4, false), color: 0xffffff });
+      const crDark = HKP.makeToonMat({ color: tier >= 3 ? 0x3b2c1e : 0x523924, gradientMap: toonRamp });
       for (const cx of [-0.21, 0.21]) {
         // 左右双阶梯凹槽木枕
         box(cradleG, crWood, cx, 0.052, 0, 0.072, 0.104, 0.48, true);
@@ -15940,7 +16195,7 @@ const EM = {
         box(cradleG, crDark, 0, 0.044, cz, 0.50, 0.048, 0.046, true);
       }
       // 前桶底铜龙头（x = +0.35 处向外伸出）
-      const brassSp = new T.MeshToonMaterial({ color: tier >= 3 ? 0x6b5b3e : 0xc69a42, gradientMap: toonRamp });
+      const brassSp = HKP.makeToonMat({ color: tier >= 3 ? 0x6b5b3e : 0xc69a42, gradientMap: toonRamp });
       cylinder(cradleG, brassSp, [0.34, 0.255, 0], [0.435, 0.255, 0], 0.015, 10);
       cylinder(cradleG, brassSp, [0.425, 0.255, 0], [0.425, 0.212, 0], 0.011, 8);
       box(cradleG, brassSp, 0.405, 0.285, 0, 0.012, 0.036, 0.048, true);
@@ -16060,7 +16315,7 @@ const EM = {
         }
       }
       const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace;
-      return new T.MeshToonMaterial({ map: t, color: 0xffffff });
+      return HKP.makeToonMat({ map: t, color: 0xffffff });
     };
 
     const sideMat = makeWovenBurlapTex(false);
@@ -16120,7 +16375,7 @@ const EM = {
       wx.font = 'bold 24px sans-serif'; wx.fillText(originText, 256, 164);
       wx.font = '18px serif'; wx.fillText('純喫茶ひかり · 厳選焙煎', 256, 194);
       const wrapTex = new T.CanvasTexture(wrapC); wrapTex.colorSpace = T.SRGBColorSpace;
-      const wrapMat = new T.MeshToonMaterial({ map: wrapTex, color: 0xffffff, side: T.DoubleSide });
+      const wrapMat = HKP.makeToonMat({ map: wrapTex, color: 0xffffff, side: T.DoubleSide });
 
       // 有机柔软翻边袋身（封闭内底 + 厚实翻卷袋口，顶点加入微弱自然布褶起伏，绝非生硬圆桶！）
       const standPts = [
@@ -16160,7 +16415,7 @@ const EM = {
         bx2.restore();
       }
       const beanTex = new T.CanvasTexture(beanC); beanTex.colorSpace = T.SRGBColorSpace;
-      const beanMoundMat = new T.MeshToonMaterial({ map: beanTex, color: 0xffffff });
+      const beanMoundMat = HKP.makeToonMat({ map: beanTex, color: 0xffffff });
       const mound = mesh(new T.SphereGeometry(0.179, 24, 12, 0, Math.PI * 2, 0, Math.PI * 0.54), beanMoundMat, sg, false, true);
       mound.scale.set(1.0, 0.36, 1.0); mound.position.y = 0.278;
       // 表面 36 颗立体烘焙豆簇，增加近景剪影颗粒感
@@ -21700,6 +21955,8 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
 
   function _getVineStemWindMat(baseMat) {
     if (_vineStemMatCache.has(baseMat)) return _vineStemMatCache.get(baseMat);
+    // _injectVineWindShader installs its own customProgramCacheKey + applyHKSnowV2Shader;
+    // cloning without preserving paint_unified_v1 avoids duplicate GLSL vWPos/uSnow declarations.
     const windMat = baseMat.clone();
     const allowSnow = !(baseMat.userData && baseMat.userData.noSnow);
     _injectVineWindShader(windMat, allowSnow, false, false, false);
@@ -29885,7 +30142,7 @@ float hkCanopyNoise(vec3 p) {
       const rim = torus(targetG, accentMat, 0, -0.052, 0, 0.240, 0.010, 20);
       rim.rotation.x = Math.PI * 0.5;
       // 内侧浅白反光内碗（独立实例材质，通电时仅内碗暖亮，绝不穿透照亮绿色金属盖顶！）
-      const innerBowlMat = innerReflectMat.clone();
+      const innerBowlMat = HKP.cloneToonMaterial(innerReflectMat);
       const innerCone = mesh(new T.ConeGeometry(0.226, 0.102, 18, 1, true), innerBowlMat, targetG, false, true);
       innerCone.position.y = -0.002;
       // 陶瓷灯座
@@ -32765,7 +33022,7 @@ float hkCanopyNoise(vec3 p) {
       lg.add(new T.Mesh(new T.TubeGeometry(armCurve, 16, 0.0072, 8, false), ironMat));
       const sy = underHood ? -0.010 : 0.036;
       const sz = underHood ? 0.205 : 0.225;
-      const outerShadeMat = shadeMat.clone();
+      const outerShadeMat = HKP.cloneToonMaterial(shadeMat);
       outerShadeMat.side = T.FrontSide;
       if (outerShadeMat.emissive) { outerShadeMat.emissive.setHex(0x000000); outerShadeMat.emissiveIntensity = 0; }
       const shade = new T.Mesh(new T.ConeGeometry(0.068, 0.044, 16, 1, true), outerShadeMat);
@@ -36509,7 +36766,7 @@ float hkCanopyNoise(vec3 p) {
         new T.Vector2(0.034, -0.545),
       ];
       mesh(new T.LatheGeometry(outerShadePts, 24), greenShadeMat, hangPivot, true, true);
-      const pInnerMat = whiteEnamel.clone();
+      const pInnerMat = HKP.cloneToonMaterial(whiteEnamel);
       pInnerMat.emissive = new T.Color(0xffc864); pInnerMat.emissiveIntensity = 0;
       const innerReflectPts = [
         new T.Vector2(0.220, -0.635), new T.Vector2(0.152, -0.600),
@@ -41242,7 +41499,7 @@ float hkCanopyNoise(vec3 p) {
         const isLeaf = (i % 2 === 1);
         let pm;
         if (isLeaf) {
-          pm = new T.Mesh(_leafGeo, _leafMats[Math.floor(Math.random() * _leafMats.length)].clone());
+          pm = new T.Mesh(_leafGeo, HKP.cloneToonMaterial(_leafMats[Math.floor(Math.random() * _leafMats.length)]));
           pm.material.side = T.DoubleSide;
           pm.rotation.z = chuteAng;
         } else {
@@ -51970,7 +52227,7 @@ float hkCanopyNoise(vec3 p) {
         upperCollar.castShadow = true; upperCollar.receiveShadow = true;
         bodyG.add(upperCollar);
         // 3) Middle cylindrical arc with exact rear cutout matching 0.23m door width (zero side gaps!)
-        const redDouble = redMat.clone();
+        const redDouble = HKP.cloneToonMaterial(redMat);
         redDouble.side = T.DoubleSide;
         const halfGap = Math.asin(0.112 / 0.21); // ~0.562 rad each side of -Z
         const midArc = new T.Mesh(
@@ -58223,6 +58480,67 @@ if (window.HikarizakaZoneAPI && typeof window.HikarizakaZoneAPI.onPostCoreReady 
     return !zone04Clearance.isOccupied({ x0: x, x1: x, y0: 0.0, y1: 1.6, z0: z, z1: z }, pad);
   }
 
+  // ---------------------------------------------------------------------------
+  // [Step 3] Zone-04 Architectural Shell Static Boxes — 100% owned by this zone.
+  // core/overview/collider_registry.js keeps ZERO hardcoded Zone-04 boxes.
+  // All turnstile gates / ticket machines collide via HKProps multi-primitive colliders.
+  // ---------------------------------------------------------------------------
+  const ZONE04_SHELL_BOXES = [
+    // Park low brick walls: exact visual wall top y=0.66 (NOT legacy coarse 0.95)
+    { id: 'park_wall_nw', x0: -6.90, x1: -3.90, y0: 0.08, y1: 0.66, z0: 9.04, z1: 9.26 },
+    { id: 'park_wall_ne', x0: -0.25, x1: 2.95, y0: 0.08, y1: 0.66, z0: 9.04, z1: 9.26 },
+    { id: 'park_wall_w', x0: -7.03, x1: -6.81, y0: 0.08, y1: 0.66, z0: 9.15, z1: 14.05 },
+    // Subway entrance stairwell walls (visual wall + cap slabs y -1.06..1.03)
+    { id: 'sub_stair_wall_n', x0: 4.24, x1: 8.96, y0: -1.06, y1: 1.03, z0: 8.38, z1: 8.66 },
+    { id: 'sub_stair_wall_s', x0: 4.24, x1: 8.96, y0: -1.06, y1: 1.03, z0: 11.14, z1: 11.42 },
+    { id: 'sub_stair_wall_e', x0: 8.76, x1: 9.04, y0: -1.06, y1: 1.03, z0: 8.39, z1: 11.41 },
+    // Subway vent shaft: exact visual footprint x 5.075..8.525, z 13.86..15.74
+    { id: 'subway_vent', x0: 5.075, x1: 8.525, y0: -0.29, y1: 0.94, z0: 13.86, z1: 15.74 },
+    // Subway white-tile back wall (visual x -7.25..14.80, y -3.37..-0.91, z 7.50..7.74)
+    { id: 'subway_back_wall', x0: -7.25, x1: 14.80, y0: -3.37, y1: -0.91, z0: 7.50, z1: 7.74 },
+    // Station booth shifted west to x = 7.95 (visual footprint incl. roof overhang; east edge 8.61)
+    { id: 'station_booth', x0: 7.29, x1: 8.61, y0: -3.35, y1: -1.40, z0: 10.73, z1: 12.17 },
+    // Ticket hall west rail shortened to x <= 7.20 (clear of booth) & east rail x 13.90..14.80
+    { id: 'ticket_rail_w', x0: -7.10, x1: 7.20, y0: -3.32, y1: -2.40, z0: 11.39, z1: 11.51 },
+    { id: 'ticket_rail_e', x0: 13.90, x1: 14.80, y0: -3.32, y1: -2.40, z0: 11.39, z1: 11.51 },
+    // 6 platform columns (visual 0.44 x 2.42 x 0.44 at z = 12.55)
+    ...[-5.5, -1.6, 2.3, 6.2, 10.1, 14.0].map((px, i) => ({
+      id: `platform_col_${i}`, x0: px - 0.22, x1: px + 0.22, y0: -3.35, y1: -0.93, z0: 12.33, z1: 12.77,
+    })),
+    // Subway car #1 shell segments (moved verbatim out of core collider_registry)
+    { id: 'subcar_s1', x0: -6.82, x1: -5.42, y0: -3.9, y1: -1.5, z0: 15.10, z1: 15.32 },
+    { id: 'subcar_s2', x0: -4.12, x1: -1.68, y0: -3.9, y1: -1.5, z0: 15.10, z1: 15.32 },
+    { id: 'subcar_s3', x0: -0.38, x1: 1.02, y0: -3.9, y1: -1.5, z0: 15.10, z1: 15.32 },
+    { id: 'subcar_n1', x0: -6.82, x1: -5.42, y0: -3.9, y1: -1.5, z0: 17.28, z1: 17.50 },
+    { id: 'subcar_n2', x0: -4.12, x1: -1.68, y0: -3.9, y1: -1.5, z0: 17.28, z1: 17.50 },
+    { id: 'subcar_n3', x0: -0.38, x1: 1.02, y0: -3.9, y1: -1.5, z0: 17.28, z1: 17.50 },
+    { id: 'subcar_east_cap', x0: 0.88, x1: 1.12, y0: -3.9, y1: -1.5, z0: 15.10, z1: 17.50 },
+    { id: 'subcar_w_jamb_n', x0: -6.88, x1: -6.68, y0: -3.9, y1: -1.5, z0: 15.10, z1: 15.72 },
+    { id: 'subcar_w_jamb_s', x0: -6.88, x1: -6.68, y0: -3.9, y1: -1.5, z0: 16.88, z1: 17.50 },
+    { id: 'subcar_w_outer_n', x0: -7.56, x1: -6.76, y0: -3.9, y1: -1.5, z0: 15.10, z1: 15.62 },
+    { id: 'subcar_w_outer_s', x0: -7.56, x1: -6.76, y0: -3.9, y1: -1.5, z0: 16.98, z1: 17.50 },
+  ];
+  function zone04RegisterShellBox(boxDef) {
+    const raw = { x0: boxDef.x0, x1: boxDef.x1, y0: boxDef.y0, y1: boxDef.y1, z0: boxDef.z0, z1: boxDef.z1 };
+    const za = window.HKRuntime && window.HKRuntime.zoneAssembly;
+    const arr = (window.Physics3D && Array.isArray(window.Physics3D.staticBoxes))
+      ? window.Physics3D.staticBoxes
+      : ((window.Hikarizaka && window.Hikarizaka.Physics3D && Array.isArray(window.Hikarizaka.Physics3D.staticBoxes))
+        ? window.Hikarizaka.Physics3D.staticBoxes : null);
+    if (za && typeof za.registerStaticBox === 'function' && arr) {
+      const res = za.registerStaticBox(arr, raw, { role: 'arch_wall', clearanceIndex: zone04Clearance });
+      if (res && res.ok) return res;
+    }
+    if (window.HikarizakaZoneAPI && typeof window.HikarizakaZoneAPI.registerStaticBox === 'function') {
+      return window.HikarizakaZoneAPI.registerStaticBox(raw, { role: 'arch_wall', id: boxDef.id });
+    }
+    if (window.HikarizakaZoneAPI && typeof window.HikarizakaZoneAPI.registerStaticBoxes === 'function') {
+      window.HikarizakaZoneAPI.registerStaticBoxes([raw]);
+    }
+    return { ok: true };
+  }
+  for (let bi = 0; bi < ZONE04_SHELL_BOXES.length; bi++) zone04RegisterShellBox(ZONE04_SHELL_BOXES[bi]);
+
   function zone04Adopt(parent, built) {
     const root = built && built.root ? built.root : built;
     if (!root) return built;
@@ -58441,9 +58759,10 @@ window.__hkPaSpeaker = paSpeaker;
 // 裂开的旧沙坑
 torus(southPark, M.concrete, -2.2, 0.20, 11.4, 1.22, 0.16, 20).rotation.x = Math.PI / 2;
 surface(southPark, M.dust, organicOutline(-2.2, 11.4, 1.15, 1.15, 18, 0.05), 0.18);
-// [HKProps v3.2] 公园蔬果周转筐 & 街边红陶花盆直接落位于公园草地表面 y=0.075（无旧粗盒包装壳）
+// [HKProps v3.2] 公园蔬果周转筐移至沙坑外干净草地 (0.35, 0.075, 11.65)（距沙坑中心 2.56m > 1.65m），
+// 避开沙坑石环 (-2.2,11.4,R=1.22)、踏步石、benchOk 与秋千；红陶花盆保持原地落位 y=0.075。
   const { root: parkBasketV32 } = zone04Adopt(southPark, HKProps.buildCratesAndBoxes(southPark, {
-    x: -1.85, y: 0.075, z: 10.65, ry: 0.22,
+    x: 0.35, y: 0.075, z: 11.65, ry: 0.22,
     variant: 'produceCrate', seed: 425, weathering: 0.72, name: '公园蔬果筐',
   }));
   const { root: parkPotV32 } = zone04Adopt(southPark, HKProps.buildDebrisScatter(southPark, {
@@ -58604,40 +58923,39 @@ box(subwayG, M.slab, 3.775, -3.88, 11.18, 22.05, 1.06, 6.85, true);
 // 站台临轨盲道防滑黄线（z = 14.45）
 box(subwayG, EM.safetyYellow, 3.775, -3.33, 14.46, 22.05, 0.03, 0.26);
 
-// 5A. 检票大厅与 4 通道自动检票闸机（改札口，位于 z = 11.45，彻底避开楼梯井 x <= 8.80！）
-box(subwayG, M.steel,  0.70, -2.86, 11.45, 15.60, 0.92, 0.12, true);
+// 5A. 检票大厅与 4 通道自动检票闸机（HKProps 原版 ticketGate，1.28m 宽 × 1.24m 深，x = 9.25/10.53/11.81/13.09, z = 11.45）
+// 西侧护栏缩短至 x = 7.20（避让西移后的站务亭），4 台真闸机并排零重叠，碰撞体 100% 由 HKProps 多图元自声明
+box(subwayG, M.steel, 0.05, -2.86, 11.45, 14.30, 0.92, 0.12, true);
 box(subwayG, M.steel, 14.35, -2.86, 11.45,  0.90, 0.92, 0.12, true);
-  const liveGateLedMat = new T.MeshPhongMaterial({ color: 0x495450, emissive: 0x2de890, emissiveIntensity: 0.0 });
-  let liveGateFlapL = null, liveGateFlapR = null;
-for (let g = 0; g < 5; g++) {
-  const gx = 10.85 + g * 0.68;
-  rounded(subwayG, EM.gateMetal, gx, -2.88, 11.45, 0.20, 0.92, 1.22, 0.025);
-  box(subwayG, M.dark, gx, -2.41, 11.45, 0.18, 0.04, 1.10);
-  box(subwayG, (g === 1 || g === 2) ? liveGateLedMat : EM.gateLed, gx, -2.40, 10.94, 0.10, 0.04, 0.10);
-  if (g < 4) {
-    if (g === 1) {
-      // 第 2 通道闸门（尚存微弱残电，靠近时自动打开！）挂在动态层
-      liveGateFlapL = moving(effects, gx + 0.10, -2.92, 11.45);
-      box(liveGateFlapL, M.red, 0.12, 0, 0, 0.22, 0.42, 0.03);
-      liveGateFlapR = moving(effects, gx + 0.58, -2.92, 11.45);
-      box(liveGateFlapR, M.red, -0.12, 0, 0, 0.22, 0.42, 0.03);
-    } else {
-      box(subwayG, M.red, gx + 0.22, -2.92, 11.45, 0.24, 0.42, 0.03);
-    }
-  }
+const ticketGateXs = [9.25, 10.53, 11.81, 13.09];
+const ticketGateWeatherings = [0.88, 0.42, 0.90, 0.86];
+const ticketGateSeeds = [466, 467, 468, 469];
+let ticketGate2 = null;
+for (let gi = 0; gi < ticketGateXs.length; gi++) {
+  const gateBuilt = zone04Adopt(subwayG, HKProps.buildStationGateAndTicket(subwayG, {
+    variant: 'ticketGate', x: ticketGateXs[gi], y: -3.35, z: 11.45, ry: 0,
+    seed: ticketGateSeeds[gi], weathering: ticketGateWeatherings[gi],
+    name: gi === 1 ? '地铁改札机2号（IC残电可用）' : `地铁改札机${gi + 1}号`,
+  }));
+  if (gi === 1) ticketGate2 = gateBuilt.root;
 }
-// 站务亭（駅務室，东移至 x = 9.65, z = 11.45，距楼梯井东墙留出充裕通行空间，绝不穿模！）
-  const boothSub = group(subwayG, 9.65, -3.35, 11.45);
+window.__hkSubwayIcGate = ticketGate2 || null;
+// 站务亭（駅務室，西移至 x = 7.95, z = 11.45：东缘 8.61 与 1 号闸机西缘 8.61 零重叠，西护栏终点 7.20 彻底避让）
+  const boothSub = group(subwayG, 7.95, -3.35, 11.45);
 box(boothSub, M.cold, 0, 0.55, 0, 1.25, 1.10, 1.38, true);
 box(boothSub, M.glass, 0, 1.45, 0, 1.18, 0.72, 1.30);
 box(boothSub, M.steel, 0, 1.88, 0, 1.32, 0.14, 1.44, true);
 plaque(boothSub, 0.85, 0.20, 0, 1.88, 0.74, vintagePrint('駅 務 室', '', '#36584d', '#efe4c0', false, 200, 60));
-// 北墙 3 台自动售票机（切符うりば）
-for (let m = 0; m < 3; m++) {
-  const mx = 10.2 + m * 0.82;
-  rounded(subwayG, EM.gateMetal, mx, -2.62, 8.05, 0.68, 1.44, 0.44, 0.03);
-  box(subwayG, M.pane, mx, -2.40, 8.28, 0.48, 0.36, 0.03);
-  box(subwayG, M.dark, mx, -2.92, 8.28, 0.46, 0.24, 0.03);
+// 北墙 3 台自动售票机（HKProps 原版 ticketMachine at x = 10.20/11.02/11.84, z = 8.05，背面距背墙 6cm 零穿模）
+const ticketMachineXs = [10.20, 11.02, 11.84];
+const ticketMachineWeatherings = [0.62, 0.76, 0.86];
+const ticketMachineSeeds = [470, 471, 472];
+for (let mi = 0; mi < ticketMachineXs.length; mi++) {
+  zone04Adopt(subwayG, HKProps.buildStationGateAndTicket(subwayG, {
+    variant: 'ticketMachine', x: ticketMachineXs[mi], y: -3.35, z: 8.05, ry: 0,
+    seed: ticketMachineSeeds[mi], weathering: ticketMachineWeatherings[mi],
+    name: `自动售票机${mi + 1}号`,
+  }));
 }
 
 // 5B. 宽敞站台立柱（z = 12.55，高 2.43m）、跨中零穿模候车长椅、吊挂站牌与应急绿灯
@@ -58791,54 +59109,17 @@ for (const sz of [-0.64, 0.64]) {
   box(subCar, M.steel, 0, 0.65, sz * 1.06, 1.85, 0.024, 0.30);
   box(subCar, M.steel, -2.60, 0.65, sz * 1.06, 0.86, 0.024, 0.30);
 }
-// 东端驾驶室隔墙 + 高精昭和地铁驾驶台控制台 + 可互动推拉主控拉杆（x: +2.25..+3.10）
+// 东端驾驶室隔墙 + HKProps 原版昭和地铁驾驶操纵台（subwayCab）
+// 车厢局部驾驶室净空 x 2.29..3.11（0.82m），原版操纵台缩放 0.74、绕 Y 轴 -90° 面朝风挡放置：
+// 包围盒 x 2.311..3.077、z ±0.363、y -0.825..-0.097，与隔墙 / 风挡 / 车壁全部零穿模。
 box(subCar, M.cold, 2.26, 0.04, -0.52, 0.06, 1.78, 0.68, true);
 box(subCar, M.cold, 2.26, 0.04,  0.52, 0.06, 1.78, 0.68, true);
 box(subCar, M.cold, 2.26, 0.74,  0.00, 0.06, 0.34, 0.42);
-// 1) 阶梯式深青钢制操纵台主体 + 倾斜仪表罩 + 侧面检修板
-  const cabDesk = group(subCar, 2.84, -0.82, -0.18, '昭和地铁驾驶台');
-rounded(cabDesk, EM.subwayDark, 0.00, 0.36, 0, 0.48, 0.72, 1.02, 0.025);
-  const dashTop = group(cabDesk, -0.02, 0.74, 0);
-dashTop.rotation.z = 0.28; // 朝向司机的倾斜仪表台面
-rounded(dashTop, M.dark, 0, 0, 0, 0.34, 0.07, 0.96, 0.015);
-// 2) 高精双圆仪表盘（速度表 + 双针气压表 CanvasTexture）与发光指示灯珠
-  const gaugeTex = imageTexture(256, 128, (g, w, h) => {
-  g.fillStyle = '#202b28'; g.fillRect(0, 0, w, h);
-  for (const [cx, label, ang] of [[68, 'km/h', -0.9], [188, 'kPa', 0.45]]) {
-    g.fillStyle = '#e7e2cc'; g.beginPath(); g.arc(cx, 64, 46, 0, TAU); g.fill();
-    g.strokeStyle = '#3a4a44'; g.lineWidth = 4; g.stroke();
-    for (let k = 0; k < 9; k++) {
-      const a = -2.3 + k * 0.58;
-      g.beginPath(); g.moveTo(cx + Math.cos(a) * 33, 64 + Math.sin(a) * 33);
-      g.lineTo(cx + Math.cos(a) * 41, 64 + Math.sin(a) * 41); g.stroke();
-    }
-    g.strokeStyle = '#c84232'; g.lineWidth = 3;
-    g.beginPath(); g.moveTo(cx, 64); g.lineTo(cx + Math.cos(ang) * 34, 64 + Math.sin(ang) * 34); g.stroke();
-    g.fillStyle = '#2c3c36'; g.font = 'bold 14px sans-serif'; g.textAlign = 'center'; g.fillText(label, cx, 94);
-  }
-});
-  const gaugePlane = mesh(new T.PlaneGeometry(0.46, 0.22), new T.MeshBasicMaterial({ map: gaugeTex }), dashTop, false, false);
-gaugePlane.position.set(0.02, 0.042, -0.14); gaugePlane.rotation.set(-Math.PI / 2, 0, -Math.PI / 2);
-  const cabLedMat = new T.MeshPhongMaterial({ color: 0x3b6e5c, emissive: 0x3df5a8, emissiveIntensity: 0.25 });
-for (let li = 0; li < 4; li++) {
-  box(dashTop, li === 0 ? M.red : (li === 1 ? M.yellow : cabLedMat), -0.08, 0.045, 0.18 + li * 0.075, 0.028, 0.018, 0.028);
-}
-// 3) 左侧带档位凹槽的复古黄铜主控牵引拉杆（可互动推拉旋转！）
-rounded(cabDesk, M.steel, -0.06, 0.78, -0.34, 0.18, 0.09, 0.12, 0.012); // 扇形档位座
-box(cabDesk, M.dark, -0.06, 0.825, -0.34, 0.14, 0.015, 0.028);          // 档位滑槽
-  const subMasterLeverPivot = group(cabDesk, -0.06, 0.79, -0.34, '地铁主控拉杆');
-cylinder(subMasterLeverPivot, M.steel, [0, 0, 0], [0, 0.22, 0], 0.015, 8);
-cylinder(subMasterLeverPivot, M.yellow, [0, 0.22, -0.055], [0, 0.22, 0.055], 0.022, 10); // 黄铜T形横握把
-ellipsoid(subMasterLeverPivot, M.dark, 0, 0.22, -0.06, 0.024, 0.024, 0.024, smoothStone);
-ellipsoid(subMasterLeverPivot, M.dark, 0, 0.22,  0.06, 0.024, 0.024, 0.024, smoothStone);
-// 4) 右侧独立常用制动手柄 + 红色紧急蘑菇按钮 + 司机圆凳
-rounded(cabDesk, M.steel, -0.04, 0.78, 0.28, 0.14, 0.08, 0.14, 0.012);
-cylinder(cabDesk, M.rust, [-0.04, 0.82, 0.28], [-0.14, 0.96, 0.28], 0.014, 8);
-ellipsoid(cabDesk, M.dark, -0.15, 0.97, 0.28, 0.026, 0.026, 0.026, smoothStone);
-cylinder(cabDesk, M.red, [-0.08, 0.74, 0.42], [-0.08, 0.78, 0.42], 0.028, 10); // 紧急制动红钮
-cylinder(subCar, M.steel, [2.46, -0.82, -0.18], [2.46, -0.36, -0.18], 0.032, 8); // 司机圆凳柱
-cylinder(subCar, EM.velvetRed, [2.46, -0.36, -0.18], [2.46, -0.28, -0.18], 0.18, 12); // 司机红垫圆凳
-window.__subCabConsole = { lever: subMasterLeverPivot, ledMat: cabLedMat };
+const cabDeskBuilt = zone04Adopt(subCar, HKProps.buildTrainControlDesk(subCar, {
+  variant: 'subwayCab', x: 2.87, y: -0.825, z: 0, ry: -Math.PI * 0.5, scale: 0.74,
+  seed: 491, weathering: 0.58, name: 'subwayCab 地铁驾驶操纵台',
+}));
+window.__hkSubwayCabDesk = cabDeskBuilt.root;
 // 车门上方线路图（北壁内侧，正对观众！）
   const subRouteTex = vintagePrint('ひかり坂線', 'みずき町 ─ ひかり坂 ─ 港南', '#ece7d2', '#2f6558', false, 260, 68);
 plaque(subCar, 0.96, 0.20, -1.55, 0.74, -0.82, subRouteTex);
@@ -58873,14 +59154,11 @@ for (const lx of [-1.75, 0.0, 1.55]) {
   );
   window.HKRuntime.zoneAssembly.registerZoneLight(subCar, subCarLight, { zoneId: '04_south_park_subway' });
 
-  // [Stage 5 / 兼容层] systems_core.js 与 split_runtime_shim.js 依赖的 9 个跨脚本符号挂载到 window（保持 0 顶层声明）
+  // [Stage 5 / 兼容层] 跨脚本符号挂载到 window（保持 0 顶层声明；检票闸机已 100% 由 HKProps 资产接管）
   window.southPark = southPark;
   window.subLight1 = subLight1;
   window.subLight2 = subLight2;
   window.subCarLight = subCarLight;
-  window.liveGateFlapL = liveGateFlapL;
-  window.liveGateFlapR = liveGateFlapR;
-  window.liveGateLedMat = liveGateLedMat;
   window.swing = swing;
   window.swingPhys = swingPhys;
   window.swingSeat = swingSeat;
@@ -58983,41 +59261,10 @@ if (typeof lightShaft === 'function') {
 // ----------------------------------------------------------------------------
 if (window.HikarizakaZoneAPI && typeof window.HikarizakaZoneAPI.onPostCoreReady === 'function') {
   window.HikarizakaZoneAPI.onPostCoreReady('04_south_park_subway', () => {
-    // [Slice 1] 旧 hand-written parkBasket / parkPot 粗壳已移除，公园蔬果筐与红陶花盆由上方
-    // HKProps 根节点直接在公园坐标 (x:-1.85,z:10.65 / x:-3.15,z:9.65, y=0.075) 精确落位。
-    const EP = window.__EP;
-    const WP = window.__WP2;
-    if (!EP || !WP) return;
+    // [Step 3] 过渡荒地旧动态包裹层已全部剥离；道具统一由 HKProps 原版资产经 zone04Adopt 静态落位。
     const parkEdgeRoot = group(world, 0, 0, 0, '南侧公园过渡荒地_静态');
     staticRoots.push(parkEdgeRoot);
     zone04StampComposite(parkEdgeRoot, 'zone04/parkEdgeScenery');
-    const pierPushables = (window.__pierPushables = window.__pierPushables || []);
-    const pierThrowables = (window.__pierThrowables = window.__pierThrowables || []);
-    const autumnLeafCols = [new T.Color(0xc97b3a), new T.Color(0xd99e42), new T.Color(0xb86432), new T.Color(0xe0bc4e)];
-    const newsPrintMat = (() => {
-      const cv = document.createElement('canvas'); cv.width = 128; cv.height = 160;
-      const g = cv.getContext('2d');
-      g.fillStyle = '#ddd3b8'; g.fillRect(0, 0, 128, 160);
-      g.fillStyle = 'rgba(130,115,86,0.22)';
-      g.fillRect(0, 0, 128, 20); g.fillRect(82, 95, 46, 65);
-      g.fillStyle = '#47433b'; g.fillRect(10, 14, 108, 10);
-      g.fillStyle = '#686258';
-      for (let r = 0; r < 14; r++) {
-        const y = 32 + r * 8;
-        g.fillRect(10, y, r % 4 === 0 ? 44 : 50, 3);
-        g.fillRect(68, y, r % 3 === 0 ? 42 : 48, 3);
-      }
-      g.fillStyle = '#8b8272'; g.fillRect(68, 34, 48, 34);
-      const tx = new T.CanvasTexture(cv); tx.colorSpace = T.SRGBColorSpace;
-      return new T.MeshToonMaterial({ map: tx, gradientMap: toonRamp, side: T.DoubleSide });
-    })();
-    let wgSeed = 97;
-    const wgRand = () => { wgSeed = (wgSeed * 16807) % 2147483647; return (wgSeed - 1) / 2147483646; };
-    function markPierDynamic(r) {
-      r.userData.dynamic = true;
-      r.traverse(c => { c.userData.dynamic = true; });
-      return r;
-    }
     // [HKProps 统一植被资产] 过渡边与荒地植被全量由 HKProps.buildGroundFlora 构建，零遗留私有植物函数
   // 【图 4 补景：公园绿草坪与泥土交界处 (x=3.15, z: 9.05..17.85) 三层自然生态过渡边】
   for (const [kz, kl, tiltX, tiltY, tiltZ] of [
@@ -59058,87 +59305,31 @@ if (window.HikarizakaZoneAPI && typeof window.HikarizakaZoneAPI.onPostCoreReady 
     variant: 'classicIron', damageMode: 'looseSlats', seed: 410, weathering: 0.78, name: '腐朽断板公园长椅',
   }));
 
-  // 3) [HKProps v3.0] 可踢滚动倾倒铁皮垃圾桶（合盖居中 y=-0.31 避免盖子外探穿地，保留滚动物理）
-  const binG = markPierDynamic(group(parkEdgeRoot, 13.48, 0.35, 10.65, '倾倒铁皮垃圾桶'));
-  const binInner = group(binG, 0, 0, 0);
-  binInner.rotation.z = Math.PI * 0.5;
-  zone04Adopt(binInner, HKProps.buildUtilityBins(binInner, {
-    y: -0.31, variant: 'trashBin', seed: 412, weathering: 0.74, openAmount: 0, skipWorldInteract: true,
+  // 3) [HKProps 统一资产库] 过渡荒地铁皮垃圾桶（原版 trashBin 静态落位，避让腐朽长椅东端）
+  zone04Adopt(parkEdgeRoot, HKProps.buildUtilityBins(parkEdgeRoot, {
+    variant: 'trashBin', x: 13.55, y: 0.08, z: 10.42, ry: 0.62,
+    seed: 412, weathering: 0.74, openAmount: 0, name: '过渡荒地铁皮垃圾桶',
   }));
-  markPierDynamic(binG);
-  zone04StampComposite(binG, 'zone04/pierBin');
-  binG.rotation.y = 0.62;
-  pierPushables.push({
-    kind: 'bin', name: '倾倒铁皮垃圾桶', g: binG, inner: binInner,
-    x: 13.48, y: 0.35, z: 10.65, vx: 0, vz: 0, yaw: 0.62, vyaw: 0,
-    hw: 0.24, hd: 0.18, h: 0.36, mass: 0.9, fric: 2.6, rollAngle: 0, zone: 'south'
-  });
 
-  // 2 只精雕独立可拾取/可踢空易拉罐（统一资产库 HKProps.buildBottlesAndCans，经 zoneAssembly 落位）
-  const addPierCanEntry = (name, root, x, z, yaw) => {
-    root.rotation.order = 'YXZ';
-    root.rotation.set(Math.PI * 0.5, yaw, 0);
-    if (window.HKProps && typeof window.HKProps.invalidateColliderCache === 'function') window.HKProps.invalidateColliderCache(root);
-    markPierDynamic(root);
-    let bodyMat = null;
-    root.traverse(o => { if (!bodyMat && o.isMesh && o.material) bodyMat = o.material; });
-    const entry = {
-      kind: 'can', name, g: root, mat: bodyMat,
-      x, y: 0.106, z, vx: 0, vy: 0, vz: 0,
-      yaw, pitch: Math.PI * 0.5, roll: 0, vyaw: 0, vpitch: 0,
-      r: 0.045, h: 0.128, lying: true, broken: false, held: false, thrown: false, carrier: null
-    };
-    pierThrowables.push(entry);
-    return entry;
-  };
-  const { root: sodaCanRoot } = zone04Adopt(parkEdgeRoot, HKProps.buildBottlesAndCans(parkEdgeRoot, {
+  // 2 只独立精雕易拉罐（统一资产库 HKProps.buildBottlesAndCans，经 zoneAssembly 落位）
+  zone04Adopt(parkEdgeRoot, HKProps.buildBottlesAndCans(parkEdgeRoot, {
     variant: 'sodaCan', seed: 591, weathering: 0.72, x: 13.72, y: 0.106, z: 10.95, ry: 0.68, name: '红白旧汽水罐',
   }));
-  addPierCanEntry('红白旧汽水罐', sodaCanRoot, 13.72, 10.95, 0.68);
-  const { root: coffeeCanRoot } = zone04Adopt(parkEdgeRoot, HKProps.buildBottlesAndCans(parkEdgeRoot, {
+  zone04Adopt(parkEdgeRoot, HKProps.buildBottlesAndCans(parkEdgeRoot, {
     variant: 'coffeeCan', seed: 592, weathering: 0.76, x: 13.54, y: 0.106, z: 11.16, ry: -0.45, name: '蓝银旧咖啡罐',
   }));
-  addPierCanEntry('蓝银旧咖啡罐', coffeeCanRoot, 13.54, 11.16, -0.45);
 
-  // 多褶皱揉皱废纸团（取代低面小白块！）
-  const crumpleGeo = new T.IcosahedronGeometry(0.048, 1);
-  {
-    const pa = crumpleGeo.attributes.position;
-    for (let i = 0; i < pa.count; i++) {
-      const s = 0.74 + Math.abs(Math.sin(i * 4.7)) * 0.42;
-      pa.setXYZ(i, pa.getX(i) * s, pa.getY(i) * s * 0.78, pa.getZ(i) * s);
-    }
-    crumpleGeo.computeVertexNormals();
-  }
-  const paperWad = mesh(crumpleGeo, newsPrintMat, parkEdgeRoot, true, true);
-  paperWad.position.set(13.84, 0.102, 10.80);
-
-  // 4) [HKProps v3.0] 可踢/可扶正中空安全锥（按 0.70m 真高缩放 0.78 居中 y=-0.27，保留原有扶正与推滑物理）
-  const coneG = markPierDynamic(group(parkEdgeRoot, 13.35, 0.075, 13.65, '倒地安全锥'));
-  const coneInner = group(coneG, 0, 0.145, 0);
-  coneInner.rotation.x = 1.44;
-  zone04Adopt(coneInner, HKProps.buildUtilityBins(coneInner, {
-    y: -0.27, scale: 0.78, variant: 'trafficCone', seed: 415, weathering: 0.65, skipWorldInteract: true,
+  // 揉皱废纸团改用 HKProps.buildCleaningAndPaper('paperWad') 原版资产（多褶皱废纸团 + 真实球体碰撞）
+  zone04Adopt(parkEdgeRoot, HKProps.buildCleaningAndPaper(parkEdgeRoot, {
+    variant: 'paperWad', x: 13.84, y: 0.10, z: 10.80, ry: 0.35,
+    seed: 594, weathering: 0.74, name: '过渡荒地揉皱废纸团',
   }));
-  markPierDynamic(coneG);
-  zone04StampComposite(coneG, 'zone04/pierCone');
-  coneG.rotation.y = -0.75;
-  const coneEntry = {
-    kind: 'cone', name: '倒地安全锥', g: coneG, inner: coneInner,
-    x: 13.35, y: 0.075, z: 13.65, vx: 0, vz: 0, yaw: -0.75, vyaw: 0,
-    hw: 0.22, hd: 0.22, h: 0.30, mass: 0.65, fric: 3.8,
-    upright: false, tiltCur: 1.44, tiltTgt: 1.44, zone: 'south'
-  };
-  pierPushables.push(coneEntry);
-  window.__pierCone = coneEntry;
-  window.__togglePierCone = () => {
-    coneEntry.upright = !coneEntry.upright;
-    coneEntry.tiltTgt = coneEntry.upright ? 0.0 : 1.44;
-    if (typeof AudioEngine !== 'undefined' && AudioEngine.impact) AudioEngine.impact('wood', 0.35);
-    if (typeof InteractionSystem !== 'undefined' && InteractionSystem.showToast) {
-      InteractionSystem.showToast(coneEntry.upright ? '你把倒地的旧安全锥重新扶正立好了。' : '你把安全锥推倒在地。', 2200);
-    }
-  };
+
+  // 4) [HKProps 统一资产库] 过渡荒地旧安全锥（原版 trafficCone 静态落位）
+  zone04Adopt(parkEdgeRoot, HKProps.buildUtilityBins(parkEdgeRoot, {
+    variant: 'trafficCone', x: 13.35, y: 0.08, z: 13.65, ry: -0.75, scale: 0.78,
+    seed: 415, weathering: 0.65, name: '过渡荒地旧安全锥',
+  }));
 
   // [HKProps 统一岩石资产] 2 处过渡荒地岩石全量升级为 buildLandscapeRocks 多球体精确碰撞
   zone04Adopt(parkEdgeRoot, HKProps.buildLandscapeRocks(parkEdgeRoot, {
@@ -59161,26 +59352,6 @@ if (window.HikarizakaZoneAPI && typeof window.HikarizakaZoneAPI.onPostCoreReady 
     zone04Adopt(parkEdgeRoot, HKProps.buildGroundFlora(parkEdgeRoot, {
       variant: 'fern', x: fx, y: 0.08, z: fz, ry: idx * 1.05, scale: sc, seed: 590 + idx, weathering: 0.64,
     }));
-  }
-  // 过渡荒地散落秋叶（InstancedMesh 单 DrawCall，零遗留 foliageBuffer）
-  {
-    const leafGeo = new T.PlaneGeometry(0.095, 0.056);
-    leafGeo.rotateX(-Math.PI * 0.5);
-    const leafMat = new T.MeshToonMaterial({ color: 0xffffff, gradientMap: toonRamp, side: T.DoubleSide });
-    const leafInst = new T.InstancedMesh(leafGeo, leafMat, 28);
-    const dummy = new T.Object3D();
-    for (let k = 0; k < 28; k++) {
-      dummy.position.set(10.8 + wgRand() * 3.8, 0.082 + (k % 3) * 0.002, 9.4 + wgRand() * 6.2);
-      dummy.rotation.set(0, wgRand() * TAU, 0);
-      dummy.scale.setScalar(0.85 + wgRand() * 0.45);
-      dummy.updateMatrix();
-      leafInst.setMatrixAt(k, dummy.matrix);
-      leafInst.setColorAt(k, autumnLeafCols[k % 4]);
-    }
-    leafInst.instanceMatrix.needsUpdate = true;
-    if (leafInst.instanceColor) leafInst.instanceColor.needsUpdate = true;
-    leafInst.userData.noMerge = true;
-    parkEdgeRoot.add(leafInst);
   }
   });
 }
@@ -81584,6 +81755,25 @@ HKAnimalCtx.reg(__swallow_exports);             // 让后续模块能通过 ctx 
     return true;
   }
 
+  // In single/multi-zone split previews, hide wildlife actors spawned outside active zone bounds
+  // so no birds/bats/animals float in empty space above neighboring missing zones.
+  const _splitB = window.__HIKARI_SPLIT_ACTIVE_BOUNDS;
+  if (_splitB && Number.isFinite(_splitB.x0) && Number.isFinite(_splitB.x1) && Number.isFinite(_splitB.z0) && Number.isFinite(_splitB.z1)) {
+    const _wp = new T.Vector3();
+    const _pad = 0.45;
+    if (wildlifeRoot && Array.isArray(wildlifeRoot.children)) {
+      wildlifeRoot.updateMatrixWorld(true);
+      for (let i = 0; i < wildlifeRoot.children.length; i++) {
+        const ch = wildlifeRoot.children[i];
+        if (!ch || !ch.position) continue;
+        ch.getWorldPosition(_wp);
+        if (_wp.x < _splitB.x0 - _pad || _wp.x > _splitB.x1 + _pad || _wp.z < _splitB.z0 - _pad || _wp.z > _splitB.z1 + _pad) {
+          ch.visible = false;
+        }
+      }
+    }
+  }
+
   window.__HIKARI_WILDLIFE_V3__ = {
     entities, wildlifeRoot, EnvState, water, mainMap, hitMeshes, dynamicAgents, HK, STATIC_OBSTACLES, HKAnimalCtx,
     getPersonality: getWildlifePersonality,
@@ -81907,6 +82097,9 @@ function frame(now) {
       viewScale.value = clamp(vh / 230, 1.9, 6.4) * pixelRatio * Math.sqrt(camera.zoom || 1);
     }
     const _activeRenderCam = _binoActive ? window.__hkBinoCamera : camera;
+    if (window.HKLightBudgetGovernor && typeof window.HKLightBudgetGovernor.tick === 'function') {
+      try { window.HKLightBudgetGovernor.tick(frameDt, _activeRenderCam); } catch (_e) {}
+    }
     renderer.render(scene, _activeRenderCam);
     lastRender = now;
     dirty = false;

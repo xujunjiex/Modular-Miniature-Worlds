@@ -43,19 +43,9 @@
     { x0: -5.58, x1: -3.22, y0: 0.0, y1: 1.5, z0:  4.22, z1:  5.72 }, // 旧红车
     // （自动贩卖机已接入 HKProps v3.1 动态碰撞体，不再硬编码旧方块）
     { x0: 15.20, x1: 18.60, y0: 0.0, y1: 1.8, z0:  4.65, z1:  8.65 }, // 坠落残桥
-    { x0: -7.25, x1: 19.50, y0: -4.4, y1: -0.8, z0: 7.42, z1: 7.85 }, // 地铁背墙
-    { x0: -6.82, x1: -5.42, y0: -3.9, y1: -1.5, z0: 15.10, z1: 15.32 },
-    { x0: -4.12, x1: -1.68, y0: -3.9, y1: -1.5, z0: 15.10, z1: 15.32 },
-    { x0: -0.38, x1:  1.02, y0: -3.9, y1: -1.5, z0: 15.10, z1: 15.32 },
-    { x0: -6.82, x1: -5.42, y0: -3.9, y1: -1.5, z0: 17.28, z1: 17.50 },
-    { x0: -4.12, x1: -1.68, y0: -3.9, y1: -1.5, z0: 17.28, z1: 17.50 },
-    { x0: -0.38, x1:  1.02, y0: -3.9, y1: -1.5, z0: 17.28, z1: 17.50 },
-    { x0:  0.88, x1:  1.12, y0: -3.9, y1: -1.5, z0: 15.10, z1: 17.50 },
-    // 第1节车厢西端与贯通幌门洞左右门垛（中间 z: 15.74..16.86 彻底留空通行！）
-    { x0: -6.88, x1: -6.68, y0: -3.9, y1: -1.5, z0: 15.10, z1: 15.72 },
-    { x0: -6.88, x1: -6.68, y0: -3.9, y1: -1.5, z0: 16.88, z1: 17.50 },
-    { x0: -7.56, x1: -6.76, y0: -3.9, y1: -1.5, z0: 15.10, z1: 15.62 },
-    { x0: -7.56, x1: -6.76, y0: -3.9, y1: -1.5, z0: 16.98, z1: 17.50 },
+    // 04_south_park_subway 全部建筑外壳静态盒已迁移至 zones/04_south_park_subway/layout.js 自注册（core 零硬编码）
+    // 03_viaduct_rail 东延段地铁背墙（04 区背墙由 zone04 layout 自注册）
+    { x0: 14.80, x1: 19.50, y0: -4.4, y1: -0.8, z0: 7.42, z1: 7.85 },
     { x0: -0.52, x1:  0.10, y0: -4.4, y1: -1.2, z0: -7.25, z1:  1.55 },
     { x0: -7.25, x1:  0.10, y0: -4.4, y1: -1.2, z0:  1.18, z1:  1.60 },
     { x0: -3.72, x1: -2.58, y0: -4.4, y1: -1.2, z0: -3.68, z1: -2.52 },
@@ -71,29 +61,10 @@
     { x0: 11.58, x1: 12.28, y0: 0.15, y1: 1.45, z0: -3.28, z1: -1.85 }, // 1F L型吧台竖段
     { x0:  8.12, x1: 10.68, y0: 0.15, y1: 2.05, z0: -5.95, z1: -5.54 }, // 1F 后墙咖啡柜薄背板（前架敞开可拾取）
     // （楼梯禁物改由 Physics3D.stairNoPropBoxes 专拦动态刚体，彻底撤除挡住楼梯下方的地面大蓝盒！）
-    // 公园围墙、电话亭、滑梯与地铁入口护墙/通风井
-    { x0: -6.95, x1: -3.88, y0: 0.0, y1: 0.95, z0:  9.00, z1:  9.30 },
-    { x0: -0.28, x1:  2.98, y0: 0.0, y1: 0.95, z0:  9.00, z1:  9.30 },
-    { x0: -7.05, x1: -6.78, y0: 0.0, y1: 0.95, z0:  9.10, z1: 14.10 },
-    // （电话亭已升级为 HKProps v3.1 真中空 3 面薄墙 + 动态开门碰撞，严禁再放实心方块堵死入口！）
-    // [HKProps Single Source of Truth] 04_south_park_subway 滑梯已由 HKProps.buildParkSlide 10 原语碰撞体接管
-    { x0:  4.22, x1:  9.00, y0: 0.0, y1: 1.10, z0:  8.38, z1:  8.66 }, // 地铁口北矮墙
-    { x0:  4.22, x1:  9.00, y0: 0.0, y1: 1.10, z0: 11.14, z1: 11.42 }, // 地铁口南矮墙
-    { x0:  8.76, x1:  9.06, y0: 0.0, y1: 1.10, z0:  8.40, z1: 11.40 }, // 地铁口东矮墙
-    { x0:  5.05, x1:  8.55, y0: 0.0, y1: 1.10, z0: 13.85, z1: 15.75 }, // 地铁通风井
-    // 地铁地下检票护栏、关闭的红色闸机（仅留第 2 通道 x: 11.50..12.18 自动开门通行！）、站务亭、立柱与长椅
-    { x0: -7.20, x1:  8.60, y0: -3.4, y1: -2.1, z0: 11.34, z1: 11.56 }, // 检票西护栏
-    { x0:  9.00, x1: 10.30, y0: -3.4, y1: -1.4, z0: 10.74, z1: 12.16 }, // 站务亭
-    { x0: 10.72, x1: 11.50, y0: -3.4, y1: -2.1, z0: 10.80, z1: 12.10 }, // 关闭的 1 号红闸机！
-    { x0: 12.18, x1: 13.78, y0: -3.4, y1: -2.1, z0: 10.80, z1: 12.10 }, // 关闭的 3、4 号红闸机！
-    { x0: 13.85, x1: 19.45, y0: -3.4, y1: -2.1, z0: 11.34, z1: 11.56 }, // 检票东护栏
-    { x0:  9.80, x1: 12.30, y0: -3.4, y1: -1.8, z0:  7.80, z1:  8.32 }, // 自动售票机
-    { x0: -5.75, x1: -5.25, y0: -3.4, y1: -0.8, z0: 12.30, z1: 12.80 },
-    { x0: -1.85, x1: -1.35, y0: -3.4, y1: -0.8, z0: 12.30, z1: 12.80 },
-    { x0:  2.05, x1:  2.55, y0: -3.4, y1: -0.8, z0: 12.30, z1: 12.80 },
-    { x0:  5.95, x1:  6.45, y0: -3.4, y1: -0.8, z0: 12.30, z1: 12.80 },
-    { x0:  9.85, x1: 10.35, y0: -3.4, y1: -0.8, z0: 12.30, z1: 12.80 },
-    { x0: 13.75, x1: 14.25, y0: -3.4, y1: -0.8, z0: 12.30, z1: 12.80 },
+    // 04_south_park_subway 公园低墙 / 地铁口护墙与通风井 / 检票护栏与闸机 / 站务亭 / 售票机 / 站台 6 立柱
+    // 全部外壳静态盒已迁移至 zones/04_south_park_subway/layout.js 自注册（core 零硬编码）
+    // 03_viaduct_rail 东延段检票东护栏与东端立柱
+    { x0: 14.80, x1: 19.40, y0: -3.32, y1: -2.40, z0: 11.39, z1: 11.51 },
     { x0: 17.65, x1: 18.15, y0: -3.4, y1: -0.8, z0: 12.30, z1: 12.80 },
     // （02_east_shops 地下室工作台与橡木酒桶已升级为 HKProps v3.2 显式多原语碰撞，移除旧硬编码块！）
     // [v3.3 贴合阶梯斜板碰撞体] 原建筑与东楼全部楼梯均仅包裹阶梯斜板厚度，彻底释放楼梯下方净空通行空间！
@@ -196,9 +167,27 @@
   let _built = false;
   let _sceneRef = null;
 
+  function _boxInSplitBounds(b) {
+    if (!b) return false;
+    const sb = window.__HIKARI_SPLIT_ACTIVE_BOUNDS;
+    if (!sb || !Number.isFinite(sb.x0) || !Number.isFinite(sb.x1) || !Number.isFinite(sb.z0) || !Number.isFinite(sb.z1)) return true;
+    const x0 = Number.isFinite(b.x0) ? b.x0 : b.minX;
+    const x1 = Number.isFinite(b.x1) ? b.x1 : b.maxX;
+    const z0 = Number.isFinite(b.z0) ? b.z0 : b.minZ;
+    const z1 = Number.isFinite(b.z1) ? b.z1 : b.maxZ;
+    if (!Number.isFinite(x0) || !Number.isFinite(x1) || !Number.isFinite(z0) || !Number.isFinite(z1)) return false;
+    return x1 > sb.x0 + 0.05 && x0 < sb.x1 - 0.05 && z1 > sb.z0 + 0.05 && z0 < sb.z1 - 0.05;
+  }
+
   function _drainPending() {
     if (window.HikarizakaZoneAPI && typeof window.HikarizakaZoneAPI._drainStaticBoxes === 'function') {
       try { window.HikarizakaZoneAPI._drainStaticBoxes(staticBoxes); } catch (_e) {}
+    }
+    const sb = window.__HIKARI_SPLIT_ACTIVE_BOUNDS;
+    if (sb && Number.isFinite(sb.x0)) {
+      for (let i = staticBoxes.length - 1; i >= 0; i--) {
+        if (!_boxInSplitBounds(staticBoxes[i])) staticBoxes.splice(i, 1);
+      }
     }
   }
   function _resolveGlobals() {
@@ -629,7 +618,7 @@
     if (_staticBuilt) return;
     _staticBuilt = true;
     _disposeGroupChildren(grpStatic);
-    const boxes = staticBoxes.filter((b) => b && !b._suppressed && !b._isStaticHKProp);
+    const boxes = staticBoxes.filter((b) => b && !b._suppressed && !b._isStaticHKProp && _boxInSplitBounds(b));
     _mergedBoxes(boxes, 0x38bdf8, 0x0284c7, 0.10, grpStatic);
     const el = document.getElementById('clCntFP');
     if (el) {
@@ -713,8 +702,9 @@
     if (_hkBuilt && _hkCount === boxes.length) return;
     _hkBuilt = true; _hkCount = boxes.length;
     _disposeGroupChildren(grpHK);
-    const solid = boxes.filter((b) => b && !b.aquaticPass);
-    const aqua = boxes.filter((b) => b && b.aquaticPass);
+    const inBounds = boxes.filter((b) => b && _boxInSplitBounds(b));
+    const solid = inBounds.filter((b) => !b.aquaticPass);
+    const aqua = inBounds.filter((b) => b.aquaticPass);
     const c1 = _mergedBoxes(solid, 0x22ff88, 0x16a34a, 0.16, grpHK);
     const c2 = _mergedBoxes(aqua, 0x2dd4bf, 0x0d9488, 0.08, grpHK);
     const el = document.getElementById('clCntHK');

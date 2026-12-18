@@ -85,6 +85,10 @@ def sync_world_manifest() -> dict:
     metas = load_all_zone_metas()
     synced = []
     for m in metas:
+        # Template-only demo zones (e.g. 99_template_demo) are loadable via split/dev_server
+        # but must never enter the merged 8-zone main world manifest/build.
+        if m.get("templateOnly"):
+            continue
         synced.append({
             "id": m["id"],
             "num": m["num"],

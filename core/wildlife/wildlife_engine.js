@@ -11816,6 +11816,25 @@ HKAnimalCtx.reg(__swallow_exports);             // 让后续模块能通过 ctx 
     return true;
   }
 
+  // In single/multi-zone split previews, hide wildlife actors spawned outside active zone bounds
+  // so no birds/bats/animals float in empty space above neighboring missing zones.
+  const _splitB = window.__HIKARI_SPLIT_ACTIVE_BOUNDS;
+  if (_splitB && Number.isFinite(_splitB.x0) && Number.isFinite(_splitB.x1) && Number.isFinite(_splitB.z0) && Number.isFinite(_splitB.z1)) {
+    const _wp = new T.Vector3();
+    const _pad = 0.45;
+    if (wildlifeRoot && Array.isArray(wildlifeRoot.children)) {
+      wildlifeRoot.updateMatrixWorld(true);
+      for (let i = 0; i < wildlifeRoot.children.length; i++) {
+        const ch = wildlifeRoot.children[i];
+        if (!ch || !ch.position) continue;
+        ch.getWorldPosition(_wp);
+        if (_wp.x < _splitB.x0 - _pad || _wp.x > _splitB.x1 + _pad || _wp.z < _splitB.z0 - _pad || _wp.z > _splitB.z1 + _pad) {
+          ch.visible = false;
+        }
+      }
+    }
+  }
+
   window.__HIKARI_WILDLIFE_V3__ = {
     entities, wildlifeRoot, EnvState, water, mainMap, hitMeshes, dynamicAgents, HK, STATIC_OBSTACLES, HKAnimalCtx,
     getPersonality: getWildlifePersonality,

@@ -655,6 +655,8 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
 
   function _getVineStemWindMat(baseMat) {
     if (_vineStemMatCache.has(baseMat)) return _vineStemMatCache.get(baseMat);
+    // _injectVineWindShader installs its own customProgramCacheKey + applyHKSnowV2Shader;
+    // cloning without preserving paint_unified_v1 avoids duplicate GLSL vWPos/uSnow declarations.
     const windMat = baseMat.clone();
     const allowSnow = !(baseMat.userData && baseMat.userData.noSnow);
     _injectVineWindShader(windMat, allowSnow, false, false, false);

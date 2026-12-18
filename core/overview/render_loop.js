@@ -311,6 +311,9 @@ function frame(now) {
       viewScale.value = clamp(vh / 230, 1.9, 6.4) * pixelRatio * Math.sqrt(camera.zoom || 1);
     }
     const _activeRenderCam = _binoActive ? window.__hkBinoCamera : camera;
+    if (window.HKLightBudgetGovernor && typeof window.HKLightBudgetGovernor.tick === 'function') {
+      try { window.HKLightBudgetGovernor.tick(frameDt, _activeRenderCam); } catch (_e) {}
+    }
     renderer.render(scene, _activeRenderCam);
     lastRender = now;
     dirty = false;

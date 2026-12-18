@@ -204,7 +204,7 @@
     wg.addColorStop(1, '#cfc3a8');
     wctx.fillStyle = wg; wctx.fillRect(0, 0, 64, 128);
     const wTex = new T.CanvasTexture(wc); wTex.colorSpace = T.SRGBColorSpace;
-    const waxMat = new T.MeshToonMaterial({ map: wTex, color: 0xffffff });
+    const waxMat = HKP.makeToonMat({ map: wTex, color: 0xffffff });
 
     // 车削熔蜡轮廓（顶部带微凹熔蜡池）
     const waxPts = [
@@ -374,7 +374,7 @@
     basePos.set(pos.array);
     geo.computeVertexNormals();
 
-    const mat = opts.material ? opts.material.clone() : new T.MeshToonMaterial({ color: 0xb82e24 });
+    const mat = opts.material ? HKP.cloneToonMaterial(opts.material) : HKP.makeToonMat({ color: 0xb82e24 });
     mat.side = T.DoubleSide;
     const m = new T.Mesh(geo, mat);
     m.castShadow = true;
@@ -1929,7 +1929,7 @@ const EM = {
       new T.Vector2(0.0145, 0.171),
     ];
     const glassGeo = new T.LatheGeometry(pts, 20);
-    const glassMat = new T.MeshToonMaterial({
+    const glassMat = HKP.makeToonMat({
       color: tier >= 2 ? 0xd8e2de : 0xeef7f9,
       transparent: true,
       opacity: variant === 'emptyBottle' ? 0.42 : 0.34,
@@ -1973,7 +1973,7 @@ const EM = {
         new T.Vector2(0.000, 0.146),
       ];
       const liqGeo = new T.LatheGeometry(liqPts, 18);
-      const liqMat = new T.MeshToonMaterial({ color: cfg.liquid });
+      const liqMat = HKP.makeToonMat({ color: cfg.liquid });
       const liqMesh = new T.Mesh(liqGeo, liqMat);
       liqMesh.castShadow = true;
       liquidG.add(liqMesh);
@@ -2018,12 +2018,12 @@ const EM = {
     const tier = opts.tier ?? 1;
     const withSpigot = !!opts.withSpigot;
     const sprungHoop = !!opts.sprungHoop;
-    const staveMat = new T.MeshToonMaterial({ map: _iwPlankTex(seed, tier, 0x764c2c, 12, true), color: 0xffffff, side: T.DoubleSide });
-    const lidMat   = new T.MeshToonMaterial({ map: _iwPlankTex(seed + 3, tier, 0x6e4728, 5, false), color: 0xffffff, side: T.DoubleSide });
-    const palMat   = new T.MeshToonMaterial({ map: _iwPlankTex(seed + 7, tier, 0x5f4a34, 4, false), color: 0xffffff });
-    const ironMat  = new T.MeshToonMaterial({ map: _iwMetalTex(seed + 13, tier, 0x33373b), color: 0xffffff });
-    const brassMat = new T.MeshToonMaterial({ map: _iwMetalTex(seed + 19, tier, 0xc49c4a), color: 0xffffff });
-    const brassDarkMat = new T.MeshToonMaterial({ map: _iwMetalTex(seed + 23, Math.min(3, tier + 1), 0x8f6b2c), color: 0xffffff });
+    const staveMat = HKP.makeToonMat({ map: _iwPlankTex(seed, tier, 0x764c2c, 12, true), color: 0xffffff, side: T.DoubleSide });
+    const lidMat   = HKP.makeToonMat({ map: _iwPlankTex(seed + 3, tier, 0x6e4728, 5, false), color: 0xffffff, side: T.DoubleSide });
+    const palMat   = HKP.makeToonMat({ map: _iwPlankTex(seed + 7, tier, 0x5f4a34, 4, false), color: 0xffffff });
+    const ironMat  = HKP.makeToonMat({ map: _iwMetalTex(seed + 13, tier, 0x33373b), color: 0xffffff });
+    const brassMat = HKP.makeToonMat({ map: _iwMetalTex(seed + 19, tier, 0xc49c4a), color: 0xffffff });
+    const brassDarkMat = HKP.makeToonMat({ map: _iwMetalTex(seed + 23, Math.min(3, tier + 1), 0x8f6b2c), color: 0xffffff });
 
     // 顶/底对称双内壁折边（彻底修复倒地横躺时底端面透视穿帮！）
     const wallPts = [
@@ -2108,8 +2108,8 @@ const EM = {
       bg.rotation.z = Math.PI * 0.5;
       bg.position.set(0.35, 0.355, 0);
       const cradleG = group(bodyG, 0, 0, 0, 'oakCradle');
-      const crWood = new T.MeshToonMaterial({ map: _iwPlankTex(seed + 41, tier, 0x6b4728, 4, false), color: 0xffffff });
-      const crDark = new T.MeshToonMaterial({ color: tier >= 3 ? 0x3b2c1e : 0x523924, gradientMap: toonRamp });
+      const crWood = HKP.makeToonMat({ map: _iwPlankTex(seed + 41, tier, 0x6b4728, 4, false), color: 0xffffff });
+      const crDark = HKP.makeToonMat({ color: tier >= 3 ? 0x3b2c1e : 0x523924, gradientMap: toonRamp });
       for (const cx of [-0.21, 0.21]) {
         // 左右双阶梯凹槽木枕
         box(cradleG, crWood, cx, 0.052, 0, 0.072, 0.104, 0.48, true);
@@ -2124,7 +2124,7 @@ const EM = {
         box(cradleG, crDark, 0, 0.044, cz, 0.50, 0.048, 0.046, true);
       }
       // 前桶底铜龙头（x = +0.35 处向外伸出）
-      const brassSp = new T.MeshToonMaterial({ color: tier >= 3 ? 0x6b5b3e : 0xc69a42, gradientMap: toonRamp });
+      const brassSp = HKP.makeToonMat({ color: tier >= 3 ? 0x6b5b3e : 0xc69a42, gradientMap: toonRamp });
       cylinder(cradleG, brassSp, [0.34, 0.255, 0], [0.435, 0.255, 0], 0.015, 10);
       cylinder(cradleG, brassSp, [0.425, 0.255, 0], [0.425, 0.212, 0], 0.011, 8);
       box(cradleG, brassSp, 0.405, 0.285, 0, 0.012, 0.036, 0.048, true);
@@ -2244,7 +2244,7 @@ const EM = {
         }
       }
       const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace;
-      return new T.MeshToonMaterial({ map: t, color: 0xffffff });
+      return HKP.makeToonMat({ map: t, color: 0xffffff });
     };
 
     const sideMat = makeWovenBurlapTex(false);
@@ -2304,7 +2304,7 @@ const EM = {
       wx.font = 'bold 24px sans-serif'; wx.fillText(originText, 256, 164);
       wx.font = '18px serif'; wx.fillText('純喫茶ひかり · 厳選焙煎', 256, 194);
       const wrapTex = new T.CanvasTexture(wrapC); wrapTex.colorSpace = T.SRGBColorSpace;
-      const wrapMat = new T.MeshToonMaterial({ map: wrapTex, color: 0xffffff, side: T.DoubleSide });
+      const wrapMat = HKP.makeToonMat({ map: wrapTex, color: 0xffffff, side: T.DoubleSide });
 
       // 有机柔软翻边袋身（封闭内底 + 厚实翻卷袋口，顶点加入微弱自然布褶起伏，绝非生硬圆桶！）
       const standPts = [
@@ -2344,7 +2344,7 @@ const EM = {
         bx2.restore();
       }
       const beanTex = new T.CanvasTexture(beanC); beanTex.colorSpace = T.SRGBColorSpace;
-      const beanMoundMat = new T.MeshToonMaterial({ map: beanTex, color: 0xffffff });
+      const beanMoundMat = HKP.makeToonMat({ map: beanTex, color: 0xffffff });
       const mound = mesh(new T.SphereGeometry(0.179, 24, 12, 0, Math.PI * 2, 0, Math.PI * 0.54), beanMoundMat, sg, false, true);
       mound.scale.set(1.0, 0.36, 1.0); mound.position.y = 0.278;
       // 表面 36 颗立体烘焙豆簇，增加近景剪影颗粒感

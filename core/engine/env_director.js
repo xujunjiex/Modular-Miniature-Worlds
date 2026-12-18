@@ -285,3 +285,252 @@
     getWeatherTarget,
   };
 })(typeof window !== 'undefined' ? window : globalThis);
+
+/**
+ * Spec 05 controlled local light budget governor shared by Prop Studio, Main World,
+ * split previews and the world host sandbox:
+ *   - Hysteresis band (18m enter / 22m exit) around the orbit focus (controls.target)
+ *     so studio showcase lights are never culled by a distant orbit camera.
+ *   - Hard budget of at most 6 active local PointLight/SpotLight (plus pinned flashlight).
+ *   - Smooth proportional fade-in / fade-out in overview/world mode (no boundary pops).
+ *   - Tracks RectAreaLight / decay < 1.5 violations for strict parity gates.
+ * Exposes window.HKLightBudgetGovernor + HKRuntime.lightGovernor.
+ */
+(function installHKLightBudgetGovernor(global) {
+  'use strict';
+
+  const TT = (typeof T !== 'undefined')
+    ? T
+    : (global.THREE || (global.DioramaThree && global.DioramaThree.THREE));
+  const HKRuntime = (global.HKRuntime = global.HKRuntime || {});
+  const isStudio = !!(global.HIKARI_STAGE_CONFIG && global.HIKARI_STAGE_CONFIG.kind === 'studio');
+  const MAX_ACTIVE = 6;
+  const ENTER_DIST_SQ = 18.0 * 18.0;
+  const EXIT_DIST_SQ = 22.0 * 22.0;
+  const TAU_SEC = 0.25;
+
+  const stats = {
+    mode: isStudio ? 'studio' : 'world',
+    initialized: false,
+    maxActive: MAX_ACTIVE,
+    maxActiveBudget: MAX_ACTIVE,
+    activeCount: 0,
+    activeLocalLights: 0,
+    totalLocalLights: 0,
+    rectAreaLights: 0,
+    lowDecayLights: 0,
+    flashlightPinned: false,
+    maxLightDelta: 0,
+    registeredLights: 0,
+  };
+
+  const _registered = new Set();
+  let _records = [];
+  let _activeScene = null;
+  let _lastCollectAt = -Infinity;
+  const _focus = TT ? new TT.Vector3() : { x: 0, y: 0, z: 0 };
+
+  function _resolveScene(target) {
+    if (target && typeof target.traverse === 'function') return target;
+    if (global.scene && typeof global.scene.traverse === 'function') return global.scene;
+    try {
+      if (typeof scene !== 'undefined' && scene && typeof scene.traverse === 'function') return scene;
+    } catch (_e) {}
+    if (global.__hkStudio && global.__hkStudio.scene && typeof global.__hkStudio.scene.traverse === 'function') {
+      return global.__hkStudio.scene;
+    }
+    return null;
+  }
+
+  function registerLight(light, cfg) {
+    if (!light) return light;
+    _registered.add(light);
+    stats.registeredLights = _registered.size;
+    if (cfg && cfg.zoneId && light.userData) {
+      light.userData.__hkZoneLight = light.userData.__hkZoneLight || cfg.zoneId;
+    }
+    return light;
+  }
+
+  function collectLocalLights(targetScene) {
+    const sc = _resolveScene(targetScene) || _activeScene;
+    if (!sc) return stats;
+    _activeScene = sc;
+    _records = [];
+    stats.rectAreaLights = 0;
+    stats.lowDecayLights = 0;
+    const flash = global.fpFlashlight || null;
+    sc.traverse((o) => {
+      if (!o) return;
+      if (o.isRectAreaLight) stats.rectAreaLights++;
+      if (!o.isPointLight && !o.isSpotLight) return;
+      if (o.decay != null && o.decay < 1.5) stats.lowDecayLights++;
+      const initial = Number(o.intensity) || 0;
+      _records.push({
+        light: o,
+        targetIntensity: initial,
+        lastApplied: initial,
+        weight: initial > 0.001 ? 1.0 : 0.0,
+        inBand: false,
+        isFlashlight: o === flash,
+        distSq: 0,
+        pos: TT ? new TT.Vector3() : { x: 0, y: 0, z: 0 },
+      });
+    });
+    stats.totalLocalLights = _records.length;
+    stats.initialized = true;
+    _lastCollectAt = _nowMs();
+    return stats;
+  }
+
+  function _nowMs() {
+    return (typeof performance !== 'undefined' && typeof performance.now === 'function')
+      ? performance.now()
+      : Date.now();
+  }
+
+  function _resolveFocus(activeCam, opts) {
+    if (opts && opts.origin) {
+      _focus.set(Number(opts.origin.x) || 0, Number(opts.origin.y) || 0, Number(opts.origin.z) || 0);
+      return;
+    }
+    const ctrls = (global.__hkStudio && global.__hkStudio.controls)
+      || (typeof controls !== 'undefined' ? controls : null);
+    if (ctrls && ctrls.target) {
+      _focus.set(Number(ctrls.target.x) || 0, Number(ctrls.target.y) || 0, Number(ctrls.target.z) || 0);
+      return;
+    }
+    if (activeCam && typeof activeCam.getWorldPosition === 'function') {
+      activeCam.getWorldPosition(_focus);
+      return;
+    }
+    if (global.HKOverviewCamera && global.HKOverviewCamera.controls && global.HKOverviewCamera.controls.target) {
+      const t = global.HKOverviewCamera.controls.target;
+      _focus.set(Number(t.x) || 0, Number(t.y) || 0, Number(t.z) || 0);
+      return;
+    }
+    _focus.set(0, 0, 0);
+  }
+
+  function tick(dt, activeCam, opts) {
+    const cdt = Math.min(0.1, Math.max(0.001, Number(dt) || 0.016));
+    const now = _nowMs();
+    if (!_activeScene || now - _lastCollectAt > 350) collectLocalLights();
+    if (!_records.length) {
+      stats.activeCount = 0;
+      stats.activeLocalLights = 0;
+      return stats;
+    }
+    _resolveFocus(activeCam, opts);
+    const isStudioHost = stats.mode === 'studio';
+    const blend = Math.min(1, 1 - Math.exp(-cdt / TAU_SEC));
+
+    const candidates = [];
+    let pinnedCount = 0;
+    stats.flashlightPinned = false;
+    stats.maxLightDelta = 0;
+
+    for (let i = 0; i < _records.length; i++) {
+      const rec = _records[i];
+      const L = rec.light;
+      if (!L) continue;
+      const currentI = Number(L.intensity) || 0;
+      if (Math.abs(currentI - rec.lastApplied) > 1e-4) rec.targetIntensity = currentI;
+      if (rec.isFlashlight) {
+        if (rec.targetIntensity > 0.001) {
+          pinnedCount++;
+          stats.flashlightPinned = true;
+        }
+        rec.lastApplied = rec.targetIntensity;
+        L.intensity = rec.targetIntensity;
+        continue;
+      }
+      if (typeof L.getWorldPosition === 'function' && rec.pos && rec.pos.set) L.getWorldPosition(rec.pos);
+      else if (rec.pos) {
+        rec.pos.x = (L.position && L.position.x) || 0;
+        rec.pos.y = (L.position && L.position.y) || 0;
+        rec.pos.z = (L.position && L.position.z) || 0;
+      }
+      const dx = rec.pos.x - _focus.x, dy = rec.pos.y - _focus.y, dz = rec.pos.z - _focus.z;
+      rec.distSq = dx * dx + dy * dy + dz * dz;
+      if (!rec.inBand && rec.distSq <= ENTER_DIST_SQ) rec.inBand = true;
+      else if (rec.inBand && rec.distSq > EXIT_DIST_SQ) rec.inBand = false;
+      if (rec.inBand && rec.targetIntensity > 0.001) candidates.push(i);
+    }
+
+    candidates.sort((a, b) => _records[a].distSq - _records[b].distSq);
+    const remainSlots = Math.max(0, MAX_ACTIVE - pinnedCount);
+    const chosen = new Set();
+    for (let k = 0; k < Math.min(remainSlots, candidates.length); k++) chosen.add(candidates[k]);
+
+    let activeCount = pinnedCount;
+    for (let i = 0; i < _records.length; i++) {
+      const rec = _records[i];
+      if (rec.isFlashlight || !rec.light) continue;
+      const wantOn = chosen.has(i);
+      const targetW = wantOn ? 1.0 : 0.0;
+      let nextW = isStudioHost ? targetW : (rec.weight + (targetW - rec.weight) * blend);
+      if (!isStudioHost && Math.abs(nextW - rec.weight) > 0.12) {
+        nextW = rec.weight + Math.sign(nextW - rec.weight) * 0.12;
+      }
+      let nextI = rec.targetIntensity * nextW;
+      if (!isStudioHost) {
+        const maxStep = Math.max(0.12, Math.abs(rec.targetIntensity) * 0.12);
+        if (Math.abs(nextI - rec.lastApplied) > maxStep) {
+          nextI = rec.lastApplied + Math.sign(nextI - rec.lastApplied) * maxStep;
+        }
+      }
+      if (nextI < 0.002 && !wantOn) nextI = 0;
+      const deltaW = Math.abs(nextW - rec.weight);
+      if (deltaW > stats.maxLightDelta) stats.maxLightDelta = deltaW;
+      rec.weight = nextW;
+      rec.lastApplied = nextI;
+      rec.light.intensity = nextI;
+      if (nextI > 0.001) activeCount++;
+    }
+
+    if (activeCount > MAX_ACTIVE) {
+      let excess = activeCount - MAX_ACTIVE;
+      for (let i = _records.length - 1; i >= 0 && excess > 0; i--) {
+        const rec = _records[i];
+        if (!rec.isFlashlight && !chosen.has(i) && rec.light && rec.light.intensity > 0.001) {
+          rec.light.intensity = 0;
+          rec.lastApplied = 0;
+          rec.weight = 0;
+          excess--;
+          activeCount--;
+        }
+      }
+    }
+    stats.activeCount = activeCount;
+    stats.activeLocalLights = activeCount;
+    return stats;
+  }
+
+  function getStats() {
+    return {
+      mode: stats.mode,
+      initialized: stats.initialized,
+      maxActive: MAX_ACTIVE,
+      maxActiveBudget: MAX_ACTIVE,
+      activeCount: stats.activeCount,
+      activeLocalLights: stats.activeLocalLights,
+      totalLocalLights: stats.totalLocalLights,
+      rectAreaLights: stats.rectAreaLights,
+      lowDecayLights: stats.lowDecayLights,
+      flashlightPinned: stats.flashlightPinned,
+      maxLightDelta: stats.maxLightDelta,
+      registeredLights: stats.registeredLights,
+    };
+  }
+
+  const api = {
+    registerLight,
+    collectLocalLights,
+    tick,
+    getStats,
+    resolveScene: _resolveScene,
+  };
+  global.HKLightBudgetGovernor = api;
+  HKRuntime.lightGovernor = api;
+})(typeof window !== 'undefined' ? window : globalThis);

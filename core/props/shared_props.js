@@ -638,6 +638,16 @@
     return mat;
   }
 
+  // Material.clone() drops custom onBeforeCompile / customProgramCacheKey; preserve the
+  // unified paint_unified_v1 shader contract on every cloned toon material.
+  function cloneToonMaterial(src) {
+    if (!src || typeof src.clone !== 'function') return src;
+    const c = src.clone();
+    if (typeof src.onBeforeCompile === 'function') c.onBeforeCompile = src.onBeforeCompile;
+    if (typeof src.customProgramCacheKey === 'function') c.customProgramCacheKey = src.customProgramCacheKey;
+    return c;
+  }
+
   const CANONICAL_MOUNT_TYPES = ['ground', 'surface', 'wall', 'ceiling', 'water'];
   function normalizeMountType(v) {
     return CANONICAL_MOUNT_TYPES.includes(v) ? v : 'ground';
@@ -2292,6 +2302,7 @@
     quantizeWeathering,
     makeWeatheredMat,
     makeToonMat,
+    cloneToonMaterial,
     makePrintTex,
     makePrintMat,
     exactWorldBounds,
