@@ -27,6 +27,7 @@ CORE_RUNTIME_FILES: List[str] = [
     "core/runtime/interaction_router.js",
     "core/runtime/held_controller.js",
     "core/runtime/protocol_handlers.js",
+    "core/runtime/fp_governor.js",
     "core/runtime/zone_assembly.js",
 ]
 

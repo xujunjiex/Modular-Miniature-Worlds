@@ -303,7 +303,7 @@ const AudioEngine = (() => {
         tone(740 * drop, 0.14, 'square', 0.05 * (1 - idx * 0.10), dt + 0.02);
       });
     },
-    vendingClunk(dropped, pos = V(1.51, 1.0, 1.23)) {
+    vendingClunk(dropped, pos = null) {
       if (!setSpatial(pos)) return;
       tone(140, 0.10, 'square', 0.09, 0, 72);
       tone(220, 0.07, 'triangle', 0.07, 0.05, 95);
@@ -1869,6 +1869,8 @@ const InteractionSystem = (() => {
     AudioEngine.impact((det.physOpts && det.physOpts.matType) || 'metal', 0.35);
     showToast(`已将「${det.label}」稳稳放回原位。`, 2200);
   }
+  window.__hkDetachPropPart = detachPropPart;
+  window.__hkReattachPropPart = reattachPropPart;
 
   function spillContainerProp(root, body, dirX, dirZ) {
     if (!root || !root.userData || !Array.isArray(root.userData.detachables)) return;
@@ -2044,28 +2046,6 @@ const InteractionSystem = (() => {
     showToast('旧钢琴发出了一声略微走音却温柔的琴响，音符漂浮在榕树光影间。');
   }
 
-  let vendClicks = 0, vendShake = 0, vendCD = 0;
-  const vendOrigX = vending.position.x, vendOrigZ = vending.position.z;
-  function hitVending() {
-    if (vendCD > 0) return;
-    vendCD = 0.25;
-    vendClicks++; vendShake = 0.28;
-    if (vending && vending.userData && vending.userData.electronic && typeof vending.userData.electronic.trigger === 'function') {
-      vending.userData.electronic.trigger();
-    }
-    if (vendClicks < 3) {
-      AudioEngine.vendingClunk(false);
-      showToast(`拍了拍锈迹斑斑的自动贩卖机（${vendClicks}/3），里面传来金属滚动的闷响……`);
-    } else {
-      vendClicks = 0;
-      AudioEngine.vendingClunk(true);
-      const col = [0xd85a48, 0x4ca896, 0xe0a243, 0x5282b8][Math.floor(Math.random() * 4)];
-      const pk = registerPickup(AssetRegistry.spawnCan(1.58, 0.62, 1.98, col), '刚掉落的冷饮罐', '居然真的滚出来一罐！拿在手里冰冰凉凉的（按 G 抛掷）。', { hx: 0.05, hy: 0.075, hz: 0.05, r: 0.09, matType: 'can' });
-      Physics3D.applyImpulse(pk.body, range(-0.2, 0.2), 0.55, range(0.45, 0.72), range(-2, 2), range(-2, 2), range(-2, 2));
-      showToast('咣当一声！出货口滚出了一罐彩色饮料（靠近按 E 拾取）。');
-    }
-  }
-
   // 抛射物或涉水触发的世界生态/机关连锁事件！
   function onWorldImpact(kind, pos, body) {
     if (kind === 'water') {
@@ -2079,16 +2059,16 @@ const InteractionSystem = (() => {
     }
     if (kind === 'projectile') {
       if (Math.abs(pos.x + 4.42) < 1.35 && Math.abs(pos.z - 4.98) < 0.95 && pos.y < 1.4) triggerCarAlarm();
-      if (Math.hypot(pos.x - 1.51, pos.z - 1.23) < 0.85 && pos.y < 2.2) hitVending();
       if (pos.distanceTo(V(-3.53, 3.2, -1.39)) < 1.05) { playPiano(); body.vel.multiplyScalar(0.3); }
-      const sw = new T.Vector3(); swingSeat.getWorldPosition(sw); sw.y -= 1.45;
-      if (pos.distanceTo(sw) < 0.65) { swingPhys.omega += body.vel.z * 0.9; AudioEngine.swingCreak(); }
+      if (typeof swingSeat !== 'undefined' && swingSeat) {
+        const swP = new T.Vector3(); swingSeat.getWorldPosition(swP); swP.y -= 1.45;
+        if (pos.distanceTo(swP) < 0.65) { swingPhys.omega += body.vel.z * 0.9; AudioEngine.swingCreak(); }
+      }
     }
   }
 
   let gateOpen = 0, gateBeeped = false;
   function update(dt, t, playerPos, playerActive) {
-    if (vendCD > 0) vendCD -= dt;
     if (carAlarmTimer > 0) {
       carAlarmTimer = Math.max(0, carAlarmTimer - dt);
       const flash = Math.sin(t * 16.0) > 0 ? 1 : 0;
@@ -2112,13 +2092,6 @@ const InteractionSystem = (() => {
       if (typeof redLens !== 'undefined')   redLens.emissiveIntensity = 0.03;
       if (typeof amberLens !== 'undefined') amberLens.emissiveIntensity = 0.0;
       if (typeof tealLens !== 'undefined')  tealLens.emissiveIntensity = 0.0;
-    }
-    if (vendShake > 0) {
-      vendShake = Math.max(0, vendShake - dt);
-      vending.position.x = vendOrigX + Math.sin(t * 68) * 0.035 * (vendShake / 0.28);
-      vending.position.z = vendOrigZ + Math.cos(t * 54) * 0.025 * (vendShake / 0.28);
-    } else {
-      vending.position.x = vendOrigX; vending.position.z = vendOrigZ;
     }
     if (catJump.cooldown > 0) catJump.cooldown -= dt;
     if (catJump.flying) {
@@ -2446,35 +2419,39 @@ const InteractionSystem = (() => {
 
         // 1b) 通用连线听筒协议（rotaryPhone / phoneBooth 等所有带 handsetTether 的电话！）
         const tether = pe.root.userData && pe.root.userData.handsetTether;
-        if (tether && !pe.manualOnly && !_isAnyHeldNow()) {
-          const dtP = (firstHit && firstHit.distance <= 2.05 && isDescendantOf(firstHit.object, pe.root)) ? firstHit.distance : Infinity;
-          if (dtP < bestRayDist) {
-            bestRayDist = dtP;
-            const useHint = typeof tether.onUse === 'function' ? ' · [U] 使用' : '';
-            bestRayAct = { label: `[E] 连线拿起${tether.label || '电话听筒'}${useHint}（超距自动脱手）`, run: () => {
-              fp.tetheredHandset = tether;
-              fp._tetherBusyTimer = 0.15;
-              if (typeof tether.onUse !== 'function') {
-                const aw = tether.getAnchorWorldPos(new T.Vector3());
-                AudioEngine.phoneBusy(aw);
-              }
-              showToast(`你拿起了${tether.label || '绳系手柄'}${typeof tether.onUse === 'function' ? '（按 [U] 使用，' : '（'}再对准基座按 [E] 放回，走远超过 ${tether.maxCordLength.toFixed(2)}m 自动脱手）。`, 3800);
-            }};
+        if (tether) {
+          if (!(window.HKRuntime && window.HKRuntime.fpGovernor) && !pe.manualOnly && !_isAnyHeldNow()) {
+            const dtP = (firstHit && firstHit.distance <= 2.05 && isDescendantOf(firstHit.object, pe.root)) ? firstHit.distance : Infinity;
+            if (dtP < bestRayDist) {
+              bestRayDist = dtP;
+              const useHint = typeof tether.onUse === 'function' ? ' · [U] 使用' : '';
+              bestRayAct = { label: `[E] 连线拿起${tether.label || '电话听筒'}${useHint}（超距自动脱手）`, run: () => {
+                fp.tetheredHandset = tether;
+                fp._tetherBusyTimer = 0.15;
+                if (typeof tether.onUse !== 'function') {
+                  const aw = tether.getAnchorWorldPos(new T.Vector3());
+                  AudioEngine.phoneBusy(aw);
+                }
+                showToast(`你拿起了${tether.label || '绳系手柄'}${typeof tether.onUse === 'function' ? '（按 [U] 使用，' : '（'}再对准基座按 [E] 放回，走远超过 ${tether.maxCordLength.toFixed(2)}m 自动脱手）。`, 3800);
+              }};
+            }
           }
           continue;
         }
 
         if (pe.manualOnly) continue;
         // 1c) 普通 HKProps 机械/电子交互（门/抽屉/盖/阀门/电扇/收音机/吊灯/摆钟/鸟居）——与资产工坊统一：严格要求准星射线首发命中该实体网格！
-        const dp = (firstHit && firstHit.distance <= 2.25 && isDescendantOf(firstHit.object, pe.root)) ? firstHit.distance : Infinity;
-        if (dp < bestRayDist) {
-          bestRayDist = dp;
-          const targetPe = pe;
-          bestRayAct = { label: `[E] 互动：${targetPe.label}`, run: () => {
-            const r = window.HKProps.triggerWorldPropEntry(targetPe);
-            AudioEngine.impact('metal', 0.42);
-            if (r && r.text) showToast(r.text, 2800);
-          }};
+        if (!(window.HKRuntime && window.HKRuntime.fpGovernor)) {
+          const dp = (firstHit && firstHit.distance <= 2.25 && isDescendantOf(firstHit.object, pe.root)) ? firstHit.distance : Infinity;
+          if (dp < bestRayDist) {
+            bestRayDist = dp;
+            const targetPe = pe;
+            bestRayAct = { label: `[E] 互动：${targetPe.label}`, run: () => {
+              const r = window.HKProps.triggerWorldPropEntry(targetPe);
+              AudioEngine.impact('metal', 0.42);
+              if (r && r.text) showToast(r.text, 2800);
+            }};
+          }
         }
       }
     }
@@ -2521,131 +2498,40 @@ const InteractionSystem = (() => {
         }};
       }
     }
-    if (Math.hypot(fp.x - 12.9, fp.z + 5.1) < 1.35 && (Math.abs(fp.y - 0.34) < 0.7 || Math.abs(fp.y + 4.22) < 0.7)) {
-      const down = fp.y > -1.0;
-      return { label: down ? '[E] 顺铁梯下到秘密地下室' : '[E] 顺铁梯爬回纯喫茶 1F', run: () => {
-        AudioEngine.impact('metal', 0.6);
-        if (down) { fp.x = 12.05; fp.y = -4.22; fp.z = -5.05; showToast('你顺着冰凉的锈蚀铁爬梯，落进了被树根侵蚀的秘密地下室。'); }
-        else      { fp.x = 12.05; fp.y = 0.34;  fp.z = -4.85; showToast('你爬回了一楼被浅水淹没的「純喫茶 ひかり」。'); }
-      }};
-    }
-    if (p.distanceTo(V(-3.53, 3.2, -1.39)) < 2.35 && isFacing(fp, -3.53, 3.2, -1.39, 0.48)) return { label: '[E] 弹奏旧钢琴', run: playPiano };
-    if (p.distanceTo(V(1.51, 1.0, 1.23)) < 2.25 && isFacing(fp, 1.51, 1.1, 1.23, 0.48))     return { label: `[E] 拍打自动贩卖机 (${vendClicks}/3)`, run: hitVending };
-    if (Math.abs(fp.x + 4.42) < 2.15 && Math.abs(fp.z - 4.98) < 1.65 && fp.z > 3.3 && fp.y < 1.3 && isFacing(fp, -4.42, 0.65, 4.98, 0.42)) return { label: '[E] 敲敲旧红车触发双闪', run: triggerCarAlarm };
-    if (p.distanceTo(V(-6.10, 1.15, 8.26)) < 2.25 && isFacing(fp, -6.10, 1.2, 8.26, 0.35)) {
-      const pbEntry = window.__hkParkPhoneEntry;
-      const pbDoor = pbEntry && pbEntry.mechList && pbEntry.mechList.find((m) => m.id === 'door');
-      const pbTether = pbEntry && pbEntry.root && pbEntry.root.userData && pbEntry.root.userData.handsetTether;
-      const doorVal = pbDoor ? (Number.isFinite(pbDoor.__hkTgt) ? pbDoor.__hkTgt : (pbDoor.value || 0)) : 0;
-      const distToBooth = Math.hypot(fp.x - (-6.10), fp.z - 8.26);
-      if (fp.tetheredHandset && pbTether && fp.tetheredHandset === pbTether) {
-        return { label: '[E] 将连线听筒挂回昭和公用电话机', run: () => {
-          pbTether.hangUp();
-          fp.tetheredHandset = null;
-          AudioEngine.impact('metal', 0.35);
-          showToast('你把旧听筒放回了绿色公用电话机的金属挂叉上。', 2600);
-        }};
-      }
-      if (pbDoor && doorVal < 0.45 && distToBooth > 0.62) {
-        return { label: '[E] 推开昭和电话亭玻璃门（开门后可走入亭内）', run: () => {
-          pbDoor.__hkCur = pbDoor.value || 0;
-          pbDoor.__hkTgt = 0.88;
-          AudioEngine.impact('metal', 0.38);
-          showToast('你推开了吱呀作响的绿色电话亭玻璃门，现在可以直接走进去拿听筒。', 2800);
-        }};
-      }
-      if (pbTether && distToBooth < 1.38) {
-        return { label: '[E] 连线拿起公用电话听筒（超距自动脱手）', run: () => {
-          fp.tetheredHandset = pbTether;
-          fp._tetherBusyTimer = 0.15;
-          AudioEngine.phoneBusy(V(-6.10, 1.25, 8.26));
-          showToast('你拿起了连着金属软管的旧听筒，里面传来断断续续的「嘟——嘟——」忙音（走远超过 1.28m 会自动脱手）。', 3800);
-        }};
-      }
-      return { label: doorVal >= 0.45 ? '[E] 合上昭和电话亭玻璃门' : '[E] 推开昭和电话亭玻璃门', run: () => {
-        if (pbDoor) { pbDoor.__hkCur = pbDoor.value || 0; pbDoor.__hkTgt = doorVal >= 0.45 ? 0.0 : 0.88; }
-        AudioEngine.impact('metal', 0.38);
-        showToast(doorVal >= 0.45 ? '你随手合上了电话亭玻璃门。' : '你推开了电话亭玻璃门。', 2200);
-      }};
-    }
-    if (Math.hypot(fp.x - 7.32, fp.z - 1.55) < 2.45 && fp.y < 1.5 && isFacing(fp, 7.32, 1.45, 1.55, 0.22)) return { label: '[E] 轻拍歪斜信号灯杆', run: triggerTrafficLight };
-    // 拾取书店三楼随机刷新的地铁通行卡
-    if (window.__subwayCard && !window.__subwayCard.collected) {
-      const cp = window.__subwayCard.g.position;
-      if (p.distanceTo(cp) < 2.25 && isFacing(fp, cp.x, cp.y, cp.z, 0.28)) return { label: '[E] 拾取「ひかり坂地铁通行卡」', run: () => window.__subwayCard.collect() };
-    }
-    // 塌方区地铁车顶天窗：先让玩家对准碎石按[E]拿起并按[G]丢弃，清开碎石后按[E]打开天窗盖，打开后可直接跳入或按[E]进出！
-    if (window.__hatchSystem) {
-      const hc = window.__hatchSystem.center;
-      const distH = Math.hypot(fp.x - hc.x, fp.z - hc.z);
-      if (distH < 2.35 && fp.y > -2.0 && fp.y < 0.8 && isFacing(fp, hc.x, hc.y, hc.z, 0.26)) {
-        const rem = window.__hatchSystem.remaining;
-        if (rem === 0) {
-          // 只有真实的天窗掀开/闭合动画交互，不再使用假传送——掀开后直接从真镂空洞口走下/落入车厢！
-          return { label: window.__hatchSystem.isOpen ? '[E] 合上列车逃生天窗盖' : '[E] 掀开列车逃生天窗盖', run: () => window.__hatchSystem.toggleLid() };
-        }
-      }
-      if (distH < 1.85 && fp.y < -2.4 && fp.y > -4.3) {
-        if (!window.__hatchSystem.isOpen) {
-          return { label: window.__hatchSystem.remaining > 0 ? '[E] 尝试顶开天窗（上方有碎石压住）' : '[E] 从内部顶开列车逃生天窗', run: () => window.__hatchSystem.toggleLid() };
-        }
-        return { label: '[E] 从天窗爬出到地铁车顶', run: () => {
-          AudioEngine.impact('stone', 0.50);
-          fp.x = -12.55; fp.y = -1.42; fp.z = 16.10;
-          showToast('你踩着车厢长椅拉住天窗边缘，翻身爬上了地铁车顶。', 2800);
-        }};
-      }
-    }
     if (fp.held && typeof FPController !== 'undefined' && typeof FPController.placeHeldPickup === 'function') {
       return {
         label: `[E] / [Q] 轻放「${fp.held.name}」`,
         run: () => FPController.placeHeldPickup(),
       };
     }
-    if (window.__HIKARI_WILDLIFE_V3__ && typeof window.__HIKARI_WILDLIFE_V3__.findNearestInteractable === 'function') {
-      const wlHit = window.__HIKARI_WILDLIFE_V3__.findNearestInteractable(fp, 2.85, firstHit);
-      if (wlHit && wlHit.ent) {
-        return {
-          label: wlHit.label,
-          run: () => window.__HIKARI_WILDLIFE_V3__.interactEntity(wlHit.ent, 'E', fp),
+    // [Slice 2] 区域/世界叙事交互统一经 HKRuntime.fpGovernor 注册 Provider 解析（不劫持直接 HKProps 命中）
+    {
+      const _govNar = window.HKRuntime && window.HKRuntime.fpGovernor;
+      if (_govNar && typeof _govNar.resolveAction === 'function') {
+        const _ctxNar = {
+          root: null,
+          hitObject: null,
+          distance: Infinity,
+          hostKind: 'world',
+          camera: fpCamera,
+          fp,
+          state: fp,
+          holder: fp,
+          firstHit,
+          p,
+          occDist,
         };
-      }
-    }
-    const _aimedAtAnimal = (obj, pos, maxD) => {
-      if (firstHit && firstHit.object && firstHit.distance <= maxD && obj && isDescendantOf(firstHit.object, obj)) return true;
-      const dist = p.distanceTo(pos);
-      if (dist > maxD || dist > occDist - 0.05) return false;
-      return isFacing(fp, pos.x, pos.y, pos.z, 0.94);
-    };
-    if (_aimedAtAnimal(calicoCat, calicoCat.position, 2.25)) return { label: '[E] 轻轻摸摸三花猫', run: petCat };
-    if (_aimedAtAnimal(null, V(egretAI.x, 0.4, egretAI.z), 2.85) && Math.abs(fp.y - 0.05) < 1.2) return { label: '[E] 轻声呼唤白鹭', run: greetEgret };
-    if (_aimedAtAnimal(salamander, salamander.position, 2.2)) return { label: '[E] 观察洞穴蓝斑小蝾螈', run: greetSalamander };
-    if (window.__heroBird && window.__heroBird.isPerched && _aimedAtAnimal(window.__heroBird.bird, window.__heroBird.bird.position, 4.5)) {
-      return { label: '[E] 惊飞电线上的大麻雀', run: () => window.__heroBird.scare('click') };
-    }
-    if (window.__westInteract && window.__westInteract.findFP) {
-      const wAct = window.__westInteract.findFP(fp, p, isFacing, firstHit);
-      if (wAct) return wAct;
-    }
-    if (window.DioramaWildlifeKit && window.DioramaWildlifeKit.findFP) {
-      const wAct = window.DioramaWildlifeKit.findFP(fp, p, isFacing);
-      if (wAct) return wAct;
-    }
-    if (window.__northInteract && window.__northInteract.findFP) {
-      const nAct = window.__northInteract.findFP(fp, p, isFacing);
-      if (nAct) return nAct;
-    }
-    if (!_isAnyHeldNow()) {
-      if (!fp.snowballMesh && fp.pitch < -0.48 && typeof WorldState !== 'undefined' && WorldState.snowDepth > 0.35 && fp.y > -0.22 && !(fp.x > -5.75 && fp.x < 1.35 && fp.z > -5.85 && fp.z < 0.95 && fp.y < 5.75) && !(fp.x > 7.85 && fp.x < 13.65 && fp.z > -6.05 && fp.z < 1.05 && fp.y < 6.45)) {
-        return { label: '[E] 捧雪搓一个雪球（按 G 掷出）', run: () => {
-          const sbm = new T.Mesh(new T.SphereGeometry(0.085, 8, 7), new T.MeshToonMaterial({ color: 0xf7fcff, gradientMap: toonRamp }));
-          sbm.position.set(0, 0, 0);
-          heldSlot.add(sbm);
-          fp.snowballMesh = sbm;
-          AudioEngine.snowPack();
-          VFXSystem.spawnSnowPuff(fp.x, fp.y + 0.25, fp.z, 6);
-          showToast('你弯腰捧起一把松软的白雪搓成雪球，按 [G] 可以朝街角任意目标掷出！', 2800);
-        }};
+        const _actNar = _govNar.resolveAction(_ctxNar);
+        if (_actNar) {
+          return {
+            label: _actNar.prompt || _actNar.label || `[E] ${_actNar.label || ''}`,
+            run: () => {
+              const _resNar = _govNar.executeAction(_actNar, _ctxNar);
+              if (_resNar && _resNar.feedback) showToast(_resNar.feedback, 2600);
+              return _resNar;
+            },
+          };
+        }
       }
     }
     return null;
@@ -2669,13 +2555,7 @@ const InteractionSystem = (() => {
     const directTargets = [
       { pos: V(-3.53, 3.30, -1.39), r: 0.95, run: playPiano },
       { pos: V(-4.42, 0.65,  4.98), r: 1.35, run: triggerCarAlarm },
-      { pos: V( 1.51, 1.05,  1.23), r: 0.85, run: hitVending },
       { pos: V( 5.55, 2.25,  1.50), r: 1.10, run: triggerTrafficLight },
-      { pos: V(-6.10, 1.15,  8.26), r: 0.85, run: () => {
-        AudioEngine.phoneBusy();
-        if (window.__hkParkPhoneEntry && window.HKProps) window.HKProps.triggerWorldPropEntry(window.__hkParkPhoneEntry);
-        showToast('推开锈迹电话亭玻璃门，听筒里传来断断续续的「嘟——嘟——」忙音，仿佛线路另一头还连着几十年前的夏天。');
-      } },
       { pos: V( 9.18, -3.25, -4.75), r: 0.72, run: () => { AudioEngine.impact('wood', 0.4); showToast('旋钮咔哒一声，地下室旧收音机传出一小段海浪般的沙沙白噪。'); } },
       { pos: V(11.85, -2.85, 11.45), r: 0.85, run: () => { gateOpen = 1.0; AudioEngine.gateBeep(); if (liveGateFlapL && liveGateFlapR) { liveGateFlapL.rotation.y = 1.42; liveGateFlapR.rotation.y = -1.42; liveGateLedMat.emissiveIntensity = 1.6; } showToast('地铁第 2 通道残电改札机亮起一线绿光，发出「ピッ」声弹开了闸门！'); } },
       { pos: calicoCat.position.clone(), r: 0.58, run: petCat },
@@ -2791,16 +2671,9 @@ const InteractionSystem = (() => {
       showToast('白鹭被轻点惊动，扑腾着白翼小跑向了水洼另一头。', 2400);
       return;
     }
-    // 3) 检测点击核心交互机关（旧车、贩卖机、旧钢琴、公用电话亭、公园秋千、水面水塘）
+    // 3) 检测点击核心交互机关（旧车、旧钢琴、公园秋千、水面水塘）
     if (Math.abs(pt.x + 4.42) < 1.35 && Math.abs(pt.z - 4.98) < 0.95 && pt.y < 1.5) { triggerCarAlarm(); return; }
-    if (Math.hypot(pt.x - 1.51, pt.z - 1.23) < 0.95 && pt.y < 2.2) { hitVending(); return; }
     if (pt.distanceTo(V(-3.53, 3.2, -1.39)) < 1.15) { playPiano(); return; }
-    if (pt.distanceTo(V(-6.10, 1.15, 8.26)) < 1.05) {
-      AudioEngine.phoneBusy();
-      if (window.__hkParkPhoneEntry && window.HKProps) window.HKProps.triggerWorldPropEntry(window.__hkParkPhoneEntry);
-      showToast('推开锈迹电话亭玻璃门，听筒里传来断断续续的「嘟——嘟——」忙音，仿佛线路另一头还连着几十年前的夏天。');
-      return;
-    }
     const sw = new T.Vector3(); swingSeat.getWorldPosition(sw); sw.y -= 1.45;
     if (pt.distanceTo(sw) < 0.95) { swingPhys.omega += 2.6; AudioEngine.swingCreak(); showToast('轻轻推了推废墟公园的旧秋千。', 2000); return; }
     if (typeof wirePath !== 'undefined') {
@@ -2825,7 +2698,198 @@ const InteractionSystem = (() => {
     }
   });
 
-  return { showToast, startleCat, triggerCarAlarm, playPiano, hitVending, onWorldImpact, findAction, update, triggerCarAlarm, triggerTrafficLight };
+  // [Slice 2] 世界叙事 Provider：仅由 HKRuntime.fpGovernor 在无任何直接 HKProps 动作解析时调用，
+  // 承载真实区域/世界叙事交互（地铁闸机/通行卡/逃生天窗/驾驶台拉杆、旧车、旧钢琴、信号灯、码头、神社/北区等）。
+  function resolveWorldNarrativeProvider(ctx) {
+    const c = ctx || {};
+    const fp = c.fp || c.state || null;
+    if (!fp) return null;
+    const firstHit = c.firstHit || null;
+    const p = c.p || V(fp.x, fp.y + 0.9, fp.z);
+    const occDist = Number.isFinite(c.occDist) ? c.occDist : Infinity;
+    const isFacing = (f, tx, ty, tz, minDot = 0.88) => {
+      _lookDir.set(0, 0, -1).applyQuaternion(fpCamera.quaternion).normalize();
+      _toTarget.set(tx - f.x, ty - (f.y + f.eyeH), tz - f.z);
+      const len = _toTarget.length();
+      if (len < 1e-4) return false;
+      _toTarget.divideScalar(len);
+      return _lookDir.dot(_toTarget) >= Math.max(0.90, minDot);
+    };
+    const face = (tx, ty, tz, dot = 0.92) => isFacing(fp, tx, ty, tz, dot);
+    const act = (label, run) => ({ kind: 'provider', label, prompt: label, execute: run });
+
+    if (Math.hypot(fp.x - 12.9, fp.z + 5.1) < 1.35 && (Math.abs(fp.y - 0.34) < 0.7 || Math.abs(fp.y + 4.22) < 0.7)) {
+      const down = fp.y > -1.0;
+      return act(down ? '[E] 顺铁梯下到秘密地下室' : '[E] 顺铁梯爬回纯喫茶 1F', () => {
+        AudioEngine.impact('metal', 0.6);
+        if (down) { fp.x = 12.05; fp.y = -4.22; fp.z = -5.05; showToast('你顺着冰凉的锈蚀铁爬梯，落进了被树根侵蚀的秘密地下室。'); }
+        else      { fp.x = 12.05; fp.y = 0.34;  fp.z = -4.85; showToast('你爬回了一楼被浅水淹没的「純喫茶 ひかり」。'); }
+      });
+    }
+    if (p.distanceTo(V(-3.53, 3.2, -1.39)) < 2.35 && isFacing(fp, -3.53, 3.2, -1.39, 0.48)) return act('[E] 弹奏旧钢琴', playPiano);
+    if (Math.abs(fp.x + 4.42) < 2.15 && Math.abs(fp.z - 4.98) < 1.65 && fp.z > 3.3 && fp.y < 1.3 && isFacing(fp, -4.42, 0.65, 4.98, 0.42)) return act('[E] 敲敲旧红车触发双闪', triggerCarAlarm);
+    if (Math.hypot(fp.x - 7.32, fp.z - 1.55) < 2.45 && fp.y < 1.5 && isFacing(fp, 7.32, 1.45, 1.55, 0.22)) return act('[E] 轻拍歪斜信号灯杆', triggerTrafficLight);
+    if (window.__subwayCard && !window.__subwayCard.collected) {
+      const cp = window.__subwayCard.g.position;
+      if (p.distanceTo(cp) < 2.25 && isFacing(fp, cp.x, cp.y, cp.z, 0.28)) {
+        return act('[E] 拾取「ひかり坂地铁通行卡」', () => window.__subwayCard.collect());
+      }
+    }
+    if (window.__hatchSystem) {
+      const hc = window.__hatchSystem.center;
+      const distH = Math.hypot(fp.x - hc.x, fp.z - hc.z);
+      if (distH < 2.35 && fp.y > -2.0 && fp.y < 0.8 && isFacing(fp, hc.x, hc.y, hc.z, 0.26)) {
+        const rem = window.__hatchSystem.remaining;
+        if (rem === 0) {
+          return act(window.__hatchSystem.isOpen ? '[E] 合上列车逃生天窗盖' : '[E] 掀开列车逃生天窗盖', () => window.__hatchSystem.toggleLid());
+        }
+      }
+      if (distH < 1.85 && fp.y < -2.4 && fp.y > -4.3) {
+        if (!window.__hatchSystem.isOpen) {
+          return act(window.__hatchSystem.remaining > 0 ? '[E] 尝试顶开天窗（上方有碎石压住）' : '[E] 从内部顶开列车逃生天窗', () => window.__hatchSystem.toggleLid());
+        }
+        return act('[E] 从天窗爬出到地铁车顶', () => {
+          AudioEngine.impact('stone', 0.50);
+          fp.x = -12.55; fp.y = -1.42; fp.z = 16.10;
+          showToast('你踩着车厢长椅拉住天窗边缘，翻身爬上了地铁车顶。', 2800);
+        });
+      }
+    }
+
+    if (window.__HIKARI_WILDLIFE_V3__ && typeof window.__HIKARI_WILDLIFE_V3__.findNearestInteractable === 'function') {
+      const wlHit = window.__HIKARI_WILDLIFE_V3__.findNearestInteractable(fp, 2.85, firstHit);
+      if (wlHit && wlHit.ent) {
+        return act(wlHit.label, () => window.__HIKARI_WILDLIFE_V3__.interactEntity(wlHit.ent, 'E', fp));
+      }
+    }
+    const _aimedAtAnimal = (obj, pos, maxD) => {
+      if (firstHit && firstHit.object && firstHit.distance <= maxD && obj && isDescendantOf(firstHit.object, obj)) return true;
+      const dist = p.distanceTo(pos);
+      if (dist > maxD || dist > occDist - 0.05) return false;
+      return isFacing(fp, pos.x, pos.y, pos.z, 0.94);
+    };
+    if (_aimedAtAnimal(calicoCat, calicoCat.position, 2.25)) return act('[E] 轻轻摸摸三花猫', petCat);
+    if (_aimedAtAnimal(null, V(egretAI.x, 0.4, egretAI.z), 2.85) && Math.abs(fp.y - 0.05) < 1.2) return act('[E] 轻声呼唤白鹭', greetEgret);
+    if (_aimedAtAnimal(salamander, salamander.position, 2.2)) return act('[E] 观察洞穴蓝斑小蝾螈', greetSalamander);
+    if (window.__heroBird && window.__heroBird.isPerched && _aimedAtAnimal(window.__heroBird.bird, window.__heroBird.bird.position, 4.5)) {
+      return act('[E] 惊飞电线上的大麻雀', () => window.__heroBird.scare('click'));
+    }
+    if (window.__westInteract && window.__westInteract.findFP) {
+      const wAct = window.__westInteract.findFP(fp, p, isFacing, firstHit);
+      if (wAct) return act(wAct.label, wAct.run);
+    }
+    if (window.DioramaWildlifeKit && window.DioramaWildlifeKit.findFP) {
+      const wAct = window.DioramaWildlifeKit.findFP(fp, p, isFacing);
+      if (wAct) return act(wAct.label, wAct.run);
+    }
+    if (window.__northInteract && window.__northInteract.findFP) {
+      const nAct = window.__northInteract.findFP(fp, p, isFacing);
+      if (nAct) return act(nAct.label, nAct.run);
+    }
+    if (!_isAnyHeldNow()) {
+      if (!fp.snowballMesh && fp.pitch < -0.48 && typeof WorldState !== 'undefined' && WorldState.snowDepth > 0.35 && fp.y > -0.22 && !(fp.x > -5.75 && fp.x < 1.35 && fp.z > -5.85 && fp.z < 0.95 && fp.y < 5.75) && !(fp.x > 7.85 && fp.x < 13.65 && fp.z > -6.05 && fp.z < 1.05 && fp.y < 6.45)) {
+        return act('[E] 捧雪搓一个雪球（按 G 掷出）', () => {
+          const sbm = new T.Mesh(new T.SphereGeometry(0.085, 8, 7), new T.MeshToonMaterial({ color: 0xf7fcff, gradientMap: toonRamp }));
+          sbm.position.set(0, 0, 0);
+          heldSlot.add(sbm);
+          fp.snowballMesh = sbm;
+          AudioEngine.snowPack();
+          VFXSystem.spawnSnowPuff(fp.x, fp.y + 0.25, fp.z, 6);
+          showToast('你弯腰捧起一把松软的白雪搓成雪球，按 [G] 可以朝街角任意目标掷出！', 2800);
+        });
+      }
+    }
+
+    if (p.distanceTo(V(0.45, -2.75, 16.08)) < 2.15 && face(0.55, -2.75, 16.08, 0.90)) {
+      return act(_subLeverEngaged ? '[E] 拉回驾驶台主控拉杆' : '[E] 推动驾驶台主控拉杆', pullSubwayLever);
+    }
+    if (p.y < -2.4) {
+      for (const [mx, my, mz] of [[-5.2, -3.9, -5.1], [-1.7, -3.9, -5.3], [8.5, -4.1, -5.3], [-5.1, -3.2, 12.6], [-1.5, -3.2, 12.7]]) {
+        if (p.distanceTo(V(mx, my, mz)) < 1.85 && face(mx, my, mz, 0.45)) {
+          return act('[E] 轻触发光蘑菇释放孢子云', () => {
+            VFXSystem.spawnSporeCloud(mx, my, mz);
+            AudioEngine.sporeChime(V(mx, my, mz));
+            showToast('淡青色荧光孢子云缓缓升腾，把潮湿的地下空间短暂照亮了。', 2600);
+          });
+        }
+      }
+    }
+    if (Math.hypot(fp.x + 2.45, fp.z - 9.55) < 2.6 && fp.y < 1.8 && face(-2.45, 1.5, 9.55, 0.25)) {
+      return act('[E] 触发电线杆旧广播喇叭', () => {
+        AudioEngine.sunsetChime();
+        showToast('旧铁皮广播喇叭沙沙响起走音的「夕焼け小焼け」放学夕阳钟声……', 3600);
+      });
+    }
+    if (p.distanceTo(V(13.8, -1.95, 7.8)) < 2.35 && face(13.8, -1.95, 7.8)) {
+      return act('[E] 查看「ひかり坂線」旧线路图', () => NarrativeCodex.unlock('subwayMap'));
+    }
+    if (p.distanceTo(V(16.9, 1.2, 6.65)) < 2.8 && face(16.9, 1.2, 6.65, 0.40)) {
+      return act('[E] 检视坠落的高架电车断桥', () => NarrativeCodex.unlock('viaduct'));
+    }
+    if (Math.hypot(fp.x - 29.85, fp.z - 21.45) < 2.8 && face(29.85, 1.8, 22.15, 0.25)) {
+      return act('[E] 查看分校教室黑板残留板书', () => {
+        showToast('黑板上留着五月十四日的粉笔字：「あしたは みんなで えんそく！☀（明天大家一起去远足！）」', 4400);
+      });
+    }
+    if (Math.hypot(fp.x - 23.65, fp.z - 6.20) < 2.5 && face(23.65, 2.5, 6.20, 0.20)) {
+      return act('[E] 轻敲校庭立体机械时钟', () => {
+        AudioEngine.sunsetChime();
+        const h = typeof window.__getSceneHour === 'function' ? window.__getSceneHour() : 17.7;
+        const hh = String(Math.floor(h)).padStart(2, '0'), mm = String(Math.floor((h % 1) * 60)).padStart(2, '0');
+        showToast(`木框旧时钟发出清脆的机械报时声，此刻指针正精准指向 ${hh}:${mm}。`, 3600);
+      });
+    }
+    if (typeof window.__toggleSchoolSlideDoor === 'function' && Math.hypot(fp.x - 25.30, fp.z - 12.75) < 2.2 && face(25.30, 1.35, 12.75, 0.25)) {
+      const isOpen = window.__schoolSlideDoorState && window.__schoolSlideDoorState.open;
+      return act(isOpen ? '[E] 拉上：玄关木格拉门' : '[E] 推开：玄关木格拉门', window.__toggleSchoolSlideDoor);
+    }
+    if (Array.isArray(window.__pierThrowables) && !window.__pierHeldProp) {
+      let bestB = null, bestD = 2.15;
+      for (const b of window.__pierThrowables) {
+        if (b.broken || b.held) continue;
+        const d = Math.hypot(fp.x - b.x, fp.z - b.z);
+        if (d < bestD && Math.abs(fp.y - b.y) < 1.35 && face(b.x, b.y + 0.10, b.z, 0.28)) {
+          bestD = d; bestB = b;
+        }
+      }
+      if (bestB) return act(`[E] 拿起：${bestB.name}`, () => window.__pickupPierThrowable(bestB));
+    }
+    if (window.__pierToolboxState && typeof window.__togglePierToolbox === 'function' && Math.hypot(fp.x - 17.28, fp.z + 2.55) < 2.2 && face(17.28, 0.25, -2.55, 0.22)) {
+      return act(window.__pierToolboxState.open ? '[E] 合上：工务金属工具箱' : '[E] 打开：工务金属工具箱', window.__togglePierToolbox);
+    }
+    if (window.__pierBike && typeof window.__togglePierBike === 'function' && Math.hypot(fp.x - window.__pierBike.x, fp.z - window.__pierBike.z) < 2.1 && face(window.__pierBike.x, 0.45, window.__pierBike.z, 0.22)) {
+      return act(window.__pierBike.standing ? '[E] 放倒：废弃旧自行车' : '[E] 扶起：废弃旧自行车', window.__togglePierBike);
+    }
+    if (window.__pierCone && typeof window.__togglePierCone === 'function' && Math.hypot(fp.x - window.__pierCone.x, fp.z - window.__pierCone.z) < 1.9 && face(window.__pierCone.x, 0.25, window.__pierCone.z, 0.25)) {
+      return act(window.__pierCone.upright ? '[E] 推倒：安全锥' : '[E] 扶正：倒地安全锥', window.__togglePierCone);
+    }
+    if (Math.hypot(fp.x - 22.25, fp.z + 1.65) < 2.5 && face(21.75, 1.0, -1.65, 0.20)) {
+      return act('[E] 拧动户外瓷砖洗手池生锈水龙头', () => {
+        if (typeof AudioEngine !== 'undefined' && AudioEngine.splash) AudioEngine.splash(0.35);
+        if (typeof VFXSystem !== 'undefined') VFXSystem.spawnSplash(21.25, 0.96, -1.65, 5);
+        showToast('黄铜水龙头吱呀作响，滴落出几滴积攒在旧水管里的清凉雨水。', 3200);
+      });
+    }
+    if (Math.hypot(fp.x - 22.80, fp.z + 18.10) < 3.8 && face(22.80, 0.3, -18.10, 0.20)) {
+      return act('[E] 检视撞破高架护栏的脱轨尾车', () => {
+        NarrativeCodex.unlock('viaduct');
+        showToast('第 3 节尾车冲破东侧高架护栏滑落进野花河岸，如今车窗里已开满白野花与青藤。', 4000);
+      });
+    }
+    const _gc = (typeof WildlifeSystem !== 'undefined' && WildlifeSystem && WildlifeSystem.gingerCat) ? WildlifeSystem.gingerCat : null;
+    if (_gc && _gc.position && p.distanceTo(_gc.position) < 2.25 && face(_gc.position.x, _gc.position.y, _gc.position.z)) {
+      return act('[E] 摸摸滑梯顶的橘猫', WildlifeSystem.petGingerCat);
+    }
+    if (p.distanceTo(V(8.15, -2.9, 13.25)) < 1.75 && face(8.15, -2.9, 13.25)) {
+      return act('[E] 坐在地铁站台长椅歇息', () => toggleSit('bench'));
+    }
+    return null;
+  }
+  if (window.HKRuntime && window.HKRuntime.fpGovernor && typeof window.HKRuntime.fpGovernor.registerProvider === 'function') {
+    window.HKRuntime.fpGovernor.registerProvider('world_narrative', { resolve: resolveWorldNarrativeProvider });
+  }
+
+  return { showToast, startleCat, triggerCarAlarm, playPiano, onWorldImpact, findAction, update, triggerTrafficLight };
 })();
 
 // ----------------------------------------------------------------------------
@@ -4346,9 +4410,6 @@ function cycleBasementRadio() {
   else InteractionSystem.showToast(labels[radioState.band], 3600);
 }
 
-// （純喫茶甜品玻璃罩已升级为 window.__worldDetachables 真实可拿起/抛掷/放回独立件，彻底移除浮空动画！）
-function toggleDessertCase() {}
-
 // 地铁驾驶台主控拉杆交互（彻底删除诡异的整车晃动动画，改为真实的驾驶台主控拉杆推拉档位与仪表灯微闪！）
 let _subLeverEngaged = false, _subLeverCur = 0;
 function pullSubwayLever() {
@@ -4387,8 +4448,7 @@ function toggleSit(kind) {
   if (arbiter && !arbiter.hasMode('seated')) {
     arbiter.pushMode('seated', { allowRmbDrag: true, allowPointerLock: true, allowWasd: false });
   }
-  if (kind === 'swing') InteractionSystem.showToast('你坐上了公园旧秋千！按 W / S 可以越荡越高，按 E 或空格起身。', 3500);
-  else InteractionSystem.showToast('你在地下站台木长椅上坐了下来，静静听着隧道里的滴水回声（按 E 或空格起身）。', 3500);
+  InteractionSystem.showToast('你在地下站台木长椅上坐了下来，静静听着隧道里的滴水回声（按 E 或空格起身）。', 3500);
 }
 
 // 绑定 F 键开关便携小手电 + 坐姿下 E/Space 起身
@@ -4448,91 +4508,6 @@ InteractionSystem.findAction = (curFp) => {
     };
   }
 
-  const p = V(curFp.x, curFp.y + 0.9, curFp.z);
-  const look = new T.Vector3(0, 0, -1).applyQuaternion(fpCamera.quaternion).normalize();
-  const face = (tx, ty, tz, dot = 0.92) => look.dot(V(tx - curFp.x, ty - (curFp.y + curFp.eyeH), tz - curFp.z).normalize()) >= Math.max(0.90, dot);
-
-  // （甜品玻璃罩已改为真实可拿起/放回独立件，不再硬编码悬空开关）
-  if (p.distanceTo(V(0.45, -2.75, 16.08)) < 2.15 && face(0.55, -2.75, 16.08, 0.90)) return { label: _subLeverEngaged ? '[E] 拉回驾驶台主控拉杆' : '[E] 推动驾驶台主控拉杆', run: pullSubwayLever };
-  // 夏夜轻触发光蘑菇释放荧光孢子云！
-  if (p.y < -2.4) {
-    for (const [mx, my, mz] of [[-5.2, -3.9, -5.1], [-1.7, -3.9, -5.3], [8.5, -4.1, -5.3], [-5.1, -3.2, 12.6], [-1.5, -3.2, 12.7]]) {
-      if (p.distanceTo(V(mx, my, mz)) < 1.85 && face(mx, my, mz, 0.45)) {
-        return { label: '[E] 轻触发光蘑菇释放孢子云', run: () => {
-          VFXSystem.spawnSporeCloud(mx, my, mz);
-          AudioEngine.sporeChime(V(mx, my, mz));
-          InteractionSystem.showToast('淡青色荧光孢子云缓缓升腾，把潮湿的地下空间短暂照亮了。', 2600);
-        }};
-      }
-    }
-  }
-  if (Math.hypot(curFp.x + 2.45, curFp.z - 9.55) < 2.6 && curFp.y < 1.8 && face(-2.45, 1.5, 9.55, 0.25)) {
-    return { label: '[E] 触发电线杆旧广播喇叭', run: () => {
-      AudioEngine.sunsetChime();
-      InteractionSystem.showToast('旧铁皮广播喇叭沙沙响起走音的「夕焼け小焼け」放学夕阳钟声……', 3600);
-    }};
-  }
-  if (p.distanceTo(V(13.8, -1.95, 7.8)) < 2.35 && face(13.8, -1.95, 7.8))      return { label: '[E] 查看「ひかり坂線」旧线路图', run: () => NarrativeCodex.unlock('subwayMap') };
-  if (p.distanceTo(V(16.9, 1.2, 6.65)) < 2.8 && face(16.9, 1.2, 6.65, 0.40))  return { label: '[E] 检视坠落的高架电车断桥', run: () => NarrativeCodex.unlock('viaduct') };
-  if (Math.hypot(curFp.x - 29.85, curFp.z - 21.45) < 2.8 && face(29.85, 1.8, 22.15, 0.25)) {
-    return { label: '[E] 查看分校教室黑板残留板书', run: () => {
-      InteractionSystem.showToast('黑板上留着五月十四日的粉笔字：「あしたは みんなで えんそく！☀（明天大家一起去远足！）」', 4400);
-    }};
-  }
-  if (Math.hypot(curFp.x - 23.65, curFp.z - 6.20) < 2.5 && face(23.65, 2.5, 6.20, 0.20)) {
-    return { label: '[E] 轻敲校庭立体机械时钟', run: () => {
-      AudioEngine.sunsetChime();
-      const h = typeof window.__getSceneHour === 'function' ? window.__getSceneHour() : 17.7;
-      const hh = String(Math.floor(h)).padStart(2, '0'), mm = String(Math.floor((h % 1) * 60)).padStart(2, '0');
-      InteractionSystem.showToast(`木框旧时钟发出清脆的机械报时声，此刻指针正精准指向 ${hh}:${mm}。`, 3600);
-    }};
-  }
-  if (typeof window.__toggleSchoolSlideDoor === 'function' && Math.hypot(curFp.x - 25.30, curFp.z - 12.75) < 2.2 && face(25.30, 1.35, 12.75, 0.25)) {
-    const isOpen = window.__schoolSlideDoorState && window.__schoolSlideDoorState.open;
-    return { label: isOpen ? '[E] 拉上：玄关木格拉门' : '[E] 推开：玄关木格拉门', run: window.__toggleSchoolSlideDoor };
-  }
-  // [v68] 桥墩区交互：拾取玻璃瓶/易拉罐、扶起自行车、扶正安全锥、开合工务工具箱
-  if (Array.isArray(window.__pierThrowables) && !window.__pierHeldProp) {
-    let bestB = null, bestD = 2.15;
-    for (const b of window.__pierThrowables) {
-      if (b.broken || b.held) continue;
-      const d = Math.hypot(curFp.x - b.x, curFp.z - b.z);
-      if (d < bestD && Math.abs(curFp.y - b.y) < 1.35 && face(b.x, b.y + 0.10, b.z, 0.28)) {
-        bestD = d; bestB = b;
-      }
-    }
-    if (bestB) return { label: `[E] 拿起：${bestB.name}`, run: () => window.__pickupPierThrowable(bestB) };
-  }
-  if (window.__pierToolboxState && typeof window.__togglePierToolbox === 'function' && Math.hypot(curFp.x - 17.28, curFp.z + 2.55) < 2.2 && face(17.28, 0.25, -2.55, 0.22)) {
-    return { label: window.__pierToolboxState.open ? '[E] 合上：工务金属工具箱' : '[E] 打开：工务金属工具箱', run: window.__togglePierToolbox };
-  }
-  if (window.__pierBike && typeof window.__togglePierBike === 'function' && Math.hypot(curFp.x - window.__pierBike.x, curFp.z - window.__pierBike.z) < 2.1 && face(window.__pierBike.x, 0.45, window.__pierBike.z, 0.22)) {
-    return { label: window.__pierBike.standing ? '[E] 放倒：废弃旧自行车' : '[E] 扶起：废弃旧自行车', run: window.__togglePierBike };
-  }
-  if (window.__pierCone && typeof window.__togglePierCone === 'function' && Math.hypot(curFp.x - window.__pierCone.x, curFp.z - window.__pierCone.z) < 1.9 && face(window.__pierCone.x, 0.25, window.__pierCone.z, 0.25)) {
-    return { label: window.__pierCone.upright ? '[E] 推倒：安全锥' : '[E] 扶正：倒地安全锥', run: window.__togglePierCone };
-  }
-  if (Math.hypot(curFp.x - 22.25, curFp.z + 1.65) < 2.5 && face(21.75, 1.0, -1.65, 0.20)) {
-    return { label: '[E] 拧动户外瓷砖洗手池生锈水龙头', run: () => {
-      if (typeof AudioEngine !== 'undefined' && AudioEngine.splash) AudioEngine.splash(0.35);
-      if (typeof VFXSystem !== 'undefined') VFXSystem.spawnSplash(21.25, 0.96, -1.65, 5);
-      InteractionSystem.showToast('黄铜水龙头吱呀作响，滴落出几滴积攒在旧水管里的清凉雨水。', 3200);
-    }};
-  }
-  if (Math.hypot(curFp.x - 22.80, curFp.z + 18.10) < 3.8 && face(22.80, 0.3, -18.10, 0.20)) {
-    return { label: '[E] 检视撞破高架护栏的脱轨尾车', run: () => {
-      NarrativeCodex.unlock('viaduct');
-      InteractionSystem.showToast('第 3 节尾车冲破东侧高架护栏滑落进野花河岸，如今车窗里已开满白野花与青藤。', 4000);
-    }};
-  }
-  const _gc = (typeof WildlifeSystem !== 'undefined' && WildlifeSystem && WildlifeSystem.gingerCat) ? WildlifeSystem.gingerCat : null;
-  if (_gc && _gc.position && p.distanceTo(_gc.position) < 2.25 && face(_gc.position.x, _gc.position.y, _gc.position.z)) return { label: '[E] 摸摸滑梯顶的橘猫', run: WildlifeSystem.petGingerCat };
-  if (typeof swingSeat !== 'undefined' && swingSeat && typeof swingSeat.getWorldPosition === 'function') {
-    const swP = new T.Vector3(); swingSeat.getWorldPosition(swP); swP.y -= 1.45;
-    if (p.distanceTo(swP) < 1.65 && face(swP.x, swP.y, swP.z, 0.42))            return { label: '[E] 坐上公园秋千荡一荡', run: () => toggleSit('swing') };
-  }
-  if (p.distanceTo(V(8.15, -2.9, 13.25)) < 1.75 && face(8.15, -2.9, 13.25))   return { label: '[E] 坐在地铁站台长椅歇息', run: () => toggleSit('bench') };
-
   return null;
 };
 
@@ -4554,7 +4529,6 @@ renderer.domElement.addEventListener('pointerup', (e) => {
     if (ray.distanceToPoint(sp.g.position) < 0.42) { WildlifeSystem.scatterSparrows(sp); return; }
   }
   if (typeof WildlifeSystem !== 'undefined' && WildlifeSystem && WildlifeSystem.gingerCat && WildlifeSystem.gingerCat.position && ray.distanceToPoint(WildlifeSystem.gingerCat.position) < 0.65) { WildlifeSystem.petGingerCat(); return; }
-  if (ray.distanceToPoint(V(11.25, 1.45, -1.65)) < 0.65) { toggleDessertCase(); return; }
   if (ray.distanceToPoint(V(13.8, -1.95, 7.8)) < 0.95)   { NarrativeCodex.unlock('subwayMap'); return; }
   if (ray.distanceToPoint(V(16.9, 6.2, 1.5)) < 1.65)     { NarrativeCodex.unlock('viaduct'); return; }
   if (typeof window.__toggleSchoolSlideDoor === 'function' && ray.distanceToPoint(V(25.30, 1.35, 12.75)) < 0.85) { window.__toggleSchoolSlideDoor(); return; }
@@ -4598,13 +4572,9 @@ animators.push((t) => {
     }
   }
 
-  // 第一人称坐姿（秋千 / 长椅）与儿童滑梯顺坡滑落
+  // 第一人称坐姿（长椅）与儿童滑梯顺坡滑落
   if (fp.active) {
-    if (fp.seated === 'swing' && typeof swingSeat !== 'undefined' && swingSeat && typeof swingSeat.getWorldPosition === 'function') {
-      const sw = new T.Vector3(); swingSeat.getWorldPosition(sw); sw.y -= 1.45;
-      fp.x = sw.x; fp.y = sw.y - 0.15; fp.z = sw.z; fp.vy = 0;
-      fpCamera.position.set(fp.x, fp.y + 1.05, fp.z);
-    } else if (fp.seated === 'bench') {
+    if (fp.seated === 'bench') {
       fp.x = 8.15; fp.y = -3.35; fp.z = 13.38; fp.vy = 0;
       fpCamera.position.set(fp.x, fp.y + 1.02, fp.z);
     } else if (fp.x > -4.85 && fp.x < -3.05 && fp.z > 12.15 && fp.z < 13.05 && fp.y > 0.35) {

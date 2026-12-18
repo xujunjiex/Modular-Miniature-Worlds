@@ -451,6 +451,7 @@
       const W = 0.52, H = 0.24, D = 0.36;
       root.userData.containerSpec = {
         kind: 'produceCrate',
+        label: '公园蔬果筐',
         minX: -0.242, maxX: 0.242, minY: 0.022, maxY: 0.242, minZ: -0.162, maxZ: 0.162,
       };
       cbCols.push(...HKP.colliderHollowBox('produce_crate', -W * 0.5, W * 0.5, 0, H, -D * 0.5, D * 0.5, { wallT: 0.020, bottomT: 0.020 }));
@@ -470,15 +471,40 @@
         box(bodyG, greenPlas, W * 0.48, H * 0.5, i * 0.052, 0.010, H, 0.012, false);
       }
       const fillRate = opts.fillRate != null ? opts.fillRate : 0.85;
+      const produceBodies = [];
+      const produceLabels = { mikan: '蜜柑', apple: '苹果', cabbage: '卷心菜', daikon: '白萝卜' };
       if (fillRate > 0.05) {
         // 直接复用独立高精蔬果小组件 HKProps.buildProduceItems（卷心菜 / 蜜柑 / 富士苹果 / 白萝卜）
         const pKind = opts.produceType || ['mikan', 'cabbage', 'apple', 'daikon'][Math.abs(seed) % 4];
         const spawnProduce = (pv, px, py, pz, ry, sc) => {
-          if (typeof HKP.buildProduceItems !== 'function') return;
+          if (typeof HKP.buildProduceItems !== 'function') return null;
           const slot = new T.Group(); slot.position.set(px, py, pz); slot.rotation.y = ry;
           contentsG.add(slot);
           const rP = HKP.buildProduceItems(slot, { variant: pv, seed: seed + Math.round((px + pz) * 97), weathering: weathering * 0.4 });
           if (rP && rP.root) { rP.root.position.set(0, 0, 0); if (sc) rP.root.scale.setScalar(sc); }
+          const fruitMesh = (rP && rP.root) || slot;
+          const body = {
+            id: `${pv}_${produceBodies.length}`,
+            family: 'produceItems',
+            variant: pv,
+            label: produceLabels[pv] || '蔬果',
+            mesh: fruitMesh,
+            pivot: slot,
+            root: fruitMesh,
+            pos: slot.position.clone(),
+            quat: slot.quaternion.clone(),
+            vel: new T.Vector3(),
+            yaw: ry || 0,
+            held: false,
+            shattered: false,
+            canPickup: true,
+          };
+          fruitMesh.userData = fruitMesh.userData || {};
+          fruitMesh.userData.physBody = body;
+          slot.userData = slot.userData || {};
+          slot.userData.physBody = body;
+          produceBodies.push(body);
+          return body;
         };
         if (pKind === 'cabbage') {
           let cIdx = 0;
@@ -523,6 +549,35 @@
             }
           }
         }
+      }
+      // 将筐内可拾取果蔬登记为统一 __containerPhysics 子刚体（瞄准任一蜜柑/苹果即解析为 subBody 拾取，[Q] 倾倒清空）
+      if (produceBodies.length > 0 && !root.userData.__containerPhysics) {
+        const produceSim = {
+          root,
+          fillGroup: contentsG,
+          bodies: produceBodies,
+          sleeping: false,
+          spec: { kind: 'produceCrate', label: '公园蔬果筐' },
+          wake() { this.sleeping = false; },
+          update() {},
+          dropAll() {
+            for (let i = 0; i < produceBodies.length; i++) {
+              const b = produceBodies[i];
+              b.held = false;
+              b.tipped = true;
+              if (b.vel && typeof b.vel.set === 'function') b.vel.set(0, 0, 0);
+            }
+            return produceBodies.length;
+          },
+          pushBody(body, dx, dz, strength) {
+            if (!body || !body.pos) return;
+            const k = Number.isFinite(strength) ? strength : 1.5;
+            body.pos.x += (dx || 0) * 0.018 * k;
+            body.pos.z += (dz || 0) * 0.018 * k;
+            if (body.pivot && body.pivot.position && typeof body.pivot.position.copy === 'function') body.pivot.position.copy(body.pos);
+          },
+        };
+        root.userData.__containerPhysics = produceSim;
       }
 
     } else if (variant === 'jerryCan') {

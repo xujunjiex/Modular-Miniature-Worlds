@@ -147,13 +147,14 @@
   function classifyTarget(root, hitObject) {
     if (!root || !root.userData) return null;
     const ud = root.userData;
-    const label = (ud.electronic && ud.electronic.label) || ud.label || root.name || '互动道具';
+    const elec = ud.electronic || ud.electronicInteract || ud.electronicFX;
+    const label = (elec && elec.label) || ud.label || root.name || '互动道具';
 
-    // 1. 子件可拾取优先于父级电子/机械交互（防父级遮挡，Class 69）
+    // 1. 子件可拾取优先于父级电子/机械交互（防父级遮挡，Class 69；仅直接命中子节点）
     if (Array.isArray(ud.detachables) && ud.detachables.length) {
       for (let i = 0; i < ud.detachables.length; i++) {
         const d = ud.detachables[i];
-        if (!d || d.detached) continue;
+        if (!d || d.detached || d.hidden) continue;
         const node = d.node || d.mesh || d;
         if (node && node.visible === false) continue;
         if (hitObject && isDescendant(hitObject, node)) {
@@ -162,21 +163,61 @@
       }
     }
     if (Array.isArray(ud.fpPickables) && ud.fpPickables.length) {
-      const pk = ud.fpPickables[0];
-      return { kind: 'fpPickable', root, target: pk, label: (pk && pk.label) || label };
+      for (let i = 0; i < ud.fpPickables.length; i++) {
+        const pk = ud.fpPickables[i];
+        if (!pk) continue;
+        const node = pk.node || pk.mesh || null;
+        let matched = false;
+        if (node) {
+          if (node.visible === false) continue;
+          matched = !!(hitObject && isDescendant(hitObject, node));
+        } else {
+          matched = !hitObject || isDescendant(hitObject, root);
+        }
+        if (matched) {
+          return { kind: 'fpPickable', root, target: pk, label: pk.label || label };
+        }
+      }
     }
 
-    // 2. 有限绳系（handsetTether）
+    // 1.5 pickupables（仅在直接命中对应 mesh/node 且未拾取/隐藏时）
+    if (Array.isArray(ud.pickupables) && ud.pickupables.length) {
+      for (let i = 0; i < ud.pickupables.length; i++) {
+        const p = ud.pickupables[i];
+        if (!p || p.pickedUp || p.picked || p.collected || p.held || p.hidden) continue;
+        const node = p.mesh || p.node || null;
+        if (!node || node.visible === false) continue;
+        if (hitObject && isDescendant(hitObject, node)) {
+          return { kind: 'pickupable', root, target: p, label: p.label || label };
+        }
+      }
+    }
+
+    // 2. 有限绳系（handsetTether：仅直接命中听筒/手柄，绝不劫持亭门/框架/投币口/顶灯）
     if (ud.handsetTether) {
-      return { kind: 'handsetTether', root, target: ud.handsetTether, label: ud.handsetTether.label || label };
+      const ht = ud.handsetTether;
+      const tNodes = [ht.handsetNode, ht.handsetMesh, ht.node, ht.handleNode].filter(Boolean);
+      let tMatched = false;
+      if (hitObject) {
+        for (let i = 0; i < tNodes.length; i++) {
+          if (isDescendant(hitObject, tNodes[i])) { tMatched = true; break; }
+        }
+        if (!tMatched) {
+          let cur = hitObject;
+          while (cur) {
+            if (cur.name === 'pb_handset' || cur.name === 'phone_handset') { tMatched = true; break; }
+            if (cur.userData && cur.userData.__isTetherHandle) { tMatched = true; break; }
+            if (cur === root) break;
+            cur = cur.parent;
+          }
+        }
+      }
+      if (tMatched) {
+        return { kind: 'handsetTether', root, target: ht, label: ht.label || label };
+      }
     }
 
-    // 3. 入座协议（seatSpec）
-    if (ud.seatSpec) {
-      return { kind: 'seat', root, target: ud.seatSpec, label: ud.seatSpec.label || label };
-    }
-
-    // 3.5 可攀爬木梯协议（climbableLadder：书架木梯 [E] 攀爬 / [Q] 沿滑轨推动）
+    // 3. 可攀爬木梯协议（climbableLadder：书架木梯 [E] 攀爬 / [Q] 沿滑轨推动）
     if (ud.climbableLadder) {
       const lad = ud.climbableLadder;
       const onLad = !lad.node || !hitObject || isDescendant(hitObject, lad.node);
@@ -185,41 +226,63 @@
       }
     }
 
-    // 4. 容器倾倒/装填协议（containerSpec / __hkContainerCtx；便携可拿水桶优先走便携协议）
+    // 4. 电子分部件 interactTag（在直击机械与整机电子之前）
+    if (elec) {
+      const partTag = findInteractTag(hitObject, root);
+      if (partTag) {
+        const qb = Array.isArray(elec.quickButtons) ? elec.quickButtons.find((b) => b && b.tag === partTag) : null;
+        return { kind: 'electronicPart', root, target: elec, tag: partTag, label: (qb && qb.label) || partTag };
+      }
+    }
+
+    // 5. 直击机械件（interactables，跳过 roll；必须赢过整机 electronic）
+    if (Array.isArray(ud.interactables) && ud.interactables.length) {
+      for (let i = 0; i < ud.interactables.length; i++) {
+        const it = ud.interactables[i];
+        if (!it || it.id === 'roll') continue;
+        const node = it.node || it.pivot || it.mesh;
+        if (node && hitObject && isDescendant(hitObject, node)) {
+          return { kind: 'mechanical', root, target: it, label: it.label || label };
+        }
+      }
+    }
+
+    // 6. 容器倾倒/装填协议（containerSpec / __hkContainerCtx；便携可拿水桶优先走便携协议）
     if (ud.containerSpec || (ud.__hkContainerCtx && !ud.hkPortable)) {
       const cTarget = ud.containerSpec || ud.__hkContainerCtx;
       const cLabel = (cTarget && cTarget.label) || ud.label || root.name || label;
       return { kind: 'container', root, target: cTarget, label: cLabel };
     }
 
-    // 5. 便携刚体（hkPortable）或可推倒/倾倒体（spillableContainer / hkTippable），复用 HKProps.classifyTipPushAction SSOT
+    // 7. 便携刚体（hkPortable）或可推倒/倾倒体（spillableContainer / hkTippable），复用 HKProps.classifyTipPushAction SSOT
     if (ud.hkPortable) {
+      const pLabel = ud.label || root.name || label;
       const cls = (global.HKProps && typeof global.HKProps.classifyTipPushAction === 'function')
         ? global.HKProps.classifyTipPushAction(root, ud.__hkPhysBody)
         : { tippable: false, qLabel: '踢推' };
-      return { kind: 'portable', root, target: root, label, tipPush: cls };
+      return { kind: 'portable', root, target: root, label: pLabel, tipPush: cls };
     }
     if (ud.spillableContainer || ud.hkTippable) {
+      const tLabel = ud.label || root.name || label;
       const cls = (global.HKProps && typeof global.HKProps.classifyTipPushAction === 'function')
         ? global.HKProps.classifyTipPushAction(root, ud.__hkPhysBody)
         : { tippable: true, qLabel: '推倒' };
-      return { kind: 'tippable', root, target: root, label, tipPush: cls };
+      return { kind: 'tippable', root, target: root, label: tLabel, tipPush: cls };
     }
 
-    // 6. 电子件（规范化 electronic）：[Class 92] 含子部件 interactTag 的资产在第一人称下严禁整机兜底！
-    const elec = ud.electronic || ud.electronicInteract || ud.electronicFX;
-    if (elec && (!elec.studioOnly || global.HIKARI_PROP_STUDIO_MODE)) {
-      const partTag = findInteractTag(hitObject, root);
-      if (partTag) {
-        const qb = Array.isArray(elec.quickButtons) ? elec.quickButtons.find((b) => b && b.tag === partTag) : null;
-        return { kind: 'electronicPart', root, target: elec, tag: partTag, label: (qb && qb.label) || partTag };
-      }
+    // 8. 入座协议（seatSpec）
+    if (ud.seatSpec) {
+      return { kind: 'seat', root, target: ud.seatSpec, label: ud.seatSpec.label || label };
+    }
+
+    // 9. 整机电子兜底（仅无 requireDirectTag / studioOnly 且整株无任何 interactTag 时）
+    if (elec && !elec.studioOnly) {
       if (!elec.requireDirectTag && !rootHasInteractTags(root)) {
         return { kind: 'electronic', root, target: elec, label: elec.label || label };
       }
     }
 
-    // 7. 机械件（interactables）
+    // 10. 兜底机械件（首个非 roll 且可 setValue 的 interactable）
     if (Array.isArray(ud.interactables) && ud.interactables.length) {
       const mech = ud.interactables.find((it) => it && it.id !== 'roll' && typeof it.setValue === 'function');
       if (mech) {
@@ -227,7 +290,7 @@
       }
     }
 
-    // 8. 载具物理（__vehiclePhysics）
+    // 11. 载具物理（__vehiclePhysics）
     if (ud.__vehiclePhysics) {
       const vSim = ud.__vehiclePhysics;
       return { kind: 'vehicle', root, target: vSim, label: vSim.label || ud.label || label };
@@ -241,6 +304,8 @@
     switch (cls.kind) {
       case 'detachable':
       case 'fpPickable':
+      case 'pickupable':
+      case 'subBody':
         return `[E] 拾取「${cls.label}」`;
       case 'portable': {
         if (cls.tipPush && typeof cls.tipPush.formatPickupLabel === 'function') {

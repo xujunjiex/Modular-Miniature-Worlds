@@ -223,7 +223,7 @@
       // 阀门手轮与压力表联动交互（0% -> 0 MPa 左下；100% -> 手轮旋转 2 圈，码表指针顺时针扫至 1.0 MPa 红区！）
       const itValve = {
         id: 'valveWheel', label: '阀门手轮（联动压力表）', type: 'rotate', axis: 'z', range: [0, -TAU * 2],
-        node: whPiv, gaugeNeedle: needlePiv, value: 0,
+        node: wheelG, gaugeNeedle: needlePiv, value: 0,
         setValue(v) {
           const cl = Math.max(0, Math.min(1, v));
           this.value = cl;
@@ -287,18 +287,28 @@
       box(boxG, innerPlateMat, 0, 1.24, backZ, 0.44, 0.60, 0.012, false);
       // 左右垂直塑料理线槽
       for (const dx of [-0.195, 0.195]) box(boxG, ductMat, dx, 1.24, backZ + 0.024, 0.032, 0.54, 0.038, false);
+      const _tagBreakerPower = (o) => {
+        if (!o) return o;
+        o.userData = o.userData || {};
+        o.userData.interactTag = 'breakerPower';
+        return o;
+      };
       // 顶部：三相主断路器 MCCB（深灰塑壳 + 上下铜接线端子 + 独立可交互主闸刀手柄！）
-      rounded(boxG, darkMat, -0.05, 1.41, backZ + 0.036, 0.145, 0.135, 0.058, 0.006);
+      const mainBreakerBody = _tagBreakerPower(rounded(boxG, darkMat, -0.05, 1.41, backZ + 0.036, 0.145, 0.135, 0.058, 0.006));
+      mainBreakerBody.name = 'bb_mainBreaker';
       const mainLbl = HKP.makePrintMat(`bb_main_${wQ}`, 128, 48, (g, w, h) => {
         g.fillStyle = '#e8e4d8'; g.fillRect(0, 0, w, h);
         g.fillStyle = '#c43628'; g.fillRect(0, 0, 14, h);
         g.fillStyle = '#1e2022'; g.font = 'bold 18px sans-serif'; g.textAlign = 'center'; g.fillText('主幹 60A', 70, 31);
       }, { noSnow: true });
-      mesh(new T.PlaneGeometry(0.11, 0.036), mainLbl, boxG, false, true).position.set(-0.05, 1.448, backZ + 0.066);
-      const mainSwPiv = group(boxG, -0.05, 1.395, backZ + 0.064, 'bb_mainSwitch');
-      rounded(mainSwPiv, redMat, 0, 0.012, 0.016, 0.058, 0.022, 0.032, 0.004);
+      const mainLblMesh = _tagBreakerPower(mesh(new T.PlaneGeometry(0.11, 0.036), mainLbl, boxG, false, true));
+      mainLblMesh.position.set(-0.05, 1.448, backZ + 0.066);
+      const mainSwPiv = _tagBreakerPower(group(boxG, -0.05, 1.395, backZ + 0.064, 'bb_mainSwitch'));
+      const mainSwHandle = _tagBreakerPower(rounded(mainSwPiv, redMat, 0, 0.012, 0.016, 0.058, 0.022, 0.032, 0.004));
+      mainSwHandle.name = 'bb_mainSwitchHandle';
       // 右上：小型电源指示模块（含通电绿/故障红自发光指示灯 + 短路电火花）
-      rounded(boxG, mcbBodyMat, 0.105, 1.41, backZ + 0.032, 0.095, 0.125, 0.048, 0.005);
+      const mainIndModule = _tagBreakerPower(rounded(boxG, mcbBodyMat, 0.105, 1.41, backZ + 0.032, 0.095, 0.125, 0.048, 0.005));
+      mainIndModule.name = 'bb_mainIndicator';
       const bbRedLed = new T.MeshStandardMaterial({ color: 0x701818, emissive: 0xff2820, emissiveIntensity: 0 });
       const bbGrnLed = new T.MeshStandardMaterial({ color: 0x1a5028, emissive: 0x38e868, emissiveIntensity: 0 });
       box(boxG, bbRedLed, 0.105, 1.43,  backZ + 0.058, 0.024, 0.016, 0.010, false);
@@ -309,10 +319,10 @@
       box(boxG, steelMat, 0, 1.21, backZ + 0.016, 0.34, 0.028, 0.012, false);
       for (let i = 0; i < 4; i++) {
         const mx = -0.115 + i * 0.076;
-        rounded(boxG, mcbBodyMat, mx, 1.21, backZ + 0.040, 0.058, 0.112, 0.048, 0.004);
-        box(boxG, darkMat, mx, 1.21, backZ + 0.068, 0.034, 0.018, 0.018, false); // 拨片开关
-        box(boxG, copperMat, mx, 1.258, backZ + 0.048, 0.016, 0.012, 0.012, false); // 上接线端子
-        box(boxG, copperMat, mx, 1.162, backZ + 0.048, 0.016, 0.012, 0.012, false); // 下接线端子
+        _tagBreakerPower(rounded(boxG, mcbBodyMat, mx, 1.21, backZ + 0.040, 0.058, 0.112, 0.048, 0.004));
+        _tagBreakerPower(box(boxG, darkMat, mx, 1.21, backZ + 0.068, 0.034, 0.018, 0.018, false)); // 拨片开关
+        _tagBreakerPower(box(boxG, copperMat, mx, 1.258, backZ + 0.048, 0.016, 0.012, 0.012, false)); // 上接线端子
+        _tagBreakerPower(box(boxG, copperMat, mx, 1.162, backZ + 0.048, 0.016, 0.012, 0.012, false)); // 下接线端子
       }
       const circLbl = HKP.makePrintMat(`bb_circ_${wQ}`, 256, 36, (g, w, h) => {
         g.fillStyle = '#f2eee0'; g.fillRect(0, 0, w, h);
@@ -358,7 +368,7 @@
       const wp = mesh(new T.PlaneGeometry(0.28, 0.19), warnMat, dPiv, false, true);
       wp.position.set(0.25, 0.06, 0.026);
 
-      const itBrkDoor = { id: 'door', label: '配电箱铁门', type: 'hinge', axis: 'y', range: [0, -1.85], node: dPiv, value: 0, setValue(v) { const cl = Math.max(0, Math.min(1, v)); this.value = cl; dPiv.rotation.y = -cl * 1.85; } };
+      const itBrkDoor = { id: 'door', label: '配电箱铁门', type: 'hinge', axis: 'y', range: [0, -1.85], node: doorG, value: 0, setValue(v) { const cl = Math.max(0, Math.min(1, v)); this.value = cl; dPiv.rotation.y = -cl * 1.85; } };
       const itMainSw  = { id: 'mainSwitch', label: '主断路器闸刀 (ON/OFF)', type: 'hinge', axis: 'x', range: [-0.45, 0.45], node: mainSwPiv, value: 0, setValue(v) { const cl = Math.max(0, Math.min(1, v)); this.value = cl; mainSwPiv.rotation.x = -0.45 + cl * 0.90; } };
       root.userData.interactables = [itBrkDoor, itMainSw];
       root.userData.setOpen = (t = 0) => itBrkDoor.setValue(t);
@@ -367,6 +377,7 @@
       let bbT = 0, bbTripT = 0;
       HKP.attachElectronicFX(root, {
         id: 'breakerPower', label: '主断路器合闸测试',
+        quickButtons: [{ label: '⚡ 主断路器合闸测试', tag: 'breakerPower' }],
         onTrigger(api) {
           if (itBrkDoor.value < 0.5) itBrkDoor.setValue(0.85);
           if (tier <= 1) {
@@ -441,6 +452,12 @@
       box(boxG, plasticMat, 0, -mH * 0.5 + mT * 0.5, mD * 0.5, mW, mT, mD, true);
       box(boxG, plasticMat, -mW * 0.5 + mT * 0.5, 0, mD * 0.5, mT, mH - mT * 2, mD, true);
       box(boxG, plasticMat,  mW * 0.5 - mT * 0.5, 0, mD * 0.5, mT, mH - mT * 2, mD, true);
+      const _tagMeterEddy = (o) => {
+        if (!o) return o;
+        o.userData = o.userData || {};
+        o.userData.interactTag = 'wallMeterEddy';
+        return o;
+      };
       // 腔内高精昭和感应式电度表（胶木底板 + 仪表主机 + 机械滚轮刻度盘 + 金属转盘槽 + 透明玻璃罩 + 4极端子排 + 4色绝缘进出线！）
       const brassMat = HKP.makeWeatheredMat(0xc49c3e, { seed: 631, weathering: weathering * 0.5, style: 'metal', noSnow: true });
       const bakeliteMat = HKP.makeWeatheredMat(0x26282c, { seed: 632, weathering: weathering * 0.5, style: 'plastic', noSnow: true });
@@ -452,8 +469,10 @@
 
       box(boxG, innerBackMat, 0, 0, 0.018, mW - 0.045, mH - 0.045, 0.008, false);
       // 电度表底座与透明表罩
-      rounded(boxG, bakeliteMat, 0, 0.055, 0.052, 0.185, 0.195, 0.056, 0.008);
-      rounded(boxG, glassMat,    0, 0.062, 0.098, 0.168, 0.165, 0.042, 0.008);
+      const meterBase = _tagMeterEddy(rounded(boxG, bakeliteMat, 0, 0.055, 0.052, 0.185, 0.195, 0.056, 0.008));
+      meterBase.name = 'mb_meterBase';
+      const meterGlass = _tagMeterEddy(rounded(boxG, glassMat, 0, 0.062, 0.098, 0.168, 0.165, 0.042, 0.008));
+      meterGlass.name = 'mb_meterGlass';
       // 内部机械滚轮数字表盘贴图 + 感应铝转盘槽
       const inMeterMat = HKP.makePrintMat(`in_meter_${wQ}`, 160, 144, (g, w, h) => {
         g.fillStyle = '#e8e4d6'; g.fillRect(0, 0, w, h);
@@ -467,9 +486,12 @@
         g.fillStyle = '#c43628'; g.fillRect(74, 91, 14, 6);
         g.fillStyle = '#444'; g.font = '11px sans-serif'; g.fillText('光坂電力株式會社', 80, 124);
       }, { noSnow: true });
-      mesh(new T.PlaneGeometry(0.152, 0.140), inMeterMat, boxG, false, true).position.set(0, 0.062, 0.082);
+      const inMeterMesh = _tagMeterEddy(mesh(new T.PlaneGeometry(0.152, 0.140), inMeterMat, boxG, false, true));
+      inMeterMesh.name = 'mb_meterDial';
+      inMeterMesh.position.set(0, 0.062, 0.082);
       // 底部铅封与 4 极接线端子排 + 4 颗黄铜接线柱
-      rounded(boxG, bakeliteMat, 0, -0.095, 0.044, 0.185, 0.056, 0.040, 0.005);
+      const meterTerminalBlock = _tagMeterEddy(rounded(boxG, bakeliteMat, 0, -0.095, 0.044, 0.185, 0.056, 0.040, 0.005));
+      meterTerminalBlock.name = 'mb_terminalBlock';
       const tCols = [wRed, wWht, wBlk, wGrn];
       for (let i = 0; i < 4; i++) {
         const tx = -0.060 + i * 0.040;
@@ -496,17 +518,18 @@
       box(dPiv, glassMat, 0.15, 0.05, 0.021, 0.19, 0.14, 0.004, false);
 
       // 真实可旋转铝转盘（透过表盘视窗可见红标周期性掠过！）
-      const eddyDisc = group(boxG, 0, 0.045, 0.084, 'mb_eddyDisc');
-      cylinder(eddyDisc, steelMat, [0, -0.002, 0], [0, 0.002, 0], 0.044, 18);
-      box(eddyDisc, redMat, 0, 0, 0.042, 0.014, 0.005, 0.006, false);
+      const eddyDisc = _tagMeterEddy(group(boxG, 0, 0.045, 0.084, 'mb_eddyDisc'));
+      _tagMeterEddy(cylinder(eddyDisc, steelMat, [0, -0.002, 0], [0, 0.002, 0], 0.044, 18));
+      _tagMeterEddy(box(eddyDisc, redMat, 0, 0, 0.042, 0.014, 0.005, 0.006, false));
 
-      const itMtrDoor = { id: 'door', label: '电表箱门', type: 'hinge', axis: 'y', range: [0, -1.75], node: dPiv, value: 0, setValue(v) { const cl = Math.max(0, Math.min(1, v)); this.value = cl; dPiv.rotation.y = -cl * 1.75; } };
+      const itMtrDoor = { id: 'door', label: '电表箱门', type: 'hinge', axis: 'y', range: [0, -1.75], node: doorG, value: 0, setValue(v) { const cl = Math.max(0, Math.min(1, v)); this.value = cl; dPiv.rotation.y = -cl * 1.75; } };
       root.userData.interactables = [itMtrDoor];
       root.userData.setOpen = (t = 0) => itMtrDoor.setValue(t);
       itMtrDoor.setValue(opts.openAmount ?? 0);
       let mbBoost = 0, mbTap = 0, mbT = 0;
       HKP.attachElectronicFX(root, {
         id: 'wallMeterEddy', label: '敲击表箱/感应铝盘',
+        quickButtons: [{ label: '🔧 敲击表箱 / 感应铝盘', tag: 'wallMeterEddy' }],
         initialState: tier <= 1 ? 'spinning' : (tier === 2 ? 'stutter' : 'dead'),
         initialStatus: tier <= 1 ? '正常通电计量（铝盘匀速旋转）' : (tier === 2 ? 'T2 铝盘卡滞慢转（点击敲击可加速）' : 'T3 断电停表（铝盘静止）'),
         onTrigger(api) {

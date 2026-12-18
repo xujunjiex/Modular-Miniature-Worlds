@@ -218,6 +218,7 @@
     const leftChainL = _createVerletChain(leftSwingG, -0.54 - 0.22, TOP_Y - 0.06, 0, lChainL, 12, { tipInvMass: 0.28, pendulumId: 'left' });
     const leftChainR = _createVerletChain(leftSwingG, -0.54 + 0.22, TOP_Y - 0.06, 0, lChainR, 12, { tipInvMass: 0.28, pendulumId: 'left' });
     const leftSeatG = group(leftSwingG, -0.54, TOP_Y - 0.06 - (lChainL + lChainR) * 0.5 - 0.025, 0);
+    leftSeatG.userData.interactTag = 'leftSwing';
     box(leftSeatG, darkIron, -0.22, 0.032, 0, 0.034, 0.044, 0.034);
     box(leftSeatG, darkIron,  0.22, 0.032, 0, 0.034, 0.044, 0.034);
     rounded(leftSeatG, seatMat, 0, 0, 0, 0.54, 0.052, 0.24, 0.012);
@@ -241,6 +242,7 @@
       rightChainL = _createVerletChain(rightSwingG, 0.54 - 0.22, TOP_Y - 0.06, 0, 1.42, 12, { tipInvMass: 0.28, pendulumId: 'right' });
       rightChainR = _createVerletChain(rightSwingG, 0.54 + 0.22, TOP_Y - 0.06, 0, 1.42, 12, { tipInvMass: 0.28, pendulumId: 'right' });
       rightSeatG = group(rightSwingG, 0.54, TOP_Y - 0.06 - 1.445, 0);
+      rightSeatG.userData.interactTag = 'rightSwing';
       box(rightSeatG, darkIron, -0.22, 0.032, 0, 0.034, 0.044, 0.034);
       box(rightSeatG, darkIron,  0.22, 0.032, 0, 0.034, 0.044, 0.034);
       rounded(rightSeatG, seatMat, 0, 0, 0, 0.54, 0.052, 0.24, 0.012);
@@ -256,6 +258,7 @@
       const oy = innerEnd.y + Math.sin(initAng) * 0.44;
       rightOuterCorner = { x: ox, y: oy, z: 0, px: ox, py: oy, pz: 0, invMass: 0.45 };
       rightSeatG = group(rightSwingG, innerEnd.x, innerEnd.y, 0);
+      rightSeatG.userData.interactTag = 'rightSwing';
       box(rightSeatG, darkIron, 0, 0, 0, 0.034, 0.044, 0.034);
       box(rightSeatG, darkIron, 0.44, 0, 0, 0.034, 0.044, 0.034);
       rounded(rightSeatG, seatMat, 0.22, -0.02, 0, 0.54, 0.052, 0.24, 0.012);

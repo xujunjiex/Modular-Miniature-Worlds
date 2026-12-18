@@ -1745,6 +1745,72 @@
     raycaster.far = 1.95; // Human realistic reach (04 §2.1 & §5.10)
     const centerNDC = new T.Vector2(0, 0);
 
+    // [Slice 2] Single-engine FP governor context builder & execution options (dual-host parity)
+    function makeStudioGovernorCtx(root, hitsOpt) {
+      const ir0 = window.HKRuntime && window.HKRuntime.interactionRouter;
+      raycaster.setFromCamera(centerNDC, fpCamera);
+      const hits0 = hitsOpt || (ir0 && typeof ir0.raycastHits === 'function'
+        ? ir0.raycastHits(fpCamera, root ? [root] : [], { maxDist: 1.95 })
+        : (root ? raycaster.intersectObject(root, true) : []));
+      let firstHit0 = null;
+      for (let hi = 0; hi < hits0.length; hi++) {
+        const ho = hits0[hi] && hits0[hi].object;
+        let vis = !!ho;
+        for (let vp = ho; vis && vp; vp = vp.parent) { if (vp.visible === false) { vis = false; break; } }
+        if (vis) { firstHit0 = hits0[hi]; break; }
+      }
+      return {
+        root,
+        camera: fpCamera,
+        raycaster,
+        roots: root ? [root] : [],
+        maxDist: (window.HKRuntime && window.HKRuntime.fpGovernor && window.HKRuntime.fpGovernor.INTERACT_REACH) || 2.15,
+        hostKind: 'studio',
+        hitObject: firstHit0 && firstHit0.object || null,
+        hit: firstHit0 || null,
+        distance: firstHit0 ? firstHit0.distance : Infinity,
+        hitPoint: firstHit0 && firstHit0.point || null,
+        state,
+        fp: state,
+        holder: state,
+        heldSlot,
+      };
+    }
+
+    function studioGovernorRunOptions(ctx, root) {
+      const firstHit = ctx && ctx.hit;
+      return Object.assign({}, ctx, {
+        onSeat: (act, cc) => {
+          if (act && act.root) sitOnBench(act.root, (cc && cc.hitPoint) || (firstHit && firstHit.point) || null);
+          return { handled: true, kind: 'seat' };
+        },
+        onTetherPickup: (tether, act) => {
+          const node = (firstHit && firstHit.object) || null;
+          state.heldTether = { root: act.root, tether, node };
+          const wp = new T.Vector3();
+          heldSlot.getWorldPosition(wp);
+          if (typeof tether.updatePlayerHandWorld === 'function') tether.updatePlayerHandWorld(wp, state.yaw);
+          return { handled: true, feedback: tether.pickupToast || `已拿起「${tether.label || '连线听筒'}」` };
+        },
+        onPickupPortable: (act) => {
+          const hcP = window.HKRuntime && window.HKRuntime.heldController;
+          let ok = false;
+          if (hcP && typeof hcP.pickup === 'function' && act && act.root) {
+            ok = hcP.pickup({
+              kind: 'hk_portable',
+              root: act.root,
+              mesh: act.root,
+              heldSlot,
+              label: act.label || act.root.name || '便携物品',
+              holdOffset: { x: 0, y: -0.05, z: 0 },
+              holdRotation: { x: 0.08, y: -0.35, z: 0 },
+            });
+          }
+          return { handled: !!ok, feedback: ok ? `拾取了「${act.label || '便携物品'}」` : '' };
+        },
+      });
+    }
+
     function findBestAction(root) {
       if (state.heldTether) {
         const { tether } = state.heldTether;
@@ -1892,23 +1958,6 @@
       const sim = root.userData && root.userData.__containerPhysics;
       const tSim = root.userData && root.userData.__tabletopPhysics;
       const el = (studio.getElectronic && studio.getElectronic()) || (root.userData && (root.userData.electronic || root.userData.electronicInteract));
-
-      // [Stage 3] 容器协议 E：委托共享 protocols.dispatchProtocol('INTERACT') 开合盖/拾取/装填
-      if (root.userData && (root.userData.containerSpec || root.userData.__hkContainerCtx) && !tSim && window.HKRuntime && window.HKRuntime.protocols && typeof window.HKRuntime.protocols.dispatchProtocol === 'function') {
-        const protoC = window.HKRuntime.protocols;
-        const clsC = _ir && typeof _ir.classifyTarget === 'function' ? _ir.classifyTarget(root, hits[0] && hits[0].object) : null;
-        return {
-          label: (_ir && clsC && typeof _ir.formatPrompt === 'function')
-            ? _ir.formatPrompt(clsC)
-            : `[E] 交互「${(root.userData.containerSpec && root.userData.containerSpec.label) || root.name || '容器'}」  ·  [Q] 倾倒/推倒`,
-          run: () => {
-            const dpC = protoC.dispatchProtocol('INTERACT', root, {
-              camera: fpCamera, fp: state, state, raycaster, hitObject: hits[0] && hits[0].object,
-            });
-            if (dpC && dpC.feedback) showToast(dpC.feedback, 1600);
-          },
-        };
-      }
 
       function makeHingeAction(it, parentBody) {
         const curTarget = it._targetVal !== undefined ? it._targetVal : (it.value || 0);
@@ -2283,6 +2332,28 @@
         }
       }
 
+      // [Slice 2] Single-engine governor delegation: 直接命中 HKProps 动作统一由 fpGovernor 解析与执行
+      const _gov = window.HKRuntime && window.HKRuntime.fpGovernor;
+      if (_gov && typeof _gov.resolveAction === 'function' && root) {
+        const _govCtx = makeStudioGovernorCtx(root, hits);
+        const _govAct = _gov.resolveAction(_govCtx);
+        if (_govAct && _govAct.kind !== 'provider') {
+          return {
+            label: _govAct.prompt || (_ir && typeof _ir.formatPrompt === 'function' ? _ir.formatPrompt(_govAct) : `[E] ${_govAct.label || ''}`),
+            _governorAction: _govAct,
+            run: () => {
+              const _runCtx = studioGovernorRunOptions(_govCtx, root);
+              const _resGov = _gov.executeAction(_govAct, _runCtx);
+              if (_resGov && _resGov.feedback) showToast(_resGov.feedback, 1700);
+              if ((_govAct.kind === 'electronicPart' || _govAct.kind === 'electronic') && typeof window.__syncElectronicUI === 'function') {
+                window.__syncElectronicUI();
+              }
+              return _resGov;
+            },
+          };
+        }
+      }
+
       // 0B) Strict front-to-back Line-of-Sight check for tethered payphone handset (ZERO reaching through closed glass/doors!)
       if (hits.length > 0 && hits[0].distance <= ((window.HKProps && window.HKProps.INTERACT_REACH) || 1.65)) {
         let obj = hits[0].object;
@@ -2579,12 +2650,35 @@
 
     function triggerInteract() {
       const root = studio.getRoot ? studio.getRoot() : null;
+      const govI = window.HKRuntime && window.HKRuntime.fpGovernor;
+      const tSimRootI = root && root.userData && root.userData.__tabletopPhysics;
+      if (govI && root && !state.heldItem && !state.heldTether && !state.heldPickable && !state.seated && !state.grabbed && !tSimRootI) {
+        const ctxI = makeStudioGovernorCtx(root);
+        ctxI.onFeedback = (msg) => showToast(msg, 1600);
+        const runI = studioGovernorRunOptions(ctxI, root);
+        runI.onFeedback = ctxI.onFeedback;
+        if (typeof govI.handleKey === 'function' && govI.handleKey('KeyE', runI)) {
+          if (typeof window.__syncElectronicUI === 'function') window.__syncElectronicUI();
+          return;
+        }
+      }
       const act = findBestAction(root);
       if (act && typeof act.run === 'function') act.run();
     }
 
     function triggerPush() {
       const root = studio.getRoot ? studio.getRoot() : null;
+      const govP = window.HKRuntime && window.HKRuntime.fpGovernor;
+      const tSimRootP = root && root.userData && root.userData.__tabletopPhysics;
+      if (govP && root && !state.heldItem && !state.heldTether && !state.heldPickable && !state.seated && !state.grabbed && !tSimRootP) {
+        const ctxP = makeStudioGovernorCtx(root);
+        ctxP.onFeedback = (msg) => showToast(msg, 1600);
+        const runP = studioGovernorRunOptions(ctxP, root);
+        runP.onFeedback = ctxP.onFeedback;
+        runP.dirX = -Math.sin(state.yaw);
+        runP.dirZ = -Math.cos(state.yaw);
+        if (typeof govP.handleKey === 'function' && govP.handleKey('KeyQ', runP)) return;
+      }
       // Class A: libraryBookshelf [Q] push ladder along brass rail (strict direct hit <= 2.2m)
       if (root && root.userData && root.userData.climbableLadder) {
         const lad = root.userData.climbableLadder;

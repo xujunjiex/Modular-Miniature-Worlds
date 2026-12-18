@@ -991,7 +991,7 @@
     // [Stage 3] 子刚体精准指向（TabletopPhysics / ContainerPhysics 独立小件）：优先于外层整体电子/机械交互
     const wrAim = _getWR();
     const camAim = wrAim && wrAim.fpCamera;
-    if (camAim && (ud.__tabletopPhysics || ud.__containerPhysics || ud.foldingChairBody)) {
+    if (!(window.HKRuntime && window.HKRuntime.fpGovernor) && camAim && (ud.__tabletopPhysics || ud.__containerPhysics || ud.foldingChairBody)) {
       const subAim = _findAimedSubBodyFor(camAim, root, 2.85);
       if (subAim && subAim.body && subAim.distance <= firstHit.distance + 0.12) {
         const subAct = _makeSubBodyAction(root, subAim, fp, { camera: camAim });
@@ -1012,6 +1012,51 @@
           }
         },
       };
+    }
+    // [Slice 2] Unified single-engine governor resolution (direct HKProps hits only; providers run after no prop action)
+    {
+      const gov = window.HKRuntime && window.HKRuntime.fpGovernor;
+      const wrGov = _getWR();
+      const camGov = wrGov && wrGov.fpCamera;
+      if (gov && typeof gov.resolveAction === 'function') {
+        const ctxGov = {
+          root,
+          hitObject: firstHit.object,
+          hit: firstHit,
+          distance: firstHit.distance,
+          hitPoint: firstHit.point || null,
+          camera: camGov || null,
+          roots: wrGov && wrGov.scene ? wrGov.scene.children : (root ? [root] : []),
+          maxDist: 2.85,
+          hostKind: 'world',
+          fp,
+          state: fp,
+          holder: fp,
+          heldSlot: wrGov && wrGov.heldSlot || null,
+          onSeat: (act, cc) => {
+            sitOnProp(act.root, (cc && cc.hitPoint) || firstHit.point || null);
+            return { handled: true, kind: 'seat' };
+          },
+          onPickupPortable: (act) => {
+            const ok = pickupHKProp(act.root, null);
+            return { handled: !!ok, kind: 'portable', feedback: ok ? `拾取了「${act.label || '便携物品'}」` : '' };
+          },
+        };
+        const govAct = gov.resolveAction(ctxGov);
+        if (govAct && govAct.kind !== 'provider') {
+          return {
+            label: govAct.prompt || (window.HKRuntime.interactionRouter && typeof window.HKRuntime.interactionRouter.formatPrompt === 'function'
+              ? window.HKRuntime.interactionRouter.formatPrompt(govAct)
+              : `[E] ${govAct.label || name}`),
+            run: () => {
+              const res = gov.executeAction(govAct, ctxGov);
+              if (res && res.feedback) _toast(res.feedback, 1700);
+              return res;
+            },
+            _governorAction: govAct,
+          };
+        }
+      }
     }
     const router = window.HKRuntime && window.HKRuntime.interactionRouter;
     const cls = router ? router.classifyTarget(root, firstHit.object) : null;
@@ -1309,6 +1354,47 @@
         }
         return false;
       }
+      // [Slice 2] 未手持 [Q] 统一委托 HKRuntime.fpGovernor（容器倾倒 / 木梯滑移 / 载具推击 / 子刚体推晃）
+      {
+        const wrQ0 = _getWR();
+        const camQ0 = cam || (wrQ0 && wrQ0.fpCamera);
+        const govQ = window.HKRuntime && window.HKRuntime.fpGovernor;
+        if (govQ && camQ0 && wrQ0 && wrQ0.scene) {
+          const aimQ0 = _findAimRoot(camQ0, 2.85);
+          if (aimQ0 && aimQ0.root) {
+            const fpQ0 = wrQ0.FPController && (wrQ0.FPController.state || wrQ0.FPController) || null;
+            camQ0.getWorldDirection(_v3B);
+            _subRay.camera = camQ0;
+            _subRay.setFromCamera(_ndcCenter, camQ0);
+            const ctxQ0 = {
+              root: aimQ0.root,
+              hitObject: aimQ0.hit.object,
+              hit: aimQ0.hit,
+              distance: aimQ0.hit.distance,
+              hitPoint: aimQ0.hit.point || null,
+              camera: camQ0,
+              raycaster: _subRay,
+              maxDist: 2.85,
+              hostKind: 'world',
+              fp: fpQ0,
+              state: fpQ0,
+              holder: fpQ0,
+              heldSlot: wrQ0.heldSlot || null,
+              dirX: _v3B.x,
+              dirZ: _v3B.z,
+              strength: 1.85,
+            };
+            const actQ0 = govQ.resolveAction(ctxQ0);
+            if (actQ0 && actQ0.kind !== 'provider') {
+              const resQ0 = govQ.executeSecondary(actQ0, ctxQ0);
+              if (resQ0 && resQ0.handled) {
+                if (resQ0.feedback) _toast(resQ0.feedback, 1400);
+                return true;
+              }
+            }
+          }
+        }
+      }
       // 未手持：若准星指向可攀爬木梯，[Q] 沿滑轨横移木梯
       {
         const wrLq = _getWR();
@@ -1580,6 +1666,49 @@
       }
       if (hc && hc.isAnyHeld && hc.isAnyHeld({ fp: _getWR() && _getWR().FPController && (_getWR().FPController.state || _getWR().FPController) })) {
         return false;
+      }
+      // [Slice 2] 第一人称 [E] 统一委托 HKRuntime.fpGovernor 解析并执行直接 HKProps 动作
+      {
+        const wrEGov = _getWR();
+        const camEGov = cam || (wrEGov && wrEGov.fpCamera) || (wrEGov && wrEGov.camera);
+        const fpEGov = (wrEGov && wrEGov.FPController && (wrEGov.FPController.state || wrEGov.FPController)) || null;
+        const govE = window.HKRuntime && window.HKRuntime.fpGovernor;
+        if (govE && camEGov && wrEGov && wrEGov.scene) {
+          const aimEGov = _findAimRoot(camEGov, 2.85);
+          if (aimEGov && aimEGov.root) {
+            _subRay.camera = camEGov;
+            _subRay.setFromCamera(_ndcCenter, camEGov);
+            const ctxEGov = {
+              root: aimEGov.root,
+              hitObject: aimEGov.hit.object,
+              hit: aimEGov.hit,
+              distance: aimEGov.hit.distance,
+              hitPoint: aimEGov.hit.point || null,
+              camera: camEGov,
+              raycaster: _subRay,
+              maxDist: 2.85,
+              hostKind: 'world',
+              fp: fpEGov,
+              state: fpEGov,
+              holder: fpEGov,
+              heldSlot: wrEGov.heldSlot || null,
+              onSeat: (act, cc) => {
+                sitOnProp(act.root, (cc && cc.hitPoint) || aimEGov.hit.point || null);
+                return { handled: true, kind: 'seat' };
+              },
+              onPickupPortable: (act) => {
+                const ok = pickupHKProp(act.root, null);
+                return { handled: !!ok, kind: 'portable', feedback: ok ? `拾取了「${act.label || '便携物品'}」` : '' };
+              },
+            };
+            const actEGov = govE.resolveAction(ctxEGov);
+            if (actEGov && actEGov.kind !== 'provider') {
+              const resEGov = govE.executeAction(actEGov, ctxEGov);
+              if (resEGov && resEGov.feedback) _toast(resEGov.feedback, 1600);
+              if (!resEGov || resEGov.handled !== false) return true;
+            }
+          }
+        }
       }
       // [Stage 3] 精准准星射线统一路由：木梯 / 容器盖 / 子刚体 / 载具握把
       {
@@ -2115,6 +2244,12 @@
     }
   }
 
+  function triggerGovernorAction(action, ctx) {
+    const gov = window.HKRuntime && window.HKRuntime.fpGovernor;
+    if (!gov || !action) return { handled: false };
+    return gov.executeAction(action, ctx || {});
+  }
+
   window.HKWorldUnifier = {
     VERSION: '3.2.0',
     init,
@@ -2122,6 +2257,8 @@
     syncScene,
     tick,
     findAction,
+    trigger: triggerGovernorAction,
+    refreshRootDoors: _refreshRootDoors,
     handleClick,
     handleKey: handleHKPropKey,
     sitOnProp,

@@ -3146,14 +3146,29 @@
       // 1) 机身（背面严格在 z=0 贴紧安装板）
       rounded(pg, phoneMat, 0, 0, bodyD * 0.5, 0.23, 0.31, bodyD, 0.014);
       // 顶部投币口 + 电话卡槽凸起面板
-      box(pg, darkMat, 0, 0.115, bodyD + 0.005, 0.18, 0.044, 0.012, false);
-      box(pg, steelMat, 0.055, 0.115, bodyD + 0.012, 0.036, 0.014, 0.006, false); // 投币口
-      box(pg, steelMat, -0.045, 0.115, bodyD + 0.012, 0.062, 0.008, 0.006, false); // 磁卡槽
+      const pbCoinPanel = box(pg, darkMat, 0, 0.115, bodyD + 0.005, 0.18, 0.044, 0.012, false);
+      const pbCoinSlot = box(pg, steelMat, 0.055, 0.115, bodyD + 0.012, 0.036, 0.014, 0.006, false); // 投币口
+      const pbCardSlot = box(pg, steelMat, -0.045, 0.115, bodyD + 0.012, 0.062, 0.008, 0.006, false); // 磁卡槽
+      pbCoinPanel.name = 'pb_coinSlotPanel';
+      pbCoinSlot.name = 'pb_coin_slot';
+      pbCardSlot.name = 'pb_cardSlot';
+      pbCoinPanel.userData = pbCoinPanel.userData || {};
+      pbCoinSlot.userData = pbCoinSlot.userData || {};
+      pbCardSlot.userData = pbCardSlot.userData || {};
+      pbCoinPanel.userData.interactTag = 'coin_slot';
+      pbCoinSlot.userData.interactTag = 'coin_slot';
+      pbCardSlot.userData.interactTag = 'coin_slot';
       // 中部银色 3×4 按键区底板 + 按键颗粒
-      box(pg, darkMat, 0, 0.015, bodyD + 0.005, 0.15, 0.125, 0.010, false);
+      const pbKeypadPanel = box(pg, darkMat, 0, 0.015, bodyD + 0.005, 0.15, 0.125, 0.010, false);
+      pbKeypadPanel.name = 'pb_keypadPanel';
+      pbKeypadPanel.userData = pbKeypadPanel.userData || {};
+      pbKeypadPanel.userData.interactTag = 'keypad';
       for (let r = 0; r < 4; r++) {
         for (let c = 0; c < 3; c++) {
-          box(pg, steelMat, -0.032 + c * 0.032, 0.052 - r * 0.026, bodyD + 0.012, 0.020, 0.016, 0.006, false);
+          const pbKey = box(pg, steelMat, -0.032 + c * 0.032, 0.052 - r * 0.026, bodyD + 0.012, 0.020, 0.016, 0.006, false);
+          pbKey.name = `pb_key_${r}_${c}`;
+          pbKey.userData = pbKey.userData || {};
+          pbKey.userData.interactTag = 'keypad';
         }
       }
       // 下方退币口凹槽 + 底部左侧金属软管出线口
@@ -3304,6 +3319,8 @@
       const _tmpLocal = new T.Vector3();
       root.userData.handsetTether = {
         maxCordLength: HKP.INTERACT_REACH,
+        label: '公用话机听筒',
+        handsetNode: hsPiv,
         getMode() { return hsMode; },
         getAnchorWorldPos(out = new T.Vector3()) {
           payG.updateMatrixWorld(true);
@@ -3356,11 +3373,37 @@
       root.userData.interactables = root.userData.interactables || [];
       root.userData.interactables.push(itHandset);
 
+      const _pbQuickButtons = [
+        { tag: 'coin_slot', label: '🪙 投币拨号' },
+        { tag: 'keypad', label: '☎️ 按键拨号' },
+      ];
+      if (typeof boothLightCb === 'function') {
+        _pbQuickButtons.push({ tag: 'roof_light', label: '💡 亭顶照明' });
+      }
       HKP.attachElectronicFX(root, {
         id: 'phoneBoothHandset', label: '公用话机听筒拾取/掉落/放回',
+        quickButtons: _pbQuickButtons,
         initialState: tier >= 3 ? 'dangling' : 'idle',
         initialStatus: tier >= 3 ? 'T3 废土默认：听筒连线脱落垂挂在隔板前外侧' : '听筒在位（点击拾取 → 再点超距掉落 → 再点放回）',
-        onTrigger(api) {
+        onTrigger(api, hitCtx) {
+          const _hitTag = typeof hitCtx === 'string' ? hitCtx : (hitCtx && hitCtx.tag) || null;
+          if (_hitTag === 'coin_slot') {
+            api.statusText = '硬币落入投币口，话机发出清脆的「叮」一声回响';
+            api.audioHint = 'payphone_coin';
+            return;
+          }
+          if (_hitTag === 'keypad') {
+            api.statusText = '按下拨号键，听筒里传来断续的昭和拨号音';
+            api.audioHint = 'payphone_dialtone';
+            return;
+          }
+          if (_hitTag === 'roof_light') {
+            pbFlk = 0;
+            if (typeof boothLightCb === 'function') boothLightCb(tier <= 1 ? 1.0 : 0.72);
+            api.statusText = '亭顶乳白吸顶灯亮起，暖光照亮整座电话亭';
+            api.audioHint = 'metal_click';
+            return;
+          }
           if (tier >= 3) {
             if (hsMode === 'dangling') {
               if (api.clickCount % 3 === 1) {
@@ -3457,7 +3500,10 @@
     // 亭内天花板 + 真实发光白乳玻璃吸顶灯（SpotLight + PointLight 照亮亭内与话机）
     box(frameG, backPanelMat, 0, baseH + H - 0.012, 0, W - 0.08, 0.024, D - 0.08, false);
     const pbCeilMat = new T.MeshStandardMaterial({ color: 0xf4f0e4, emissive: 0xffecc0, emissiveIntensity: tier <= 1 ? 1.35 : 0, roughness: 0.35 });
-    cylinder(frameG, pbCeilMat, [0, baseH + H - 0.055, 0], [0, baseH + H - 0.024, 0], 0.11, 14);
+    const pbRoofLight = cylinder(frameG, pbCeilMat, [0, baseH + H - 0.055, 0], [0, baseH + H - 0.024, 0], 0.11, 14);
+    pbRoofLight.name = 'pb_roof_light';
+    pbRoofLight.userData = pbRoofLight.userData || {};
+    pbRoofLight.userData.interactTag = 'roof_light';
     const pbSpot = new T.SpotLight(0xfff0cc, tier <= 1 ? 3.2 : 0, 4.5, Math.PI * 0.42, 0.85, 2.0);
     pbSpot.position.set(0, baseH + H - 0.07, 0);
     const pbSpotTgt = new T.Object3D(); pbSpotTgt.position.set(0, baseH, 0); frameG.add(pbSpotTgt);
@@ -3507,7 +3553,7 @@
     cylinder(dPivot, steelMat, [hx, 0.96, 0.012], [hx, 0.96, 0.050], 0.008, 8);
     cylinder(dPivot, steelMat, [hx, 1.14, 0.012], [hx, 1.14, 0.050], 0.008, 8);
     cylinder(dPivot, darkMat,  [hx, 0.95, 0.050], [hx, 1.15, 0.050], 0.011, 10);
-    const itPbDoor = { id: 'door', label: '电话亭玻璃门', type: 'hinge', axis: 'y', range: [0, 1.45], node: dPivot, value: 0, setValue(v) { const cl = Math.max(0, Math.min(1, v)); this.value = cl; dPivot.rotation.y = cl * 1.45; } };
+    const itPbDoor = { id: 'door', label: '电话亭玻璃门', type: 'hinge', axis: 'y', range: [0, 1.45], node: doorG, value: 0, setValue(v) { const cl = Math.max(0, Math.min(1, v)); this.value = cl; dPivot.rotation.y = cl * 1.45; } };
     root.userData.interactables = [itPbDoor];
     root.userData.setOpen = (t = 0) => itPbDoor.setValue(t);
     itPbDoor.setValue(opts.openAmount ?? 0);
