@@ -29,6 +29,13 @@
     onExit: null,
   };
 
+  // 显式模式默认能力表：ladder 与 fp 同样允许拖动鼠标环顾/WASD 攀爬且可请求 PointerLock
+  const MODE_PROFILES = {
+    fp: { allowRmbDrag: true, allowPointerLock: true, allowWasd: true },
+    seated: { allowRmbDrag: true, allowPointerLock: true, allowWasd: false },
+    ladder: { allowRmbDrag: true, allowPointerLock: true, allowWasd: true },
+  };
+
   const stack = [baseMode];
   let pointerLockOwner = null;
   let metrics = { transitions: 0, blockedLeaks: 0, rmbBlockedFromInteract: 0 };
@@ -47,10 +54,11 @@
       {
         id,
         allowRmbDrag: true,
-        allowPointerLock: id === 'fp' || id === 'seated',
-        allowWasd: id === 'fp',
+        allowPointerLock: id === 'fp' || id === 'seated' || id === 'ladder',
+        allowWasd: id === 'fp' || id === 'ladder',
         onExit: null,
       },
+      MODE_PROFILES[id] || null,
       spec || {}
     );
     stack.push(entry);
@@ -88,6 +96,11 @@
 
   function getTopMode() {
     return stack[stack.length - 1];
+  }
+
+  // 仅当输入栈真正处于 Orbit 顶层且未进入望远镜视图时，轨道相机方向键/缩放键才可被消费
+  function canHandleOrbitKeys() {
+    return getTopMode().id === 'orbit' && !global.__hkBinocularActive;
   }
 
   function hasMode(id) {
@@ -170,6 +183,7 @@
     pushMode,
     popMode,
     getTopMode,
+    canHandleOrbitKeys,
     hasMode,
     getStackIds,
     resolveAction,

@@ -176,9 +176,20 @@
       return { kind: 'seat', root, target: ud.seatSpec, label: ud.seatSpec.label || label };
     }
 
-    // 4. 容器倾倒/装填协议（containerSpec）
-    if (ud.containerSpec) {
-      return { kind: 'container', root, target: ud.containerSpec, label: ud.containerSpec.label || label };
+    // 3.5 可攀爬木梯协议（climbableLadder：书架木梯 [E] 攀爬 / [Q] 沿滑轨推动）
+    if (ud.climbableLadder) {
+      const lad = ud.climbableLadder;
+      const onLad = !lad.node || !hitObject || isDescendant(hitObject, lad.node);
+      if (onLad) {
+        return { kind: 'ladder', root, target: lad, label: lad.label || label || '木梯' };
+      }
+    }
+
+    // 4. 容器倾倒/装填协议（containerSpec / __hkContainerCtx；便携可拿水桶优先走便携协议）
+    if (ud.containerSpec || (ud.__hkContainerCtx && !ud.hkPortable)) {
+      const cTarget = ud.containerSpec || ud.__hkContainerCtx;
+      const cLabel = (cTarget && cTarget.label) || ud.label || root.name || label;
+      return { kind: 'container', root, target: cTarget, label: cLabel };
     }
 
     // 5. 便携刚体（hkPortable）或可推倒/倾倒体（spillableContainer / hkTippable），复用 HKProps.classifyTipPushAction SSOT
@@ -218,7 +229,8 @@
 
     // 8. 载具物理（__vehiclePhysics）
     if (ud.__vehiclePhysics) {
-      return { kind: 'vehicle', root, target: ud.__vehiclePhysics, label };
+      const vSim = ud.__vehiclePhysics;
+      return { kind: 'vehicle', root, target: vSim, label: vSim.label || ud.label || label };
     }
 
     return null;
@@ -247,6 +259,8 @@
         return `[E] 拿起「${cls.label}」  ·  [U] 使用`;
       case 'seat':
         return `[E] 入座「${cls.label}」`;
+      case 'ladder':
+        return `[E] 攀爬「${cls.label || '木梯'}」  ·  [Q] 滑移梯子`;
       case 'container':
         return `[E] 交互「${cls.label}」  ·  [Q] 倾倒/推倒`;
       case 'electronicPart':
@@ -254,11 +268,107 @@
       case 'electronic':
       case 'mechanical':
         return `[E] 操作「${cls.label}」`;
-      case 'vehicle':
-        return `[E] 推动「${cls.label}」`;
+      case 'vehicle': {
+        const v = cls.target || (cls.root && cls.root.userData && cls.root.userData.__vehiclePhysics) || null;
+        const vLabel = (v && v.label) || cls.label || '载具';
+        const grabbed = !!(v && (v.grabbed || (v.root && v.root.userData && v.root.userData.__hkGrabbedVehicle)));
+        const tipped = !!(v && (v.tipped || Math.abs(v.tilt || 0) > 0.45));
+        if (grabbed) return `[E] 松开「${vLabel}」`;
+        if (tipped) return `[E] 扶正「${vLabel}」`;
+        return `[E] 推拉「${vLabel}」  ·  [Q] 踢推`;
+      }
       default:
         return `[E] ${cls.label}`;
     }
+  }
+
+  // 统一子刚体准星检测（同时支持 TabletopPhysics.bodies 与 ContainerPhysics.bodies）
+  // 返回 { kind, body, sim, root, hit, distance, point, object } 或 null
+  function findAimedSubBody(raycaster, root, maxDist) {
+    if (!raycaster || !root || !root.userData) return null;
+    const T = global.THREE || global.T;
+    if (!T) return null;
+    const maxD = Number.isFinite(maxDist) ? maxDist : 2.2;
+    const ud = root.userData;
+    const candidates = [];
+    const tSim = ud.__tabletopPhysics || null;
+    if (tSim && Array.isArray(tSim.bodies)) {
+      for (let i = 0; i < tSim.bodies.length; i++) {
+        const b = tSim.bodies[i];
+        if (!b || b.shattered || !b.pivot || b.mountedOn) continue;
+        candidates.push({ kind: 'tabletop', body: b, sim: tSim, node: b.pivot });
+      }
+    }
+    const cSim = ud.__containerPhysics || null;
+    if (cSim && Array.isArray(cSim.bodies)) {
+      for (let i = 0; i < cSim.bodies.length; i++) {
+        const b = cSim.bodies[i];
+        if (!b || b.shattered || !b.pivot) continue;
+        candidates.push({ kind: 'container', body: b, sim: cSim, node: b.pivot });
+      }
+    }
+    const fcBody = ud.foldingChairBody || null;
+    if (fcBody && fcBody.pivot && !candidates.some((c) => c.body === fcBody)) {
+      candidates.push({ kind: 'tabletop', body: fcBody, sim: tSim, node: fcBody.pivot });
+    }
+    if (!candidates.length) return null;
+    if (typeof root.updateMatrixWorld === 'function') root.updateMatrixWorld(true);
+    const nodes = [];
+    for (let i = 0; i < candidates.length; i++) nodes.push(candidates[i].node);
+    let hits = [];
+    try {
+      hits = raycaster.intersectObjects(nodes, true) || [];
+    } catch (_) {
+      return null;
+    }
+    if (!hits.length && typeof raycaster.intersectObject === 'function') {
+      // Fallback when raycaster is configured as camera-bound (ray may still be valid)
+      try {
+        if (raycaster.ray) hits = raycaster.intersectObject(root, true) || [];
+      } catch (_) {}
+    }
+    for (let i = 0; i < hits.length; i++) {
+      const h = hits[i];
+      if (!h || !Number.isFinite(h.distance) || h.distance > maxD) continue;
+      const o = h.object;
+      if (!o || o.isSprite || o.isPoints || o.isLine || o.isLineSegments) continue;
+      if (isSkippedNode(o, false)) continue;
+      let match = null;
+      for (let ci = 0; ci < candidates.length; ci++) {
+        const c = candidates[ci];
+        const node = c.node;
+        let cur = o;
+        while (cur) {
+          if (cur === node) { match = c; break; }
+          cur = cur.parent;
+        }
+        if (match) break;
+      }
+      if (!match) {
+        // Fallback identification through THREE userData.physBody tagging
+        let cur = o;
+        while (cur && !match) {
+          const pb = cur.userData && cur.userData.physBody;
+          if (pb) {
+            const found = candidates.find((c) => c.body === pb);
+            if (found) match = found;
+          }
+          cur = cur.parent;
+        }
+      }
+      if (!match) continue;
+      return {
+        kind: match.kind,
+        body: match.body,
+        sim: match.sim,
+        root,
+        hit: h,
+        distance: h.distance,
+        point: h.point,
+        object: h.object,
+      };
+    }
+    return null;
   }
 
   function getRay() {
@@ -271,6 +381,7 @@
     raycastFirstHit,
     classifyTarget,
     formatPrompt,
+    findAimedSubBody,
     findPropRoot,
     findInteractTag,
     rootHasInteractTags,

@@ -19,6 +19,188 @@
   const _box3 = new T.Box3();
   const _queryBuf = [];
   const _ray = new T.Raycaster();
+  const _subRay = new T.Raycaster();
+  const _ndcCenter = new T.Vector2(0, 0);
+  let _grabbedVehicle = null;
+
+  function _activeHeldRecord() {
+    const hc = window.HKRuntime && window.HKRuntime.heldController;
+    return hc && typeof hc.getActiveRecord === 'function' ? hc.getActiveRecord() : null;
+  }
+
+  function _findAimedSubBodyFor(cam, root, maxDist) {
+    if (!T || !cam || !root) return null;
+    const router = window.HKRuntime && window.HKRuntime.interactionRouter;
+    if (!router || typeof router.findAimedSubBody !== 'function') return null;
+    try {
+      _subRay.camera = cam;
+      _subRay.setFromCamera(_ndcCenter, cam);
+      return router.findAimedSubBody(_subRay, root, maxDist || 2.85);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function _placementLabel(active, plan) {
+    if (!plan) return `轻放「${(active && active.label) || '道具'}」`;
+    const k = plan.kind;
+    if (k === 'fixedSlot' && plan.slotInfo && plan.slotInfo.slot) {
+      return plan.allowed ? `放入「${plan.slotInfo.slot.label}」` : `无法放入「${plan.slotInfo.slot.label}」`;
+    }
+    if (k === 'shelfHome') {
+      const homeLbl = plan.label || (active && active.body && active.body.initShelvedIn && active.body.initShelvedIn.containerLabel) || '原位';
+      return `放回「${homeLbl}」`;
+    }
+    if (k === 'vehicleMount') {
+      const v = plan.vehicleMount && plan.vehicleMount.vSim;
+      return plan.allowed ? `装上「${(v && v.label) || '载具'}」` : `无法装上「${(v && v.label) || '载具'}」`;
+    }
+    if (k === 'surfacePlace') {
+      return plan.allowed ? `放置在「${plan.label || '台面'}」` : `无法放置在「${plan.label || '此处'}」`;
+    }
+    return `轻放「${(active && active.label) || '道具'}」`;
+  }
+
+  function _useActionSuffix(active) {
+    const b = active && active.body;
+    if (b && b.useAction && b.useKind && b.useKind !== 'none' && b.useKind !== 'knock') return `  ·  [U] ${b.useAction}`;
+    return '';
+  }
+
+  function _placeHeldBodyActive(active, plan, fp, cam, ctx) {
+    const proto = window.HKRuntime && window.HKRuntime.protocols;
+    if (!active || !proto) return false;
+    const wr = _getWR();
+    let res = null;
+    if ((active.kind === 'containerBody' || active.cSim) && typeof proto.placeHeldContainerBody === 'function') {
+      res = proto.placeHeldContainerBody(active, plan || {}, Object.assign({
+        fp, camera: cam, hc: window.HKRuntime.heldController,
+        heldSlot: wr && wr.heldSlot,
+      }, ctx || {}));
+    } else if (typeof proto.placeHeldTabletopBody === 'function') {
+      res = proto.placeHeldTabletopBody(active, plan || {}, Object.assign({
+        fp, camera: cam, hc: window.HKRuntime.heldController,
+        heldSlot: wr && wr.heldSlot,
+      }, ctx || {}));
+    }
+    if (res && res.feedback) _toast(res.feedback, 1600);
+    return !!(res && res.handled);
+  }
+
+  function _findAimRoot(cam, maxDist) {
+    const wr = _getWR();
+    const router = window.HKRuntime && window.HKRuntime.interactionRouter;
+    if (!cam || !wr || !wr.scene || !router || typeof router.raycastFirstHit !== 'function') return null;
+    const hit = router.raycastFirstHit(cam, wr.scene.children, { maxDist: maxDist || 2.85 });
+    if (!hit) return null;
+    const root = _findOwningHKRoot(hit.object);
+    return root ? { hit, root } : null;
+  }
+
+  function _makeSubBodyAction(root, sub, fp, ctx) {
+    if (!sub || !sub.body) return null;
+    const b = sub.body;
+    const proto = window.HKRuntime && window.HKRuntime.protocols;
+    const label = b.label || (b.mesh && b.mesh.name) || (root && root.name) || '物品';
+    const useSuffix = (b.useAction && b.useKind && b.useKind !== 'none' && b.useKind !== 'knock') ? `  ·  [U] ${b.useAction}` : '';
+    const runPickup = (kind) => {
+      if (!proto) return;
+      const c = Object.assign({
+        fp,
+        camera: ctx && ctx.camera,
+        heldSlot: window.__hkWorldRuntime && window.__hkWorldRuntime.heldSlot,
+        raycaster: _subRay,
+        tSim: sub.kind === 'tabletop' ? sub.sim : null,
+        cSim: sub.kind === 'container' ? sub.sim : null,
+        sim: sub.sim,
+        simKind: sub.kind,
+      }, ctx || {});
+      const res = kind === 'container'
+        ? (typeof proto.pickupContainerBody === 'function' ? proto.pickupContainerBody(root, sub.sim, b, c) : null)
+        : (typeof proto.pickupTabletopBody === 'function' ? proto.pickupTabletopBody(root, b, c) : null);
+      if (res && res.feedback) _toast(res.feedback, 1400);
+    };
+    if (sub.kind === 'container') {
+      return {
+        label: `[E] 拾取「${label}」  ·  [Q] 推晃`,
+        run: () => runPickup('container'),
+      };
+    }
+    if (b.canPickup === false && typeof b.onInteractE === 'function') {
+      return {
+        label: `[E] 互动「${label}」${useSuffix}`,
+        run: () => {
+          const msg = b.onInteractE(b);
+          if (msg) _toast(msg, 1600);
+        },
+      };
+    }
+    if (b.canPickup === false) {
+      const clsNP = (window.HKProps && typeof window.HKProps.classifyTipPushAction === 'function')
+        ? window.HKProps.classifyTipPushAction(b.mesh || b.pivot, b)
+        : { qVerb: '踢推' };
+      return {
+        label: `[Q] ${clsNP.qVerb || '踢推'}「${label}」${useSuffix}`,
+        run: () => {},
+      };
+    }
+    const cls = (window.HKProps && typeof window.HKProps.classifyTipPushAction === 'function')
+      ? window.HKProps.classifyTipPushAction(b.mesh || b.pivot, b)
+      : null;
+    const labelText = cls && typeof cls.formatPickupLabel === 'function'
+      ? cls.formatPickupLabel(label, useSuffix)
+      : `[E] 拾取「${label}」${useSuffix}  ·  [Q] 踢推`;
+    return {
+      label: labelText,
+      run: () => runPickup('tabletop'),
+    };
+  }
+
+  function _toggleVehicleGrabMain(root, vSim, fp, ctx) {
+    const proto = window.HKRuntime && window.HKRuntime.protocols;
+    if (!proto || typeof proto.toggleVehicleGrab !== 'function') return false;
+    const res = proto.toggleVehicleGrab(root, vSim, Object.assign({ fp, state: fp }, ctx || {}));
+    if (res && res.handled) {
+      if (res.action === 'grab') _grabbedVehicle = { root, vSim };
+      else if (res.action === 'release' || res.action === 'rightUp') {
+        if (_grabbedVehicle && _grabbedVehicle.vSim === vSim) _grabbedVehicle = null;
+      }
+      if (res.feedback) _toast(res.feedback, 1500);
+      return true;
+    }
+    return false;
+  }
+
+  // 主世界 [U] 统一处理：手持使用（heldController -> protocols.dispatchUseHeld）+ 未手持折叠椅原地折叠/展开
+  function useUnifiedKeyU(cam) {
+    const hc = window.HKRuntime && window.HKRuntime.heldController;
+    if (hc && hc.getState()) {
+      const res = hc.useHeld({ camera: cam });
+      if (res && res.used) {
+        _toast(res.feedback || `使用了「${hc.getState().label || '道具'}」`);
+        return true;
+      }
+    }
+    const wr = _getWR();
+    const camU = cam || (wr && wr.fpCamera) || (wr && wr.camera);
+    const aim = _findAimRoot(camU, 2.85);
+    if (!aim) return false;
+    const rootU = aim.root;
+    const proto = window.HKRuntime && window.HKRuntime.protocols;
+    if (!proto || typeof proto.toggleFoldingChair !== 'function') return false;
+    let fcBody = rootU.userData && rootU.userData.foldingChairBody;
+    if (!fcBody) {
+      const sub = _findAimedSubBodyFor(camU, rootU, 2.85);
+      if (sub && sub.body && (sub.body.variant === 'foldingChair' || sub.body.id === 'folding_chair_body')) fcBody = sub.body;
+    }
+    if (!fcBody) return false;
+    const res = proto.toggleFoldingChair(rootU, { body: fcBody, isHeld: false, camera: camU });
+    if (res && res.used) {
+      _toast(res.feedback, 1600);
+      return true;
+    }
+    return false;
+  }
 
   const stats = {
     initialized: false,
@@ -760,11 +942,48 @@
         run: () => placeHeldHKProp(wr && wr.fpCamera),
       };
     }
+    if (heldSt && (heldSt.kind === 'tabletopBody' || heldSt.kind === 'containerBody')) {
+      const active = _activeHeldRecord();
+      if (active) {
+        const wr = _getWR();
+        const camH = wr && wr.fpCamera;
+        const fpState = wr && wr.FPController && (wr.FPController.state || wr.FPController) || fp;
+        const plan = (camH && wr && wr.scene && typeof HKRuntime.heldController.solveWorldPlacement === 'function')
+          ? HKRuntime.heldController.solveWorldPlacement({
+            scene: wr.scene,
+            camera: camH,
+            heldObj: active.mesh,
+            body: active.body,
+            tSim: active.tSim,
+            cSim: active.cSim,
+            heldSlot: wr.heldSlot,
+            fp: fpState,
+            maxDist: 2.85,
+          })
+          : null;
+        return {
+          label: `[E] ${_placementLabel(active, plan)}${_useActionSuffix(active)}  ·  [G] 抛掷`,
+          run: () => _placeHeldBodyActive(active, plan, fpState, camH, {}),
+        };
+      }
+    }
+    if (heldSt) return null;
     if (!firstHit || !firstHit.object || firstHit.distance > 2.85) return null;
     const root = _findOwningHKRoot(firstHit.object);
     if (!root || !root.visible || (root.userData && root.userData.__hkHeld)) return null;
     const ud = root.userData;
     const name = root.name || '道具';
+
+    // [Stage 3] 子刚体精准指向（TabletopPhysics / ContainerPhysics 独立小件）：优先于外层整体电子/机械交互
+    const wrAim = _getWR();
+    const camAim = wrAim && wrAim.fpCamera;
+    if (camAim && (ud.__tabletopPhysics || ud.__containerPhysics || ud.foldingChairBody)) {
+      const subAim = _findAimedSubBodyFor(camAim, root, 2.85);
+      if (subAim && subAim.body && subAim.distance <= firstHit.distance + 0.12) {
+        const subAct = _makeSubBodyAction(root, subAim, fp, { camera: camAim });
+        if (subAct) return subAct;
+      }
+    }
 
     if (typeof ud.enterBinocularView === 'function') {
       return {
@@ -784,6 +1003,29 @@
     const cls = router ? router.classifyTarget(root, firstHit.object) : null;
     // [Class 69] 父级交互绝不遮蔽子物体拾取：若命中 detachables 子件（如手水舍柄杓），交还 systems_core 独立子件管线
     if (cls && cls.kind === 'detachable') return null;
+
+    // 可攀爬木梯（libraryBookshelf 等）：[E] 攀爬/离开 · [Q] 滑移梯子
+    if (ud.climbableLadder && (!ud.climbableLadder.node || !router || typeof router.isDescendant !== 'function' || router.isDescendant(firstHit.object, ud.climbableLadder.node))) {
+      const lad = ud.climbableLadder;
+      const fpL = (wrAim && wrAim.FPController && (wrAim.FPController.state || wrAim.FPController)) || fp;
+      const ladLabel = lad.label || name || '木梯';
+      const onLad = !!(fpL && fpL.onLadder);
+      return {
+        label: router && typeof router.formatPrompt === 'function'
+          ? router.formatPrompt({ kind: 'ladder', root, target: lad, label: ladLabel })
+          : `[E] 攀爬「${ladLabel}」  ·  [Q] 滑移梯子`,
+        run: () => {
+          const proto = window.HKRuntime && window.HKRuntime.protocols;
+          if (!proto) return;
+          if (onLad) {
+            if (typeof proto.exitLadder === 'function') proto.exitLadder({ fp: fpL, arbiter: window.HKRuntime.inputArbiter });
+            _toast('🪜 已离开木梯', 1200);
+          } else if (typeof proto.enterLadder === 'function' && proto.enterLadder(root, lad, { fp: fpL, arbiter: window.HKRuntime.inputArbiter })) {
+            _toast(`🪜 已上梯：攀爬「${ladLabel}」（W/S 上下 · Space 跳下 · Q 滑移）`, 2200);
+          }
+        },
+      };
+    }
     if (isPortableHKProp(root) || (cls && cls.kind === 'portable')) {
       const pCls = (cls && cls.kind === 'portable') ? cls : { kind: 'portable', label: name, tipPush: window.HKProps && window.HKProps.classifyTipPushAction ? window.HKProps.classifyTipPushAction(root, ud.__hkPhysBody) : null };
       return {
@@ -791,11 +1033,30 @@
         run: () => pickupHKProp(root, null),
       };
     }
-    if ((cls && cls.kind === 'container') || ud.containerSpec) {
-      const cCls = (cls && cls.kind === 'container') ? cls : { kind: 'container', root, target: ud.containerSpec, label: (ud.containerSpec && ud.containerSpec.label) || name };
+    if ((cls && cls.kind === 'container') || ud.containerSpec || ud.__hkContainerCtx) {
+      const cTarget = ud.containerSpec || ud.__hkContainerCtx;
+      const cCls = (cls && cls.kind === 'container')
+        ? cls
+        : { kind: 'container', root, target: cTarget, label: (cTarget && cTarget.label) || ud.label || name };
       return {
-        label: router ? router.formatPrompt(cCls) : `[Q] 倾倒「${cCls.label}」`,
-        run: () => {},
+        label: router ? router.formatPrompt(cCls) : `[E] 交互「${cCls.label}」  ·  [Q] 倾倒/推倒`,
+        run: () => {
+          const proto = window.HKRuntime && window.HKRuntime.protocols;
+          if (!proto || typeof proto.dispatchProtocol !== 'function') return;
+          const camC = (wrAim && wrAim.fpCamera) || null;
+          if (camC) {
+            _subRay.camera = camC;
+            _subRay.setFromCamera(_ndcCenter, camC);
+          }
+          const res = proto.dispatchProtocol('INTERACT', root, {
+            camera: camC,
+            fp,
+            hitObject: firstHit.object,
+            raycaster: _subRay,
+            maxDist: 2.85,
+          });
+          if (res && res.feedback) _toast(res.feedback, 1600);
+        },
       };
     }
     if ((cls && cls.kind === 'tippable') || ud.spillableContainer || ud.hkTippable) {
@@ -805,18 +1066,32 @@
         run: () => {},
       };
     }
-    // [Class 94] 载具物理（自行车/推车等）完整第一人称交互：翻倒态 [E] 扶正，直立态 [Q] 推动/侧推翻倒（步行可撞动）
+    // [Class 94 / Stage 3] 载具物理（自行车/推车等）完整第一人称交互：翻倒态 [E] 扶正，直立把手车 [E] 握把推拉/松开，[Q] 踢推
     if (ud.__vehiclePhysics) {
       const vSim = ud.__vehiclePhysics;
       const vName = vSim.label || name;
+      const fpV = (wrAim && wrAim.FPController && (wrAim.FPController.state || wrAim.FPController)) || fp;
+      const camV = (wrAim && wrAim.fpCamera) || null;
+      const grabbedNow = !!(vSim.grabbed || (_grabbedVehicle && _grabbedVehicle.vSim === vSim));
       if (vSim.tipped || Math.abs(vSim.tilt || 0) > 0.45) {
         return {
           label: `[E] 扶正「${vName}」`,
           run: () => {
-            if (typeof vSim.rightUp === 'function') vSim.rightUp();
-            else if (typeof vSim.right === 'function') vSim.right();
-            _toast(`已扶正「${vName}」`, 1400);
+            const proto = window.HKRuntime && window.HKRuntime.protocols;
+            if (!(proto && typeof proto.toggleVehicleGrab === 'function' && _toggleVehicleGrabMain(root, vSim, fpV, { camera: camV }))) {
+              if (typeof vSim.rightUp === 'function') vSim.rightUp();
+              else if (typeof vSim.right === 'function') vSim.right();
+              _toast(`已扶正「${vName}」`, 1400);
+            }
           },
+        };
+      }
+      if (!isSittableProp(root) && (vSim.canGrabHandle || vSim.isHandheldCarrier || grabbedNow)) {
+        return {
+          label: grabbedNow
+            ? `[E] 松开「${vName}」  ·  [Q] 踢推`
+            : `[E] 推拉「${vName}」  ·  [Q] 踢推`,
+          run: () => _toggleVehicleGrabMain(root, vSim, fpV, { camera: camV }),
         };
       }
       if (!isSittableProp(root)) {
@@ -964,13 +1239,7 @@
     }
     const hc = window.HKRuntime && window.HKRuntime.heldController;
     if (action === 'USE_HELD' || code === 'KeyU') {
-      if (hc && hc.getState()) {
-        const res = hc.useHeld({ camera: cam });
-        if (res && res.used) {
-          _toast(res.feedback || `使用了「${hc.getState().label || '道具'}」`);
-          return true;
-        }
-      }
+      if (useUnifiedKeyU(cam)) return true;
       return false;
     }
 
@@ -982,7 +1251,17 @@
         const origin = new T.Vector3();
         const dir = new T.Vector3(0, 0.25, -1);
         if (cam) { cam.getWorldPosition(origin); cam.getWorldDirection(dir); }
-        hc.throwHeld({ origin, direction: dir, worldParent: (wrG && (wrG.dynProps || wrG.scene)) || _activeScene });
+        const activeG = _activeHeldRecord();
+        hc.throwHeld({
+          origin,
+          originPos: origin,
+          direction: dir,
+          heldSlot: wrG && wrG.heldSlot,
+          held: activeG,
+          preferCCD: true,
+          worldParent: (wrG && (wrG.dynProps || wrG.scene)) || _activeScene,
+        });
+        if (typeof hc.hidePlacementPreview === 'function') hc.hidePlacementPreview();
         _toast(`💨 抛出了「${st.label || '道具'}」`);
         return true;
       }
@@ -990,17 +1269,50 @@
     }
 
     if (action === 'GENTLE_PLACE_OR_TIP' || code === 'KeyQ') {
+      // 未手持：[Q] 路由木梯滑移 / 容器倾倒 / 子刚体推踢 / 载具冲击与 Physics3D.bodies 动态刚体统一踢推
       const st = hc && hc.getState();
       if (st) {
         if (st.kind === 'hk_portable') return placeHeldHKProp(cam);
-        const wrP = _getWR();
-        const plan = (cam && wrP && wrP.scene && typeof hc.solveWorldPlacement === 'function')
-          ? hc.solveWorldPlacement({ scene: wrP.scene, camera: cam, heldObj: st.mesh, heldSlot: wrP.heldSlot, fp: wrP.FPController && (wrP.FPController.state || wrP.FPController) })
-          : null;
-        hc.gentlePlace({ position: plan && plan.worldPos ? plan.worldPos : undefined, worldParent: (wrP && (wrP.dynProps || wrP.scene)) || _activeScene });
-        if (typeof hc.hidePlacementPreview === 'function') hc.hidePlacementPreview();
-        _toast(`轻轻放下了「${st.label || '道具'}」`);
-        return true;
+        const activeQ = _activeHeldRecord();
+        if (activeQ) {
+          const wrP = _getWR();
+          const fpP = wrP && wrP.FPController && (wrP.FPController.state || wrP.FPController);
+          const camP = cam || (wrP && wrP.fpCamera);
+          const planQ = (camP && wrP && wrP.scene && typeof hc.solveWorldPlacement === 'function')
+            ? hc.solveWorldPlacement({
+              scene: wrP.scene,
+              camera: camP,
+              heldObj: activeQ.mesh,
+              body: activeQ.body,
+              tSim: activeQ.tSim,
+              cSim: activeQ.cSim,
+              heldSlot: wrP.heldSlot,
+              fp: fpP,
+              maxDist: 2.85,
+            })
+            : null;
+          if (_placeHeldBodyActive(activeQ, planQ, fpP, camP, {})) return true;
+        }
+        return false;
+      }
+      // 未手持：若准星指向可攀爬木梯，[Q] 沿滑轨横移木梯
+      {
+        const wrLq = _getWR();
+        const camLq = cam || (wrLq && wrLq.fpCamera);
+        const routerLq = window.HKRuntime && window.HKRuntime.interactionRouter;
+        const aimL = (camLq && wrLq && wrLq.scene && routerLq) ? _findAimRoot(camLq, 2.85) : null;
+        if (aimL && aimL.root && aimL.root.userData && aimL.root.userData.climbableLadder) {
+          const ladLq = aimL.root.userData.climbableLadder;
+          if (!ladLq.node || (routerLq && routerLq.isDescendant(aimL.hit.object, ladLq.node))) {
+            const protoL = window.HKRuntime && window.HKRuntime.protocols;
+            if (protoL && typeof protoL.slideLadder === 'function') {
+              camLq.getWorldDirection(_v3B);
+              protoL.slideLadder(aimL.root, ladLq, _v3B.x >= 0 ? 1 : -1, { camera: camLq });
+              _toast('🪜 沿顶部滑轨推动了书架木梯', 1300);
+              return true;
+            }
+          }
+        }
       }
       const wrQ = _getWR();
       const phys = wrQ && wrQ.Physics3D;
@@ -1125,6 +1437,38 @@
       if (rayPhysBody) {
         return _applyTipOrKick(rayPhysBody, rayPhysBody.name);
       }
+      // [Stage 3] 子刚体 Q 踢推（TabletopPhysics 独立甜品/工具/瓶罐）
+      if (rayHKRoot && cam && (rayHKRoot.userData.__tabletopPhysics || rayHKRoot.userData.__containerPhysics)) {
+        const subQ = _findAimedSubBodyFor(cam, rayHKRoot, 2.95);
+        if (subQ && subQ.body) {
+          const aimQ = _findAimRoot(cam, 2.95);
+          if (!aimQ || aimQ.hit.distance + 0.35 >= subQ.distance) {
+            if (subQ.kind === 'tabletop' && subQ.sim && typeof subQ.sim.pushBody === 'function') {
+              cam.getWorldDirection(_v3B);
+              subQ.sim.pushBody(subQ.body, _v3B.x, _v3B.z, 1.95);
+              const clsSubQ = (window.HKProps && typeof window.HKProps.classifyTipPushAction === 'function')
+                ? window.HKProps.classifyTipPushAction(subQ.body.mesh || subQ.body.pivot, subQ.body)
+                : { qVerb: '踢推' };
+              _toast(`💥 ${clsSubQ.qVerb === '推倒' ? '推倒了' : '踢推了'}「${subQ.body.label || '物品'}」！`, 1300);
+              return true;
+            }
+          }
+        }
+      }
+      // 未手持时精确瞄准可攀爬木梯：Q 滑移
+      if (rayHKRoot && rayHKRoot.userData && rayHKRoot.userData.climbableLadder && cam) {
+        const ladQ = rayHKRoot.userData.climbableLadder;
+        const aimLad = _findAimRoot(cam, 2.95);
+        if (aimLad && aimLad.hit && (!ladQ.node || (window.HKRuntime.interactionRouter && window.HKRuntime.interactionRouter.isDescendant(aimLad.hit.object, ladQ.node)))) {
+          const protoQ = window.HKRuntime && window.HKRuntime.protocols;
+          if (protoQ && typeof protoQ.slideLadder === 'function') {
+            cam.getWorldDirection(_v3B);
+            protoQ.slideLadder(rayHKRoot, ladQ, _v3B.x >= 0 ? 1 : -1, { camera: cam });
+            _toast('🪜 沿顶部滑轨推动了书架木梯', 1300);
+            return true;
+          }
+        }
+      }
 
       if (rayHKRoot && !(rayHKRoot.userData && (rayHKRoot.userData.__vehiclePhysics || rayHKRoot.userData.__tabletopPhysics || rayHKRoot.userData.__containerPhysics)) && (isPortableHKProp(rayHKRoot) || rayHKRoot.userData.spillableContainer || rayHKRoot.userData.hkTippable)) {
         const lazyB = _activateLazyPropBody(rayHKRoot);
@@ -1177,12 +1521,17 @@
       }
       if (ud.__tabletopPhysics && Array.isArray(ud.__tabletopPhysics.bodies) && ud.__tabletopPhysics.bodies.length > 0 && typeof ud.__tabletopPhysics.pushBody === 'function') {
         cam.getWorldDirection(_v3B);
-        ud.__tabletopPhysics.pushBody(ud.__tabletopPhysics.bodies[0], _v3B.x, _v3B.z, 1.95);
-        _toast('推晃了物件');
+        const _subBest = _findAimedSubBodyFor(cam, targetQ, 2.95);
+        const _pushTarget = (_subBest && _subBest.kind === 'tabletop' && _subBest.body) ? _subBest.body : ud.__tabletopPhysics.bodies[0];
+        ud.__tabletopPhysics.pushBody(_pushTarget, _v3B.x, _v3B.z, 1.95);
+        _toast(_pushTarget && _pushTarget.label ? `推晃了「${_pushTarget.label}」` : '推晃了物件');
         return true;
       }
-      if (ud.containerSpec && window.HKRuntime && window.HKRuntime.protocols) {
-        const dp = window.HKRuntime.protocols.dispatchProtocol('GENTLE_PLACE_OR_TIP', targetQ, { camera: cam });
+      if ((ud.containerSpec || ud.__hkContainerCtx) && window.HKRuntime && window.HKRuntime.protocols) {
+        if (cam) cam.getWorldDirection(_v3B);
+        const dp = window.HKRuntime.protocols.dispatchProtocol('GENTLE_PLACE_OR_TIP', targetQ, {
+          camera: cam, dirX: _v3B.x, dirZ: _v3B.z, strength: 1.85, fp: wrQ && wrQ.FPController && (wrQ.FPController.state || wrQ.FPController),
+        });
         if (dp && dp.handled) {
           _toast(dp.feedback || `倾倒了「${targetQ.name || '容器'}」`, 1600);
           return true;
@@ -1202,6 +1551,79 @@
     const ud = target.userData;
 
     if (action === 'INTERACT' || code === 'KeyE') {
+      const activeE = _activeHeldRecord();
+      if (activeE && (activeE.kind === 'tabletopBody' || activeE.kind === 'containerBody')) {
+        const wrE = _getWR();
+        const fpE = wrE && wrE.FPController && (wrE.FPController.state || wrE.FPController);
+        const camE = cam || (wrE && wrE.fpCamera) || (wrE && wrE.camera);
+        const planE = (camE && wrE && wrE.scene && typeof hc.solveWorldPlacement === 'function')
+          ? hc.solveWorldPlacement({
+            scene: wrE.scene, camera: camE, heldObj: activeE.mesh, body: activeE.body,
+            tSim: activeE.tSim, cSim: activeE.cSim, heldSlot: wrE.heldSlot, fp: fpE, maxDist: 2.85,
+          })
+          : null;
+        if (_placeHeldBodyActive(activeE, planE, fpE, camE, {})) return true;
+      }
+      if (hc && hc.isAnyHeld && hc.isAnyHeld({ fp: _getWR() && _getWR().FPController && (_getWR().FPController.state || _getWR().FPController) })) {
+        return false;
+      }
+      // [Stage 3] 精准准星射线统一路由：木梯 / 容器盖 / 子刚体 / 载具握把
+      {
+        const wrE = _getWR();
+        const camE = cam || (wrE && wrE.fpCamera) || (wrE && wrE.camera);
+        const fpE = (wrE && wrE.FPController && (wrE.FPController.state || wrE.FPController)) || null;
+        const aimE = _findAimRoot(camE, 2.85);
+        if (aimE && aimE.root) {
+          const rootE = aimE.root;
+          const udE = rootE.userData || {};
+          const routerE = window.HKRuntime && window.HKRuntime.interactionRouter;
+          const protoE = window.HKRuntime && window.HKRuntime.protocols;
+          if (udE.climbableLadder && (!udE.climbableLadder.node || (routerE && routerE.isDescendant(aimE.hit.object, udE.climbableLadder.node)))) {
+            if (protoE) {
+              if (fpE && fpE.onLadder) {
+                protoE.exitLadder({ fp: fpE, arbiter: window.HKRuntime.inputArbiter });
+                _toast('🪜 已离开木梯', 1200);
+              } else if (protoE.enterLadder(rootE, udE.climbableLadder, { fp: fpE, arbiter: window.HKRuntime.inputArbiter })) {
+                _toast('🪜 已上梯：按 W/S 上下攀爬 · Q 滑移梯子', 1800);
+              }
+              return true;
+            }
+          }
+          if (udE.__vehiclePhysics) {
+            const vE = udE.__vehiclePhysics;
+            if (vE.tipped || Math.abs(vE.tilt || 0) > 0.45 || vE.canGrabHandle || vE.isHandheldCarrier || vE.grabbed) {
+              if (_toggleVehicleGrabMain(rootE, vE, fpE, { camera: camE })) return true;
+            }
+          }
+          if ((udE.containerSpec || udE.__hkContainerCtx) && protoE && typeof protoE.dispatchProtocol === 'function') {
+            if (routerE && typeof routerE.classifyTarget === 'function') {
+              const clsE = routerE.classifyTarget(rootE, aimE.hit.object);
+              if (clsE && clsE.kind === 'detachable') {
+                // 交由下方通用 detachables 处理
+              } else {
+                _subRay.camera = camE;
+                _subRay.setFromCamera(_ndcCenter, camE);
+                const dpE = protoE.dispatchProtocol('INTERACT', rootE, {
+                  camera: camE, fp: fpE, hitObject: aimE.hit.object, raycaster: _subRay, maxDist: 2.85,
+                });
+                if (dpE && dpE.handled) {
+                  _toast(dpE.feedback || `已交互「${rootE.name || '容器'}」`, 1600);
+                  return true;
+                }
+              }
+            }
+          }
+          if (udE.__tabletopPhysics || udE.__containerPhysics) {
+            _subRay.camera = camE;
+            _subRay.setFromCamera(_ndcCenter, camE);
+            const subE = (routerE && typeof routerE.findAimedSubBody === 'function') ? routerE.findAimedSubBody(_subRay, rootE, 2.85) : null;
+            if (subE && subE.body && subE.distance <= aimE.hit.distance + 0.12) {
+              const subAct = _makeSubBodyAction(rootE, subE, fpE, { camera: camE });
+              if (subAct && typeof subAct.run === 'function') { subAct.run(); return true; }
+            }
+          }
+        }
+      }
       if (isPortableHKProp(target)) {
         return pickupHKProp(target, null);
       }
@@ -1425,6 +1847,29 @@
   function tick(dt, activeCam, inFP) {
     if (!stats.initialized) init();
 
+    // [Stage 3] 主世界手持载具握把推拉/提起步进 + 扫掠 CCD 抛掷物刚体步进
+    const wrGrab = _getWR();
+    const fpGrab = wrGrab && wrGrab.FPController && (wrGrab.FPController.state || wrGrab.FPController);
+    if (_grabbedVehicle) {
+      if (!fpGrab || !fpGrab.active || !_grabbedVehicle.vSim || !_grabbedVehicle.vSim.grabbed) {
+        if (_grabbedVehicle.vSim) _grabbedVehicle.vSim.grabbed = false;
+        _grabbedVehicle = null;
+      } else {
+        const protoGrab = window.HKRuntime && window.HKRuntime.protocols;
+        const keepGrab = (protoGrab && typeof protoGrab.stepVehicleGrab === 'function')
+          ? protoGrab.stepVehicleGrab(dt, { state: fpGrab, fp: fpGrab, grabbed: _grabbedVehicle })
+          : false;
+        if (!keepGrab) {
+          _grabbedVehicle.vSim.grabbed = false;
+          _toast(`推车受阻已松开「${_grabbedVehicle.vSim.label || '载具'}」`, 1400);
+          _grabbedVehicle = null;
+        }
+      }
+    }
+    if (window.HKRuntime && window.HKRuntime.heldController && typeof window.HKRuntime.heldController.stepThrownBodies === 'function') {
+      window.HKRuntime.heldController.stepThrownBodies(dt);
+    }
+
     // 更新 15m 内活跃动态 HKProps（载具/容器/桌台），仅在位姿发生真实变化时增量更新 SpatialHash2D 脏桶（零空转）
     if (activeCam && _dynamicPropEntries.length > 0) {
       activeCam.getWorldPosition(_v3A);
@@ -1638,9 +2083,28 @@
     stepLightBudgetGovernor(dt, activeCam);
   }
 
+  // 宿主无关 [B] 碰撞可视化/宽相刷新入口（Studio fp_studio_mode 会链式包装本函数以同步工坊只读叠加层）
+  function refreshColliders(sceneArg) {
+    if (_debugVisible) {
+      const sc = sceneArg || _activeScene || window.scene || (typeof scene !== 'undefined' ? scene : null);
+      if (sc) {
+        if (_debugGroup && _debugGroup.parent) _debugGroup.parent.remove(_debugGroup);
+        _debugGroup = null;
+        toggleDebugOverlay(true, sc);
+      }
+    }
+  }
+  if (window.HKRuntime) {
+    window.HKRuntime = window.HKRuntime || {};
+    if (typeof window.HKRuntime.refreshColliders !== 'function') {
+      window.HKRuntime.refreshColliders = refreshColliders;
+    }
+  }
+
   window.HKWorldUnifier = {
     VERSION: '3.2.0',
     init,
+    refreshColliders,
     syncScene,
     tick,
     findAction,

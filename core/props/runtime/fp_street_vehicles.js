@@ -25,16 +25,15 @@
   const HKP = window.HKProps;
   if (!T || !HKP) return;
 
-  // Centralized Studio host compatibility shim (keeps gameplay code host-agnostic; World uses HKRuntime.physicsBridge)
-  function _getStudioHost() { return window.__hkStudio || null; }
+  // Centralized host-agnostic refresh/bounds shim (World/Studio both resolve through HKRuntime)
   function _refreshStudioColliders() {
-    const st = _getStudioHost();
-    if (st && typeof st.refreshColliders === 'function') st.refreshColliders();
+    const hr = window.HKRuntime;
+    if (hr && typeof hr.refreshColliders === 'function') hr.refreshColliders();
   }
   function _getStageBounds() {
     const pb = window.HKRuntime && window.HKRuntime.physicsBridge;
     if (pb && typeof pb.getStageBounds === 'function') return pb.getStageBounds();
-    return _getStudioHost()
+    return (window.HIKARI_STAGE_CONFIG && window.HIKARI_STAGE_CONFIG.kind === 'studio')
       ? { kind: 'studio', radius: 2.35, furnitureRadius: 2.8, floorY: 0 }
       : { kind: 'world', minX: -20, maxX: 36, minZ: -35, maxZ: 28 };
   }
@@ -1617,8 +1616,11 @@
   // Pre-compile all distinct Studio shader permutations (snow onBeforeCompile + MeshPhongMaterial + emissiveMap + transparent)
   // in staged background slices right after startup so first-time prop switching has ZERO GLSL compile stutter!
   function _warmupStudioShaders() {
-    if (!window.HIKARI_PROP_STUDIO_MODE) return;
-    const st = _getStudioHost();
+    // Host-agnostic replacement for legacy HIKARI_PROP_STUDIO_MODE flag: only Studio stage warms shaders
+    const stageW = _getStageBounds();
+    if (!stageW || stageW.kind !== 'studio') return;
+    const hostW = window.HKRuntime && window.HKRuntime.host;
+    const st = (hostW && hostW.renderer && hostW.scene && hostW.camera) ? hostW : null;
     if (!st || !st.renderer || !st.scene || !st.camera || typeof HKP.buildById !== 'function') {
       setTimeout(_warmupStudioShaders, 150);
       return;
@@ -4050,9 +4052,9 @@
     const _bindModeAClick = () => {
       const bindStage = _getStageBounds();
       if (!bindStage || bindStage.kind !== 'studio') return;
-      const studio = _getStudioHost();
-      const dom = studio && studio.renderer && studio.renderer.domElement;
-      if (!dom) { setTimeout(_bindModeAClick, 250); return; }
+      const host = window.HKRuntime && window.HKRuntime.host;
+      const dom = host && host.renderer && host.renderer.domElement;
+      if (!host || !dom || typeof host.getActiveRoot !== 'function') { setTimeout(_bindModeAClick, 250); return; }
       if (dom.__hkModeADoorBound) return;
       dom.__hkModeADoorBound = true;
       dom.addEventListener('pointerdown', (ev) => { _downX = ev.clientX; _downY = ev.clientY; }, true);
@@ -4060,9 +4062,9 @@
         if (ev.button !== 0) return;
         if (window.__hkFP && window.__hkFP.active) return;
         if (Math.hypot(ev.clientX - _downX, ev.clientY - _downY) > 6) return;
-        const st = _getStudioHost();
-        const root = st && st.getRoot ? st.getRoot() : null;
-        const cam = st && st.camera;
+        const hostNow = window.HKRuntime && window.HKRuntime.host;
+        const root = hostNow && typeof hostNow.getActiveRoot === 'function' ? hostNow.getActiveRoot() : null;
+        const cam = hostNow && hostNow.camera;
         if (!root || !cam) return;
         const rect = dom.getBoundingClientRect();
         _modeAPtr.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;

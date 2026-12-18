@@ -19,20 +19,27 @@
   const HKP = window.HKProps;
   if (!T || !HKP) return;
 
-  function _getStudioHost() { return window.__hkStudio || null; }
   function _getStudioElectronic(root) {
-    const st = _getStudioHost();
-    return (st && typeof st.getElectronic === 'function' && st.getElectronic()) || (root && root.userData && root.userData.electronic) || null;
+    const ud = root && root.userData;
+    if (ud) {
+      if (ud.electronic) return ud.electronic;
+      if (ud.electronicInteract) return ud.electronicInteract;
+      if (ud.electronicFX) return ud.electronicFX;
+    }
+    const proto = window.HKRuntime && window.HKRuntime.protocols;
+    if (proto && typeof proto.getCanonicalElectronic === 'function' && root && root.userData) {
+      return proto.getCanonicalElectronic(root.userData);
+    }
+    return null;
   }
   function _findRefWall(root) {
-    const st = _getStudioHost();
-    if (st && st.holder && typeof st.holder.getObjectByName === 'function') {
-      const w = st.holder.getObjectByName('studio_ref_wall');
-      if (w) return w;
+    let sc = (root && root.parent && root.parent.isScene) ? root.parent : null;
+    if (!sc && root) {
+      let top = root;
+      while (top && top.parent) top = top.parent;
+      if (top && top.isScene) sc = top;
     }
-    const sc = (root && root.parent && root.parent.isScene)
-      ? root.parent
-      : (window.scene || (st && st.scene) || null);
+    if (!sc) sc = window.scene || (window.HKRuntime && window.HKRuntime.host && window.HKRuntime.host.scene) || null;
     if (sc && typeof sc.getObjectByName === 'function') return sc.getObjectByName('studio_ref_wall');
     return null;
   }

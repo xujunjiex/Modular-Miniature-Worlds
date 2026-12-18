@@ -1295,8 +1295,8 @@
             body.pos.y = surfY + body.meta.halfH;
             sim._syncTransform(body);
           }
-          if (window.__hkStudio && typeof window.__hkStudio.refreshColliders === 'function') {
-            window.__hkStudio.refreshColliders();
+          if (window.HKRuntime && typeof window.HKRuntime.refreshColliders === 'function') {
+            window.HKRuntime.refreshColliders();
           }
         };
 

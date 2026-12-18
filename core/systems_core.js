@@ -1771,6 +1771,17 @@ const InteractionSystem = (() => {
     toastTimer = setTimeout(() => fpToast.classList.remove('show'), ms);
   }
 
+  // [Stage 3] 统一多物品手持门禁：fpPickable / fp.held / fp.tetheredHandset / __pierHeldProp / heldController 任一占用即禁止二次拾取
+  function _isAnyHeldNow() {
+    const curFp = (typeof fp !== 'undefined' && fp) ? fp : null;
+    if (curFp && (curFp.held || curFp.tetheredHandset)) return true;
+    const hr = window.HKRuntime;
+    if (hr && hr.heldController && typeof hr.heldController.isAnyHeld === 'function') {
+      try { if (hr.heldController.isAnyHeld({ fp: curFp })) return true; } catch (_) {}
+    }
+    return !!window.__pierHeldProp;
+  }
+
   // [v3.3 通用独立可分离件 + 可撞翻倾倒容器系统]：桶盖/井盖/工具/书本/甜品罩均可拿起/扔掉/放回；垃圾桶撞翻自动脱盖倾倒！
   function detachPropPart(root, det, opts = {}) {
     if (!det || !det.node) return null;
@@ -2302,8 +2313,8 @@ const InteractionSystem = (() => {
         }
       }
     }
-    // [HKWorldUnifier 统一资产库交互入口] 双筒望远镜 / 长椅入座 / 便携物品拾取轻放抛掷 / electronicFX 统一优先路由
-    if (!fp.held && window.HKWorldUnifier && typeof window.HKWorldUnifier.findAction === 'function') {
+    // [HKWorldUnifier 统一资产库交互入口] 双筒望远镜 / 座椅 / 便携物品拾取轻放抛掷 / containerSpec / __vehiclePhysics / 子刚体 / 木梯统一优先路由
+    if (!fp.held && !_isAnyHeldNow() && window.HKWorldUnifier && typeof window.HKWorldUnifier.findAction === 'function') {
       const uniAct = window.HKWorldUnifier.findAction(fp, firstHit);
       if (uniAct) return uniAct;
     }
@@ -2334,7 +2345,7 @@ const InteractionSystem = (() => {
     // 1) 准星射线直击检测：可拾取物品（酒瓶/易拉罐/旧书/精装书）+ 所有 HKProps 交互（电话/书架关键书/门/抽屉/盖/阀门/家电）
     let bestRayAct = null;
     let bestRayDist = 2.45;
-    if (!fp.held && !fp.tetheredHandset) {
+    if (!fp.held && !fp.tetheredHandset && !_isAnyHeldNow()) {
       for (const pk of AssetRegistry.pickups) {
         if (pk.held || !pk.obj || !pk.obj.visible) continue;
         if (pk.obj.position.distanceTo(_fpEye) > 2.90) continue;
@@ -2376,7 +2387,7 @@ const InteractionSystem = (() => {
 
         // 1a) 书架单本可拾取手记（仅当准星直接指着书本时触发，真实拿到手里可抛掷/放回！）
         const kbSlot = pe.root.userData && pe.root.userData.keyBookSlot;
-        if (kbSlot && kbSlot.inStand && kbSlot.bookNode && !fp.held && !fp.tetheredHandset) {
+        if (kbSlot && kbSlot.inStand && kbSlot.bookNode && !_isAnyHeldNow()) {
           const dk = (firstHit && firstHit.distance <= 2.15 && isDescendantOf(firstHit.object, kbSlot.bookNode)) ? firstHit.distance : Infinity;
           if (dk < bestRayDist) {
             bestRayDist = dk;
@@ -2414,7 +2425,7 @@ const InteractionSystem = (() => {
         // 1a-2) 通用独立可分离件协议（垃圾桶盖/桶内垃圾与关键物品/井盖/工具箱内工具等）：可拿起/扔掉/放回，不播假悬空动画！
         const detList = pe.root.userData && pe.root.userData.detachables;
         if (Array.isArray(detList) && detList.length) {
-          if (!fp.held && !fp.tetheredHandset) {
+          if (!_isAnyHeldNow()) {
             const lidDet = detList.find((x) => x && x.id === 'lid');
             for (const det of detList) {
               if (!det || det.detached || !det.node || !det.node.visible) continue;
@@ -2439,7 +2450,7 @@ const InteractionSystem = (() => {
 
         // 1b) 通用连线听筒协议（rotaryPhone / phoneBooth 等所有带 handsetTether 的电话！）
         const tether = pe.root.userData && pe.root.userData.handsetTether;
-        if (tether && !pe.manualOnly && !fp.tetheredHandset && !fp.held) {
+        if (tether && !pe.manualOnly && !_isAnyHeldNow()) {
           const dtP = (firstHit && firstHit.distance <= 2.05 && isDescendantOf(firstHit.object, pe.root)) ? firstHit.distance : Infinity;
           if (dtP < bestRayDist) {
             bestRayDist = dtP;
@@ -2472,7 +2483,7 @@ const InteractionSystem = (() => {
       }
     }
     // 1d) 场景自定义独立可分离件（例如純喫茶甜品玻璃罩等：可真实拿在手里/扔掉/放回，绝不凭空浮在半空！）
-    if (!fp.held && !fp.tetheredHandset && Array.isArray(window.__worldDetachables)) {
+    if (!_isAnyHeldNow() && Array.isArray(window.__worldDetachables)) {
       for (const det of window.__worldDetachables) {
         if (!det || det.detached || !det.node || !det.node.visible) continue;
         const dd = (firstHit && firstHit.distance <= 2.25 && isDescendantOf(firstHit.object, det.node)) ? firstHit.distance : Infinity;
@@ -2491,7 +2502,7 @@ const InteractionSystem = (() => {
     if (bestRayAct) return bestRayAct;
 
     // 1e) 对准已撞翻的桌椅/垃圾桶按 [E] 扶正
-    if (!fp.held && !fp.tetheredHandset) {
+    if (!_isAnyHeldNow()) {
       let bestTip = null, bestTipD = 2.15;
       for (const b of Physics3D.bodies) {
         if (!b || b.held || !b.tipped || !b.obj || !b.obj.visible) continue;
@@ -2628,7 +2639,7 @@ const InteractionSystem = (() => {
       const nAct = window.__northInteract.findFP(fp, p, isFacing);
       if (nAct) return nAct;
     }
-    if (!fp.held && !fp.tetheredHandset) {
+    if (!_isAnyHeldNow()) {
       if (!fp.snowballMesh && fp.pitch < -0.48 && typeof WorldState !== 'undefined' && WorldState.snowDepth > 0.35 && fp.y > -0.22 && !(fp.x > -5.75 && fp.x < 1.35 && fp.z > -5.85 && fp.z < 0.95 && fp.y < 5.75) && !(fp.x > 7.85 && fp.x < 13.65 && fp.z > -6.05 && fp.z < 1.05 && fp.y < 6.45)) {
         return { label: '[E] 捧雪搓一个雪球（按 G 掷出）', run: () => {
           const sbm = new T.Mesh(new T.SphereGeometry(0.085, 8, 7), new T.MeshToonMaterial({ color: 0xf7fcff, gradientMap: toonRamp }));
@@ -3171,6 +3182,7 @@ const FPController = (() => {
       if (fwd !== 0 || str !== 0) window.HKWorldUnifier.standUp(false);
       return;
     }
+    const _onLadderNow = !!(fp.onLadder && window.HKRuntime && window.HKRuntime.protocols && typeof window.HKRuntime.protocols.stepLadder === 'function');
     if (keys['ArrowLeft'])  fp.yaw += 2.0 * dt;
     if (keys['ArrowRight']) fp.yaw -= 2.0 * dt;
 
@@ -3178,7 +3190,7 @@ const FPController = (() => {
     const frozenIce = isFrozenWater(waterZone);
     const inSnow = !waterZone && typeof WorldState !== 'undefined' && WorldState.snowDepth > 0.45 && isOutdoorDryOfRoofs(fp.x, fp.y, fp.z);
     let tmvx = 0, tmvz = 0;
-    if (fwd !== 0 || str !== 0) {
+    if (!_onLadderNow && (fwd !== 0 || str !== 0)) {
       const len = Math.hypot(fwd, str), fn = fwd / len, sn = str / len;
       const sinY = Math.sin(fp.yaw), cosY = Math.cos(fp.yaw);
       const baseSpd = (keys['ShiftLeft'] || keys['ShiftRight']) ? FP_KCC.runSpeed : FP_KCC.walkSpeed;
@@ -3415,7 +3427,12 @@ const FPController = (() => {
       fp.inSwim = false;
     }
 
-    if (fp.inSwim && nWater) {
+    if (_onLadderNow) {
+      // 攀爬书架木梯：由共享 HKRuntime.protocols.stepLadder 驱动 W/S 上下 · A/D 滑移 · Space 跳离
+      window.HKRuntime.protocols.stepLadder(dt, keys, { fp, arbiter: window.HKRuntime.inputArbiter });
+      fp.vy = 0;
+      fp.onGround = true;
+    } else if (fp.inSwim && nWater) {
       // 河道自由游泳与上下潜伏：Space 上浮 / Shift 下潜！
       const swimUp = keys['Space'] ? 1 : 0;
       const swimDn = (keys['ShiftLeft'] || keys['ShiftRight']) ? 1 : 0;
@@ -3565,6 +3582,10 @@ const FPController = (() => {
       AudioEngine.swingCreak();
     }
 
+    // 攀爬木梯最终位置以共享 stepLadder 输出为准（防 KCC/接触解算把玩家推离梯面）
+    if (_onLadderNow && fp.onLadder && window.HKRuntime && HKRuntime.protocols && typeof HKRuntime.protocols.stepLadder === 'function') {
+      HKRuntime.protocols.stepLadder(0, {}, { fp, arbiter: HKRuntime.inputArbiter });
+    }
     // 纯手动蹲伏眼高 + 水下潜伏柔和眼高
     const targetEyeH = fp.crouch ? 0.78 : (fp.inSwim ? 1.25 : FP_KCC.standEyeH);
     fp.eyeH = mix(fp.eyeH, targetEyeH, Math.min(1, dt * 10.0));
@@ -3618,10 +3639,13 @@ const FPController = (() => {
       const uniHeld = window.HKWorldUnifier && typeof window.HKWorldUnifier.getHeldProp === 'function'
         ? window.HKWorldUnifier.getHeldProp()
         : null;
-      const isReturnPrompt = !!(act && typeof act.label === 'string' && act.label.includes('放回'));
-      if (fp.active && !window.__hkBinocularActive && !isReturnPrompt && (fp.held || (uniHeld && uniHeld.kind === 'hk_portable'))) {
-        const heldObj = fp.held ? fp.held.obj : uniHeld.obj;
-        const heldPhys = fp.held ? fp.held.body : (uniHeld && uniHeld.obj && uniHeld.obj.userData && uniHeld.obj.userData.__hkPhysBody);
+      const uniActive = hcPrev.getActiveRecord ? hcPrev.getActiveRecord() : null;
+      const isReturnPrompt = !!(act && typeof act.label === 'string' && act.label.includes('放回') && !uniActive);
+      const uniKind = uniHeld && uniHeld.kind;
+      const isUniHeld = !!(uniHeld && (uniKind === 'hk_portable' || uniKind === 'tabletopBody' || uniKind === 'containerBody'));
+      if (fp.active && !window.__hkBinocularActive && !isReturnPrompt && (fp.held || isUniHeld)) {
+        const heldObj = fp.held ? fp.held.obj : (uniHeld.obj || uniHeld.mesh);
+        const heldPhys = fp.held ? fp.held.body : (uniHeld.body || (uniHeld.obj && uniHeld.obj.userData && uniHeld.obj.userData.__hkPhysBody) || null);
         hcPrev.updatePlacementPreview({
           scene,
           camera: fpCamera,
@@ -4349,15 +4373,23 @@ animators.push(() => {
 // 坐下 / 荡秋千状态
 fp.seated = null; // null | 'swing' | 'bench'
 function toggleSit(kind) {
+  const uni = window.HKWorldUnifier;
+  const arbiter = window.HKRuntime && window.HKRuntime.inputArbiter;
   if (fp.seated) {
     fp.seated = null; fp.vy = 1.2;
-    if (window.HKRuntime && window.HKRuntime.inputArbiter) window.HKRuntime.inputArbiter.popMode('seated');
+    if (arbiter) arbiter.popMode('seated');
     InteractionSystem.showToast('你站起身来，继续在街区里漫步。', 1800);
     return;
   }
+  // 与 HKWorldUnifier 统一入座状态栈互斥协调（同一 seated 模式，杜绝双重入座/起身残留）
+  if (uni && typeof uni.isSeated === 'function' && uni.isSeated()) {
+    if (typeof uni.standUp === 'function') uni.standUp(true);
+    if (!kind) return;
+  }
+  if (!kind) return;
   fp.seated = kind;
-  if (window.HKRuntime && window.HKRuntime.inputArbiter) {
-    window.HKRuntime.inputArbiter.pushMode('seated', { allowRmbDrag: true, allowPointerLock: true, allowWasd: false });
+  if (arbiter && !arbiter.hasMode('seated')) {
+    arbiter.pushMode('seated', { allowRmbDrag: true, allowPointerLock: true, allowWasd: false });
   }
   if (kind === 'swing') InteractionSystem.showToast('你坐上了公园旧秋千！按 W / S 可以越荡越高，按 E 或空格起身。', 3500);
   else InteractionSystem.showToast('你在地下站台木长椅上坐了下来，静静听着隧道里的滴水回声（按 E 或空格起身）。', 3500);
@@ -4376,6 +4408,9 @@ window.addEventListener('keydown', (e) => {
   if (fp.seated && (e.code === 'Space' || e.code === 'KeyE')) {
     e.preventDefault(); toggleSit(null);
   }
+  if (e.code === 'Space' && window.HKWorldUnifier && typeof window.HKWorldUnifier.isSeated === 'function' && window.HKWorldUnifier.isSeated()) {
+    e.preventDefault(); window.HKWorldUnifier.standUp(false);
+  }
 });
 
 // 钩入战后记忆档案自动收录（原有机关触发时同步解锁对应档案！）
@@ -4388,6 +4423,19 @@ InteractionSystem.playPiano = () => { _origPiano(); NarrativeCodex.unlock('piano
 const _origFindAction = InteractionSystem.findAction;
 InteractionSystem.findAction = (curFp) => {
   if (curFp.seated) return { label: '[E] 起身', run: () => toggleSit(null) };
+  if (window.HKWorldUnifier && typeof window.HKWorldUnifier.isSeated === 'function' && window.HKWorldUnifier.isSeated()) {
+    return { label: '[E] 起身', run: () => { if (typeof window.HKWorldUnifier.standUp === 'function') window.HKWorldUnifier.standUp(false); } };
+  }
+  // [Stage 3] heldController 子刚体手持时：由统一路由返回共享放置/使用提示（其内部首段已拦截二次拾取）
+  {
+    const hcW = window.HKRuntime && window.HKRuntime.heldController;
+    const heldRecW = hcW && typeof hcW.getActiveRecord === 'function' ? hcW.getActiveRecord() : null;
+    if (heldRecW && (heldRecW.kind === 'tabletopBody' || heldRecW.kind === 'containerBody') && window.HKWorldUnifier && typeof window.HKWorldUnifier.findAction === 'function') {
+      const firstHitW = raycastCrosshairFirstHit(curFp, 2.65);
+      const heldActW = window.HKWorldUnifier.findAction(curFp, firstHitW);
+      if (heldActW) return heldActW;
+    }
+  }
   // 优先执行基于准星精确射线命中的核心交互（防止站在甜品柜旁瞄着拨盘电话却误弹甜品玻璃罩！）
   const primaryAct = _origFindAction(curFp);
   if (primaryAct) {

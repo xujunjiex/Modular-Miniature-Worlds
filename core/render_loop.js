@@ -30,6 +30,8 @@ reducedMotion.addEventListener('change',()=>{dirty=true;});
 
 const keyboardVector=new T.Spherical();
 window.addEventListener('keydown',event=>{
+  if (window.HKRuntime && window.HKRuntime.inputArbiter && !window.HKRuntime.inputArbiter.canHandleOrbitKeys()) return;
+  if (!(window.HKRuntime && window.HKRuntime.inputArbiter) && typeof fp !== 'undefined' && fp && fp.active) return;
   const key=event.key;
   if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','+','=','-','0','Home'].includes(key)) return;
   event.preventDefault();

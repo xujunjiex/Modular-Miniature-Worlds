@@ -593,6 +593,275 @@ PARITY_SCORECARD_JS = r"""
     },
     doubleCollisionNoDup: !!doubleCollisionGuard.ok,
   };
+  // ---- Stage 3: Interaction / held / protocol / placement / router parity ----
+  const interactionStage3 = {
+    error: null,
+    inputArbiterHasCanHandleOrbitKeys: false,
+    canHandleOrbitKeysOrbit: false,
+    ladderModeOk: false,
+    isRightClickCameraOnly: false,
+    heldHasIsAnyHeld: false,
+    isAnyHeldFalse: false,
+    isAnyHeldTrue: false,
+    heldHasSolveWorldPlacement: false,
+    heldHasThrowHeld: false,
+    heldHasStepThrownBodies: false,
+    placementPlanOk: false,
+    placementKindVehicleMount: false,
+    placementAllowed: false,
+    placementRawFromResolve: false,
+    placementHasVehicleMount: false,
+    placementHasTargetRoot: false,
+    hasDispatchProtocol: false,
+    hasDispatchUseHeld: false,
+    hasEnterLadder: false,
+    hasStepLadder: false,
+    hasExitLadder: false,
+    hasSlideLadder: false,
+    containerInteractHandled: false,
+    containerInteractFeedback: false,
+    containerTipHandled: false,
+    dispatchUseHeldProbe: false,
+    ladderEnterModeOk: false,
+    ladderStepMoved: false,
+    ladderSlideMoved: false,
+    ladderExitRestored: false,
+    routerHasFindAimedSubBody: false,
+    ladderClassifyOk: false,
+    ladderPromptOk: false,
+    findAimedSubBodyOk: false,
+  };
+  try {
+    const ia = rt.inputArbiter || null;
+    const hc = rt.heldController || null;
+    const pr = rt.protocols || null;
+
+    // 1) inputArbiter
+    if (ia && typeof ia.canHandleOrbitKeys === 'function') {
+      interactionStage3.inputArbiterHasCanHandleOrbitKeys = true;
+      interactionStage3.canHandleOrbitKeysOrbit = (ia.canHandleOrbitKeys() === (!window.__hkBinocularActive)) && !window.__hkBinocularActive;
+    }
+    if (ia && typeof ia.pushMode === 'function' && typeof ia.popMode === 'function' && typeof ia.getTopMode === 'function') {
+      try {
+        ia.pushMode('ladder');
+        const top1 = ia.getTopMode();
+        const okDef = !!(top1 && top1.id === 'ladder' && top1.allowRmbDrag === true && top1.allowPointerLock === true && top1.allowWasd === true);
+        ia.popMode('ladder');
+        ia.pushMode('ladder', { allowRmbDrag: true, allowPointerLock: true, allowWasd: true });
+        const top2 = ia.getTopMode();
+        const okSpec = !!(top2 && top2.id === 'ladder' && top2.allowRmbDrag === true && top2.allowPointerLock === true && top2.allowWasd === true);
+        ia.popMode('ladder');
+        interactionStage3.ladderModeOk = okDef && okSpec;
+      } catch (_) {
+        interactionStage3.ladderModeOk = false;
+        try { ia.popMode('ladder'); } catch (__) {}
+      }
+    }
+    if (ia && typeof ia.isRightClickCameraOnly === 'function') {
+      interactionStage3.isRightClickCameraOnly =
+        ia.isRightClickCameraOnly({ button: 2 }) === true && ia.isRightClickCameraOnly({ button: 0 }) === false;
+    }
+
+    // 2) heldController
+    if (hc) {
+      interactionStage3.heldHasIsAnyHeld = typeof hc.isAnyHeld === 'function';
+      interactionStage3.heldHasSolveWorldPlacement = typeof hc.solveWorldPlacement === 'function';
+      interactionStage3.heldHasThrowHeld = typeof hc.throwHeld === 'function';
+      interactionStage3.heldHasStepThrownBodies = typeof hc.stepThrownBodies === 'function';
+      if (typeof hc.isAnyHeld === 'function') {
+        interactionStage3.isAnyHeldFalse = hc.isAnyHeld({ fp: { held: null, tetheredHandset: null } }) === false;
+        interactionStage3.isAnyHeldTrue = hc.isAnyHeld({ fp: { held: { name: 'probe' } } }) === true;
+      }
+    }
+
+    // solveWorldPlacement -> HKProps.resolveHeldPlacement (vehicles_mobility/shoppingCart cargo deck)
+    if (hc && typeof hc.solveWorldPlacement === 'function') {
+      const holderCart = makeHolder('interaction_cart');
+      let rootCart = null;
+      try {
+        holderCart.position.set(100, 50, 100);
+        const resCart = HKP.buildById('vehicles_mobility', 'shoppingCart', holderCart, { variant: 'cartStandard', seed: 42, weathering: 0.35 });
+        rootCart = resCart && resCart.root;
+        if (rootCart) {
+          holderCart.updateMatrixWorld(true);
+          const vCart = rootCart.userData && rootCart.userData.__vehiclePhysics;
+          const cz = vCart && vCart.cargoZone;
+          const rn = vCart && vCart.rollNode;
+          if (vCart && cz && rn) {
+            rn.updateMatrixWorld(true);
+            const zCtr = new T.Vector3((cz.minX + cz.maxX) * 0.5, (cz.baseY + cz.topY) * 0.5, (cz.minZ + cz.maxZ) * 0.5).applyMatrix4(rn.matrixWorld);
+            const camPos = zCtr.clone().add(new T.Vector3(0, 0.16, 0.75));
+            const camP = new T.PerspectiveCamera(70, 1, 0.05, 20);
+            camP.position.copy(camPos);
+            camP.lookAt(zCtr);
+            camP.updateMatrixWorld(true);
+            const heldProbe = new T.Mesh(new T.BoxGeometry(0.07, 0.1, 0.07), new T.MeshBasicMaterial());
+            const fakeBody = {
+              variant: 'sodaCan', label: '汽水罐',
+              meta: { shape: 'cylinder', halfX: 0.033, halfZ: 0.033, halfH: 0.055, radius: 0.033, centerOffset: { x: 0, y: 0, z: 0 } },
+              mesh: heldProbe, pivot: heldProbe, yaw: 0,
+            };
+            const plan = hc.solveWorldPlacement({
+              scene: targetScene, camera: camP, heldObj: heldProbe, body: fakeBody,
+              fp: { x: camPos.x, y: camPos.y - 1.48, z: camPos.z, yaw: 0, eyeH: 1.48 },
+              maxDist: 2.2,
+            });
+            interactionStage3.placementPlanOk = !!(plan && typeof plan === 'object');
+            if (plan) {
+              interactionStage3.placementKindVehicleMount = plan.kind === 'vehicleMount';
+              interactionStage3.placementAllowed = plan.allowed === true;
+              interactionStage3.placementRawFromResolve = !!(plan.rawPlan && plan.rawPlan.kind === 'vehicleMount');
+              interactionStage3.placementHasVehicleMount = !!(plan.vehicleMount && plan.vehicleMount.vSim === vCart);
+              interactionStage3.placementHasTargetRoot = plan.targetRoot === rootCart;
+            }
+          }
+        }
+      } finally {
+        disposeClean(holderCart, rootCart);
+      }
+    }
+
+    // 3) protocols: container INTERACT / GENTLE_PLACE_OR_TIP / dispatchUseHeld / ladder controller
+    if (pr) {
+      interactionStage3.hasDispatchProtocol = typeof pr.dispatchProtocol === 'function';
+      interactionStage3.hasDispatchUseHeld = typeof pr.dispatchUseHeld === 'function';
+      interactionStage3.hasEnterLadder = typeof pr.enterLadder === 'function';
+      interactionStage3.hasStepLadder = typeof pr.stepLadder === 'function';
+      interactionStage3.hasExitLadder = typeof pr.exitLadder === 'function';
+      interactionStage3.hasSlideLadder = typeof pr.slideLadder === 'function';
+      if (typeof pr.dispatchProtocol === 'function') {
+        // container [E] non-noop
+        const holderBin = makeHolder('interaction_bin');
+        let rootBin = null;
+        try {
+          holderBin.position.set(100, 50, 100);
+          const resBin = HKP.buildById('containers_debris', 'utilityBins', holderBin, { variant: 'trashBin', seed: 42, weathering: 0.35 });
+          rootBin = resBin && resBin.root;
+          if (rootBin) {
+            const its = (rootBin.userData && Array.isArray(rootBin.userData.interactables)) ? rootBin.userData.interactables : [];
+            const lidIt = its.find((it) => it && it.id === 'lid');
+            const before = lidIt && Number.isFinite(lidIt.value) ? lidIt.value : null;
+            const resE = pr.dispatchProtocol('INTERACT', rootBin, {});
+            const after = lidIt && Number.isFinite(lidIt.value) ? lidIt.value : null;
+            interactionStage3.containerInteractHandled = !!(resE && resE.handled === true);
+            interactionStage3.containerInteractFeedback = !!(resE && typeof resE.feedback === 'string' && resE.feedback.length > 0 && (before === null || after !== before));
+          }
+        } finally {
+          disposeClean(holderBin, rootBin);
+        }
+        // container [Q] real knockover
+        const holderBin2 = makeHolder('interaction_bin_q');
+        let rootBin2 = null;
+        try {
+          holderBin2.position.set(100, 50, 100);
+          const resBin2 = HKP.buildById('containers_debris', 'utilityBins', holderBin2, { variant: 'trashBin', seed: 42, weathering: 0.35 });
+          rootBin2 = resBin2 && resBin2.root;
+          if (rootBin2) {
+            const resQ = pr.dispatchProtocol('GENTLE_PLACE_OR_TIP', rootBin2, { dirX: 0, dirZ: -1, strength: 1.8 });
+            interactionStage3.containerTipHandled = !!(resQ && resQ.handled === true);
+          }
+        } finally {
+          disposeClean(holderBin2, rootBin2);
+        }
+      }
+      if (typeof pr.dispatchUseHeld === 'function') {
+        try {
+          const rT = pr.dispatchUseHeld({ tether: { onUse: () => 'probe-tether' } }, {});
+          const rU = pr.dispatchUseHeld({ onUse: () => 'probe-onuse' }, {});
+          interactionStage3.dispatchUseHeldProbe = !!(rT && rT.used && rT.feedback === 'probe-tether' && rU && rU.used && rU.feedback === 'probe-onuse');
+        } catch (_) { interactionStage3.dispatchUseHeldProbe = false; }
+      }
+      if (interactionStage3.hasEnterLadder && interactionStage3.hasStepLadder && interactionStage3.hasExitLadder && interactionStage3.hasSlideLadder && ia) {
+        const rootLadFake = new T.Group();
+        const ladNode = new T.Group();
+        rootLadFake.add(ladNode);
+        const ladFake = {
+          label: 'probe-ladder', node: ladNode, footZ: 0, railZ: 0, railY: 1.2, topY: 1.8,
+          slideInteractable: { value: 0, nudgeX(v) { this.value = (this.value || 0) + v; } },
+        };
+        const holderFake = { x: 0, y: 0, z: 0, vy: 0, onGround: true, onLadder: null, eyeH: 1.48, yaw: 0 };
+        const preTop = ia.getTopMode ? (ia.getTopMode() && ia.getTopMode().id) : 'orbit';
+        try {
+          const entered = pr.enterLadder(rootLadFake, ladFake, { fp: holderFake, arbiter: ia });
+          const topL = ia.getTopMode ? ia.getTopMode() : null;
+          interactionStage3.ladderEnterModeOk = !!(entered && holderFake.onLadder && topL && topL.id === 'ladder');
+          pr.stepLadder(1 / 60, { KeyW: true }, { fp: holderFake, arbiter: ia });
+          interactionStage3.ladderStepMoved = Number(holderFake.y) > 0.01;
+          pr.slideLadder(rootLadFake, ladFake, 1, {});
+          interactionStage3.ladderSlideMoved = Number(ladFake.slideInteractable.value) > 0.1;
+          pr.exitLadder({ fp: holderFake, arbiter: ia });
+          const topAfter = ia.getTopMode ? ia.getTopMode() : null;
+          interactionStage3.ladderExitRestored = !holderFake.onLadder && !!(topAfter && topAfter.id === preTop);
+        } catch (_) {
+          try { pr.exitLadder({ fp: holderFake, arbiter: ia }); } catch (__) {}
+        }
+      }
+    }
+
+    // 4) interactionRouter: findAimedSubBody + climbableLadder classification
+    if (router) {
+      interactionStage3.routerHasFindAimedSubBody = typeof router.findAimedSubBody === 'function';
+      // climbableLadder
+      const holderLad = makeHolder('interaction_ladder');
+      let rootLad = null;
+      try {
+        const resL = HKP.buildById('interior_furnishings', 'shelvingAndStorage', holderLad, { variant: 'libraryBookshelf', seed: 42, weathering: 0.35 });
+        rootLad = resL && resL.root;
+        const ladL = rootLad && rootLad.userData && rootLad.userData.climbableLadder;
+        if (ladL && ladL.node && typeof router.classifyTarget === 'function') {
+          const clsL = router.classifyTarget(rootLad, ladL.node);
+          interactionStage3.ladderClassifyOk = !!(clsL && clsL.kind === 'ladder' && clsL.target === ladL);
+          const promptL = clsL && typeof router.formatPrompt === 'function' ? router.formatPrompt(clsL) : '';
+          interactionStage3.ladderPromptOk = typeof promptL === 'string' && promptL.indexOf('攀爬') >= 0 && promptL.indexOf('滑移') >= 0;
+        }
+      } finally {
+        disposeClean(holderLad, rootLad);
+      }
+      // findAimedSubBody (cafeShowcase live TabletopPhysics bodies, with synthetic fallback)
+      if (typeof router.findAimedSubBody === 'function') {
+        const holderCafe = makeHolder('interaction_cafe');
+        let rootCafe = null;
+        try {
+          const resCafe = HKP.buildById('interior_furnishings', 'cafeShowcase', holderCafe, { variant: 'cafe', seed: 42, weathering: 0.35 });
+          rootCafe = resCafe && resCafe.root;
+          if (rootCafe) {
+            rootCafe.updateMatrixWorld(true);
+            const tSimC = rootCafe.userData && rootCafe.userData.__tabletopPhysics;
+            const bodiesC = tSimC && Array.isArray(tSimC.bodies) ? tSimC.bodies : [];
+            const targetBody = bodiesC.find((b) => b && b.pivot && !b.shattered) || bodiesC[0] || null;
+            if (targetBody && targetBody.pivot) {
+              const wpC = new T.Vector3();
+              targetBody.pivot.getWorldPosition(wpC);
+              const originC = new T.Vector3(wpC.x, wpC.y + 0.04, wpC.z + 0.55);
+              const dirC = wpC.clone().sub(originC).normalize();
+              const rcC = new T.Raycaster(originC, dirC, 0.02, 3.0);
+              const sub = router.findAimedSubBody(rcC, rootCafe, 3.0);
+              interactionStage3.findAimedSubBodyOk = !!(sub && sub.body && Number.isFinite(sub.distance));
+            } else {
+              const synth = new T.Group();
+              const pivotS = new T.Group();
+              const meshS = new T.Mesh(new T.BoxGeometry(0.1, 0.1, 0.1), new T.MeshBasicMaterial());
+              pivotS.add(meshS);
+              synth.add(pivotS);
+              synth.updateMatrixWorld(true);
+              synth.userData = {
+                __tabletopPhysics: { bodies: [{ pivot: pivotS, mesh: meshS, meta: { radius: 0.05 }, canPickup: true, label: 'probe' }] },
+              };
+              const rcS = new T.Raycaster(new T.Vector3(0, 0, 0.6), new T.Vector3(0, 0, -1), 0.02, 3.0);
+              const subS = router.findAimedSubBody(rcS, synth, 3.0);
+              interactionStage3.findAimedSubBodyOk = !!(subS && subS.body && Number.isFinite(subS.distance));
+            }
+          }
+        } finally {
+          disposeClean(holderCafe, rootCafe);
+        }
+      }
+    }
+  } catch (e3) {
+    interactionStage3.error = String((e3 && e3.message) || e3);
+    errors.push('interactionStage3: ' + interactionStage3.error);
+  }
+
   return {
     host: hostName,
     uniformBusState,
@@ -605,6 +874,7 @@ PARITY_SCORECARD_JS = r"""
       containerPhysics,
       doubleCollisionGuard,
     },
+    interactionStage3,
     errors,
   };
 }
@@ -790,7 +1060,7 @@ def flatten_metrics(value, prefix=""):
 
 
 def compute_parity_debt(studio_score: dict, world_score: dict):
-    sections = ("uniformBusState", "litPropLights", "routerPromptParity", "physicsStage2")
+    sections = ("uniformBusState", "litPropLights", "routerPromptParity", "physicsStage2", "interactionStage3")
     diffs = []
     for sec in sections:
         s_flat = flatten_metrics(studio_score.get(sec, {}), sec)
@@ -943,6 +1213,49 @@ def compute_strict_parity_violations(scorecard: dict, host_label: str):
             violations.append(f"{host_label}: doubleCollisionGuard collected static HKProp colliders={dcg.get('collected')!r} (expected > 0)")
     if dcg.get("error"):
         violations.append(f"{host_label}: doubleCollisionGuard error={dcg.get('error')}")
+
+    # ---- Stage 3 interaction / held / protocol / placement / router parity invariants ----
+    is3 = sc.get("interactionStage3") or {}
+    if is3.get("error"):
+        violations.append(f"{host_label}: interactionStage3 error={is3.get('error')}")
+    for flag in (
+        "inputArbiterHasCanHandleOrbitKeys",
+        "canHandleOrbitKeysOrbit",
+        "ladderModeOk",
+        "isRightClickCameraOnly",
+        "heldHasIsAnyHeld",
+        "isAnyHeldFalse",
+        "isAnyHeldTrue",
+        "heldHasSolveWorldPlacement",
+        "heldHasThrowHeld",
+        "heldHasStepThrownBodies",
+        "placementPlanOk",
+        "placementKindVehicleMount",
+        "placementAllowed",
+        "placementRawFromResolve",
+        "placementHasVehicleMount",
+        "placementHasTargetRoot",
+        "hasDispatchProtocol",
+        "hasDispatchUseHeld",
+        "hasEnterLadder",
+        "hasStepLadder",
+        "hasExitLadder",
+        "hasSlideLadder",
+        "containerInteractHandled",
+        "containerInteractFeedback",
+        "containerTipHandled",
+        "dispatchUseHeldProbe",
+        "ladderEnterModeOk",
+        "ladderStepMoved",
+        "ladderSlideMoved",
+        "ladderExitRestored",
+        "routerHasFindAimedSubBody",
+        "ladderClassifyOk",
+        "ladderPromptOk",
+        "findAimedSubBodyOk",
+    ):
+        if is3.get(flag) is not True:
+            violations.append(f"{host_label}: interactionStage3.{flag}={is3.get(flag)!r} (require true)")
     return violations
 
 
@@ -953,7 +1266,7 @@ def print_scorecard(studio_res: dict, world_res: dict, debt: list, strict_parity
         f"[PARITY_DEBT_SCORECARD] Studio vs World | parityDebt={len(debt)} | "
         f"strict={'on' if strict_parity else 'off'}"
     )
-    for sec in ("uniformBusState", "litPropLights", "routerPromptParity", "physicsStage2"):
+    for sec in ("uniformBusState", "litPropLights", "routerPromptParity", "physicsStage2", "interactionStage3"):
         s_txt = json.dumps(s_sc.get(sec, {}), ensure_ascii=False, sort_keys=True)
         w_txt = json.dumps(w_sc.get(sec, {}), ensure_ascii=False, sort_keys=True)
         print(f"  {sec}: Studio={s_txt} | World={w_txt}")
