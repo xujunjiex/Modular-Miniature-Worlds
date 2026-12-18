@@ -713,9 +713,6 @@
     } else if (root.userData.electronicInteract && !root.userData.electronic) {
       root.userData.electronic = root.userData.electronicInteract;
     }
-        if (typeof window !== 'undefined' && window.HKPhysicsKernel && typeof window.HKPhysicsKernel.compileColliderIR === 'function' && Array.isArray(root.userData && root.userData.colliders)) {
-      root.userData.colliderIR = window.HKPhysicsKernel.compileColliderIR(root);
-    }
     return { root, parts, propSource, seed, weathering };
   }
 
@@ -1956,8 +1953,29 @@
       audioHint: spec.initialAudio || 'none',
       quickButtons: Array.isArray(spec.quickButtons) ? spec.quickButtons : [],
       trigger(hitCtx) {
+        const ctx = (typeof hitCtx === 'string') ? { tag: hitCtx } : (hitCtx || {});
+        const prevStatus = this.statusText;
         this.clickCount++;
-        if (typeof spec.onTrigger === 'function') spec.onTrigger(this, hitCtx);
+        if (typeof spec.onTrigger === 'function') spec.onTrigger(this, ctx);
+        if (typeof spec.onInteract === 'function') {
+          try { spec.onInteract(ctx, this); } catch (_e) {}
+          if (this.statusText === prevStatus || (this.statusText && this.statusText.includes('待机'))) {
+            this.state = 'active';
+            const tag = ctx.tag || '';
+            if (spec.id === 'parkSwing') {
+              this.statusText = tag === 'rightSwing' ? '右秋千单摆摆动中' : '左秋千单摆摆动中';
+            } else if (spec.id === 'stoneLantern') {
+              this.statusText = (this.clickCount % 2 === 1) ? '火袋烛火已点亮' : '火袋烛火已熄灭';
+            } else if (spec.id === 'emaRack') {
+              this.statusText = '穿堂风拂过 · 绘马木牌摇曳';
+            } else if (spec.id && spec.id.toLowerCase().includes('horn')) {
+              this.statusText = tag === 'controlBox' ? '检修箱受击振动 · 信号检测' : '防灾广播号角声波播报中';
+            } else {
+              const qb = (this.quickButtons || []).find((b) => b.tag === tag);
+              this.statusText = qb ? `已触发：${qb.label.replace(/^[^\u4e00-\u9fa5A-Za-z0-9]+/, '')}` : `${this.label || '交互'}已激活`;
+            }
+          }
+        }
         return { state: this.state, statusText: this.statusText, audioHint: this.audioHint, clickCount: this.clickCount };
       },
       reset() {
@@ -2118,10 +2136,6 @@
     // Bidirectional electronic <-> electronicInteract normalization
     if (ud.electronicInteract && !ud.electronic) ud.electronic = ud.electronicInteract;
     else if (ud.electronic && !ud.electronicInteract) ud.electronicInteract = ud.electronic;
-    // Recompile colliderIR AFTER all runtimePost wrappers have added/modified colliders
-    if (typeof window !== 'undefined' && window.HKPhysicsKernel && typeof window.HKPhysicsKernel.compileColliderIR === 'function') {
-      ud.colliderIR = window.HKPhysicsKernel.compileColliderIR(root);
-    }
     // Canonical mountType propagation (builder may override; otherwise resolve from pack item metadata + variant)
     if (!ud.mountType || !CANONICAL_MOUNT_TYPES.includes(ud.mountType)) {
       ud.mountType = resolveMountType(packId, propId, opts);
@@ -2319,7 +2333,7 @@
     get CATALOG() { return getCatalog(); },
   };
 
-  // SSOT 第一人称直接交互距离（拾取 / 连线听筒最大线长 / 直击开关共用，严禁各文件硬编码分叉！）
+  // SSOT 直接交互距离（拾取 / 连线听筒最大线长 / 直击开关共用，严禁各文件硬编码分叉！）
   api.INTERACT_REACH = 1.65;
 
   // SSOT 严格首命中（hits[0]）射线交互解析器：物理玻璃/闭合柜门/实心箱壁天然遮挡后方目标，彻底杜绝隔玻璃/背对门盲触发！
@@ -2338,7 +2352,7 @@
     const hitObj = firstHit.object;
     const hitDist = firstHit.distance;
     const ud = root.userData || {};
-    const tSim = ud.__tabletopPhysics || null;
+    const tSim = null; // static-overview kernel: legacy dynamic tabletop hooks retired
     const el = ud.electronic || ud.electronicInteract || null;
     const interList = Array.isArray(ud.interactables) ? ud.interactables : [];
 
@@ -2392,7 +2406,7 @@
   // 3) 载具装卸区/车身（直接按准星命中点挂载）；
   // 4) 准星精确射线命中任意水平承托面（桌面 / 抽屉底板 / 柜内层板 / 台面）→ surfacePlace 原位精确放置（不瞬移）；
   // 5) 其余情况安全轻放地面或从竖直墙面退步轻放。
-  // Unified SurfaceRegion discovery & occupant collection for HKPhysicsKernel.SurfaceOccupancySolver
+  // Unified SurfaceRegion discovery & occupant collection for the static surface occupancy helper
   api.getBodyFootprintDims = function getBodyFootprintDims(body) {
     const m = (body && body.meta) || {};
     const hx = Math.max(0.015, m.hx || m.halfX || m.radius || 0.04);
@@ -2405,8 +2419,8 @@
     if (!root || !root.userData) return [];
     const out = [];
     const seen = new Set();
-    const tSim = root.userData.__tabletopPhysics || null;
-    const itemsGroup = tSim && tSim.itemsGroup ? tSim.itemsGroup : null;
+    const tSim = null; // static-overview kernel: legacy dynamic tabletop hooks retired
+    const itemsGroup = null;
 
     // 1) Collect authored surfaceRegions from root AND static mounted sub-furniture (e.g. cafeTable inside cafeDessertSet:comboScene)
     const walkStatic = (node) => {
@@ -2739,8 +2753,8 @@
     };
     const hitVisible = (targetObj, skipItemsGroup = false) => {
       if (!targetObj) return null;
-      const tSim = root && root.userData && root.userData.__tabletopPhysics;
-      const itemsGroup = skipItemsGroup && tSim ? tSim.itemsGroup : null;
+      const tSim = null;
+      const itemsGroup = null;
       const hits = raycaster.intersectObject(targetObj, true);
       for (let i = 0; i < hits.length; i++) {
         const h = hits[i];
@@ -2857,10 +2871,9 @@
           }
 
           let region = api.findSurfaceRegion(root, sHit.point, supportNode);
-          const K = window.HKPhysicsKernel;
-          const solver = K && K.SurfaceOccupancySolver;
+          const solver = null; // static-overview kernel: legacy SurfaceOccupancySolver retired
           const itemDims = api.getBodyFootprintDims(body);
-          const tSim = root.userData && root.userData.__tabletopPhysics;
+          const tSim = null;
 
           let surfaceLabel = (region && region.label)
             ? region.label

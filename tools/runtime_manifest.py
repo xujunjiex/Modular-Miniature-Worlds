@@ -2,9 +2,16 @@
 """
 tools/runtime_manifest.py — 运行时脚本加载顺序与资产清单的唯一事实来源 (SSOT)
 =============================================================================
-凡需要拼接/加载核心引擎、共享物理内核、12 个资产包与主世界统一层的所有工具
-（merge.py / split.py / dev_server.py / props_studio.py / validate.py），
-必须统一从本模块读取脚本顺序，严禁在各工具中手写多份列表。
+Clean 5-layer static overview kernel (ZERO FP / ZERO dynamic rigid-body physics):
+  core/engine/   engine_core, scene_helpers, env_director, uniform_bus,
+                 audio_engine, prop_lifecycle, batch_static
+  core/overview/ overview_camera, overview_interact, collider_registry, render_loop
+  core/zones/    zone_assembly, split_runtime_shim
+  core/props/    shared_props, 12 prop packs, prop_static_polish, manifest.json
+  core/wildlife/ wildlife_engine
+
+所有工具（merge.py / split.py / dev_server.py / props_studio.py）必须统一从本模块读取
+脚本顺序，严禁手写硬编码核心脚本列表。
 """
 import json
 from pathlib import Path
@@ -13,51 +20,52 @@ from typing import Dict, Iterable, List, Optional, Set
 ROOT = Path(__file__).resolve().parent.parent
 PROP_MANIFEST_PATH = ROOT / "core" / "props" / "manifest.json"
 
-CORE_PHYSICS_FILES: List[str] = [
-    "core/hk_physics_kernel.js",
+THREE_BUNDLE_FILE = "core/engine/three_bundle.js"
+SHELL_HEAD_FILE = "core/engine/shell_head.html"
+
+CORE_ENGINE_FILES: List[str] = [
+    "core/engine/engine_core.js",
+    "core/engine/scene_helpers.js",
+    "core/engine/env_director.js",
+    "core/engine/uniform_bus.js",
+    "core/engine/audio_engine.js",
+    "core/engine/prop_lifecycle.js",
+    "core/engine/batch_static.js",
 ]
 
-CORE_RUNTIME_FILES: List[str] = [
-    "core/runtime/prop_lifecycle.js",
-    "core/runtime/uniform_bus.js",
-    "core/runtime/env_director.js",
-    "core/runtime/input_arbiter.js",
-    "core/runtime/physics_bridge.js",
-    "core/runtime/tabletop_physics.js",
-    "core/runtime/interaction_router.js",
-    "core/runtime/held_controller.js",
-    "core/runtime/protocol_handlers.js",
-    "core/runtime/fp_governor.js",
-    "core/runtime/zone_assembly.js",
+CORE_OVERVIEW_FILES: List[str] = [
+    "core/overview/overview_camera.js",
+    "core/overview/overview_interact.js",
+    "core/overview/collider_registry.js",
 ]
 
+CORE_ZONE_FILES: List[str] = [
+    "core/zones/zone_assembly.js",
+]
+
+CORE_PROP_PRE_FILES: List[str] = [
+    "core/props/shared_props.js",
+]
+
+# Retired dynamic-physics modules (kept as empty lists for import compatibility).
+CORE_PHYSICS_FILES: List[str] = []
+CORE_RUNTIME_FILES: List[str] = CORE_ENGINE_FILES + CORE_OVERVIEW_FILES + CORE_ZONE_FILES
+
+# World / split post-zone tail (render loop is loaded LAST after zones/shim/wildlife).
 WORLD_POST_ZONE_FILES: List[str] = [
-    "core/hk_world_unifier.js",
-    "core/render_loop.js",
+    "core/overview/render_loop.js",
 ]
 
-# 按需裁剪映射：仅当目标/参考区命中对应资产包时才挂载该 runtimePost 扩展模块
-RUNTIME_POST_PACK_MAP: Dict[str, Set[str]] = {
-    "core/props/runtime/fp_containers.js": {"atomic_food_drink", "containers_debris"},
-    "core/props/runtime/fp_foliage.js": {"foliage_erosion"},
-    "core/props/runtime/fp_street_vehicles.js": {"street_municipal", "vehicles_mobility"},
-    "core/props/runtime/fp_interiors_ext.js": {
-        "interior_furnishings",
-        "industrial_infra",
-        "park_playground",
-        "shrine_heritage",
-        "station_campus",
-        "water_facilities",
-        "composite_assemblies",
-    },
-    "core/props/runtime/container_physics.js": {
-        "atomic_food_drink",
-        "containers_debris",
-        "interior_furnishings",
-        "water_facilities",
-        "composite_assemblies",
-    },
+WILDLIFE_ENGINE_FILE = "core/wildlife/wildlife_engine.js"
+SPLIT_SHIM_FILE = "core/zones/split_runtime_shim.js"
+
+OPTIONAL_SPEC_FILES: Dict[str, str] = {
+    "water_spec": "core/engine/optional/water_spec.js",
+    "wildlife_kit": "core/engine/optional/wildlife_kit.js",
 }
+
+# No runtimePost pruning map is required any more (single static polish module).
+RUNTIME_POST_PACK_MAP: Dict[str, Set[str]] = {}
 
 
 def load_prop_manifest() -> dict:
@@ -116,25 +124,49 @@ def get_prop_pack_entries(
     return packs
 
 
+def get_core_engine_files() -> List[str]:
+    return list(CORE_ENGINE_FILES)
+
+
+def get_core_overview_files() -> List[str]:
+    return list(CORE_OVERVIEW_FILES)
+
+
+def get_core_pre_zone_files() -> List[str]:
+    """engine -> overview -> zones/zone_assembly (documents order)."""
+    return list(CORE_ENGINE_FILES) + list(CORE_OVERVIEW_FILES) + list(CORE_ZONE_FILES)
+
+
+def get_optional_spec_files(uses: Iterable[str]) -> List[str]:
+    out: List[str] = []
+    for u in uses or []:
+        f = OPTIONAL_SPEC_FILES.get(u)
+        if f and f not in out:
+            out.append(f)
+    return out
+
+
 def get_prop_bundle_files(
     manifest: Optional[dict] = None,
     selected_ids: Optional[Iterable[str]] = None,
     include_studio: bool = False,
 ) -> List[str]:
-    """返回标准加载顺序：hk_physics_kernel -> runtimePre -> packs -> runtimePost (-> studioOnlyRuntime)。
-    当传入 selected_ids 时，自动补齐跨包传递依赖并按需裁剪未命中的 runtimePost / 空包时的 runtimePre。
+    """返回资产层加载顺序：shared_props -> runtimePre -> packs -> runtimePost (-> studioOnlyRuntime)。
+    当传入 selected_ids 时，自动补齐跨包传递依赖并剔除空选择时的资产包。
     """
     m = manifest if manifest is not None else load_prop_manifest()
-    files: List[str] = list(CORE_PHYSICS_FILES) + list(CORE_RUNTIME_FILES)
+    files: List[str] = []
 
     if selected_ids is not None:
         closed_ids = compute_transitive_prop_packs(m, selected_ids)
         closed_set = set(closed_ids)
         if not closed_set:
             if include_studio:
+                files.extend(CORE_PROP_PRE_FILES)
                 files.extend(m.get("runtimePre", []))
                 files.extend(m.get("studioOnlyRuntime", []))
             return files
+        files.extend(CORE_PROP_PRE_FILES)
         files.extend(m.get("runtimePre", []))
         for p in get_prop_pack_entries(m, selected_ids=closed_ids):
             files.append(p["file"])
@@ -143,6 +175,7 @@ def get_prop_bundle_files(
             if mapped is None or (mapped & closed_set):
                 files.append(rf)
     else:
+        files.extend(CORE_PROP_PRE_FILES)
         files.extend(m.get("runtimePre", []))
         for p in get_prop_pack_entries(m, selected_ids=None):
             files.append(p["file"])
@@ -159,8 +192,8 @@ def get_studio_script_groups(
 ) -> Dict[str, List[str]]:
     """返回 Prop Studio 本地展厅与单文件导出的唯一加载清单（单一真源）。
 
-    顺序与主世界对齐：shared_props + 物理内核/统一运行时 -> runtimePre -> packs ->
-    runtimePost -> hk_world_unifier（在 runtimePost 之后、Studio UI/studioOnlyRuntime 之前）。
+    顺序与主世界对齐：engine + overview + zone_assembly -> shared_props + runtimePre ->
+    packs -> runtimePost -> studioOnlyRuntime（空）-> Studio UI -> render_loop（最后加载）。
     """
     m = manifest if manifest is not None else load_prop_manifest()
     selected_pack_entries = get_prop_pack_entries(m, selected_ids=selected_ids)
@@ -168,20 +201,43 @@ def get_studio_script_groups(
     if selected_ids is not None:
         chosen = {p.get("id") for p in selected_pack_entries}
         runtime_post = [
-            rf
-            for rf in runtime_post
+            rf for rf in runtime_post
             if RUNTIME_POST_PACK_MAP.get(rf) is None or (RUNTIME_POST_PACK_MAP[rf] & chosen)
         ]
     return {
-        "core_pre": ["core/engine_core.js", "core/shared_props.js"] + list(CORE_PHYSICS_FILES) + list(CORE_RUNTIME_FILES),
+        "core_pre": list(CORE_ENGINE_FILES) + list(CORE_OVERVIEW_FILES) + list(CORE_ZONE_FILES) + list(CORE_PROP_PRE_FILES),
         "runtime_pre": list(m.get("runtimePre", [])),
         "packs": [p["file"] for p in selected_pack_entries],
         "runtime_post": runtime_post,
-        "post_world": ["core/hk_world_unifier.js"],
+        "post_world": [],
         "studio_only": list(m.get("studioOnlyRuntime", [])),
+        "render_loop": list(WORLD_POST_ZONE_FILES),
     }
 
 
 def get_world_post_zone_files() -> List[str]:
-    """返回主世界/单区预览在区块脚本之后、wildlife_engine 之前的统一加载顺序。"""
+    """返回主世界/单区预览在区块脚本之后的统一加载尾（render_loop）。"""
     return list(WORLD_POST_ZONE_FILES)
+
+
+def get_world_load_order(
+    manifest: Optional[dict] = None,
+    zone_files: Optional[List[str]] = None,
+    include_shim: bool = False,
+    include_wildlife: bool = True,
+    uses: Optional[Iterable[str]] = None,
+    selected_prop_ids: Optional[Iterable[str]] = None,
+) -> List[str]:
+    """完整主世界/单区脚本顺序（省略 three_bundle 与 shell_head 由调用方处理）。"""
+    files: List[str] = []
+    files.extend(get_core_pre_zone_files())
+    files.extend(get_prop_bundle_files(manifest, selected_ids=selected_prop_ids))
+    files.extend(get_optional_spec_files(uses or []))
+    if zone_files:
+        files.extend(zone_files)
+    if include_shim:
+        files.append(SPLIT_SHIM_FILE)
+    if include_wildlife:
+        files.append(WILDLIFE_ENGINE_FILE)
+    files.extend(get_world_post_zone_files())
+    return files

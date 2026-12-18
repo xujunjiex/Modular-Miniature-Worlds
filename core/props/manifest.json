@@ -10,7 +10,6 @@
     "docs/specs/04_SPECIAL_INTERACTION_SPEC.md",
     "docs/specs/05_SPECIAL_LIGHTING_SPEC.md"
   ],
-  "physicsKernel": "core/hk_physics_kernel.js",
   "designRules": [
     "1. 12 包 / 66 族 / 201 变体全部遵循 00~05 六份正交 SSOT 规范（无重复、无遗漏）。",
     "2. 公共资产库与主世界共享同一份纯函数物理内核 core/hk_physics_kernel.js（1/120s 固定步长 + Collide-and-Slide KCC + Swept CCD + 切平面正交基各向异性摩擦张量）。",
@@ -30,7 +29,9 @@
           "fnName": "buildBottlesAndCans",
           "fn": "HKProps.buildBottlesAndCans(parent, opts)",
           "mountType": "surface",
-          "variantMountTypes": { "comboScene": "ground" },
+          "variantMountTypes": {
+            "comboScene": "ground"
+          },
           "label": "瓶罐与牛乳组（清酒 / 汽水 / 咖啡 / 光坂牛乳）",
           "variants": [
             "comboScene",
@@ -53,7 +54,9 @@
           "fnName": "buildFrozenTreats",
           "fn": "HKProps.buildFrozenTreats(parent, opts)",
           "mountType": "surface",
-          "variantMountTypes": { "comboScene": "ground" },
+          "variantMountTypes": {
+            "comboScene": "ground"
+          },
           "label": "昭和冷饮冰品（冰棍 / 纸杯 / 甜筒）",
           "variants": [
             "comboScene",
@@ -70,7 +73,9 @@
           "fnName": "buildCafeDessertSet",
           "fn": "HKProps.buildCafeDessertSet(parent, opts)",
           "mountType": "surface",
-          "variantMountTypes": { "comboScene": "ground" },
+          "variantMountTypes": {
+            "comboScene": "ground"
+          },
           "label": "纯喫茶甜品与餐具组（布丁 / 蛋糕 / 吐司 / 保温杯）",
           "variants": [
             "comboScene",
@@ -89,7 +94,9 @@
           "fnName": "buildProduceItems",
           "fn": "HKProps.buildProduceItems(parent, opts)",
           "mountType": "surface",
-          "variantMountTypes": { "comboScene": "ground" },
+          "variantMountTypes": {
+            "comboScene": "ground"
+          },
           "label": "昭和八百屋蔬果生鲜（8 品类：蜜柑 / 卷心菜 / 苹果 / 萝卜 / 西瓜 / 胡萝卜 / 茄子 / 南瓜）",
           "variants": [
             "comboScene",
@@ -124,7 +131,14 @@
           "fnName": "buildCratesAndBoxes",
           "fn": "HKProps.buildCratesAndBoxes(parent, opts)",
           "mountType": "ground",
-          "variantMountTypes": { "woodCrate": "ground", "beerCrate": "ground", "cardboardBox": "ground", "produceCrate": "ground", "jerryCan": "ground", "milkBox": "wall" },
+          "variantMountTypes": {
+            "woodCrate": "ground",
+            "beerCrate": "ground",
+            "cardboardBox": "ground",
+            "produceCrate": "ground",
+            "jerryCan": "ground",
+            "milkBox": "wall"
+          },
           "label": "箱筐与储液箱（6 款·复用牛乳/蔬果）",
           "variants": [
             "comboScene",
@@ -206,7 +220,12 @@
           "fnName": "buildDebrisScatter",
           "fn": "HKProps.buildDebrisScatter(parent, opts)",
           "mountType": "ground",
-          "variantMountTypes": { "bookStack": "surface", "umbrella": "ground", "pottedPlant": "ground", "tire": "ground" },
+          "variantMountTypes": {
+            "bookStack": "surface",
+            "umbrella": "ground",
+            "pottedPlant": "ground",
+            "tire": "ground"
+          },
           "label": "街角生活散件（旧书堆 / 塑料伞 / 花盆 / 轮胎 / 灭火器 / 信封）",
           "variants": [
             "comboScene",
@@ -471,7 +490,10 @@
           "fnName": "buildPhoneBooth",
           "fn": "HKProps.buildPhoneBooth(parent, opts)",
           "mountType": "ground",
-          "variantMountTypes": { "greenGlass": "ground", "openHood": "wall" },
+          "variantMountTypes": {
+            "greenGlass": "ground",
+            "openHood": "wall"
+          },
           "label": "昭和旧式公用电话亭",
           "variants": [
             "greenGlass",
@@ -522,7 +544,14 @@
           "fnName": "buildRetroSignboard",
           "fn": "HKProps.buildRetroSignboard(parent, opts)",
           "mountType": "ground",
-          "variantMountTypes": { "kissaNeon": "ground", "kawamatsuriPoster": "ground", "subwayPylon": "ground", "busStop": "ground", "cafeSign": "wall", "storefront": "wall" },
+          "variantMountTypes": {
+            "kissaNeon": "ground",
+            "kawamatsuriPoster": "ground",
+            "subwayPylon": "ground",
+            "busStop": "ground",
+            "cafeSign": "wall",
+            "storefront": "wall"
+          },
           "label": "主场景昭和招牌与站牌组（6 款原版）",
           "variants": [
             "kissaNeon",
@@ -577,7 +606,11 @@
           "fnName": "buildShoppingCart",
           "fn": "HKProps.buildShoppingCart(parent, opts)",
           "mountType": "ground",
-          "variantMountTypes": { "cartStandard": "ground", "handBasket": "surface", "basketStack": "ground" },
+          "variantMountTypes": {
+            "cartStandard": "ground",
+            "handBasket": "surface",
+            "basketStack": "ground"
+          },
           "label": "超市金属手推车 / 手提篮",
           "variants": [
             "cartStandard",
@@ -693,7 +726,16 @@
           "fnName": "buildRetroAppliances",
           "fn": "HKProps.buildRetroAppliances(parent, opts)",
           "mountType": "surface",
-          "variantMountTypes": { "woodRadio": "surface", "bankerLamp": "surface", "wallClock": "wall", "pendantLamp": "ceiling", "crtTV": "surface", "deskFan": "surface", "rotaryPhone": "surface", "keroseneHeater": "ground" },
+          "variantMountTypes": {
+            "woodRadio": "surface",
+            "bankerLamp": "surface",
+            "wallClock": "wall",
+            "pendantLamp": "ceiling",
+            "crtTV": "surface",
+            "deskFan": "surface",
+            "rotaryPhone": "surface",
+            "keroseneHeater": "ground"
+          },
           "label": "昭和断电旧家电（8 款）",
           "variants": [
             "woodRadio",
@@ -802,7 +844,11 @@
           "fnName": "buildPipesAndValves",
           "fn": "HKProps.buildPipesAndValves(parent, opts)",
           "mountType": "ground",
-          "variantMountTypes": { "valveAssembly": "ground", "breakerBox": "ground", "wallMeterBox": "wall" },
+          "variantMountTypes": {
+            "valveAssembly": "ground",
+            "breakerBox": "ground",
+            "wallMeterBox": "wall"
+          },
           "label": "工业管阀 / 配电箱 / 壁挂表箱",
           "variants": [
             "valveAssembly",
@@ -823,7 +869,11 @@
           "fnName": "buildAcOutdoorUnit",
           "fn": "HKProps.buildAcOutdoorUnit(parent, opts)",
           "mountType": "ground",
-          "variantMountTypes": { "floorSingle": "ground", "stackedDouble": "ground", "wallBracket": "wall" },
+          "variantMountTypes": {
+            "floorSingle": "ground",
+            "stackedDouble": "ground",
+            "wallBracket": "wall"
+          },
           "label": "昭和空调外机（落地 / 双层 / 壁挂）",
           "variants": [
             "floorSingle",
@@ -842,7 +892,11 @@
           "fnName": "buildWallUtilities",
           "fn": "HKProps.buildWallUtilities(parent, opts)",
           "mountType": "ground",
-          "variantMountTypes": { "propaneTwin": "ground", "drainPipeSet": "wall", "rooftopVent": "ground" },
+          "variantMountTypes": {
+            "propaneTwin": "ground",
+            "drainPipeSet": "wall",
+            "rooftopVent": "ground"
+          },
           "label": "外墙煤气钢瓶 / 落水管 / 屋顶排烟",
           "variants": [
             "propaneTwin",
@@ -1110,7 +1164,10 @@
           "fnName": "buildPaHornSpeaker",
           "fn": "HKProps.buildPaHornSpeaker(parent, opts)",
           "mountType": "ground",
-          "variantMountTypes": { "wallHorn": "wall", "parkPole": "ground" },
+          "variantMountTypes": {
+            "wallHorn": "wall",
+            "parkPole": "ground"
+          },
           "label": "昭和广播号角与防灾电线杆",
           "variants": [
             "wallHorn",
@@ -1374,17 +1431,10 @@
     }
   ],
   "runtimePre": [
-    "core/props/runtime/hk_bridge_water.js"
+    "core/engine/water_bridge.js"
   ],
   "runtimePost": [
-    "core/props/runtime/fp_containers.js",
-    "core/props/runtime/fp_foliage.js",
-    "core/props/runtime/fp_street_vehicles.js",
-    "core/props/runtime/fp_interiors_ext.js",
-    "core/props/runtime/container_physics.js"
+    "core/props/prop_static_polish.js"
   ],
-  "studioOnlyRuntime": [
-    "core/props/runtime/studio_ux_meta.js",
-    "core/props/runtime/fp_studio_mode.js"
-  ]
+  "studioOnlyRuntime": []
 }

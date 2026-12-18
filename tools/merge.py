@@ -18,7 +18,7 @@ import re
 import subprocess
 import tempfile
 from pathlib import Path
-from runtime_manifest import get_prop_bundle_files, get_world_post_zone_files, load_prop_manifest
+from runtime_manifest import get_core_pre_zone_files, get_prop_bundle_files, get_optional_spec_files, get_world_post_zone_files, load_prop_manifest
 
 from split import PRE_SYS_IDS, compute_readonly_sha256, load_all_zone_metas
 
@@ -217,76 +217,67 @@ def ingest_content(text: str, source_name: str, verify_readonly: bool, allow_cor
 
 
 def build_merged_world(out_path: Path):
+    """Build the full Main World single-file HTML on the clean 5-layer static overview kernel."""
     manifest = sync_world_manifest()
 
     def read_rel(rel: str) -> str:
         return (ROOT / rel).read_text(encoding="utf-8")
 
-    post_sys_ids = [z["id"] for z in manifest["zones"] if z["id"] not in PRE_SYS_IDS]
-
     def read_zone_wrapped(zid: str) -> str:
         code = read_rel(f"zones/{zid}/layout.js")
         return f"\n// === [ZONE_START:{zid}] ===\n{code}\n// === [ZONE_END:{zid}] ===\n"
 
-    # Zone 1 内部原顺序：s1 -> optional specs -> s2 -> batch_static -> s3 -> Zone 2,3,4 -> s4
+    _pm = load_prop_manifest()
+    parts = [
+        read_rel("core/engine/shell_head.html"),
+        "<script>\n",
+        read_rel("core/engine/three_bundle.js"),
+        "\n</script>\n<script>\n",
+        f"window.HIKARI_WORLD_MANIFEST = {json.dumps(manifest, ensure_ascii=False)};\n",
+    ]
+    # engine -> overview -> zones/zone_assembly
+    for rf in get_core_pre_zone_files():
+        parts.append(f"\n// === [CORE:{rf}] ===\n")
+        parts.append(read_rel(rf))
+    # props: shared_props -> runtimePre -> all packs -> runtimePost
+    for rf in get_prop_bundle_files(_pm):
+        parts.append(f"\n// === [RUNTIME_BUNDLE:{rf}] ===\n")
+        parts.append(read_rel(rf))
+    # optional specs (water_spec + wildlife_kit) before zone layouts
+    for rf in get_optional_spec_files(["water_spec", "wildlife_kit"]):
+        parts.append(f"\n// === [OPTIONAL_SPEC:{rf}] ===\n")
+        parts.append(read_rel(rf))
+    # all enabled zones: preserve zone01 SOURCE_SLICE order relative to zones 02..04
+    # (zone01's tail references top-level consts authored in zones 02..04, e.g. railX)
     z1_full = read_rel("zones/01_core_street/layout.js")
     m_s2 = z1_full.find("// [SOURCE_SLICE L7523..L8044]")
     m_s3 = z1_full.find("// [SOURCE_SLICE L8098..L8413]")
     m_s4 = z1_full.find("// [SOURCE_SLICE L10343..L10653]")
     if m_s2 == -1 or m_s3 == -1 or m_s4 == -1:
-        raise SystemExit(
-            "[ERROR] zones/01_core_street/layout.js 缺失 // [SOURCE_SLICE L7523..L8044] / L8098..L8413 / L10343..L10653 切片标记，"
-            "拒绝静默错序合并！"
-        )
+        raise SystemExit("[ERROR] zones/01_core_street/layout.js missing SOURCE_SLICE markers; refusing silently mis-ordered merge")
     z1_p1, z1_p2, z1_p3, z1_p4 = z1_full[:m_s2], z1_full[m_s2:m_s3], z1_full[m_s3:m_s4], z1_full[m_s4:]
-
-    parts = [
-        read_rel("core/shell_head.html"),
-        "<script>\n",
-        read_rel("core/three_bundle.js"),
-        "\n</script>\n<script>\n",
-        f"window.HIKARI_WORLD_MANIFEST = {json.dumps(manifest, ensure_ascii=False)};\n",
-        read_rel("core/engine_core.js"),
-        "\n// === [CORE:shared_props] ===\n",
-        read_rel("core/shared_props.js"),
-    ]
-    pm_path = ROOT / "core" / "props" / "manifest.json"
-    if pm_path.exists():
-        _pm = load_prop_manifest()
-        for rf in get_prop_bundle_files(_pm):
-            parts.append(f"\n// === [RUNTIME_BUNDLE:{rf}] ===\n")
-            parts.append(read_rel(rf))
     parts.extend([
-        "\n// === [ZONE_START:01_core_street#part1] ===\n",
-        z1_p1,
-        "\n// === [OPTIONAL_SPEC:water_spec] ===\n",
-        read_rel("core/optional/water_spec.js"),
-        "\n// === [OPTIONAL_SPEC:wildlife_kit] ===\n",
-        read_rel("core/optional/wildlife_kit.js"),
-        "\n// === [ZONE_START:01_core_street#part2] ===\n",
-        z1_p2,
-        "\n// === [CORE:batch_static] ===\n",
-        read_rel("core/batch_static.js"),
-        "\n// === [ZONE_START:01_core_street#part3] ===\n",
-        z1_p3,
-        read_zone_wrapped("02_east_shops"),
-        read_zone_wrapped("03_viaduct_rail"),
-        read_zone_wrapped("04_south_park_subway"),
-        "\n// === [ZONE_START:01_core_street#part4] ===\n",
-        z1_p4,
-        "\n// === [CORE:systems_core] ===\n",
-        read_rel("core/systems_core.js"),
+        "\n// === [ZONE_START:01_core_street#part1] ===\n", z1_p1,
+        "\n// === [ZONE_START:01_core_street#part2] ===\n", z1_p2,
+        "\n// === [ZONE_START:01_core_street#part3] ===\n", z1_p3,
     ])
-    for zid in post_sys_ids:
-        parts.append(read_zone_wrapped(zid))
-
+    early_zones = [z for z in manifest["zones"] if z["id"] not in ("01_core_street",) and int(z.get("num", 99)) <= 4]
+    late_zones = [z for z in manifest["zones"] if z["id"] not in ("01_core_street",) and int(z.get("num", 99)) > 4]
+    for z in early_zones:
+        parts.append(read_zone_wrapped(z["id"]))
+    parts.extend(["\n// === [ZONE_START:01_core_street#part4] ===\n", z1_p4])
+    for z in late_zones:
+        parts.append(read_zone_wrapped(z["id"]))
+    # wildlife engine, then unified render loop LAST
     parts.extend([
-        "\n// === [CORE:render_loop] ===\n",
-        *[read_rel(rf) for rf in get_world_post_zone_files()],
         "\n// === [CORE:wildlife_engine] ===\n",
-        read_rel("core/wildlife_engine.js"),
-        "\n</script>\n</body>\n</html>\n",
+        read_rel("core/wildlife/wildlife_engine.js"),
     ])
+    for rf in get_world_post_zone_files():
+        parts.append(f"\n// === [CORE:{rf}] ===\n")
+        parts.append(read_rel(rf))
+    parts.append("\nif (window.HKRenderLoop && typeof window.HKRenderLoop.start === 'function') window.HKRenderLoop.start();\n")
+    parts.append("\n</script>\n</body>\n</html>\n")
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text("".join(parts), encoding="utf-8")
@@ -294,43 +285,38 @@ def build_merged_world(out_path: Path):
     print(f"[MERGE] 已生成完整主世界 -> {out_path} ({total_lines} lines, {len(manifest['zones'])} zones)")
 
 
-
 def build_world_host_sandbox(out_path: Path):
-    """生成零地形主世界宿主壳：加载 100% 相同主世界运行时 + 全部 12 资产包（无 8 分区静态地形阻塞），用于 201 变体全量双宿主差分门禁。"""
+    """零地形主世界宿主壳：加载 100% 相同纯静态概览内核 + 全部 12 资产包（无 8 分区地形）。"""
     def read_rel(rel: str) -> str:
         return (ROOT / rel).read_text(encoding="utf-8")
 
     _pm = load_prop_manifest()
     parts = [
-        read_rel("core/shell_head.html"),
+        read_rel("core/engine/shell_head.html"),
         "<script>\n",
-        read_rel("core/three_bundle.js"),
+        read_rel("core/engine/three_bundle.js"),
         "\n</script>\n<script>\n",
         "window.HIKARI_WORLD_HOST_SANDBOX = true;\n",
-        read_rel("core/engine_core.js"),
-        "\n// === [CORE:shared_props] ===\n",
-        read_rel("core/shared_props.js"),
     ]
+    for rf in get_core_pre_zone_files():
+        parts.append(f"\n// === [CORE:{rf}] ===\n")
+        parts.append(read_rel(rf))
     for rf in get_prop_bundle_files(_pm, selected_ids=None, include_studio=False):
         parts.append(f"\n// === [RUNTIME_BUNDLE:{rf}] ===\n")
         parts.append(read_rel(rf))
-    parts.extend([
-        "\n// === [CORE:batch_static] ===\n",
-        read_rel("core/batch_static.js"),
-        "\n// === [CORE:split_runtime_shim] ===\n",
-        read_rel("core/split_runtime_shim.js"),
-        "\n// === [SANDBOX_GROUND_STUB] ===\n",
-        "if (typeof scene !== 'undefined' && typeof THREE !== 'undefined') {\n"
-        "  const _g = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshBasicMaterial({ color: 0x7b8078 }));\n"
-        "  _g.rotation.x = -Math.PI / 2; _g.name = 'WORLD_SANDBOX_GROUND'; scene.add(_g);\n"
-        "}\n",
-        "\n// === [CORE:systems_core] ===\n",
-        read_rel("core/systems_core.js"),
-        "\n// === [CORE:world_post_zone] ===\n",
-        *[read_rel(rf) for rf in get_world_post_zone_files()],
-        "\nif (window.HKRenderLoop && typeof window.HKRenderLoop.start === 'function') window.HKRenderLoop.start();\n",
-        "\n</script>\n</body>\n</html>\n",
-    ])
+    parts.append(
+        "\n// === [SANDBOX_GROUND_STUB] ===\n"
+        "if (typeof scene !== 'undefined') {\n"
+        "  const _g = new T.Mesh(new T.PlaneGeometry(200, 200), new T.MeshBasicMaterial({ color: 0x7b8078 }));\n"
+        "  _g.rotation.x = -Math.PI / 2; _g.position.y = -0.02; _g.name = 'WORLD_SANDBOX_GROUND'; scene.add(_g);\n"
+        "}\n"
+    )
+    parts.append("\n// === [CORE:render_loop] ===\n")
+    for rf in get_world_post_zone_files():
+        parts.append(read_rel(rf))
+    parts.append("\nif (window.HKRenderLoop && typeof window.HKRenderLoop.start === 'function') window.HKRenderLoop.start();\n")
+    parts.append("\n</script>\n</body>\n</html>\n")
+
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text("".join(parts), encoding="utf-8")
     total_lines = len(out_path.read_text(encoding="utf-8").splitlines())

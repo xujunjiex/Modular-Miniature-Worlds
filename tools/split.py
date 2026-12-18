@@ -19,7 +19,7 @@ import json
 import re
 import sys
 from pathlib import Path
-from runtime_manifest import compute_transitive_prop_packs, get_prop_bundle_files, get_world_post_zone_files
+from runtime_manifest import compute_transitive_prop_packs, get_core_pre_zone_files, get_prop_bundle_files, get_world_post_zone_files, get_optional_spec_files
 
 ROOT = Path(__file__).resolve().parent.parent
 PRE_SYS_IDS = ["01_core_street", "02_east_shops", "03_viaduct_rail", "04_south_park_subway"]
@@ -316,7 +316,7 @@ def export_split_html(
 
     def read_rel(rel: str, allow_compact: bool = True) -> str:
         txt = (ROOT / rel).read_text(encoding="utf-8")
-        if compact and allow_compact and rel.endswith(".js") and rel != "core/three_bundle.js" and not rel.startswith("zones/"):
+        if compact and allow_compact and rel.endswith(".js") and not rel.endswith("three_bundle.js") and not rel.startswith("zones/"):
             return compact_js_bundle(txt)
         return txt
 
@@ -421,53 +421,35 @@ def export_split_html(
             f"</script>\n"
         )
 
-    # 按与 merge.py 完全一致的两阶段顺序切分 active_ids
-    pre_active = [zid for zid in PRE_SYS_IDS if zid in active_set]
-    post_order = [z["id"] for z in zones_ctx if z["id"] not in PRE_SYS_IDS]
-    post_active = [zid for zid in post_order if zid in active_set]
-
+    # Single-phase clean 5-layer load:
+    #   engine -> overview -> zones/zone_assembly -> props (+ runtimePre/Post)
+    #   -> optional specs -> target zones -> split_runtime_shim -> wildlife -> render_loop
     parts = [
-        read_rel("core/shell_head.html"),
+        read_rel("core/engine/shell_head.html"),
         "<script>\n",
-        read_rel("core/three_bundle.js"),
+        read_rel("core/engine/three_bundle.js"),
         "\n</script>\n",
         "<script>\n",
         f"window.WORLD_CONTEXT = {json.dumps(world_context, ensure_ascii=False, indent=2)};\n",
-        read_rel("core/engine_core.js"),
-        "\n// === [CORE:shared_props] ===\n",
-        read_rel("core/shared_props.js"),
     ]
+    for rf in get_core_pre_zone_files():
+        parts.append(f"\n// === [CORE:{rf}] ===\n")
+        parts.append(read_rel(rf))
     for rf in get_prop_bundle_files(prop_manifest_root, selected_ids=[p["id"] for p in selected_packs]):
         parts.append(f"\n// === [RUNTIME_BUNDLE:{rf}] ===\n")
         parts.append(read_rel(rf))
-    parts.extend([
-        "\n// === [CORE:batch_static] ===\n",
-        read_rel("core/batch_static.js"),
-    ])
-    if "water_spec" in uses:
-        parts.append("\n// === [OPTIONAL_SPEC:water_spec] ===\n")
-        parts.append(read_rel("core/optional/water_spec.js"))
-    if "wildlife_kit" in uses:
-        parts.append("\n// === [OPTIONAL_SPEC:wildlife_kit] ===\n")
-        parts.append(read_rel("core/optional/wildlife_kit.js"))
+    for rf in get_optional_spec_files(uses):
+        parts.append(f"\n// === [OPTIONAL_SPEC:{rf}] ===\n")
+        parts.append(read_rel(rf))
     parts.append("\n</script>\n")
 
-    # 注入零冲突单区运行时兼容层（独立 <script>，仅挂载 window.* 可配置属性）
-    parts.append("<script>\n// === [SPLIT_RUNTIME_SHIM] ===\n")
-    parts.append(read_rel("core/split_runtime_shim.js"))
-    parts.append("\n</script>\n")
-
-    # Phase 1: 前置区块 (01~04)
-    for zid in pre_active:
-        parts.append(make_zone_script(zid))
-
-    # Core Systems (昼夜/天气/Physics3D/FPController/HUD)
-    parts.append("\n<script>\n// === [CORE:systems_core] ===\n")
-    parts.append(read_rel("core/systems_core.js"))
-    parts.append("\n</script>\n")
-
-    # Phase 2: 后置区块 (05~07, 08+)
-    for zid in post_active:
+    # Target zones (canonical manifest order) as independent <script> blocks
+    ordered_active = [z["id"] for z in zones_ctx if z["id"] in active_set]
+    if target_id in ordered_active:
+        ordered_active = [z for z in ordered_active if z != target_id]
+    # target zone needs the editable SLOT block; place it last for clarity
+    ordered_active.append(target_id)
+    for zid in ordered_active:
         parts.append(make_zone_script(zid))
 
     # 规范提案插槽（标准 JSON 块 + 自动挂载到 window.HIKARI_SPEC_PROPOSALS）
@@ -483,29 +465,24 @@ def export_split_html(
         "</script>\n"
     )
 
-    # Render Loop（先 flush 单区残余树叶缓冲，再执行 batchStatic 与主循环）
-    parts.append("\n<script>\n")
-    parts.append("if (typeof window.__flushSplitFoliage === 'function') window.__flushSplitFoliage();\n")
-    parts.append("// === [CORE:render_loop] ===\n")
-    for rf in get_world_post_zone_files():
-        parts.append(read_rel(rf))
+    # Split runtime shim (pure overview): active bounds + camera framing + colliderRegistry.syncScene + [B]
+    parts.append("\n<script>\n// === [SPLIT_RUNTIME_SHIM] ===\n")
+    parts.append(f"window.HIKARI_SPLIT_CONFIG = {json.dumps({'targetZoneId': target_id, 'activeZoneIds': active_ids}, ensure_ascii=False)};\n")
+    parts.append(read_rel("core/zones/split_runtime_shim.js"))
     parts.append("\n</script>\n")
 
     if need_wildlife_engine:
         parts.append("\n<script>\n")
         parts.append(f"window.HIKARI_ACTIVE_WILDLIFE = new Set({json.dumps(active_wildlife, ensure_ascii=False)});\n")
-        parts.append("window.__finalizeSplitIsolation({ skipColliderVis: true });\n")
         parts.append("// === [CORE:wildlife_engine] ===\n")
-        parts.append(read_rel("core/wildlife_engine.js"))
-        parts.append("\nwindow.__initSplitWorldContextOverlay();\n")
-        parts.append("window.__finalizeSplitIsolation({ skipColliderVis: true });\n")
-        parts.append("</script>\n")
-    else:
-        parts.append("\n<script>\n")
-        parts.append("window.__initSplitWorldContextOverlay();\n")
-        parts.append("window.__finalizeSplitIsolation();\n")
-        parts.append("requestAnimationFrame(frame);\n")
-        parts.append("</script>\n")
+        parts.append(read_rel("core/wildlife/wildlife_engine.js"))
+        parts.append("\n</script>\n")
+
+    # Render loop LAST (auto-starts the unified static overview render loop)
+    parts.append("\n<script>\n")
+    for rf in get_world_post_zone_files():
+        parts.append(read_rel(rf))
+    parts.append("\n</script>\n")
 
     body_without_hash = "".join(parts) + "</body>\n</html>\n"
     ro_hash = compute_readonly_sha256(body_without_hash, target_id)
@@ -531,7 +508,7 @@ def resolve_deliver_path(target_id: str) -> Path:
 
 def main():
     ap = argparse.ArgumentParser(description="光坂町单区拆分与扩展包导出工具 (v2.3)")
-    ap.add_argument("--target", type=str, help="要拆分的现有区块 ID（如 07_east_school）")
+    ap.add_argument("--target", type=str, help="要拆分的现有区块 ID，支持单个或逗号分隔多个（如 04_south_park_subway 或 04_south_park_subway,08_south_canal）")
     ap.add_argument("--new", type=str, help="新建空白扩展区块 ID（如 08_south_canal）")
     ap.add_argument("--name", type=str, default="新建扩展区块", help="新建区块中文名称")
     ap.add_argument("--bounds", type=str, default="-7.25,19.50,18.00,32.00", help="新建区块边界 x0,x1,z0,z1")
@@ -568,7 +545,14 @@ def main():
         scaffold_new_zone(args.new, args.name, args.bounds, uses_list=uses_list, prop_packs=explicit_packs)
         target_id = args.new
     elif args.target:
-        target_id = args.target
+        target_list = [s.strip() for s in args.target.split(",") if s.strip()]
+        if not target_list:
+            raise SystemExit("[ERROR] --target 不能为空")
+        target_id = target_list[0]
+        # Comma-separated multi-zone composition: additional targets are loaded as active readonly zones.
+        for extra_zid in target_list[1:]:
+            if extra_zid != target_id and extra_zid not in ref_ids:
+                ref_ids.append(extra_zid)
     else:
         raise SystemExit("请指定 --target <zone_id> 或 --new <zone_id>")
 

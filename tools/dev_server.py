@@ -29,7 +29,7 @@ from pathlib import Path
 
 from merge import build_merged_world, ingest_content, sync_world_manifest
 from props_studio import export_prop_studio_html, ingest_prop_studio, render_local_props_studio_html
-from runtime_manifest import get_prop_bundle_files, get_world_post_zone_files
+from runtime_manifest import get_core_pre_zone_files, get_prop_bundle_files, get_optional_spec_files, get_world_post_zone_files, SHELL_HEAD_FILE, THREE_BUNDLE_FILE
 from split import PRE_SYS_IDS, export_split_html, load_all_zone_metas, load_prop_packs_manifest, scaffold_new_zone
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -45,51 +45,162 @@ def split_zone1_parts() -> list:
     return [z1_full[:m_s2], z1_full[m_s2:m_s3], z1_full[m_s3:m_s4], z1_full[m_s4:]]
 
 
-def render_modular_index_html() -> str:
-    """生成真正按模块分文件加载的本地开发入口 HTML（不拼接巨型单文件）。"""
-    manifest = sync_world_manifest()
-    shell_head = (ROOT / "core/shell_head.html").read_text(encoding="utf-8")
-    post_sys_ids = [z["id"] for z in manifest["zones"] if z["id"] not in PRE_SYS_IDS]
+def _build_live_world_context(manifest: dict, all_metas: list, active_ids: list, target_id: str) -> dict:
+    zones_ctx = []
+    meta_by_id = {m["id"]: m for m in all_metas}
+    for zm in all_metas:
+        zones_ctx.append({
+            "id": zm["id"], "num": zm["num"], "name": zm["name"],
+            "bounds": zm["bounds"], "uses": zm.get("uses", []),
+            "defaultCamera": zm.get("defaultCamera"),
+            "spawnPoint": zm.get("spawnPoint"),
+            "seams": zm.get("seams", {}),
+            "color": zm.get("color", "#a8d8b9"),
+            "status": zm.get("status", "draft"),
+        })
+    tmeta = meta_by_id.get(target_id, {})
+    return {
+        "schemaVersion": "2.5-live",
+        "worldName": manifest.get("worldName", "光坂町"),
+        "targetZoneId": target_id,
+        "targetZoneName": tmeta.get("name", target_id),
+        "activeZoneIds": active_ids,
+        "refZoneIds": [z for z in active_ids if z != target_id],
+        "targetPropPacks": [],
+        "refRequiredPropPacks": [],
+        "bundledPropPacks": [],
+        "worldviewRedLines": manifest.get("worldviewRedLines", []),
+        "extensionApi": [
+            "HikarizakaZoneAPI.registerWalkBounds({ x: [x0, x1], z: [z0, z1] })",
+            "HikarizakaZoneAPI.registerFloorHeight(bounds, (x, z, curY) => y)",
+            "HikarizakaZoneAPI.registerStaticBoxes([{ x0, x1, y0, y1, z0, z1 }])",
+            "HikarizakaZoneAPI.registerWildlifeObstacles([{ x0, x1, y0, y1, z0, z1 } | { x, z, r }])",
+            "HikarizakaZoneAPI.registerSnowShelter({ x0, x1, y0, y1, z0, z1 })",
+            "HikarizakaZoneAPI.onPostCoreReady(zoneId, fn)",
+            "HikarizakaZoneAPI.onWildlifeReady(({ HK, wildlifeRoot, EnvState, water, mainMap, hitMeshes, dynamicAgents, STATIC_OBSTACLES, HKAnimalCtx }) => {})",
+            "HKOverviewInteract.registerClickTarget(id, { object, label, onClick })",
+        ],
+        "zones": zones_ctx,
+    }
 
-    _pm = load_prop_packs_manifest()
-    prop_pack_scripts = [f'<script src="/{rf}"></script>' for rf in get_prop_bundle_files(_pm)]
+
+def render_modular_index_html(zones_param: str = "") -> str:
+    """生成真正按模块分文件加载的本地开发入口 HTML（实时 <script src> 服务，不拼接巨型单文件）。
+
+    路由：
+      /                                    -> 完整工程级主世界（全部启用区块 + 全部资产包）
+      /?zones=04_south_park_subway         -> 实时单区组合
+      /?zones=04_south_park_subway,08_...  -> 实时多区组合
+    所有核心模块与资产包均直接以 /core/... 与 /zones/... 文件加载（零复制资产库代码到区文件）。
+    """
+    manifest = sync_world_manifest()
+    shell_head = (ROOT / SHELL_HEAD_FILE).read_text(encoding="utf-8")
+    all_metas = load_all_zone_metas()
+    all_zone_ids = [z["id"] for z in manifest.get("zones", [])]
+    valid_ids = set(all_zone_ids)
+
+    requested = [s.strip() for s in (zones_param or "").split(",") if s.strip()]
+    is_subset = bool(requested)
+    if is_subset:
+        wanted = [z for z in requested if z in valid_ids]
+        if not wanted:
+            wanted = list(all_zone_ids)
+        active_ids = [zid for zid in all_zone_ids if zid in set(wanted)]
+    else:
+        active_ids = list(all_zone_ids)
+    active_ids = active_ids or list(all_zone_ids)
+    target_id = active_ids[0]
+    world_context = _build_live_world_context(manifest, all_metas, active_ids, target_id)
+
+    pm = load_prop_packs_manifest()
+    all_prop_files = get_prop_bundle_files(pm)
+
     scripts = [
-        '<script src="/core/three_bundle.js"></script>',
-        f"<script>\nwindow.HIKARI_LOCAL_DEV = true;\nwindow.__HIKARI_BUILDING_ZONE = null;\nwindow.HIKARI_WORLD_MANIFEST = {json.dumps(manifest, ensure_ascii=False)};\n</script>",
-        '<script src="/core/engine_core.js"></script>',
-        '<script src="/core/shared_props.js"></script>',
-        *prop_pack_scripts,
-        '<script>window.__HIKARI_BUILDING_ZONE = "01_core_street";</script>',
-        '<script src="/zones/01_core_street/layout.js?part=1"></script>',
-        '<script>window.__HIKARI_BUILDING_ZONE = null;</script>',
-        '<script src="/core/optional/water_spec.js"></script>',
-        '<script src="/core/optional/wildlife_kit.js"></script>',
-        '<script>window.__HIKARI_BUILDING_ZONE = "01_core_street";</script>',
-        '<script src="/zones/01_core_street/layout.js?part=2"></script>',
-        '<script>window.__HIKARI_BUILDING_ZONE = null;</script>',
-        '<script src="/core/batch_static.js"></script>',
-        '<script>window.__HIKARI_BUILDING_ZONE = "01_core_street";</script>',
-        '<script src="/zones/01_core_street/layout.js?part=3"></script>',
-        '<script>window.__HIKARI_BUILDING_ZONE = "02_east_shops";</script>',
-        '<script src="/zones/02_east_shops/layout.js"></script>',
-        '<script>window.__HIKARI_BUILDING_ZONE = "03_viaduct_rail";</script>',
-        '<script src="/zones/03_viaduct_rail/layout.js"></script>',
-        '<script>window.__HIKARI_BUILDING_ZONE = "04_south_park_subway";</script>',
-        '<script src="/zones/04_south_park_subway/layout.js"></script>',
-        '<script>window.__HIKARI_BUILDING_ZONE = "01_core_street";</script>',
-        '<script src="/zones/01_core_street/layout.js?part=4"></script>',
-        '<script>window.__HIKARI_BUILDING_ZONE = null;</script>',
-        '<script src="/core/systems_core.js"></script>',
+        f'<script src="/{THREE_BUNDLE_FILE}"></script>',
+        f"<script>\nwindow.HIKARI_LOCAL_DEV = true;\nwindow.__HIKARI_BUILDING_ZONE = null;\n"
+        f"window.HIKARI_WORLD_MANIFEST = {json.dumps(manifest, ensure_ascii=False)};\n"
+        f"window.WORLD_CONTEXT = {json.dumps(world_context, ensure_ascii=False)};\n"
+        f"</script>",
     ]
-    for zid in post_sys_ids:
+    # engine -> overview -> zones/zone_assembly
+    for rf in get_core_pre_zone_files():
+        scripts.append(f'<script src="/{rf}"></script>')
+    # props: shared_props -> runtimePre -> packs -> runtimePost (all loaded live from /core/props/*)
+    for rf in all_prop_files:
+        scripts.append(f'<script src="/{rf}"></script>')
+    # optional specs
+    for rf in get_optional_spec_files(["water_spec", "wildlife_kit"]):
+        scripts.append(f'<script src="/{rf}"></script>')
+
+    # active zones (live /zones/<id>/layout.js; no prop library code copied into zone files)
+    def _emit_zone_script(zid: str, part: int = 0):
         scripts.append(f'<script>window.__HIKARI_BUILDING_ZONE = {json.dumps(zid)};</script>')
-        scripts.append(f'<script src="/zones/{urllib.parse.quote(zid)}/layout.js"></script>')
-    scripts.extend([
-        '<script>window.__HIKARI_BUILDING_ZONE = null;</script>',
-        *[f'<script src="/{rf}"></script>' for rf in get_world_post_zone_files()],
-        '<script src="/core/wildlife_engine.js"></script>',
-        '<script src="/core/local_workbench_ui.js"></script>',
-    ])
+        q = urllib.parse.quote(zid)
+        src = f'/zones/{q}/layout.js' + (f'?part={part}' if part else '')
+        scripts.append(f'<script src="{src}"></script>')
+
+    if "01_core_street" in active_ids:
+        z1_parts = split_zone1_parts()
+        for pi in (1, 2, 3):
+            _emit_zone_script("01_core_street", pi)
+        # zones 02..04 first (zone01 tail references top-level consts like railX from zone03)
+        for zid in active_ids:
+            if zid == "01_core_street":
+                continue
+            mp = ROOT / "zones" / zid / "zone.meta.json"
+            num = 99
+            if mp.exists():
+                try:
+                    num = int(json.loads(mp.read_text(encoding="utf-8")).get("num", 99))
+                except Exception:
+                    pass
+            if num <= 4:
+                _emit_zone_script(zid)
+        scripts.append('<script>if (typeof railX === "undefined") window.railX = 16.90;</script>')
+        _emit_zone_script("01_core_street", 4)
+        for zid in active_ids:
+            if zid == "01_core_street":
+                continue
+            mp = ROOT / "zones" / zid / "zone.meta.json"
+            num = 99
+            if mp.exists():
+                try:
+                    num = int(json.loads(mp.read_text(encoding="utf-8")).get("num", 99))
+                except Exception:
+                    pass
+            if num > 4:
+                _emit_zone_script(zid)
+    else:
+        for zid in active_ids:
+            _emit_zone_script(zid)
+    scripts.append('<script>window.__HIKARI_BUILDING_ZONE = null;</script>')
+
+    # subset composition gets the pure-overview split shim (bounds + camera framing + colliderRegistry.syncScene)
+    if is_subset:
+        scripts.append(
+            "<script>window.HIKARI_SPLIT_CONFIG = "
+            + json.dumps({"targetZoneId": target_id, "activeZoneIds": active_ids}, ensure_ascii=False)
+            + ";</script>"
+        )
+        scripts.append('<script src="/core/zones/split_runtime_shim.js"></script>')
+
+    # wildlife engine (all animals in full world; active zone spawns filtered for subset composition)
+    if is_subset:
+        active_wildlife = []
+        for zid in active_ids:
+            mp = ROOT / "zones" / zid / "zone.meta.json"
+            if mp.exists():
+                try:
+                    active_wildlife.extend(json.loads(mp.read_text(encoding="utf-8")).get("wildlifeSpawns", []))
+                except Exception:
+                    pass
+        scripts.append(f"<script>window.HIKARI_ACTIVE_WILDLIFE = new Set({json.dumps(active_wildlife, ensure_ascii=False)});</script>")
+    scripts.append('<script src="/core/wildlife/wildlife_engine.js"></script>')
+
+    # unified overview render loop LAST (auto-starts)
+    for rf in get_world_post_zone_files():
+        scripts.append(f'<script src="/{rf}"></script>')
+
     return shell_head + "\n" + "\n".join(scripts) + "\n</body>\n</html>\n"
 
 
@@ -182,11 +293,12 @@ class HikariDevHandler(BaseHTTPRequestHandler):
 
         try:
             if path in ("/", "/index.html"):
-                html = render_modular_index_html()
+                zones_param = (qs.get("zones") or [""])[0]
+                html = render_modular_index_html(zones_param)
                 self._send_bytes(html.encode("utf-8"), "text/html; charset=utf-8")
                 return
 
-            if path in ("/props", "/props/", "/props.html"):
+            if path in ("/studio", "/studio/", "/studio.html", "/props", "/props/", "/props.html"):
                 html = render_local_props_studio_html()
                 self._send_bytes(html.encode("utf-8"), "text/html; charset=utf-8")
                 return
@@ -486,8 +598,10 @@ def main():
     print("=" * 68, flush=True)
     print(" 光坂町 (Hikarizaka) 本地模块化直跑服务已启动", flush=True)
     print(f" 访问地址: {url}", flush=True)
-    print(" 加载模式: 真实多文件拆分直跑 (core/*.js + zones/*/layout.js)", flush=True)
-    print(" WebUI   : 左上角「模块工坊 (M)」支持选区/新建/拆分导出/交回入库/最终打包", flush=True)
+    print(" 加载模式: 真实多文件直跑 (/core/engine + /core/overview + /core/props + /zones/*/layout.js)", flush=True)
+    print(f" 单/多区  : {url}?zones=04_south_park_subway 或 ?zones=04_south_park_subway,08_south_canal", flush=True)
+    print(f" 资产工坊 : {url}studio  (实时加载同一套 /core/engine + /core/overview + /core/props 文件)", flush=True)
+    print(" WebUI   : /api/zones /api/split /api/new-zone /api/ingest /api/build-merged /api/validate 仍可用", flush=True)
     print(" 按 Ctrl+C 停止服务（关闭此窗口也会停止本地服务）", flush=True)
     print("=" * 68, flush=True)
     if not args.no_open:

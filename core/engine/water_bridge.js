@@ -407,7 +407,7 @@
   }
 
   /**
-   * 4) 望远镜第一人称双筒视野切换（展厅与主场景共用标准接口）
+   * 4) 望远镜双筒光学视野切换（纯 Orbit 概览内核：创建共享 PerspectiveCamera，无指针锁定 / 无角色控制器）
    */
   let _binoState = null;
   function exitBinocularView() {
@@ -415,17 +415,10 @@
     const st = _binoState;
     _binoState = null;
     window.__hkBinocularActive = false;
-    if (window.HKRuntime && window.HKRuntime.inputArbiter) window.HKRuntime.inputArbiter.popMode('binocular');
-    if (st.cam) {
-      if (st.prevFov != null) st.cam.fov = st.prevFov;
-      st.cam.position.copy(st.prevPos);
-      st.cam.quaternion.copy(st.prevQuat);
-      st.cam.updateProjectionMatrix();
-    }
     if (st.ctrl) {
       st.ctrl.target.copy(st.prevTarget);
       st.ctrl.enabled = st.prevCtrlEnabled;
-      st.ctrl.update();
+      if (typeof st.ctrl.update === 'function') st.ctrl.update();
     }
     if (st.overlay && st.overlay.parentNode) st.overlay.parentNode.removeChild(st.overlay);
     window.removeEventListener('keydown', st.onKey, true);
@@ -445,15 +438,18 @@
   function enterBinocularView(opts = {}) {
     if (_binoState) { exitBinocularView(); return; }
     const wr = window.__hkWorldRuntime;
-    const cam = opts.camera || window.__studioCamera || (wr && wr.fpCamera) || (typeof fpCamera !== 'undefined' ? fpCamera : null);
     const ctrl = opts.controls || window.__studioControls || (wr && wr.controls) || (typeof controls !== 'undefined' ? controls : null);
+    let cam = opts.camera || window.__studioCamera || (wr && wr.camera && wr.camera.isPerspectiveCamera ? wr.camera : null);
+    if (!cam) {
+      const vw = (typeof viewport !== 'undefined' && viewport) ? viewport.clientWidth : (window.innerWidth || 1280);
+      const vh = (typeof viewport !== 'undefined' && viewport) ? viewport.clientHeight : (window.innerHeight || 720);
+      const pc = window.__hkBinoCamera || (window.__hkBinoCamera = new T.PerspectiveCamera(26, (vw || 1280) / Math.max(1, vh || 720), 0.05, 600));
+      if (pc.aspect !== (vw || 1280) / Math.max(1, vh || 720)) { pc.aspect = (vw || 1280) / Math.max(1, vh || 720); pc.updateProjectionMatrix(); }
+      cam = pc;
+    }
     if (!cam) return;
 
     window.__hkBinocularActive = true;
-    if (window.HKRuntime && window.HKRuntime.inputArbiter) window.HKRuntime.inputArbiter.pushMode('binocular', { allowRmbDrag: true, allowPointerLock: false, allowWasd: false });
-    if (document.pointerLockElement && document.exitPointerLock) {
-      try { document.exitPointerLock(); } catch (_) {}
-    }
     const prevPos = cam.position.clone();
     const prevQuat = cam.quaternion.clone();
     const prevFov = cam.fov;
@@ -467,7 +463,7 @@
     let pitch = opts.initialPitch ?? 0.04;
     let dragging = false, lastX = 0, lastY = 0;
 
-    // 构建经典双筒光学目镜遮罩（含十字测距刻线、100円倒计时、T3 右镜碎裂覆层）
+    // 鸣典双筒光学目镜遮罩（含十字测距刻线、100円倒计时、T3 右镜碎裂覆层）
     const ov = document.createElement('div');
     ov.id = 'hk-bino-overlay';
     ov.style.cssText = 'position:fixed;inset:0;z-index:9999;pointer-events:none;display:flex;align-items:center;justify-content:center;';
@@ -511,14 +507,14 @@
       const origin = opts.getEyeWorldPos ? opts.getEyeWorldPos() : new T.Vector3(0, 1.05, 0);
       const dir = new T.Vector3(Math.cos(pitch) * Math.cos(-yaw), Math.sin(pitch), Math.cos(pitch) * Math.sin(-yaw));
       if (opts.getWorldQuat) dir.applyQuaternion(opts.getWorldQuat());
-      cam.fov = curFov;
+      if (cam.isPerspectiveCamera) cam.fov = curFov;
       cam.position.copy(origin);
       cam.lookAt(origin.clone().add(dir.multiplyScalar(8)));
       cam.updateProjectionMatrix();
       if (opts.onPan) opts.onPan(yaw, pitch);
     };
 
-    // [Exp A1] Capture-phase 全局输入独占锁：左键/右键均用于拖拽平移镜头（右键绝不绑定退出/切倍率等交互），彻底隔离 OrbitControls 与 FPController
+    // Capture-phase drag lock (left/right drag pans the binocular camera; right button never binds exit/interaction)
     const isExitBtn = (e) => !!(e && e.target && e.target.id === 'hk-bino-exit');
     const onDown = (e) => {
       if (isExitBtn(e)) return;
@@ -530,10 +526,7 @@
       dragging = false;
       e.stopPropagation();
     };
-    const onCtx = (e) => {
-      // 仅屏蔽浏览器默认菜单，不打断右键拖拽镜头，不绑定任何交互！
-      e.preventDefault(); e.stopPropagation();
-    };
+    const onCtx = (e) => { e.preventDefault(); e.stopPropagation(); };
     const onMove = (e) => {
       if (isExitBtn(e)) return;
       e.stopPropagation();
@@ -550,10 +543,7 @@
       curFov = Math.max(14, Math.min(36, curFov + (e.deltaY > 0 ? 2 : -2)));
       applyCam();
     };
-    const onMouseBlock = (e) => {
-      if (isExitBtn(e)) return;
-      e.stopPropagation();
-    };
+    const onMouseBlock = (e) => { if (isExitBtn(e)) return; e.stopPropagation(); };
     const onKey = (e) => {
       if (e.key === 'Escape' || e.code === 'KeyZ') { e.preventDefault(); e.stopPropagation(); exitBinocularView(); return; }
       const step = tier >= 3 ? 0.02 : 0.06;

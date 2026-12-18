@@ -22,9 +22,8 @@ const vm = require('vm');
 const { ROOT, createHKThreeSandbox, runBundleInSandbox } = require('./hk_node_sandbox.js');
 
 const MANIFEST = JSON.parse(fs.readFileSync(path.join(ROOT, 'core/props/manifest.json'), 'utf8'));
-const THREE_CODE = fs.readFileSync(path.join(ROOT, 'core/three_bundle.js'), 'utf8');
-const SHARED_CODE = fs.readFileSync(path.join(ROOT, 'core/shared_props.js'), 'utf8');
-const KERNEL_CODE = fs.readFileSync(path.join(ROOT, 'core/hk_physics_kernel.js'), 'utf8');
+const THREE_CODE = fs.readFileSync(path.join(ROOT, 'core/engine/three_bundle.js'), 'utf8');
+const SHARED_CODE = fs.readFileSync(path.join(ROOT, 'core/props/shared_props.js'), 'utf8');
 const PRE_CODES = (MANIFEST.runtimePre || []).map(f => [f, fs.readFileSync(path.join(ROOT, f), 'utf8')]);
 const POST_CODES = (MANIFEST.runtimePost || []).map(f => [f, fs.readFileSync(path.join(ROOT, f), 'utf8')]);
 
@@ -49,7 +48,6 @@ for (const pack of targetPacks) {
   try {
     const packCode = fs.readFileSync(path.join(ROOT, pack.file), 'utf8');
     runBundleInSandbox(sb, [
-      ['core/hk_physics_kernel.js', KERNEL_CODE],
       ...PRE_CODES,
       [pack.file, packCode],
       ...POST_CODES,

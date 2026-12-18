@@ -798,7 +798,7 @@
           halfX: 0.09,
           halfZ: 0.05,
         };
-        // Main-world systems_core.js compatibility (static pickup slot, ZERO slider animation!)
+        // Main-world static pickup slot compatibility (ZERO slider animation!)
         root.userData.keyBookSlot = {
           id: 'keyBook',
           label: opts.keyBookLabel || '精装红皮手记',
@@ -2351,7 +2351,7 @@
         rpCordMesh.geometry = newGeo;
       };
 
-      // 5) 完好/废土双态 + 完整第一人称连线手持/放回/超距落桌面交互（统一 handsetTether 协议！）
+      // 5) 完好/废土双态 + 完整连线手持/放回/超距落桌面交互（统一 handsetTether 协议！）
       const poseCradled = { pos: new T.Vector3(0, 0.132, -0.044), rot: new T.Euler(0, 0, 0) };
       const poseLifted  = { pos: new T.Vector3(-0.045, 0.215, 0.055), rot: new T.Euler(0.32, 0.35, -0.18) };
       const poseOffHook = { pos: new T.Vector3(-0.155, 0.032, 0.065), rot: new T.Euler(0.0, 0.72, 0.08) }; // 废土/脱手歪落在机身旁桌面
@@ -2402,7 +2402,7 @@
       };
       applyPhonePose(0);
 
-      // 统一第一人称连线听筒协议（与 phoneBooth 完全一致：连线拿在手里 -> 再按放回 -> 超距自动落到机身旁桌面拖着线！）
+      // 统一连线听筒协议（与 phoneBooth 完全一致：连线拿在手里 -> 再按放回 -> 超距自动落到机身旁桌面拖着线！）
       const _rpTmpLocal = new T.Vector3();
       root.userData.handsetTether = {
         kind: 'deskPhone',

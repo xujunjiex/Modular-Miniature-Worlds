@@ -3314,7 +3314,7 @@
         }
       };
 
-      // 第一人称连线拾取控制器：支持实时把听筒拉到玩家手中并动态拉伸软线，超出 maxCordLength 自动脱手垂落！
+      // 连线拾取控制器：支持实时把听筒拉到手中并动态拉伸软线，超出 maxCordLength 自动脱手垂落！
       const _tmpAnchor = new T.Vector3();
       const _tmpLocal = new T.Vector3();
       root.userData.handsetTether = {

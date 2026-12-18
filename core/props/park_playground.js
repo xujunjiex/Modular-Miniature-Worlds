@@ -293,7 +293,7 @@
     }
     _psTag(rightSwingG, 'rightSwing');
 
-    // 统一柔性秋千单元描述（供物理步进、交互推荡与第一人称躯干撞击共用）
+    // 统一柔性秋千单元描述（供静态物理步进与交互推荡共用）
     const physL = { theta: 0.08 + (rnd() - 0.5) * 0.06, omega: 0 };
     const physR = { theta: -0.06 + (rnd() - 0.5) * 0.06, omega: 0 };
     const physS = { theta: 0.04, omega: 0 };
@@ -1208,7 +1208,7 @@
     });
 
     HKP.bindColliders(root, colliders);
-    // [Slice 3] 可攀爬滑梯爬梯协议：X 轴向脚点->扶手插值、顶部自动踏上顶平台 (topPlatformPos)、Space/WASD 共享步进
+    // [Slice 3] 可攀爬滑梯爬梯协议：X 轴向脚点->扶手插值、顶部自动踏上顶平台 (topPlatformPos)
     root.userData.climbableLadder = {
       node: ladderG,
       label: '滑梯爬梯',
@@ -1435,7 +1435,7 @@
       );
     }
 
-    // 交互：真实 100 円投币扫视 / 开合检视投币箱 / 第一人称望远镜视野切换
+    // 交互：真实 100 円投币扫视 / 开合检视投币箱 / 双筒望远镜视野切换
     let scanTimer = 0;
     let coinAnim = 0;
     let doorInspectOpen = tier >= 3;
@@ -1493,7 +1493,7 @@
       id: 'coinTelescope',
       label: '投币双筒望远镜',
       initialStatus: tier <= 1
-        ? '可投币扫视、检视投币箱或切换第一人称望远镜视野'
+        ? '可投币扫视、检视投币箱或切换双筒望远镜视野'
         : tier === 2
         ? '半损态：投币口已锈蚀无法投币，仍可检视箱体或勉强切换望远镜视野'
         : '废土毁坏：投币口锈死且镜筒碎裂，无法投币或切换望远镜视野',
@@ -1506,7 +1506,7 @@
             return;
           }
           root.userData.enterBinocularView();
-          api.statusText = '已切换至第一人称双筒望远镜视野（拖拽或方向键扫视，ESC 退出）';
+          api.statusText = '已切换至双筒望远镜视野（拖拽或方向键扫视，ESC 退出）';
           return;
         }
         if (tag === 'coinBox') {
@@ -1561,7 +1561,7 @@
         }
         // 2) 投币箱门平滑开合
         coinDoor.rotation.y += (doorTargetY - coinDoor.rotation.y) * Math.min(1, cdt * 6.5);
-        // 3) 镜身平滑扫视（非第一人称接管时）
+        // 3) 镜身平滑扫视（非望远镜目镜接管时）
         if (scanTimer > 0 && !inBinoView) {
           scanTimer = Math.max(0, scanTimer - cdt);
           const dur = tier <= 1 ? 3.4 : tier === 2 ? 2.0 : 0.9;

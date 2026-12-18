@@ -589,7 +589,7 @@
       cylinder(lg, cedarMat, [0, -0.014, -0.055], [0, -0.002, -0.055], 0.040, 10);
       return lg;
     }
-    // 主互动木柄杓放入独立可拾取部件 ladleG（带杯内动态水位圆片，供第一人称拾取舀水！）
+    // 主互动木柄杓放入独立可拾取部件 ladleG（带杯内动态水位圆片，供拾取舀水展示）
     const l1Rest = { x: -0.15, y: rackY + 0.018, z: 0.14, ry: 0.06 + (rnd() - 0.5) * 0.12 };
     const l1 = buildLadle(ladleG, l1Rest.x, l1Rest.y, l1Rest.z, l1Rest.ry, 0, 0);
     const cupWaterMat = HKP.Water.createSurfaceMaterial('basin', { shape: 1, dirty: tier >= 2 ? 0.35 : 0.0, opacity: 0.88, foamRim: 0.45 });

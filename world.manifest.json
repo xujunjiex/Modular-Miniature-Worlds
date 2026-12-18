@@ -11,21 +11,28 @@
     "公共资产库（core/props/ · 12包/60族/184变体）通过 tools/props_studio.py 双向导出与门禁合入；每个区块独立维护自己的 assets/ 与 assets.manifest.json，外部网页端严禁修改内核与参考邻区"
   ],
   "coreModules": [
-    "core/shell_head.html",
-    "core/three_bundle.js",
-    "core/engine_core.js",
-    "core/optional/water_spec.js",
-    "core/optional/wildlife_kit.js",
-    "core/batch_static.js",
-    "core/hk_physics_kernel.js",
-    "core/systems_core.js",
-    "core/hk_world_unifier.js",
-    "core/render_loop.js",
-    "core/wildlife_engine.js"
+    "core/engine/shell_head.html",
+    "core/engine/three_bundle.js",
+    "core/engine/engine_core.js",
+    "core/engine/scene_helpers.js",
+    "core/engine/env_director.js",
+    "core/engine/uniform_bus.js",
+    "core/engine/audio_engine.js",
+    "core/engine/prop_lifecycle.js",
+    "core/engine/batch_static.js",
+    "core/overview/overview_camera.js",
+    "core/overview/overview_interact.js",
+    "core/overview/collider_registry.js",
+    "core/zones/zone_assembly.js",
+    "core/props/shared_props.js",
+    "core/engine/water_bridge.js",
+    "core/props/prop_static_polish.js",
+    "core/overview/render_loop.js",
+    "core/wildlife/wildlife_engine.js"
   ],
   "optionalSpecs": {
-    "water_spec": "core/optional/water_spec.js",
-    "wildlife_kit": "core/optional/wildlife_kit.js"
+    "water_spec": "core/engine/optional/water_spec.js",
+    "wildlife_kit": "core/engine/optional/wildlife_kit.js"
   },
   "zones": [
     {
@@ -561,12 +568,17 @@
       }
     }
   ],
-  "physicsKernel": "core/hk_physics_kernel.js",
   "propLibrary": {
     "manifest": "core/props/manifest.json",
     "packs": 12,
-    "families": 60,
-    "variants": 184
+    "families": 66,
+    "variants": 201,
+    "runtimePre": [
+      "core/engine/water_bridge.js"
+    ],
+    "runtimePost": [
+      "core/props/prop_static_polish.js"
+    ]
   },
   "specDocs": [
     "SPEC_V2.md",
@@ -577,5 +589,11 @@
     "docs/specs/04_SPECIAL_INTERACTION_SPEC.md",
     "docs/specs/05_SPECIAL_LIGHTING_SPEC.md"
   ],
-  "worldUnifier": "core/hk_world_unifier.js"
+  "overviewKernel": {
+    "camera": "core/overview/overview_camera.js",
+    "interact": "core/overview/overview_interact.js",
+    "colliders": "core/overview/collider_registry.js",
+    "renderLoop": "core/overview/render_loop.js",
+    "splitShim": "core/zones/split_runtime_shim.js"
+  }
 }

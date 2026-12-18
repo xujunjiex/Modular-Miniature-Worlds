@@ -231,11 +231,10 @@ window.DioramaWildlifeKit = (() => {
       const dt = Math.min(0.05, Math.max(0.001, t - lastT));
       lastT = t;
       const shelterNow = isShelterWeather();
-      const inFP = (typeof fp !== 'undefined' && fp.active && typeof fpCamera !== 'undefined');
-
-      // [P0] 玩家靠近惊扰
-      if (inFP && !st.inShelter && st.action !== 'flee_dash') {
-        if (Math.hypot(fpCamera.position.x - st.curX, fpCamera.position.z - st.curZ) < fleeRadius) {
+      // [P0] 概览相机靠近惊扰（静态概览内核：无角色移动）
+      const camNow = (typeof camera !== 'undefined' && camera && camera.position) ? camera : null;
+      if (camNow && !st.inShelter && st.action !== 'flee_dash') {
+        if (Math.hypot(camNow.position.x - st.curX, camNow.position.z - st.curZ) < fleeRadius * 0.35) {
           st.tgtX = shelterDoorPos[0]; st.tgtZ = shelterDoorPos[1];
           switchAction('flee_dash', 2.4);
         }

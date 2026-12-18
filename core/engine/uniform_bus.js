@@ -1,7 +1,7 @@
 /**
  * core/runtime/uniform_bus.js — Pipeline 6: 灯光 / 天气 / 风动 / 玩家接触 Uniform 唯一总线
  * =============================================================================
- * 统一主世界（render_loop / systems_core / wildlife_engine）与资产工坊
+ * 统一主世界（render_loop / overview kernel / wildlife_engine）与资产工坊
  * （hk_bridge_water / fp_foliage）的时间、风力、雨量、昼夜、光照与玩家接触 Uniform。
  */
 (function (global) {

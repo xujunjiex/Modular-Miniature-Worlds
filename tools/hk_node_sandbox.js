@@ -55,8 +55,8 @@ function makeFakeElement(tag) {
 function createHKThreeSandbox(options) {
   const opts = options || {};
   const rootDir = opts.rootDir || ROOT;
-  const threeCode = opts.threeCode || fs.readFileSync(path.join(rootDir, 'core/three_bundle.js'), 'utf8');
-  const sharedCode = opts.sharedCode || fs.readFileSync(path.join(rootDir, 'core/shared_props.js'), 'utf8');
+  const threeCode = opts.threeCode || fs.readFileSync(path.join(rootDir, 'core/engine/three_bundle.js'), 'utf8');
+  const sharedCode = opts.sharedCode || fs.readFileSync(path.join(rootDir, 'core/props/shared_props.js'), 'utf8');
 
   let fakeTimerId = 1;
   const noopTimer = () => fakeTimerId++;
@@ -165,7 +165,7 @@ const buildHollowBucket = (p, mat, o={}) => cylinder(p, mat, [0,0,0], [0,o.h||0.
 window.toon = toon; window.toonMat = toonMat; window.mkMat = mkMat; window.mkMetal = mkMetal; window.vintagePrint = vintagePrint;
 `, sb, { filename: 'hk_sandbox_prelude.js' });
 
-  vm.runInContext(sharedCode, sb, { filename: 'core/shared_props.js' });
+  vm.runInContext(sharedCode, sb, { filename: 'core/props/shared_props.js' });
   vm.runInContext('var HKProps = window.HKProps;', sb, { filename: 'hk_bind_props.js' });
   return sb;
 }
@@ -176,7 +176,7 @@ window.toon = toon; window.toonMat = toonMat; window.mkMat = mkMat; window.mkMet
 function runBundleInSandbox(sb, scriptPairs) {
   for (const [name, code] of scriptPairs) {
     vm.runInContext(code, sb, { filename: String(name).endsWith('.js') ? String(name) : `${name}.js` });
-    if (String(name).includes('hk_bridge_water')) {
+    if (String(name).includes('water_bridge') || String(name).includes('hk_bridge_water')) {
       vm.runInContext('var arbitraryGeometry = window.arbitraryGeometry;', sb, { filename: 'hk_bridge_water_bind.js' });
     }
   }

@@ -550,35 +550,6 @@
           }
         }
       }
-      // 将筐内可拾取果蔬登记为统一 __containerPhysics 子刚体（瞄准任一蜜柑/苹果即解析为 subBody 拾取，[Q] 倾倒清空）
-      if (produceBodies.length > 0 && !root.userData.__containerPhysics) {
-        const produceSim = {
-          root,
-          fillGroup: contentsG,
-          bodies: produceBodies,
-          sleeping: false,
-          spec: { kind: 'produceCrate', label: '公园蔬果筐' },
-          wake() { this.sleeping = false; },
-          update() {},
-          dropAll() {
-            for (let i = 0; i < produceBodies.length; i++) {
-              const b = produceBodies[i];
-              b.held = false;
-              b.tipped = true;
-              if (b.vel && typeof b.vel.set === 'function') b.vel.set(0, 0, 0);
-            }
-            return produceBodies.length;
-          },
-          pushBody(body, dx, dz, strength) {
-            if (!body || !body.pos) return;
-            const k = Number.isFinite(strength) ? strength : 1.5;
-            body.pos.x += (dx || 0) * 0.018 * k;
-            body.pos.z += (dz || 0) * 0.018 * k;
-            if (body.pivot && body.pivot.position && typeof body.pivot.position.copy === 'function') body.pivot.position.copy(body.pos);
-          },
-        };
-        root.userData.__containerPhysics = produceSim;
-      }
 
     } else if (variant === 'jerryCan') {
       // 昭和 18L 红塑料煤油桶（ポリタンク）

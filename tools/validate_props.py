@@ -112,8 +112,8 @@ def validate_modular_props(packs_arg: str = None, skip_kernel: bool = False):
                 f"core/props/manifest.json pack '{p.get('id')}' defaultEnabled=false 且缺少 disabledReason"
             )
 
-    # 2. Static redline lint on core/props/** + core/shared_props.js + core/hk_physics_kernel.js
-    targets = [ROOT / "core" / "shared_props.js", ROOT / "core" / "hk_physics_kernel.js"]
+    # 2. Static redline lint on core/props/** + core/engine/water_bridge.js
+    targets = [ROOT / "core" / "engine" / "water_bridge.js"]
     targets.extend(sorted((ROOT / "core" / "props").rglob("*.js")))
     for jsf in targets:
         if not jsf.exists() or ".backups" in jsf.parts:
@@ -131,14 +131,7 @@ def validate_modular_props(packs_arg: str = None, skip_kernel: bool = False):
         raise SystemExit("[FAIL] 资产库红线静态门禁未通过:\n  - " + "\n  - ".join(violations))
     print(f"  [PASS] Prop library static redline lint ({len(targets)} files, 0 violations)")
 
-    # 3. Physics kernel invariants
-    if not skip_kernel:
-        pk_test = ROOT / "tools" / "test_physics_kernel.js"
-        if pk_test.exists():
-            r_pk = subprocess.run(["node", str(pk_test)], capture_output=True, text=True)
-            if r_pk.returncode != 0:
-                raise SystemExit(f"[FAIL] HKPhysicsKernel invariants failed:\n{r_pk.stdout}\n{r_pk.stderr}")
-            print("  [PASS] HKPhysicsKernel offline invariant suite (0 failures)")
+    # 3. (retired) dynamic physics kernel invariants — static overview kernel only
 
     # 4. Pack isolation & Three.js build/lighting/NaN matrix
     iso_cmd = ["node", str(ROOT / "tools" / "test_pack_isolation.js")]
@@ -184,7 +177,7 @@ def validate_standalone_html(html_path: Path):
     js_blocks = []
     json_count = 0
     violations = []
-    has_kernel = False
+    has_static_kernel = False
     for idx, (attrs, code) in enumerate(scripts, 1):
         if 'type="application/json"' in attrs or "type='application/json'" in attrs:
             json_count += 1
@@ -206,17 +199,17 @@ def validate_standalone_html(html_path: Path):
             tpath.unlink(missing_ok=True)
 
         is_three = ("var DioramaThree" in code or "DioramaThree=" in code or "THREE.REVISION" in code) and len(code) > 400000
-        if "HKPhysicsKernel" in code:
-            has_kernel = True
+        if "HKColliderRegistry" in code or "HKOverviewInteract" in code:
+            has_static_kernel = True
         if not is_three:
             violations.extend(lint_js_lines(f"{html_path.name}#script{idx}", code.splitlines()))
         js_blocks.append((idx, is_three, code))
 
     if violations:
         raise SystemExit("[FAIL] 独立工坊 HTML 红线静态门禁未通过:\n  - " + "\n  - ".join(violations))
-    if not has_kernel:
-        raise SystemExit(f"[FAIL] {html_path.name} 缺少同源共享物理内核 HKPhysicsKernel")
-    print(f"  [PASS] Syntax & static redline lint ({len(js_blocks)} JS + {json_count} JSON blocks, 0 violations, HKPhysicsKernel present)")
+    if not has_static_kernel:
+        raise SystemExit(f"[FAIL] {html_path.name} 缺少统一静态概览内核 HKOverviewInteract / HKColliderRegistry")
+    print(f"  [PASS] Syntax & static redline lint ({len(js_blocks)} JS + {json_count} JSON blocks, 0 violations, unified overview kernel present)")
 
     # 3. Headless Three.js sandbox smoke gate on all registered packs inside the standalone HTML
     smoke_driver = r"""
@@ -231,8 +224,7 @@ const threeBlk = payload.blocks.find(b => b.isThree);
 if (!threeBlk) throw new Error('Three.js bundle block not found in HTML');
 
 const sb = createHKThreeSandbox({ rootDir: ROOT, threeCode: threeBlk.code });
-const kernelCode = fs.readFileSync(path.join(ROOT, 'core/hk_physics_kernel.js'), 'utf8');
-const bridgeCode = fs.readFileSync(path.join(ROOT, 'core/props/runtime/hk_bridge_water.js'), 'utf8');
+const bridgeCode = fs.readFileSync(path.join(ROOT, 'core/engine/water_bridge.js'), 'utf8');
 const propBlocks = payload.blocks
   .filter(b =>
     b.code.includes('[SLOT:PROP_PACK_START:') ||
@@ -243,13 +235,11 @@ const propBlocks = payload.blocks
 if (!propBlocks.length) throw new Error('No PROP_PACK / PROP_RUNTIME_POST blocks found in HTML');
 
 runBundleInSandbox(sb, [
-  ['core/hk_physics_kernel.js', kernelCode],
-  ['core/props/runtime/hk_bridge_water.js', bridgeCode],
+  ['core/engine/water_bridge.js', bridgeCode],
   ...propBlocks,
 ]);
 
 const res = vm.runInContext(`(() => {
-  if (!window.HKPhysicsKernel) throw new Error('HKPhysicsKernel not initialized in sandbox');
   const packs = HKProps.listPacks();
   if (!packs.length) throw new Error('No packs registered in standalone HTML');
   let famCount = 0, varCount = 0, meshCount = 0;

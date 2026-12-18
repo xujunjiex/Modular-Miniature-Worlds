@@ -487,14 +487,11 @@ STUDIO_UI_JS = r"""
     if (st.packId && st.propId) updateRefWall(st.packId, st.propId, st.variant, null);
   });
 
-  // --- 3D 碰撞盒实时可视化预览（支持 B 键开关与开门/开盖动态跟随） ---
-  let showColliders = false;
+  // --- 3D 碰撞盒实时信息（[B] 统一线框叠加由 HKColliderRegistry 全局接管） ---
+  function isColliderOn() {
+    return !!(window.HKColliderRegistry && typeof window.HKColliderRegistry.isVisible === 'function' && window.HKColliderRegistry.isVisible());
+  }
   function refreshColliderOverlay() {
-    const oldC = holder.getObjectByName('__hk_collider_debug');
-    if (oldC) {
-      holder.remove(oldC);
-      oldC.traverse(o => { if (o.geometry && o.geometry.dispose) o.geometry.dispose(); if (o.material && o.material.dispose) o.material.dispose(); });
-    }
     const infoEl = document.getElementById('colliderInfo');
     if (!st.currentRoot || !HKProps.computePropColliders) {
       if (infoEl) infoEl.textContent = '无碰撞数据';
@@ -520,25 +517,11 @@ STUDIO_UI_JS = r"""
         ? `✅ 显式精雕碰撞（${meta.items.length}件${detail}）`
         : `⚠️ 自动兜底碰撞（${meta.items.length}件${detail} · 待精雕）`;
     }
-    if (!showColliders || !HKProps.buildColliderDebugGroup) return;
-    holder.updateMatrixWorld(true);
-    const dbg = HKProps.buildColliderDebugGroup(st.currentRoot);
-    // 将世界空间盒转入 holder 局部空间，确保旋转展台时同步转动
-    const invH = new T.Matrix4().copy(holder.matrixWorld).invert();
-    dbg.applyMatrix4(invH);
-    holder.add(dbg);
   }
   function toggleColliders() {
-    showColliders = !showColliders;
-    const btn = document.getElementById('colliderToggle');
-    if (btn) {
-      btn.classList.toggle('on', showColliders);
-      btn.textContent = showColliders ? '📦 碰撞: 开(B)' : '📦 碰撞盒(B)';
-    }
+    if (window.HKColliderRegistry && typeof window.HKColliderRegistry.toggle === 'function') window.HKColliderRegistry.toggle();
     refreshColliderOverlay();
-    // Studio uses exact per-primitive 3D colliders via HKProps.buildColliderDebugGroup (no duplicate world-AABB overlay)
   }
-  document.getElementById('colliderToggle')?.addEventListener('click', toggleColliders);
 
   function rebuild(reframe) {
     while (holder.children.length) {
@@ -606,7 +589,7 @@ STUDIO_UI_JS = r"""
     document.getElementById('insSize').textContent = `${st.lastSize[0]}×${st.lastSize[1]}×${st.lastSize[2]} m`;
     updateRefWall(st.packId, st.propId, st.variant, res.root.position);
     refreshColliderOverlay();
-    if (window.HKWorldUnifier) window.HKWorldUnifier.syncScene(scene, st.currentRoot);
+    if (window.HKColliderRegistry && typeof window.HKColliderRegistry.refresh === 'function' && isColliderOn()) window.HKColliderRegistry.refresh();
     if (reframe) {
       const isCeil = (st.variant === 'pendantLamp' || (res.meta && res.meta.mountType === 'ceiling'));
       const maxD = Math.max(sz.x, sz.y, sz.z, isCeil ? 1.85 : 0.48);
@@ -774,8 +757,8 @@ STUDIO_UI_JS = r"""
       if (cEl) cEl.textContent = `已点击 ${st.currentElectronic.clickCount} 次`;
     };
     window.__syncElectronicUI = syncElUI;
-    document.getElementById('btnElTrigger')?.addEventListener('click', () => { if (st.currentElectronic) { st.currentElectronic.trigger(); syncElUI(); if (showColliders) refreshColliderOverlay(); } });
-    document.getElementById('btnElReset')?.addEventListener('click', () => { if (st.currentElectronic) { st.currentElectronic.reset(); syncElUI(); if (showColliders) refreshColliderOverlay(); } });
+    document.getElementById('btnElTrigger')?.addEventListener('click', () => { if (st.currentElectronic) { st.currentElectronic.trigger(); syncElUI(); refreshColliderOverlay(); if (window.HKColliderRegistry && typeof window.HKColliderRegistry.refresh === 'function' && isColliderOn()) window.HKColliderRegistry.refresh(); } });
+    document.getElementById('btnElReset')?.addEventListener('click', () => { if (st.currentElectronic) { st.currentElectronic.reset(); syncElUI(); refreshColliderOverlay(); if (window.HKColliderRegistry && typeof window.HKColliderRegistry.refresh === 'function' && isColliderOn()) window.HKColliderRegistry.refresh(); } });
     insBody.querySelectorAll('.rng-it').forEach(rng => {
       rng.addEventListener('input', () => {
         const id = rng.dataset.id;
@@ -785,7 +768,7 @@ STUDIO_UI_JS = r"""
         if (it) it.setValue(v);
         const pct = insBody.querySelector(`.it-pct[data-id="${id}"]`);
         if (pct) pct.textContent = Math.round(v * 100) + '%';
-        if (showColliders) refreshColliderOverlay();
+        refreshColliderOverlay();
       });
     });
     insBody.querySelectorAll('#varBar .chip').forEach(el => el.addEventListener('click', () => {
@@ -985,7 +968,6 @@ STUDIO_UI_JS = r"""
     if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
     if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); stepItem(-1); }
     else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); stepItem(1); }
-    else if (e.key === 'b' || e.key === 'B') { e.preventDefault(); toggleColliders(); }
     else if (e.key === 'Escape') { document.getElementById('ingestBackdrop').classList.remove('open'); }
   });
 
@@ -1123,30 +1105,30 @@ STUDIO_UI_JS = r"""
   buildCatalogOnce();
   if (flatItems.length) selectItem(flatItems[0].packId, flatItems[0].propId, false);
 
-  let last = 0;
+  window.__hkStudioResize = resize;
   let wxClock = 0;
   let stormNextFlash = 2.6;
-  function loop(now) {
-    window.__HIKARI_FRAME_ID = (window.__HIKARI_FRAME_ID || 0) + 1;
+  let lastStudioNow = 0;
+  function studioTick(now) {
     if (typeof now !== 'number' || !Number.isFinite(now)) now = performance.now();
-    if (!last || now < last) last = now - 16;
-    const dt = Math.min(0.05, Math.max(0.001, (now - last) * 0.001));
-    last = now;
+    if (!lastStudioNow || now < lastStudioNow) lastStudioNow = now - 16;
+    const dt = Math.min(0.05, Math.max(0.001, (now - lastStudioNow) * 0.001));
+    lastStudioNow = now;
     wxClock += dt;
 
-    // 1) 平滑更新 WorldState 与全局 Shader 天气 Uniforms
+    // 1) 平滑更新 WorldState 与全局 Shader 天气 Uniforms (unified envDirector -> uniformBus)
     const wt = weatherTargets[weatherMode] || weatherTargets.clear;
     const lerpK = Math.min(1, dt * 3.2);
-    WorldState.rainLevel    = WorldState.rainLevel    + (wt.rain - WorldState.rainLevel) * lerpK;
-    WorldState.windStrength = WorldState.windStrength + (wt.wind - WorldState.windStrength) * lerpK;
-    WorldState.snowLevel    = WorldState.snowLevel    + (wt.snow - WorldState.snowLevel) * lerpK;
-    WorldState.wetness      = WorldState.wetness      + (wt.wet  - WorldState.wetness) * lerpK;
+    WorldState.rainLevel    = WorldState.rainLevel    + ((wt.rain != null ? wt.rain : 0) - WorldState.rainLevel) * lerpK;
+    WorldState.windStrength = WorldState.windStrength + ((wt.wind != null ? wt.wind : 0.15) - WorldState.windStrength) * lerpK;
+    WorldState.snowLevel    = WorldState.snowLevel    + ((wt.snow != null ? wt.snow : 0) - WorldState.snowLevel) * lerpK;
+    WorldState.wetness      = WorldState.wetness      + ((wt.wet != null ? wt.wet : 0) - WorldState.wetness) * lerpK;
+    WorldState.snowDepth    = globalSnowUniform.value;
 
-    const snowGoal = manualSnowOverride === null ? wt.snowGround : (manualSnowOverride ? 1.0 : 0.0);
+    const snowGoal = manualSnowOverride === null ? (wt.snowGround || 0) : (manualSnowOverride ? 1.0 : 0.0);
     globalSnowUniform.value = globalSnowUniform.value + (snowGoal - globalSnowUniform.value) * Math.min(1, dt * 2.6);
     syncSnowBtnUI();
 
-    // Publish full canonical environment snapshot via envDirector -> uniformBus (shared with Main World)
     if (window.HKRuntime && window.HKRuntime.envDirector && typeof window.HKRuntime.envDirector.publishFrame === 'function') {
       const ep = envPresets[curEnvMode] || envPresets.day || {};
       const _sunLen = Math.hypot(sun.position.x, sun.position.y, sun.position.z) || 1;
@@ -1167,9 +1149,6 @@ STUDIO_UI_JS = r"""
         playerVel: { x: 0, y: 0, z: 0 },
       });
     }
-    if (window.HKRuntime && window.HKRuntime.lifecycle && typeof window.HKRuntime.lifecycle.tickUpdaters === 'function') {
-      window.HKRuntime.lifecycle.tickUpdaters(dt, { elapsed: wxClock, still: false, playerPos: null });
-    }
 
     // 2) 雷暴闪电柔和瞬闪
     if (weatherMode === 'storm') {
@@ -1182,6 +1161,7 @@ STUDIO_UI_JS = r"""
     if (WorldState.stormFlash > 0.01) {
       WorldState.stormFlash = Math.max(0, WorldState.stormFlash - dt * 5.2);
       applyStudioLighting(WorldState.stormFlash);
+      if (WorldState.stormFlash <= 0.01) applyStudioLighting(0);
     }
 
     // 3) 更新雨丝 / 飘雪 / 阵风飞叶粒子
@@ -1231,111 +1211,27 @@ STUDIO_UI_JS = r"""
       m.rotation.set(wxClock * 4.2 + d.ph, wxClock * 3.1 + d.ph, wxClock * 2.5);
     }
 
-    const _isFP = !!(window.__hkFP && window.__hkFP.active);
-    const _activeCam = _isFP ? window.__hkFP.fpCamera : camera;
-    if (_isFP) {
-      window.__hkFP.update(dt, wxClock);
-    } else {
-      if (st.autoSpin) holder.rotation.y += dt * 0.55;
-      controls.update();
-    }
-    if (showColliders && st.currentRoot && st.currentRoot.userData && Array.isArray(st.currentRoot.userData.colliders)) {
-      const cols = st.currentRoot.userData.colliders;
-      st.currentRoot.updateMatrixWorld(true);
-      const re = st.currentRoot.matrixWorld.elements;
-      let sig = String(cols.length) + ':' + Math.round(re[0]*1000) + ',' + Math.round(re[1]*1000) + ',' + Math.round(re[2]*1000)
-        + ',' + Math.round(re[5]*1000) + ',' + Math.round(re[6]*1000) + ',' + Math.round(re[10]*1000)
-        + ',' + Math.round(re[12]*1000) + ',' + Math.round(re[13]*1000) + ',' + Math.round(re[14]*1000);
-      for (let i = 0; i < cols.length; i++) {
-        const nd = cols[i] && (cols[i].node || cols[i].bindTo);
-        if (nd && nd.matrixWorld) {
-          const e = nd.matrixWorld.elements;
-          sig += '|' + Math.round(e[0]*1000) + ',' + Math.round(e[1]*1000) + ',' + Math.round(e[2]*1000)
-            + ',' + Math.round(e[5]*1000) + ',' + Math.round(e[6]*1000) + ',' + Math.round(e[10]*1000)
-            + ',' + Math.round(e[12]*1000) + ',' + Math.round(e[13]*1000) + ',' + Math.round(e[14]*1000);
-        }
-      }
-      if (sig !== st._lastColSig) {
-        st._lastColSig = sig;
-        refreshColliderOverlay();
-      }
-    }
-    if (window.HKWorldUnifier) {
-      window.HKWorldUnifier.tick(dt, _activeCam, _isFP);
-      if (!document.getElementById('hkUnifiedRuntimeCard') || (st._uTelT = (st._uTelT || 0) + dt) >= 0.25) {
-        st._uTelT = 0;
-        let uCard = document.getElementById('hkUnifiedRuntimeCard');
-        if (!uCard) {
-          const anchor = document.getElementById('colliderInfo')?.parentElement?.parentElement || document.getElementById('insBody');
-          if (anchor) {
-            uCard = document.createElement('div');
-            uCard.id = 'hkUnifiedRuntimeCard';
-            uCard.style.cssText = 'margin:8px 0 6px;padding:7px 8px;border-radius:8px;background:rgba(30,90,72,0.07);border:1px solid rgba(30,90,72,0.22);font-size:11px;line-height:1.5;color:inherit;';
-            anchor.appendChild(uCard);
-          }
-        }
-        if (uCard) {
-          const us = window.HKWorldUnifier.getStats();
-          const ls = window.HKLightBudgetGovernor ? window.HKLightBudgetGovernor.getStats() : null;
-          const kVer = (window.HKPhysicsKernel && window.HKPhysicsKernel.VERSION) || '1.2.0';
-          const specOk = !ls || (ls.rectAreaLights === 0 && ls.lowDecayLights === 0);
-          const flBadge = ls && ls.flashlightPinned ? '🔦手电置顶' : '手电待机';
-          uCard.innerHTML =
-            `<div style="font-weight:700;display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;">` +
-            `<span>🧩 v3.1 主场景同源底层</span>` +
-            `<span style="font-size:10px;opacity:.8;">K${kVer} · U${window.HKWorldUnifier.VERSION}</span></div>` +
-            `<div>宽相 <b>SpatialHash2D(4m)</b>：精确 <b>${us.hkPropExact}</b> · 动态 <b>${us.hkPropDynamic}</b> · 桶 <b>${us.spatialBuckets || 0}</b></div>` +
-            (ls ? `<div>灯光预算：<b>${ls.activeCount}/${ls.maxActive}</b>（总局部灯 ${ls.totalLocalLights} · ${flBadge} · Δ≤${ls.maxDeltaObserved.toFixed(3)}）</div>` +
-                  `<div>05 物理光红线：${specOk ? '<b style="color:#1b7a4b;">✅ 0 RectArea / 0 低decay</b>' : `<b style="color:#c62828;">❌ 异常(${ls.rectAreaLights}面光/${ls.lowDecayLights}低decay)</b>`}</div>` : '');
-        }
-      }
-    }
-    renderer.render(scene, _activeCam);
-    requestAnimationFrame(loop);
+    // 4) 展台自转（Orbit camera / controls damping handled by overviewCamera.tick in render_loop）
+    if (st.autoSpin) holder.rotation.y += dt * 0.55;
+    return true;
   }
-  let ptrDownPos = null;
-  renderer.domElement.addEventListener('pointerdown', (e) => { ptrDownPos = [e.clientX, e.clientY]; });
-  renderer.domElement.addEventListener('pointerup', (e) => {
-    if (window.__hkFP && window.__hkFP.active) return;
-    if (!ptrDownPos || !st.currentElectronic) return;
-    const dx = e.clientX - ptrDownPos[0], dy = e.clientY - ptrDownPos[1];
-    ptrDownPos = null;
-    if (dx * dx + dy * dy <= 25) {
-      let hitTag = null;
-      if (st.currentRoot) {
-        const rect = renderer.domElement.getBoundingClientRect();
-        const ndc = new T.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
-        const rc = new T.Raycaster();
-        rc.setFromCamera(ndc, camera);
-        const hits = rc.intersectObject(st.currentRoot, true);
-        for (const h of hits) {
-          let o = h.object;
-          while (o && o !== st.currentRoot) {
-            if (o.userData && o.userData.interactTag) { hitTag = o.userData.interactTag; break; }
-            o = o.parent;
-          }
-          if (hitTag) break;
-        }
-      }
-      st.currentElectronic.trigger(hitTag ? { tag: hitTag } : undefined);
-      if (window.__syncElectronicUI) window.__syncElectronicUI();
-      if (showColliders) refreshColliderOverlay();
-    }
-  });
+  window.__hkStudioTick = studioTick;
   window.scene = scene;
   window.__hkStudio = {
     THREE: T, scene, camera, controls, renderer, holder,
     getRoot: () => st.currentRoot,
     getElectronic: () => st.currentElectronic,
-    refreshColliders: () => { if (showColliders) refreshColliderOverlay(); },
+    refreshColliders: () => {
+      refreshColliderOverlay();
+      if (window.HKColliderRegistry && typeof window.HKColliderRegistry.refresh === 'function' && isColliderOn()) window.HKColliderRegistry.refresh();
+    },
   };
-  requestAnimationFrame(loop);
 })();
 """
 
 
 def render_local_props_studio_html() -> str:
-    """供本地 dev_server 提供的独立 60fps 公共资产库展厅页面 (/props)，直接加载磁盘 12 独立包 + 公共运行时 + Mode B 第一人称。"""
+    """供本地 dev_server 提供的独立 60fps 公共资产库展厅页面 (/props)，直接加载磁盘 12 独立包 + 统一纯静态概览运行时。"""
     manifest = load_manifest()
     groups = get_studio_script_groups(manifest)
     core_pre_tags = "".join(f'<script src="/{rf}"></script>\n' for rf in groups["core_pre"])
@@ -1346,7 +1242,7 @@ def render_local_props_studio_html() -> str:
     studio_tags = "\n".join(f'<script src="/{rf}"></script>' for rf in groups["studio_only"])
     return (
         STUDIO_HTML_HEAD
-        + '<script src="/core/three_bundle.js"></script>\n'
+        + '<script src="/core/engine/three_bundle.js"></script>\n'
         + "<script>\nwindow.HIKARI_PROP_STUDIO_LOCAL = true;\n"
         + "window.HIKARI_PROP_STUDIO_MODE = true;\n"
         + "window.HIKARI_STAGE_CONFIG = { kind: 'studio', viewportId: 'viewport' };\n"
@@ -1359,6 +1255,7 @@ def render_local_props_studio_html() -> str:
         + "<script>\n"
         + STUDIO_UI_JS
         + "\n</script>\n"
+        + "".join(f'<script src="/{rf}"></script>\n' for rf in groups.get("render_loop", []))
         + studio_tags + "\n</body>\n</html>\n"
     )
 
@@ -1404,7 +1301,7 @@ def export_prop_studio_html(pack_ids: list, out_path: Path) -> dict:
         ai_guide,
         STUDIO_HTML_HEAD,
         "<script>\n",
-        read_rel("core/three_bundle.js"),
+        read_rel("core/engine/three_bundle.js"),
         "\n</script>\n",
         "<script>window.HIKARI_PROP_STUDIO_MODE = true; window.HIKARI_STAGE_CONFIG = { kind: 'studio', viewportId: 'viewport' };</script>\n",
         "<script>\n// === [STUDIO_READONLY_ENGINE] ===\n",
@@ -1455,6 +1352,8 @@ def export_prop_studio_html(pack_ids: list, out_path: Path) -> dict:
     )
     for rf in groups["studio_only"]:
         parts.append(f"\n<script>\n// === [STUDIO_ONLY_RUNTIME:{rf}] ===\n" + read_rel(rf).rstrip() + "\n</script>\n")
+    for rf in groups.get("render_loop", []):
+        parts.append(f"\n<script>\n// === [CORE:{rf}] ===\n" + read_rel(rf).rstrip() + "\n</script>\n")
 
     body_without_hash = "".join(parts) + "</body>\n</html>\n"
     ro_hash = compute_studio_readonly_sha256(body_without_hash)

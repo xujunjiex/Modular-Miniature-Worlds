@@ -216,7 +216,7 @@ if (roomGlow) roomGlow.position.set(-.65, 2.05, -.15);
 scene.add(sky, sun, sun.target, bounce);
 if (roomGlow) scene.add(roomGlow);
 
-// Studio stage shares a minimal canonical WorldState (Main World systems_core.js owns the full one).
+// Studio stage shares a minimal canonical WorldState (unified overview kernel owns the full one).
 if (_isStudioStage && typeof window.WorldState === 'undefined') {
   window.WorldState = {
     weather: 'clear',
@@ -796,18 +796,17 @@ function moving(parent = world, x = 0, y = 0, z = 0) {
 }
 
 // ============================================================================
-// [HIKARIZAKA ZONE EXTENSION API v2.1]
+// [HIKARIZAKA ZONE EXTENSION API v3.0 — Static Overview]
 // 供所有区块（含外部网页端扩展区 08+）在 SLOT:TARGET_ZONE 中统一接入：
-//   - 第一人称漫游边界扩展（解除原 7 区 L 形硬编码空气墙）
+//   - 概览边界扩展与相机阴影范围扩展
 //   - 自定义地面/坡地/多层楼板/地下高度查询
-//   - 静态碰撞体（Physics3D + HK.Collide 双端自动同步）与动物圆形禁区
-//   - 室内防雨雪遮挡盒 & 自定义第一人称碰撞解析器
-//   - HK 动物引擎就绪延迟回调 onWildlifeReady(api)
+//   - 静态碰撞体（HKColliderRegistry + HK.Collide 双端自动同步）与动物圆形禁区
+//   - 室内防雨雪遮挡盒
+//   - HK 动物引擎就绪延迟回调 onWildlifeReady(api) / onPostCoreReady(zoneId, fn)
 // ============================================================================
 window.HikarizakaZoneAPI = (() => {
   const walkBounds = [];
   const floorProviders = [];
-  const fpResolvers = [];
   const snowShelters = [];
   const pendingStaticBoxes = [];
   const pendingWildlifeBoxes = [];
@@ -881,10 +880,6 @@ window.HikarizakaZoneAPI = (() => {
       const z1 = Math.max(boundsOrPredicate.z[0], boundsOrPredicate.z[1]);
       floorProviders.push({ pred: (x, z) => x >= x0 && x <= x1 && z >= z0 && z <= z1, fn });
     }
-  }
-
-  function registerFPResolver(fn) {
-    if (typeof fn === 'function') fpResolvers.push(fn);
   }
 
   function registerSnowShelter(boxDef) {
@@ -966,7 +961,6 @@ window.HikarizakaZoneAPI = (() => {
   return {
     registerWalkBounds,
     registerFloorHeight,
-    registerFPResolver,
     registerSnowShelter,
     registerStaticBoxes,
     registerWildlifeObstacles,
@@ -983,11 +977,6 @@ window.HikarizakaZoneAPI = (() => {
         }
       }
       return null;
-    },
-    runFPResolvers: (fp, mvx, mvz, dt, t) => {
-      for (let i = 0; i < fpResolvers.length; i++) {
-        try { fpResolvers[i](fp, mvx, mvz, dt, t); } catch (_e) {}
-      }
     },
     isInsideSnowShelter: (x, y, z) => {
       for (let i = 0; i < snowShelters.length; i++) {
