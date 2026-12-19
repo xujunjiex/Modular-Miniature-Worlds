@@ -40013,6 +40013,48 @@ return _applyStaticPolish(packId, propId, res, opts, origBuildById);
 };
 }
 })();
+// === [OPTIONAL_SPEC:core/engine/optional/water_spec.js] ===
+// ============================================================================
+// ============================================================================
+window.DioramaWaterSpec = {
+SPEC: Object.freeze({
+version: '2.0',
+renderer: 'native waterSurface() — 24h太阳/晚霞/天光三渲二阶梯反射 + 动态焦散波纹 + 精确岸线泡沫',
+forbid: ['纯色平面贴图', '无动态波纹半透明圆片', '双层重叠水体接缝'],
+rainAccumulation: {
+stateSource: 'WorldState.puddleDepth (0..1)',
+fillDurationSec: { storm: 4.5, rain: 7.5, sunshower: 9.5 },
+evaporateDurationSec: { clear: 12.0 },
+behavior: '晴天干涸露底(暗泥洼+鹅卵石)，雨天自凹坑中心由内向外自然漫延扩张并抬升微水位'
+},
+riverContinuity: '主河道与东延河道必须共用单一连续水面网格与统一 riverUniforms，严禁拼接缝'
+}),
+pools: [],
+createStandardPool(poly, baseY, kind = 'pond', opts = {}) {
+const wMesh = waterSurface(poly, baseY, kind);
+const rec = { mesh: wMesh, baseY, kind, rainAccum: !!opts.rainAccum };
+this.pools.push(rec);
+if (opts.rainAccum) {
+let cx = 0, cz = 0;
+for (const [px, pz] of poly) { cx += px; cz += pz; }
+cx /= poly.length; cz /= poly.length;
+wMesh.geometry.translate(-cx, 0, -cz);
+wMesh.position.set(cx, baseY, cz);
+wMesh.visible = false;
+animators.push(() => {
+const d = (typeof WorldState !== 'undefined' && typeof WorldState.puddleDepth === 'number') ? WorldState.puddleDepth : 0;
+const active = d > 0.015;
+wMesh.visible = active;
+if (active) {
+const sc = 0.28 + 0.72 * Math.sqrt(d);
+wMesh.scale.set(sc, 1, sc);
+wMesh.position.y = baseY - 0.014 * (1 - d);
+}
+});
+}
+return wMesh;
+}
+};
 // === [OPTIONAL_SPEC:core/engine/optional/wildlife_kit.js] ===
 window.DIORAMA_ACTION_LIBRARY = {
 crouch_hop:    { rig: 'quadruped_rabbit', name: '三段式蓄力兔跳', blendSec: 0.16, params: { hopHeight: 0.16, hopFreq: 4.8, stretch: 1.12 } },
@@ -40400,48 +40442,6 @@ wildlife: window.DioramaWildlifeKit,
 wildlifeTable: window.DIORAMA_WILDLIFE_TABLE,
 actionLibrary: window.DIORAMA_ACTION_LIBRARY
 });
-// === [OPTIONAL_SPEC:core/engine/optional/water_spec.js] ===
-// ============================================================================
-// ============================================================================
-window.DioramaWaterSpec = {
-SPEC: Object.freeze({
-version: '2.0',
-renderer: 'native waterSurface() — 24h太阳/晚霞/天光三渲二阶梯反射 + 动态焦散波纹 + 精确岸线泡沫',
-forbid: ['纯色平面贴图', '无动态波纹半透明圆片', '双层重叠水体接缝'],
-rainAccumulation: {
-stateSource: 'WorldState.puddleDepth (0..1)',
-fillDurationSec: { storm: 4.5, rain: 7.5, sunshower: 9.5 },
-evaporateDurationSec: { clear: 12.0 },
-behavior: '晴天干涸露底(暗泥洼+鹅卵石)，雨天自凹坑中心由内向外自然漫延扩张并抬升微水位'
-},
-riverContinuity: '主河道与东延河道必须共用单一连续水面网格与统一 riverUniforms，严禁拼接缝'
-}),
-pools: [],
-createStandardPool(poly, baseY, kind = 'pond', opts = {}) {
-const wMesh = waterSurface(poly, baseY, kind);
-const rec = { mesh: wMesh, baseY, kind, rainAccum: !!opts.rainAccum };
-this.pools.push(rec);
-if (opts.rainAccum) {
-let cx = 0, cz = 0;
-for (const [px, pz] of poly) { cx += px; cz += pz; }
-cx /= poly.length; cz /= poly.length;
-wMesh.geometry.translate(-cx, 0, -cz);
-wMesh.position.set(cx, baseY, cz);
-wMesh.visible = false;
-animators.push(() => {
-const d = (typeof WorldState !== 'undefined' && typeof WorldState.puddleDepth === 'number') ? WorldState.puddleDepth : 0;
-const active = d > 0.015;
-wMesh.visible = active;
-if (active) {
-const sc = 0.28 + 0.72 * Math.sqrt(d);
-wMesh.scale.set(sc, 1, sc);
-wMesh.position.y = baseY - 0.014 * (1 - d);
-}
-});
-}
-return wMesh;
-}
-};
 </script>
 
 <!-- === [SLOT:ZONE_ASSETS_MANIFEST_START:01_core_street] === -->
@@ -40977,6 +40977,8 @@ const ground = group(world, 0, 0, 0, '街道与地层');
 staticRoots.push(ground);
 const edge = 7.25;
 const footprint = [[-edge,-edge],[edge,-edge],[edge,edge],[-edge,edge]];
+const street = [[-edge,3.16],[3.17,3.16],[3.17,-edge],[edge,-edge],[edge,edge],[-edge,edge]];
+const shopFootprint = [[-6.17,-6.25],[1.56,-6.25],[1.56,1.28],[-6.17,1.28]];
 // [Class A 修复] 主路中央绿色大水坑 + 裂隙水沟 + 跨坑木板桥已按用户要求彻底移除：
 // 仅保留 1 区后院室内的合法景观积水（indoorWater）与地下溶洞暗池（cavePoolPoly），主路恢复完整平整路面。
 const pondOutline = [];
@@ -53119,6 +53121,6 @@ _scheduleFrame();
 }
 window.HKRenderLoop.start();
 </script>
-<!-- HIKARI_READONLY_SHA256: 82b73cb4c79cd8a908667801c09e98da459f81132022a4181c278b2fe5a21359 -->
+<!-- HIKARI_READONLY_SHA256: 5a300b475762c523ab201deaa7ff24777eae12125a842f5da89c9e4ca6cb3b8a -->
 </body>
 </html>

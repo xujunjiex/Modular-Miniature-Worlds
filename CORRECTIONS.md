@@ -98,7 +98,7 @@
 | L0 架构 | 单一 tween 入口 `HKProps.tweenInteractable`；`HKOverviewInteract` cubic 队列；分部件 tag 路由；manifest/zone.meta SSOT | 瞬移、双套实现、拆分漂移 |
 | L1 边界 | 分区禁写 `toggleLid/updateLid`；子资产碰撞/交互透传；clean kernel redlines | 旧交互复活、碰撞丢失 |
 | L2 静态/构建 | `validate_props.py`（语法/物理光照/射线/碰撞红线/隔离矩阵）；`audit_map_props.py --check-packs` | 红线、依赖漏包、静态篡改 |
-| L3 行为/门禁 | `test_dual_host_diff.py --strict-parity`：201/201 + parityDebt=0 + `noTeleportAnimationGate` + `directPartClickGate`（含 tag audit）；`test_clean_overview_e2e.py`：真实 Chrome 帧/tween/点击/B 线框/截图 | 瞬移、分部件错配、双宿主漂移、E2E 交互冻结 |
+| L3 行为/门禁 | `test_dual_host_diff.py --strict-parity`：201/201 + parityDebt=0 + `noTeleportAnimationGate` + `directPartClickGate`（含 tag audit）；`test_clean_overview_e2e.py`：真实 Chrome 帧/tween/点击/B 线框/截图；`test_all_zones_e2e.py`：全 8 区 `preview_*.html` + `hikarizaka_world_merged.html` 9/9 真 Chrome 帧/零未捕获异常/`FPController===undefined`/`Physics3D.bodies===0`/`[B]` 线框开关 | 瞬移、分部件错配、双宿主漂移、单区/主世界加载崩溃、E2E 交互冻结 |
 | 人工/规范 | 美术与空间净空评审（`AGENTS.md` Zone Audit Checklist） | 贴地/朝向/构图等审美判断 |
 
 `tools/test_dual_host_diff.py` 必测清单常量：
@@ -130,6 +130,7 @@ python tools/validate_props.py
 python tools/audit_map_props.py --check-packs
 python tools/test_dual_host_diff.py --strict-parity   # 201/201 PASS & parityDebt=0
 python tools/test_clean_overview_e2e.py               # studio / zone04 / template 全 PASS
+python tools/test_all_zones_e2e.py                    # 全 8 区 preview + merged 9/9 PASS（zones/* 或 core/wildlife/* 任何改动后必跑，禁止只跑 4 区漏检 1 区崩溃）
 ```
 
 额外红线：不修改 `../hikarizaka-modular`；不向用户交付 `hikarizaka_world_*.html` 作为交互预览（单区用 `preview_*.html`）；不手改 `dist/`；不提交 git（按当前用户指令）。

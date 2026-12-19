@@ -115,6 +115,8 @@ const ground = group(world, 0, 0, 0, '街道与地层');
 staticRoots.push(ground);
 const edge = 7.25;
 const footprint = [[-edge,-edge],[edge,-edge],[edge,edge],[-edge,edge]];
+const street = [[-edge,3.16],[3.17,3.16],[3.17,-edge],[edge,-edge],[edge,edge],[-edge,edge]];
+const shopFootprint = [[-6.17,-6.25],[1.56,-6.25],[1.56,1.28],[-6.17,1.28]];
 // [Class A 修复] 主路中央绿色大水坑 + 裂隙水沟 + 跨坑木板桥已按用户要求彻底移除：
 // 仅保留 1 区后院室内的合法景观积水（indoorWater）与地下溶洞暗池（cavePoolPoly），主路恢复完整平整路面。
 const pondOutline = [];
