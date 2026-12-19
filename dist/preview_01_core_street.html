@@ -40013,48 +40013,6 @@ return _applyStaticPolish(packId, propId, res, opts, origBuildById);
 };
 }
 })();
-// === [OPTIONAL_SPEC:core/engine/optional/water_spec.js] ===
-// ============================================================================
-// ============================================================================
-window.DioramaWaterSpec = {
-SPEC: Object.freeze({
-version: '2.0',
-renderer: 'native waterSurface() — 24h太阳/晚霞/天光三渲二阶梯反射 + 动态焦散波纹 + 精确岸线泡沫',
-forbid: ['纯色平面贴图', '无动态波纹半透明圆片', '双层重叠水体接缝'],
-rainAccumulation: {
-stateSource: 'WorldState.puddleDepth (0..1)',
-fillDurationSec: { storm: 4.5, rain: 7.5, sunshower: 9.5 },
-evaporateDurationSec: { clear: 12.0 },
-behavior: '晴天干涸露底(暗泥洼+鹅卵石)，雨天自凹坑中心由内向外自然漫延扩张并抬升微水位'
-},
-riverContinuity: '主河道与东延河道必须共用单一连续水面网格与统一 riverUniforms，严禁拼接缝'
-}),
-pools: [],
-createStandardPool(poly, baseY, kind = 'pond', opts = {}) {
-const wMesh = waterSurface(poly, baseY, kind);
-const rec = { mesh: wMesh, baseY, kind, rainAccum: !!opts.rainAccum };
-this.pools.push(rec);
-if (opts.rainAccum) {
-let cx = 0, cz = 0;
-for (const [px, pz] of poly) { cx += px; cz += pz; }
-cx /= poly.length; cz /= poly.length;
-wMesh.geometry.translate(-cx, 0, -cz);
-wMesh.position.set(cx, baseY, cz);
-wMesh.visible = false;
-animators.push(() => {
-const d = (typeof WorldState !== 'undefined' && typeof WorldState.puddleDepth === 'number') ? WorldState.puddleDepth : 0;
-const active = d > 0.015;
-wMesh.visible = active;
-if (active) {
-const sc = 0.28 + 0.72 * Math.sqrt(d);
-wMesh.scale.set(sc, 1, sc);
-wMesh.position.y = baseY - 0.014 * (1 - d);
-}
-});
-}
-return wMesh;
-}
-};
 // === [OPTIONAL_SPEC:core/engine/optional/wildlife_kit.js] ===
 window.DIORAMA_ACTION_LIBRARY = {
 crouch_hop:    { rig: 'quadruped_rabbit', name: '三段式蓄力兔跳', blendSec: 0.16, params: { hopHeight: 0.16, hopFreq: 4.8, stretch: 1.12 } },
@@ -40442,6 +40400,48 @@ wildlife: window.DioramaWildlifeKit,
 wildlifeTable: window.DIORAMA_WILDLIFE_TABLE,
 actionLibrary: window.DIORAMA_ACTION_LIBRARY
 });
+// === [OPTIONAL_SPEC:core/engine/optional/water_spec.js] ===
+// ============================================================================
+// ============================================================================
+window.DioramaWaterSpec = {
+SPEC: Object.freeze({
+version: '2.0',
+renderer: 'native waterSurface() — 24h太阳/晚霞/天光三渲二阶梯反射 + 动态焦散波纹 + 精确岸线泡沫',
+forbid: ['纯色平面贴图', '无动态波纹半透明圆片', '双层重叠水体接缝'],
+rainAccumulation: {
+stateSource: 'WorldState.puddleDepth (0..1)',
+fillDurationSec: { storm: 4.5, rain: 7.5, sunshower: 9.5 },
+evaporateDurationSec: { clear: 12.0 },
+behavior: '晴天干涸露底(暗泥洼+鹅卵石)，雨天自凹坑中心由内向外自然漫延扩张并抬升微水位'
+},
+riverContinuity: '主河道与东延河道必须共用单一连续水面网格与统一 riverUniforms，严禁拼接缝'
+}),
+pools: [],
+createStandardPool(poly, baseY, kind = 'pond', opts = {}) {
+const wMesh = waterSurface(poly, baseY, kind);
+const rec = { mesh: wMesh, baseY, kind, rainAccum: !!opts.rainAccum };
+this.pools.push(rec);
+if (opts.rainAccum) {
+let cx = 0, cz = 0;
+for (const [px, pz] of poly) { cx += px; cz += pz; }
+cx /= poly.length; cz /= poly.length;
+wMesh.geometry.translate(-cx, 0, -cz);
+wMesh.position.set(cx, baseY, cz);
+wMesh.visible = false;
+animators.push(() => {
+const d = (typeof WorldState !== 'undefined' && typeof WorldState.puddleDepth === 'number') ? WorldState.puddleDepth : 0;
+const active = d > 0.015;
+wMesh.visible = active;
+if (active) {
+const sc = 0.28 + 0.72 * Math.sqrt(d);
+wMesh.scale.set(sc, 1, sc);
+wMesh.position.y = baseY - 0.014 * (1 - d);
+}
+});
+}
+return wMesh;
+}
+};
 </script>
 
 <!-- === [SLOT:ZONE_ASSETS_MANIFEST_START:01_core_street] === -->
@@ -42230,6 +42230,28 @@ curve(cables,M.dark,[[-5.97,5.52,1.17],[-6.27,4.09,1.78],[-6.84,3.29,3.093]],.01
 curve(cables,M.dark,[[1.42,6.12,-6.14],[3.42,4.92,-6.00],[5.95,4.18,-6.47],[6.58,4.36,-6.72]],.016,22,5);
 cylinder(cables,M.rust,[6.58,.055,-6.72],[6.58,4.442,-6.72],.043,8);
 cylinder(cables,M.steel,[6.33,4.20,-6.72],[6.78,4.20,-6.72],.028,7);
+// 恢复主电线点击触发高压电击火花 -> 惊飞/电击麻雀（通过统一 HKOverviewInteract 接管）
+{
+  const wireHitMat = new T.MeshBasicMaterial({ transparent: true, opacity: 0.0, depthWrite: false });
+  const wireHitTube = new T.Mesh(new T.TubeGeometry(wirePath, 36, 0.22, 8, false), wireHitMat);
+  wireHitTube.name = 'street_wire_zap_hit';
+  cables.add(wireHitTube);
+  const onWireClick = (hit) => {
+    const pt = (hit && hit.point) ? hit.point.clone() : wirePath.getPointAt(0.5);
+    if (typeof SFX !== 'undefined' && SFX && typeof SFX.electricZap === 'function') SFX.electricZap(pt);
+    if (typeof WildlifeSystem !== 'undefined' && WildlifeSystem && typeof WildlifeSystem.stunSparrows === 'function') {
+      WildlifeSystem.stunSparrows(pt);
+    }
+    if (typeof showToast === 'function') showToast('⚡ 老化电线迸出高压电火花，惊得麻雀群四散坠落！', 2600);
+  };
+  if (window.HKOverviewInteract && typeof window.HKOverviewInteract.registerClickTarget === 'function') {
+    window.HKOverviewInteract.registerClickTarget('street_overhead_wire', {
+      mesh: wireHitTube,
+      label: '⚡ 点击老旧电线（触发高压电火花/惊飞麻雀）',
+      onClick: onWireClick,
+    });
+  }
+}
 
 // 微风帘幕布料复用 core/engine/scene_helpers.js 的 linen（见顶部别名）
 linen(-5.40,4.55,1.021,.72,1.26,.10,.36,0);
@@ -45795,16 +45817,39 @@ const effects = new T.Group();
 effects.name = 'StudioWildlifeEffects';
 stageRoot.add(effects);
 const habitat = opts.habitat || 'ground';
+const spawnKey = opts.spawnKey || '';
 const isWaterHab = (habitat === 'water' || habitat === 'waterfowl' || habitat === 'amphibian');
-const waterY = 0.0;
-const bedY = -0.62;
+const isEgret = (spawnKey === 'egret');
+const bedY = isEgret ? -0.24 : -0.52;
+const readWaterLevel = () => {
+if (global.HKProps && global.HKProps.Water && typeof global.HKProps.Water.getWaterLevel === 'function') {
+return global.HKProps.Water.getWaterLevel();
+}
+if (global.WorldState && typeof global.WorldState.waterLevel === 'number') return global.WorldState.waterLevel;
+return 0.24;
+};
+const getStudioWaterY = () => {
+const wl = clamp(readWaterLevel(), 0.02, 0.42);
+const u = (wl - 0.02) / 0.40;
+if (isEgret) return -0.23 + u * 0.42; // 0.02->-0.23 (干滩) | 0.24->0.00 (浅水漫脚) | 0.42->+0.19 (深水涉足)
+return -0.51 + u * 0.66;              // 0.02->-0.51 (枯水露底触发搁浅/上岸) | 0.24->-0.147 (常水位) | 0.42->+0.15 (丰水)
+};
+const studioBedAt = (x, z) => {
+if (!isWaterHab) return 0.0;
+if (isEgret) return bedY;
+if (x < -1.10) {
+const k = clamp((-1.10 - x) / 0.85, 0, 1);
+return mix(bedY, 0.06, k * k * (3 - 2 * k));
+}
+return bedY;
+};
 const studioAnchors = {
-'pond.splash':      { x: 0.0, y: waterY, z: 0.35 },
-'pond.fishSchool':  { x: 0.0, y: waterY - 0.22, z: 0.0 },
-'pond.dragonfly':   { x: 0.0, y: 0.42, z: 0.0 },
-'pond.perch':       { x: 0.0, y: 0.92, z: -0.25 },
-'pond.egretBank':   { x: 0.0, y: 0.0, z: 0.0, yaw: 0.25 },
-'pond.salamander':  { x: 0.0, y: 0.002, z: 0.0, yaw: 0.35 },
+'pond.splash':      { x: 0.0, y: getStudioWaterY(), z: 0.45 },
+'pond.fishSchool':  { x: 0.0, y: -0.30, z: 0.0 },
+'pond.dragonfly':   { x: 0.0, y: 0.36, z: 0.0 },
+'pond.perch':       { x: 0.0, y: 0.62, z: -0.45 },
+'pond.egretBank':   { x: 0.0, y: bedY, z: 0.0, yaw: 0.25 },
+'pond.salamander':  { x: -1.22, y: studioBedAt(-1.22, 0.0) + 0.004, z: 0.0, yaw: 0.35 },
 'pond.butterfly':   { x: 0.0, y: 0.55, z: 0.0 },
 'garden.foxPost':   { x: 0.0, y: 0.0, z: 0.0, yaw: 0.35 },
 'garden.catPatch':  { x: 0.0, y: 0.0, z: 0.0 },
@@ -45813,25 +45858,28 @@ const studioAnchors = {
 'wire.roost':       { x: 0.0, y: 1.32, z: 0.0 },
 'wire.roostA':      { x: 0.25, y: 1.32, z: 0.0 },
 'wire.depart':      { x: 0.55, y: 1.55, z: 0.0 },
-'sky.swallow':      { x: 0.0, y: 1.35, z: 0.0 },
+'sky.swallow':      { x: 0.0, y: 1.45, z: 0.0 },
+'sky.swallowB':     { x: 0.0, y: 1.45, z: 0.0 },
 'hutch.home':       { x: -1.65, y: 0.0, z: -0.95 },
 'hutch.door':       { x: -1.10, y: 0.0, z: -0.95 },
 'shelter.eave':     { x: -1.45, y: 0.0, z: -1.15 },
 'shelter.pavilion': { x: -1.45, y: 0.0, z: -1.15 },
-'cave.fish':        { x: 0.0, y: -0.25, z: 0.0 },
-'koi.home':         { x: 0.0, y: -0.20, z: 0.0 },
+'cave.fish':        { x: 0.0, y: -0.28, z: 0.0 },
+'koi.home':         { x: 0.0, y: -0.30, z: 0.0 },
 };
 const studioReedPerches = [
-{ x: -0.68, y: 0.42, z: -0.35 },
-{ x:  0.12, y: 0.46, z: -0.45 },
-{ x:  0.72, y: 0.38, z: -0.25 },
+{ x: -0.68, y: 0.36, z: -0.35 },
+{ x:  0.12, y: 0.42, z: -0.45 },
+{ x:  0.72, y: 0.34, z: -0.25 },
 ];
 const studioMap = {
 stage: { cx: 0, cz: 0, w: 6.4, d: 6.4, hw: 3.2, hd: 3.2, topY: 0.0 },
 pond: {
-cx: 0, cz: 0, scale: 1.0, bedY, levelY: waterY, landY: 0.004,
+cx: 0, cz: 0, scale: 1.0, bedY,
+get levelY() { return getStudioWaterY(); },
+landY: 0.06,
 centroid: [0, 0],
-swim: { rx: 1.55, rz: 1.25 },
+swim: { rx: 1.45, rz: 1.25 },
 poly: null,
 reeds: { perches: studioReedPerches.map(p => [p.x, p.y, p.z]) },
 reedPerches: studioReedPerches,
@@ -45844,20 +45892,20 @@ catCalico: { home: [0.0, 0.0] },
 catGinger: { home: [0.0, 0.0] },
 fox: { home: [0.0, 0.0], yaw: 0.35, wps: [[0.0, 0.0], [0.95, 0.55], [-0.85, 0.45], [0.35, -0.85]] },
 egret: { home: [0.0, 0.0] },
-salamander: { home: [0.0, 0.0] },
+salamander: { home: [-1.22, 0.0] },
 },
 air: {
 scale: 0.75,
 egret: { radius: 1.55, rise: 1.45, ease: 0.14, launchFwd: 0.26, launchUp: 0.18 },
 bat: { rx: 0.95, rz: 0.78, rise: 0.42, drop: 0.18, push: 0.18 },
-swallow: { cx: 0.0, cy: 1.35, cz: 0.0, rx: 1.85, rz: 1.35, lap: 8.5 },
+swallow: { cx: 0.0, cy: 1.45, cz: 0.0, rx: 1.85, rz: 1.35, lap: 8.5 },
 depart: { scale: 0.55 },
 },
 anchors: studioAnchors,
 anchor(key) {
 const a = studioAnchors[key];
 if (a) {
-const r = V(a.x, a.y, a.z);
+const r = V(a.x, key === 'pond.splash' ? getStudioWaterY() : a.y, a.z);
 if (typeof a.yaw === 'number') r.yaw = a.yaw;
 return r;
 }
@@ -45869,32 +45917,39 @@ Object.assign(HKSceneMap.MAP.pond, studioMap.pond);
 Object.assign(HKSceneMap.MAP.air, studioMap.air);
 HKAnimalCtx.anchor = studioMap.anchor;
 const studioWater = {
-surfaceY: () => waterY,
+surfaceY: () => getStudioWaterY(),
 bedY: () => bedY,
-isLowWater: () => false,
-depthAt: (x, z) => (isWaterHab && Math.hypot(x, z) < 1.65) ? 0.55 : 0.0,
+isLowWater: (x, z) => {
+if (!isWaterHab) return true;
+const b = (typeof x === 'number' && typeof z === 'number') ? studioBedAt(x, z) : bedY;
+return (getStudioWaterY() - b) <= 0.08;
+},
+depthAt: (x, z) => isWaterHab ? Math.max(0, getStudioWaterY() - studioBedAt(x, z)) : 0.0,
 hasDryShore: true,
-floatY: () => waterY - 0.02,
-landY: () => 0.004,
-isWater: (x, z) => isWaterHab && (Math.hypot(x / 1.55, z / 1.25) <= 1.0),
-clampRiverArea: (x, z) => [clamp(x, -1.45, 1.45), clamp(z, -1.15, 1.15)],
-clampWater: (x, z) => [clamp(x, -1.45, 1.45), clamp(z, -1.15, 1.15)],
-clampLand: (x, z) => [clamp(x, -2.1, 2.1), clamp(z, -2.1, 2.1)],
+floatY: () => Math.max(bedY + 0.02, getStudioWaterY() - 0.02),
+landY: (x, z) => {
+const b = (typeof x === 'number' && typeof z === 'number') ? studioBedAt(x, z) : 0.04;
+return Math.max(getStudioWaterY() - 0.02, b + 0.004);
+},
+isWater: (x, z) => isWaterHab && ((getStudioWaterY() - studioBedAt(x, z)) >= 0.08) && (Math.hypot(x / 1.55, z / 1.35) <= 1.0),
+clampRiverArea: (x, z) => [clamp(x, -1.65, 1.55), clamp(z, -1.25, 1.25)],
+clampWater: (x, z) => [clamp(x, -1.15, 1.45), clamp(z, -1.15, 1.15)],
+clampLand: (x, z) => [clamp(x, -1.85, 1.65), clamp(z, -1.55, 1.55)],
 pickWaterTarget: (rng) => {
 const rfn = rng || Math.random;
-const a = rfn() * TAU, rad = Math.sqrt(rfn()) * 1.15;
-return [Math.cos(a) * rad * 1.1, Math.sin(a) * rad * 0.9];
+const a = rfn() * TAU, rad = Math.sqrt(rfn()) * 1.05;
+return [clamp(0.15 + Math.cos(a) * rad, -0.95, 1.30), Math.sin(a) * rad * 0.9];
 },
 pickLandTarget: (rng) => {
 const rfn = rng || Math.random;
-return [(rfn() - 0.5) * 1.4, (rfn() - 0.5) * 1.4];
+return [-1.35 - rfn() * 0.35, (rfn() - 0.5) * 1.1];
 },
-spawn: (i) => i === 0 ? [-0.28, 0.08] : [0.34, -0.14],
-shore: (i) => i === 0 ? [-1.55, 0.12] : [-1.45, -0.35],
-home: V(0, 0, 0),
+spawn: (i) => i === 0 ? [-0.12, 0.08] : [0.42, -0.14],
+shore: (i) => i === 0 ? [-1.42, 0.14] : [-1.36, -0.32],
+home: V(0.1, 0, 0),
 pickTarget: (rng) => studioWater.pickWaterTarget(rng),
 spawnSwimRipple: () => {},
-sleep: (i) => i === 0 ? [-1.55, 0.15] : [-1.35, -0.25],
+sleep: (i) => i === 0 ? [-1.45, 0.18] : [-1.32, -0.26],
 };
 const studioWire = new T.CatmullRomCurve3([
 V(-1.75, 1.42, 0.0), V(0.0, 1.32, 0.0), V(1.75, 1.42, 0.0)
@@ -45905,8 +45960,8 @@ const dt = HK.math.frameDt(t, StudioVFX.__lastT || 0);
 StudioVFX.__lastT = t;
 StudioVFX.update(dt);
 });
-const studioGroundY = () => 0.0;
-const studioPondDepth = () => isWaterHab ? bedY : 0.0;
+const studioGroundY = (x, z) => isWaterHab ? studioBedAt(x, z) : 0.0;
+const studioPondDepth = (x, z) => isWaterHab ? studioBedAt(x, z) : 0.0;
 const studioRoam = {
 fox_shrine: { x0: -1.8, x1: 1.8, z0: -1.8, z1: 1.8, minLeg: 0.45, maxLeg: 1.7 },
 cat_calico: { x0: -1.8, x1: 1.8, z0: -1.8, z1: 1.8, minLeg: 0.45, maxLeg: 1.7 },
@@ -45936,7 +45991,7 @@ StudioVFX,
 globalNightK: (global.HKWeatherUniforms && global.HKWeatherUniforms.uNightMix) ? global.HKWeatherUniforms.uNightMix : { value: 0 },
 groundYAt: studioGroundY,
 pondDepthAt: studioPondDepth,
-getNorthWaterY: () => (isWaterHab ? waterY : -99),
+getNorthWaterY: () => (isWaterHab ? getStudioWaterY() : -99),
 water: studioWater,
 wireCurve: studioWire,
 reedPerches: studioReedPerches.map(p => V(p.x, p.y, p.z)),
@@ -45950,7 +46005,6 @@ stage: stageRoot,
 sceneMap: studioMap,
 EnvState,
 WorldState: _rt.WorldState,
-lowWaterMode: false,
 animators,
 StudioVFX,
 showToast: showToastFn,
@@ -45967,10 +46021,24 @@ dynamicAgents,
 globalNightK: _rt.globalNightK,
 anchor: studioMap.anchor,
 groupToken: duckDesync,
-poolY: waterY,
+});
+Object.defineProperty(HKAnimalCtx.data, 'poolY', {
+get: () => getStudioWaterY(),
+set: () => {},
+configurable: true,
+enumerable: true,
+});
+Object.defineProperty(HKAnimalCtx.data, 'lowWaterMode', {
+get: () => studioWater.isLowWater(),
+set: () => {},
+configurable: true,
+enumerable: true,
 });
 initRegisteredPacks();
-return { EnvState, animators, StudioVFX, studioMap, studioWire, studioWater, stageRoot };
+return {
+EnvState, animators, StudioVFX, studioMap, studioWire, studioWater, stageRoot,
+bedY, getStudioWaterY, studioBedAt, studioAnchors, studioReedPerches,
+};
 }
 global.HKWildlife = {
 version: '1.0.0',
@@ -50618,6 +50686,7 @@ const mainAnchors = Object.assign({}, baseMap.anchors || {}, {
 'cave.batRoost':   { x: -4.40, y: -1.62, z: -3.90 },
 'wire.roost':      { x: wireMid.x, y: wireMid.y, z: wireMid.z },
 'sky.swallow':     { x: -2.00, y: 11.50, z: -6.00 },
+'sky.swallowB':    { x: -2.00, y: 11.50, z: -6.00 },
 'hutch.home':      { x: 21.05, y: 0.72, z: 8.35 },
 'hutch.door':      { x: 22.10, y: 0.08, z: 8.35 },
 'shelter.eave':    { x: -4.15, y: 1.43, z: 4.65 },
@@ -51068,6 +51137,6 @@ _scheduleFrame();
 }
 window.HKRenderLoop.start();
 </script>
-<!-- HIKARI_READONLY_SHA256: e7369719c0ea00d02ea18fb75dd6968f2e2e12e8bd21d86d4aee135b54e6d80b -->
+<!-- HIKARI_READONLY_SHA256: 44fac6194fc014563ab45af6ba1a9c33d65544d669056610868e6bac8f009366 -->
 </body>
 </html>

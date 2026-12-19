@@ -1368,6 +1368,28 @@ curve(cables,M.dark,[[-5.97,5.52,1.17],[-6.27,4.09,1.78],[-6.84,3.29,3.093]],.01
 curve(cables,M.dark,[[1.42,6.12,-6.14],[3.42,4.92,-6.00],[5.95,4.18,-6.47],[6.58,4.36,-6.72]],.016,22,5);
 cylinder(cables,M.rust,[6.58,.055,-6.72],[6.58,4.442,-6.72],.043,8);
 cylinder(cables,M.steel,[6.33,4.20,-6.72],[6.78,4.20,-6.72],.028,7);
+// 恢复主电线点击触发高压电击火花 -> 惊飞/电击麻雀（通过统一 HKOverviewInteract 接管）
+{
+  const wireHitMat = new T.MeshBasicMaterial({ transparent: true, opacity: 0.0, depthWrite: false });
+  const wireHitTube = new T.Mesh(new T.TubeGeometry(wirePath, 36, 0.22, 8, false), wireHitMat);
+  wireHitTube.name = 'street_wire_zap_hit';
+  cables.add(wireHitTube);
+  const onWireClick = (hit) => {
+    const pt = (hit && hit.point) ? hit.point.clone() : wirePath.getPointAt(0.5);
+    if (typeof SFX !== 'undefined' && SFX && typeof SFX.electricZap === 'function') SFX.electricZap(pt);
+    if (typeof WildlifeSystem !== 'undefined' && WildlifeSystem && typeof WildlifeSystem.stunSparrows === 'function') {
+      WildlifeSystem.stunSparrows(pt);
+    }
+    if (typeof showToast === 'function') showToast('⚡ 老化电线迸出高压电火花，惊得麻雀群四散坠落！', 2600);
+  };
+  if (window.HKOverviewInteract && typeof window.HKOverviewInteract.registerClickTarget === 'function') {
+    window.HKOverviewInteract.registerClickTarget('street_overhead_wire', {
+      mesh: wireHitTube,
+      label: '⚡ 点击老旧电线（触发高压电火花/惊飞麻雀）',
+      onClick: onWireClick,
+    });
+  }
+}
 
 // 微风帘幕布料复用 core/engine/scene_helpers.js 的 linen（见顶部别名）
 linen(-5.40,4.55,1.021,.72,1.26,.10,.36,0);

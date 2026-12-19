@@ -145,28 +145,175 @@ def main() -> int:
             else:
                 passed += 1
 
-        # Capture showcase screenshot on fox (rich skeletal rig + sit listen)
-        evaluate(cdp, "window.__hkStudio.selectWildlife('fox'); window.__hkStudio.triggerWildlifeAction('fox_sit_listen', false);")
-        wait_frames(cdp, 4)
+        # Capture showcase screenshot on egret / kingfisher / swallow / koi / woodenRowboat + run 5 strict /correct L3 invariants!
         shots_dir = DIST / "_e2e_shots"
         shots_dir.mkdir(parents=True, exist_ok=True)
+        l3_failures = []
+
+        # L3-1: Swallow altitude gate (never slices y=0 plinth; SKY2 anchor properly defined)
+        sw_info = evaluate(cdp, """
+        (() => {
+          const st = window.__hkStudio;
+          st.selectWildlife('swallow');
+          // Swallows are dusk-active unless manual action is locked; lock flutter_loop to inspect visibly in daytime studio
+          st.triggerWildlifeAction('flutter_loop', false);
+          window.__hkStudioTick(performance.now() + 20);
+          const b = new st.THREE.Box3();
+          st.wildlifeHolder.updateMatrixWorld(true);
+          st.wildlifeHolder.traverse(o => {
+            if (o.isMesh && o.visible) b.expandByObject(o);
+          });
+          const ents = st.getWildlifeEntities() || [];
+          const rootY = (ents[0] && ents[0].root) ? ents[0].root.position.y : null;
+          return {
+            minY: Number.isFinite(b.min.y) ? b.min.y : null,
+            maxY: Number.isFinite(b.max.y) ? b.max.y : null,
+            rootY,
+            plinthVisible: st.plinthGroup.visible,
+          };
+        })()
+        """)
+        wait_frames(cdp, 4)
+        capture_shot(cdp, shots_dir / "09_studio_swallow.png")
+        if not sw_info or sw_info.get("minY") is None or sw_info["minY"] < 0.50:
+            l3_failures.append(f"L3-1 swallow minY too low (clips plinth): {sw_info}")
+
+        # L3-2: Kingfisher perch post + optical water stage gate (never floats in empty air)
+        kf_info = evaluate(cdp, """
+        (() => {
+          const st = window.__hkStudio;
+          st.selectWildlife('kingfisher');
+          let hasPost = false;
+          st.wildlifeHolder.traverse(o => { if (o.name === 'StudioKingfisherPerchPost') hasPost = true; });
+          const ws = st.getWaterStageState();
+          return { hasPost, plinthVisible: ws.plinthVisible, wlWater: ws.wlWaterVisual };
+        })()
+        """)
+        wait_frames(cdp, 4)
+        capture_shot(cdp, shots_dir / "10_studio_kingfisher.png")
+        if not kf_info or not kf_info.get("hasPost") or kf_info.get("plinthVisible") is not False or not (kf_info.get("wlWater") or {}).get("usesOpticalShader"):
+            l3_failures.append(f"L3-2 kingfisher perch/optical-water failed: {kf_info}")
+
+        # L3-3: Egret recessed shallow basin gate (plinth hidden so egret is NEVER buried neck-deep)
+        eg_info = evaluate(cdp, """
+        (() => {
+          const st = window.__hkStudio;
+          st.selectWildlife('egret');
+          const ws = st.getWaterStageState();
+          return { plinthVisible: ws.plinthVisible, wlWater: ws.wlWaterVisual };
+        })()
+        """)
+        wait_frames(cdp, 4)
+        capture_shot(cdp, shots_dir / "11_studio_egret.png")
+        if not eg_info or eg_info.get("plinthVisible") is not False or not (eg_info.get("wlWater") or {}).get("usesOpticalShader"):
+            l3_failures.append(f"L3-3 egret recessed optical water failed: {eg_info}")
+
+        # L3-4: Koi optical water + LIVE globalWaterSlider (0.02m low water -> 0.42m high water)
+        koi_info = evaluate(cdp, """
+        (() => {
+          const st = window.__hkStudio;
+          st.selectWildlife('koi');
+          const W = window.HKProps && window.HKProps.Water;
+          W.setWaterLevel(0.02);
+          window.__hkStudioTick(performance.now() + 20);
+          const lowS = st.getWaterStageState();
+          W.setWaterLevel(0.28);
+          window.__hkStudioTick(performance.now() + 40);
+          const midS = st.getWaterStageState();
+          W.setWaterLevel(0.42);
+          window.__hkStudioTick(performance.now() + 60);
+          const highS = st.getWaterStageState();
+          W.setWaterLevel(0.24);
+          window.__hkStudioTick(performance.now() + 80);
+          return {
+            lowY: lowS.wlWaterVisual && lowS.wlWaterVisual.y,
+            lowFlag: lowS.wlWaterVisual && lowS.wlWaterVisual.isLowWater,
+            highY: highS.wlWaterVisual && highS.wlWaterVisual.y,
+            highFlag: highS.wlWaterVisual && highS.wlWaterVisual.isLowWater,
+            plinthVisible: midS.plinthVisible,
+            usesOptical: midS.wlWaterVisual && midS.wlWaterVisual.usesOpticalShader,
+          };
+        })()
+        """)
+        wait_frames(cdp, 4)
+        capture_shot(cdp, shots_dir / "12_studio_koi_water.png")
+        if (
+            not koi_info
+            or koi_info.get("plinthVisible") is not False
+            or not koi_info.get("usesOptical")
+            or koi_info.get("lowFlag") is not True
+            or koi_info.get("highFlag") is not False
+            or not (koi_info.get("highY", -9) > koi_info.get("lowY", 9) + 0.45)
+        ):
+            l3_failures.append(f"L3-4 koi live waterLevel sync failed: {koi_info}")
+
+        # L3-5: Wire electric zap gate (sparrow_flock + sparrow_hero clickable wire + sparks)
+        wire_info = evaluate(cdp, """
+        (() => {
+          const st = window.__hkStudio;
+          st.selectWildlife('sparrow_flock');
+          let hasHit = false;
+          st.wildlifeHolder.traverse(o => { if (o.name === 'StudioWireZapHit') hasHit = true; });
+          st.triggerWireZap();
+          return { hasHit };
+        })()
+        """)
+        wait_frames(cdp, 3)
+        if not wire_info or not wire_info.get("hasHit"):
+            l3_failures.append(f"L3-5 studio wire zap hit target missing: {wire_info}")
+
+        # Capture fox studio shot as canonical 08_wildlife_studio.png
+        evaluate(cdp, "window.__hkStudio.selectWildlife('fox'); window.__hkStudio.triggerWildlifeAction('fox_sit_listen', false);")
+        wait_frames(cdp, 4)
         capture_shot(cdp, shots_dir / "08_wildlife_studio.png")
 
-        # Switch back to Tab 1 (Static Props) and confirm clean transition
-        tab1 = evaluate(cdp, "window.__hkStudio.switchTab('props'); window.__hkStudio.getActiveTab();")
-        wait_frames(cdp, 3)
+        # L3-6: Switch back to Tab 1 (Static Props) -> woodenRowboat auto optical water + live waterLevel
+        boat_info = evaluate(cdp, """
+        (() => {
+          const st = window.__hkStudio;
+          st.switchTab('props');
+          st.selectItem('water_facilities', 'woodenRowboat', false);
+          const W = window.HKProps && window.HKProps.Water;
+          W.setWaterLevel(0.10);
+          window.__hkStudioTick(performance.now() + 20);
+          const sLow = st.getWaterStageState();
+          W.setWaterLevel(0.36);
+          window.__hkStudioTick(performance.now() + 40);
+          const sHigh = st.getWaterStageState();
+          W.setWaterLevel(0.24);
+          window.__hkStudioTick(performance.now() + 60);
+          return {
+            tab: st.getActiveTab(),
+            active: sHigh.propWaterActive,
+            lowY: sLow.propWaterY,
+            highY: sHigh.propWaterY,
+          };
+        })()
+        """)
+        wait_frames(cdp, 4)
+        capture_shot(cdp, shots_dir / "13_studio_rowboat_water.png")
+        if (
+            not boat_info
+            or boat_info.get("tab") != "props"
+            or not boat_info.get("active")
+            or not (boat_info.get("highY", 0) > boat_info.get("lowY", 1) + 0.20)
+        ):
+            l3_failures.append(f"L3-6 Tab1 woodenRowboat optical waterLevel failed: {boat_info}")
+
         errs_final = page_exceptions_since(cdp, ev_start)
         cdp.close()
 
-        if failures or tab1 != "props" or errs_final:
-            print(f"[FAIL] Wildlife Studio E2E: passed={passed}/{len(items)} tab1={tab1} errs={len(errs_final)}")
+        if failures or l3_failures or errs_final:
+            print(f"[FAIL] Wildlife Studio E2E: passed={passed}/{len(items)} l3_fails={len(l3_failures)} errs={len(errs_final)}")
             for f in failures[:8]:
                 print("  -", f)
+            for lf in l3_failures:
+                print("  [L3]", lf)
             if errs_final:
                 print("  errors:", errs_final[:5])
             return 1
 
-        print(f"[PASS] test_wildlife_studio_e2e.py: {passed}/{len(items)} 动物刷点 + 循环/交互动作 + 双 Tab 切换 0 报错 | shot=dist/_e2e_shots/08_wildlife_studio.png")
+        print(f"[PASS] test_wildlife_studio_e2e.py: {passed}/{len(items)} 动物 + 6/6 L3 水体/水位/栖木/电击门禁 0 报错 | shots=08..13")
         return 0
     finally:
         try:

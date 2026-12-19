@@ -91,6 +91,18 @@
 - 修复：`render_loop.js` 为 `overviewInteract.tick` 单独传入真实帧耗时 `_interactDt = min(0.35, rawDt)`，其它动画仍保持 0.05s 上限以防跳变；`test_dual_host_diff.py` 手动 `OI.tick(0.05)` 语义不受影响。
 - 验证：`test_clean_overview_e2e.py` 由 `zone04=False (trashBin end=0.393)` → `PASS (studio=True, zone04=True, template=True)`。
 
+### Class H — 工坊光学水体 / 实时水位联动 / 栖木锚点 / 电线电击麻雀（`/correct` 2026-12-20）
+- 根因：
+  1. `wildlife_base.js` `createStudioHost()` 缺失 `sky.swallowB` 锚点导致 5 只家燕回退到 `y=0` 切穿转盘；
+  2. `props_studio.py` 水域动物仍保留实心实体转盘 `plinth` 且用简陋 `CircleGeometry` 代替 `HKProps.Water`，导致白鹭被转盘齐脖埋住、鱼/锦鲤完全藏在转盘下方、且忽略 `🌊 河道水位` 滑块；
+  3. 翠鸟 `pond.perch` 在工坊未建栖木桩导致悬空；
+  4. 主场景 `01_core_street/layout.js` 旧电线点击回调在清理旧内核时丢失，且工坊电线未绑定点击电击火花与 `zapNearest/onWireZap`。
+- 架构级修复：
+  - `core/wildlife/wildlife_base.js` + `world_adapter.js`：补齐 `sky.swallowB` 锚点；`poolY` 与 `lowWaterMode` 改为实时 getter，直接绑定全局 `HKProps.Water.getWaterLevel()`（`0.02..0.42m`），拖动 `🌊 河道水位` 实时触发鱼类 `stranded_flop` 搁浅、鸭群 `waddle_walk` 上岸、蝾螈爬石与白鹭浅滩涉水。
+  - `tools/props_studio.py`：引入统一工坊光学水体系统（100% 复用主世界 `HKProps.Water.createSurfaceMaterial` + `createSideMaterial`）：Tab 1 水体资产（`woodenRowboat`/`cellarBarrelStack`/`cellarOakBarrel` + 手动 `🌊 水池` 开关）实时随水位升降；Tab 2 水生/水禽/涉禽隐藏实心转盘、启用真凹陷剖面河床水池 + 翠鸟系泊木桩 + 蜻蜓芦苇秆；电线场景加可点击碰撞管与 `⚡ 电击电线` 按钮。
+  - `zones/01_core_street/layout.js`：通过 `HKOverviewInteract.registerClickTarget('street_overhead_wire', ...)` 恢复老旧电线点击触发 `SFX.electricZap` + `WildlifeSystem.stunSparrows`（22 粒火花 + 麻雀触电坠落/主角麻雀躲电）。
+- L3 强制门禁：`tools/test_wildlife_studio_e2e.py` 新增 6 项硬断言（家燕 `minY >= 0.35` / 翠鸟木桩+光学水 / 白鹭凹陷池隐藏转盘 / 锦鲤 `0.02m↔0.42m` 实时水位与 `isLowWater` 切换 / 电线点击电击 / Tab 1 `woodenRowboat` 光学水位同步）。
+
 ## 4. 门禁层级架构
 
 | 层级 | 机制 | 覆盖缺陷 |

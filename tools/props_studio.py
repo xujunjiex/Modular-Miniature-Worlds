@@ -199,6 +199,7 @@ STUDIO_HTML_HEAD = r"""<!DOCTYPE html>
   <button class="btn" data-env="dusk">🌇 昏</button>
   <button class="btn" data-env="night">🌙 夜</button>
   <button class="btn on" id="refWallToggle" title="仅用于工坊预览参考，不会写入资产本身">🧱 墙</button>
+  <button class="btn" id="waterStageToggle" title="切换工坊光学水池（联动底部「🌊 河道水位」滑块，预览木舟/酒窖/鱼类等水位响应）">🌊 水池</button>
   <button class="btn" id="colliderToggle" title="快捷键 B：实时预览 3D 碰撞盒（橙=实心 / 青蓝=真中空墙 / 翠绿=动态门 / 灰=开门放行）">📦 碰撞盒(B)</button>
   <button class="btn" id="snowToggle" title="手动切换积雪覆盖">❄️ 雪</button>
 </div>
@@ -262,13 +263,16 @@ STUDIO_HTML_HEAD = r"""<!DOCTYPE html>
 STUDIO_UI_JS = r"""
 (function initStandalonePropStudioUI() {
   'use strict';
-  // 展示转盘与比例圆环
+  // 展示转盘与比例圆环（收纳至 plinthGroup，切换凹陷水池时隐藏实体转盘杜绝遮挡水下鱼群/埋住白鹭）
+  const plinthGroup = new T.Group();
+  plinthGroup.name = 'StudioPlinthGroup';
+  scene.add(plinthGroup);
   const plinthMat = toon(0xd8d5c8);
   const rimMat = toon(0x8a918b);
   const plinth = new T.Mesh(new T.CylinderGeometry(2.35, 2.52, 0.22, 48), plinthMat);
-  plinth.position.set(0, -0.11, 0); plinth.receiveShadow = true; scene.add(plinth);
+  plinth.position.set(0, -0.11, 0); plinth.receiveShadow = true; plinthGroup.add(plinth);
   const ringBase = new T.Mesh(new T.CylinderGeometry(2.54, 2.60, 0.05, 48), rimMat);
-  ringBase.position.set(0, -0.22, 0); ringBase.receiveShadow = true; scene.add(ringBase);
+  ringBase.position.set(0, -0.22, 0); ringBase.receiveShadow = true; plinthGroup.add(ringBase);
   // Studio display plinth footprint collider (registered by the studio host itself; core collider registry keeps ZERO hardcoded boxes)
   (function registerStudioPlinthCollider() {
     const plinthBox = { x0: -2.35, x1: 2.35, y0: -0.22, y1: 0.0, z0: -2.35, z1: 2.35 };
@@ -287,11 +291,92 @@ STUDIO_UI_JS = r"""
   const rMat = new T.LineBasicMaterial({ color: 0x62736d, transparent: true, opacity: 0.35 });
   for (const rad of [0.5, 1.0, 1.5, 2.0]) {
     const pts = []; for (let i = 0; i <= 48; i++) { const a = (i / 48) * TAU; pts.push(new T.Vector3(Math.cos(a) * rad, 0.003, Math.sin(a) * rad)); }
-    scene.add(new T.LineLoop(new T.BufferGeometry().setFromPoints(pts), rMat));
+    plinthGroup.add(new T.LineLoop(new T.BufferGeometry().setFromPoints(pts), rMat));
   }
-  scene.add(new T.LineSegments(new T.BufferGeometry().setFromPoints([
+  plinthGroup.add(new T.LineSegments(new T.BufferGeometry().setFromPoints([
     V(-2.1, 0.004, 0), V(2.1, 0.004, 0), V(0, 0.004, -2.1), V(0, 0.004, 2.1)
   ]), rMat));
+
+  // 统一工坊光学水体舞台（100% 复用主世界 HKProps.Water 三渲二物理光学水体 Shader + 实时联动「🌊 河道水位」滑块）
+  const WATER_AUTO_PROPS = new Set(['woodenRowboat', 'cellarBarrelStack', 'cellarOakBarrel']);
+  const propWaterStage = {
+    group: new T.Group(),
+    surfMesh: null,
+    sideMesh: null,
+    rimMesh: null,
+    manualOverride: null, // null=auto | true=force on | false=force off
+    active: false,
+    radius: 2.12,
+  };
+  propWaterStage.group.name = 'StudioPropOpticalWaterStage';
+  propWaterStage.group.visible = false;
+  scene.add(propWaterStage.group);
+
+  function ensurePropWaterMeshes() {
+    if (propWaterStage.surfMesh) return;
+    const W = window.HKProps && window.HKProps.Water;
+    const R = propWaterStage.radius;
+    const surfMat = (W && typeof W.createSurfaceMaterial === 'function')
+      ? W.createSurfaceMaterial('open', { shape: 1, width: R * 2, depth: R * 2, dirty: 0.16, opacity: 0.84, waveAmp: 0.006 })
+      : new T.MeshToonMaterial({ color: 0x4ca6b8, transparent: true, opacity: 0.65, depthWrite: false });
+    const surf = new T.Mesh(new T.PlaneGeometry(R * 2, R * 2, 24, 24), surfMat);
+    surf.rotation.x = -Math.PI * 0.5;
+    surf.renderOrder = 4;
+    propWaterStage.surfMesh = surf;
+    propWaterStage.group.add(surf);
+
+    const sideMat = (W && typeof W.createSideMaterial === 'function')
+      ? W.createSideMaterial({ dirty: 0.18, opacity: 0.52 })
+      : new T.MeshToonMaterial({ color: 0x3b8698, transparent: true, opacity: 0.45, side: T.DoubleSide, depthWrite: false });
+    const side = new T.Mesh(new T.CylinderGeometry(R, R, 1.0, 48, 1, true), sideMat);
+    side.renderOrder = 3;
+    propWaterStage.sideMesh = side;
+    propWaterStage.group.add(side);
+
+    // 剖面透明水位刻度外环，清晰标示水位升降
+    const rim = new T.Mesh(
+      new T.TorusGeometry(R + 0.015, 0.014, 8, 48),
+      new T.MeshBasicMaterial({ color: 0x5aaec0, transparent: true, opacity: 0.55 })
+    );
+    rim.rotation.x = Math.PI * 0.5;
+    propWaterStage.rimMesh = rim;
+    propWaterStage.group.add(rim);
+  }
+
+  function syncPropWaterStage() {
+    if (st.activeTab === 'wildlife') {
+      propWaterStage.group.visible = false;
+      propWaterStage.active = false;
+      return;
+    }
+    const autoOn = WATER_AUTO_PROPS.has(st.propId);
+    const shouldShow = propWaterStage.manualOverride === null ? autoOn : !!propWaterStage.manualOverride;
+    propWaterStage.active = shouldShow;
+    const btn = document.getElementById('waterStageToggle');
+    if (btn) btn.classList.toggle('on', shouldShow);
+    if (!shouldShow) {
+      propWaterStage.group.visible = false;
+      return;
+    }
+    ensurePropWaterMeshes();
+    const W = window.HKProps && window.HKProps.Water;
+    const wl = (W && typeof W.getWaterLevel === 'function') ? W.getWaterLevel() : ((window.WorldState && window.WorldState.waterLevel) || 0.24);
+    const h = Math.max(0.012, wl);
+    propWaterStage.group.visible = true;
+    propWaterStage.surfMesh.position.y = h;
+    propWaterStage.sideMesh.scale.y = h;
+    propWaterStage.sideMesh.position.y = h * 0.5;
+    propWaterStage.rimMesh.position.y = h;
+  }
+
+  const waterBtnEl = document.getElementById('waterStageToggle');
+  if (waterBtnEl) {
+    waterBtnEl.addEventListener('click', () => {
+      if (st.activeTab === 'wildlife') return;
+      propWaterStage.manualOverride = !propWaterStage.active;
+      syncPropWaterStage();
+    });
+  }
 
   const holder = new T.Group();
   scene.add(holder);
@@ -630,6 +715,8 @@ STUDIO_UI_JS = r"""
     }
     document.getElementById('insSize').textContent = `${st.lastSize[0]}×${st.lastSize[1]}×${st.lastSize[2]} m`;
     updateRefWall(st.packId, st.propId, st.variant, res.root.position);
+    propWaterStage.manualOverride = null;
+    syncPropWaterStage();
     refreshColliderOverlay();
     if (window.HKColliderRegistry && typeof window.HKColliderRegistry.refresh === 'function' && isColliderOn()) window.HKColliderRegistry.refresh();
     if (reframe) {
@@ -1176,6 +1263,9 @@ STUDIO_UI_JS = r"""
     currentEntities: [],
     hitTargets: [],
     toastText: '',
+    host: null,
+    waterVisual: null,
+    hasWireZap: false,
   };
   const wlListEl = document.getElementById('wildlifeList');
   const wlItemEls = new Map();
@@ -1220,6 +1310,9 @@ STUDIO_UI_JS = r"""
     wlState.animators.length = 0;
     wlState.currentEntities = [];
     wlState.hitTargets = [];
+    wlState.host = null;
+    wlState.waterVisual = null;
+    wlState.hasWireZap = false;
     while (wildlifeHolder.children.length) {
       const ch = wildlifeHolder.children[0];
       wildlifeHolder.remove(ch);
@@ -1232,26 +1325,154 @@ STUDIO_UI_JS = r"""
     wildlifeHolder.rotation.set(0, 0, 0);
   }
 
-  function addStudioHabitatStage(habitat, studioWire) {
+  function triggerStudioWireZap(hitPt) {
+    const pt = hitPt || V(0, 1.32, 0);
+    if (wlState.host && wlState.host.StudioVFX && typeof wlState.host.StudioVFX.spawnElectricSparks === 'function') {
+      wlState.host.StudioVFX.spawnElectricSparks(pt.x, pt.y, pt.z, 24);
+    }
+    if (typeof SFX !== 'undefined' && SFX && typeof SFX.electricZap === 'function') {
+      try { SFX.electricZap(pt); } catch (_) {}
+    }
+    for (const ent of wlState.currentEntities) {
+      if (ent && typeof ent.zapNearest === 'function') ent.zapNearest(pt);
+      if (ent && typeof ent.onWireZap === 'function') ent.onWireZap();
+    }
+    wlState.toastText = '⚡ 电线迸出高压电火花，触电/惊飞麻雀！（与主场景 100% 同步）';
+    const box = document.getElementById('wlToastBox');
+    if (box) { box.style.display = 'block'; box.className = 'log ok'; box.textContent = wlState.toastText; }
+  }
+
+  function addStudioHabitatStage(habitat, spawnKey, host) {
     const habGroup = new T.Group();
     habGroup.name = 'StudioHabitatRef';
-    if (habitat === 'water' || habitat === 'waterfowl' || habitat === 'amphibian') {
-      const rim = new T.Mesh(new T.CylinderGeometry(1.72, 1.82, 0.08, 40), toon(0x9ea59d));
-      rim.position.set(0, -0.02, 0); rim.receiveShadow = true; habGroup.add(rim);
-      const bed = new T.Mesh(new T.CylinderGeometry(1.62, 1.50, 0.04, 36), toon(0x5d7a78));
-      bed.position.set(0, -0.35, 0); habGroup.add(bed);
-      const waterMat = new T.MeshToonMaterial({ color: 0x66b8c4, transparent: true, opacity: 0.48, depthWrite: false });
-      const surf = new T.Mesh(new T.CircleGeometry(1.62, 36), waterMat);
-      surf.rotation.x = -Math.PI * 0.5; surf.position.y = 0.005; habGroup.add(surf);
-    } else if (habitat === 'wire' && studioWire) {
+    const isWaterHab = (habitat === 'water' || habitat === 'waterfowl' || habitat === 'amphibian');
+    // 水生/水禽/涉禽使用「真凹陷剖面水池 + 主世界同源 HKProps.Water 光学水体」，彻底隐藏实体转盘，绝不遮鱼埋鸟！
+    plinthGroup.visible = !isWaterHab;
+
+    if (isWaterHab) {
+      const bedY = host.bedY;
+      const basinR = 2.08;
+      // 1) 河床底板 + 剖面石岸外圈
+      const bedFloor = new T.Mesh(new T.CylinderGeometry(basinR, basinR + 0.12, 0.14, 48), toon(0x7c745e));
+      bedFloor.position.set(0, bedY - 0.07, 0);
+      bedFloor.receiveShadow = true;
+      habGroup.add(bedFloor);
+
+      // 剖面低矮外环护岸（留出清晰水体侧切剖面视野）
+      const rimRing = new T.Mesh(new T.TorusGeometry(basinR + 0.04, 0.075, 10, 48), toon(0x9ea59d));
+      rimRing.rotation.x = Math.PI * 0.5;
+      rimRing.position.y = bedY + 0.04;
+      rimRing.receiveShadow = true;
+      habGroup.add(rimRing);
+
+      // 左侧缓坡鹅卵石浅滩（仅对水陆两栖的鸭群/小鸭/蝾螈展示岸台，鱼群与翠鸟保持全景清澈水池）
+      if (spawnKey === 'duck' || spawnKey === 'duckling' || spawnKey === 'salamander') {
+        const shoreMesh = new T.Mesh(new T.CylinderGeometry(0.72, 0.96, 0.06 - bedY, 24), toon(0xa9a28c));
+        shoreMesh.position.set(-1.42, (0.06 + bedY) * 0.5, 0.0);
+        shoreMesh.scale.set(0.85, 1, 1.35);
+        shoreMesh.receiveShadow = true;
+        habGroup.add(shoreMesh);
+      }
+
+      // 河底鹅卵石点缀（枯水露底与清澈水下清晰可见）
+      const pebbleMatA = toon(0x6d746e);
+      const pebbleMatB = toon(0x8e8674);
+      const pebCoords = [
+        [-0.75, 0.45, 0.16], [0.55, -0.55, 0.19], [0.85, 0.48, 0.14],
+        [-0.25, -0.82, 0.18], [0.22, 0.78, 0.13], [-0.95, -0.35, 0.15],
+      ];
+      pebCoords.forEach(([px, pz, pr], idx) => {
+        const py = host.studioBedAt(px, pz);
+        const stMesh = new T.Mesh(new T.SphereGeometry(pr, 10, 8), idx % 2 ? pebbleMatA : pebbleMatB);
+        stMesh.scale.set(1.25, 0.45, 1.0);
+        stMesh.position.set(px, py + pr * 0.25, pz);
+        stMesh.receiveShadow = true;
+        habGroup.add(stMesh);
+      });
+
+      // 2) 主世界同源 HKProps.Water 三渲二物理光学水体（焦散/波光/昼夜天光反射 + 透明剖面水柱）
+      const W = window.HKProps && window.HKProps.Water;
+      const waterR = basinR - 0.04;
+      const surfMat = (W && typeof W.createSurfaceMaterial === 'function')
+        ? W.createSurfaceMaterial('open', { shape: 1, width: waterR * 2, depth: waterR * 2, dirty: 0.12, opacity: 0.80, waveAmp: 0.006 })
+        : new T.MeshToonMaterial({ color: 0x52a8bc, transparent: true, opacity: 0.62, depthWrite: false });
+      const surfMesh = new T.Mesh(new T.PlaneGeometry(waterR * 2, waterR * 2, 24, 24), surfMat);
+      surfMesh.name = 'StudioWildlifeOpticalWater';
+      surfMesh.rotation.x = -Math.PI * 0.5;
+      surfMesh.renderOrder = 4;
+      habGroup.add(surfMesh);
+
+      const sideMat = (W && typeof W.createSideMaterial === 'function')
+        ? W.createSideMaterial({ dirty: 0.16, opacity: 0.46 })
+        : new T.MeshToonMaterial({ color: 0x3f8c9e, transparent: true, opacity: 0.40, side: T.DoubleSide, depthWrite: false });
+      const sideMesh = new T.Mesh(new T.CylinderGeometry(waterR, waterR, 1.0, 48, 1, true), sideMat);
+      sideMesh.renderOrder = 3;
+      habGroup.add(sideMesh);
+
+      wlState.waterVisual = { surfMesh, sideMesh, bedY, usesOpticalShader: !!(W && typeof W.createSurfaceMaterial === 'function') };
+      const syncWlWater = () => {
+        const wy = host.getStudioWaterY();
+        const colH = Math.max(0.008, wy - bedY);
+        surfMesh.position.y = wy;
+        surfMesh.visible = (wy - bedY) > 0.015;
+        sideMesh.scale.y = colH;
+        sideMesh.position.y = bedY + colH * 0.5;
+        sideMesh.visible = (wy - bedY) > 0.025;
+      };
+      syncWlWater();
+      wlState.animators.push(() => syncWlWater());
+
+      // 3) 翡翠翠鸟专属：河床直立老化系泊木桩 + 麻绳缠圈（脚爪精准踩在木桩顶端，彻底消灭浮空！）
+      if (spawnKey === 'kingfisher') {
+        const pAnchor = host.studioAnchors['pond.perch'] || { x: 0, y: 0.62, z: -0.45 };
+        const postH = pAnchor.y - bedY;
+        const postG = new T.Group();
+        postG.name = 'StudioKingfisherPerchPost';
+        const postMesh = new T.Mesh(new T.CylinderGeometry(0.058, 0.072, postH, 12), toon(0x634b37));
+        postMesh.position.set(pAnchor.x, bedY + postH * 0.5, pAnchor.z);
+        postMesh.castShadow = true; postMesh.receiveShadow = true;
+        postG.add(postMesh);
+        for (let ri = 0; ri < 3; ri++) {
+          const rope = new T.Mesh(new T.TorusGeometry(0.064, 0.011, 7, 16), toon(0xb8a06e));
+          rope.rotation.x = Math.PI * 0.5;
+          rope.position.set(pAnchor.x, pAnchor.y - 0.14 - ri * 0.024, pAnchor.z);
+          postG.add(rope);
+        }
+        habGroup.add(postG);
+      }
+
+      // 4) 河畔蜻蜓专属：3 株挺水芦苇秆（蜻蜓停落锚点清晰可见）
+      if (spawnKey === 'dragonfly' && Array.isArray(host.studioReedPerches)) {
+        const reedMat = toon(0x557b45);
+        const headMat = toon(0x6a4932);
+        for (const rp of host.studioReedPerches) {
+          const rh = rp.y - bedY;
+          const stalk = new T.Mesh(new T.CylinderGeometry(0.008, 0.015, rh, 8), reedMat);
+          stalk.position.set(rp.x, bedY + rh * 0.5, rp.z);
+          habGroup.add(stalk);
+          const tip = new T.Mesh(new T.CylinderGeometry(0.016, 0.016, 0.085, 8), headMat);
+          tip.position.set(rp.x, rp.y - 0.04, rp.z);
+          habGroup.add(tip);
+        }
+      }
+    } else if (habitat === 'wire' && host.studioWire) {
       const poleMat = toon(0x5b4636);
       for (const sx of [-1.75, 1.75]) {
         const pole = new T.Mesh(new T.CylinderGeometry(0.035, 0.045, 1.65, 10), poleMat);
         pole.position.set(sx, 0.825, 0); pole.castShadow = true; habGroup.add(pole);
       }
-      const wireGeo = new T.TubeGeometry(studioWire, 24, 0.011, 6, false);
+      const wireGeo = new T.TubeGeometry(host.studioWire, 24, 0.013, 6, false);
       const wireMesh = new T.Mesh(wireGeo, toon(0x282624));
       habGroup.add(wireMesh);
+      // 可点击高压电线隐形碰撞管（与主世界点击电线触发电击麻雀 100% 同步！）
+      const wireHit = new T.Mesh(
+        new T.TubeGeometry(host.studioWire, 24, 0.16, 8, false),
+        new T.MeshBasicMaterial({ transparent: true, opacity: 0.0, depthWrite: false })
+      );
+      wireHit.name = 'StudioWireZapHit';
+      habGroup.add(wireHit);
+      wlState.hasWireZap = true;
+      wlState.hitTargets.push({ obj: wireHit, onHit: (hit) => triggerStudioWireZap(hit && hit.point) });
     } else if (habitat === 'cave') {
       const rockMat = toon(0x4a494d);
       const arch = new T.Mesh(new T.BoxGeometry(1.8, 0.22, 1.2), rockMat);
@@ -1324,6 +1545,8 @@ STUDIO_UI_JS = r"""
           <button class="btn ${isAuto ? 'on primary' : ''}" id="wlBtnAuto" style="flex:1;justify-content:center;">🤖 自动随机生态</button>
           <button class="btn" id="wlBtnInteract" style="flex:1;justify-content:center;">⚡ 点击互动测试</button>
         </div>
+        ${wlState.hasWireZap ? `<div class="row" style="margin-top:5px;"><button class="btn" id="wlBtnWireZap" style="flex:1;justify-content:center;">⚡ 点击电线触发电击火花</button></div>` : ''}
+        ${wlState.waterVisual ? `<div style="margin-top:5px;font-size:10.5px;opacity:.78;">💡 拖动底部「🌊 河道水位」滑块（0.02~0.42m）可实时测试枯水搁浅/上岸与丰水浮游</div>` : ''}
       </div>
       <div>
         <div class="lbl"><span>循环随机动作 (loopActions)</span><span>${loopActs.length} 种</span></div>
@@ -1340,6 +1563,8 @@ STUDIO_UI_JS = r"""
       </div>
     `;
     document.getElementById('wlBtnAuto').onclick = () => triggerWildlifeAction('__auto__', false);
+    const wireZapBtn = document.getElementById('wlBtnWireZap');
+    if (wireZapBtn) wireZapBtn.onclick = () => triggerStudioWireZap();
     document.getElementById('wlBtnInteract').onclick = () => {
       if (ent && typeof ent.interact === 'function') {
         try { ent.interact(); } catch (_) {}
@@ -1375,13 +1600,15 @@ STUDIO_UI_JS = r"""
       EnvState: wlState.envState,
       animators: wlState.animators,
       habitat: entry.item.habitat || 'ground',
+      spawnKey: entry.spawnKey,
       showToast: (msg) => {
         wlState.toastText = String(msg || '');
         const box = document.getElementById('wlToastBox');
         if (box) { box.style.display = 'block'; box.className = 'log ok'; box.textContent = wlState.toastText; }
       },
     });
-    addStudioHabitatStage(entry.item.habitat || 'ground', host.studioWire);
+    wlState.host = host;
+    addStudioHabitatStage(entry.item.habitat || 'ground', entry.spawnKey, host);
 
     try {
       const built = window.HKWildlife.spawnActor(entry.spawnKey);
@@ -1435,15 +1662,19 @@ STUDIO_UI_JS = r"""
     holder.visible = !isWl;
     wildlifeHolder.visible = isWl;
     const refBtn = document.getElementById('refWallToggle');
+    const waterBtn = document.getElementById('waterStageToggle');
     const colBtn = document.getElementById('colliderToggle');
     if (refBtn) refBtn.style.display = isWl ? 'none' : '';
+    if (waterBtn) waterBtn.style.display = isWl ? 'none' : '';
     if (colBtn) colBtn.style.display = isWl ? 'none' : '';
     if (localFooterEl && isLocalServer) localFooterEl.style.display = isWl ? 'none' : 'flex';
     if (isWl) {
+      propWaterStage.group.visible = false;
       document.getElementById('studioCount').textContent = `${wlPacks.length} 物种包 · ${wlFlatItems.length} 组`;
       selectWildlife(wlState.spawnKey || (wlFlatItems[0] && wlFlatItems[0].spawnKey), false);
     } else {
       clearWildlifeStage();
+      plinthGroup.visible = true;
       document.getElementById('studioCount').textContent = `${packs.length} 包 · ${flatItems.length} 族`;
       const idx = curFlatIdx();
       document.getElementById('navIdx').textContent = `${idx + 1} / ${flatItems.length}`;
@@ -1471,7 +1702,7 @@ STUDIO_UI_JS = r"""
     const hits = _wlRay.intersectObjects(wlState.hitTargets.map(h => h.obj), false);
     if (hits.length) {
       const target = wlState.hitTargets.find(h => h.obj === hits[0].object);
-      if (target && typeof target.onHit === 'function') target.onHit();
+      if (target && typeof target.onHit === 'function') target.onHit(hits[0]);
     }
   });
 
@@ -1593,7 +1824,10 @@ STUDIO_UI_JS = r"""
       m.rotation.set(wxClock * 4.2 + d.ph, wxClock * 3.1 + d.ph, wxClock * 2.5);
     }
 
-    // 4) 动物动作库实时帧更新（同步顶部天气/昼夜/避雨状态）
+    // 4) 实时同步静态水体舞台水位 & 动物动作库帧更新
+    if (st.activeTab === 'props') {
+      syncPropWaterStage();
+    }
     if (st.activeTab === 'wildlife' && wlState.animators.length) {
       wlState.envState.weather = weatherMode;
       wlState.envState.time = curEnvMode;
@@ -1611,14 +1845,28 @@ STUDIO_UI_JS = r"""
   window.__hkStudioTick = studioTick;
   window.scene = scene;
   window.__hkStudio = {
-    THREE: T, scene, camera, controls, renderer, holder, wildlifeHolder,
+    THREE: T, scene, camera, controls, renderer, holder, wildlifeHolder, plinthGroup,
     getRoot: () => st.currentRoot,
     getElectronic: () => st.currentElectronic,
     getActiveTab: () => st.activeTab,
     switchTab: switchStudioTab,
+    selectItem,
     selectWildlife,
     triggerWildlifeAction,
+    triggerWireZap: triggerStudioWireZap,
     getWildlifeEntities: () => wlState.currentEntities,
+    getWaterStageState: () => ({
+      plinthVisible: plinthGroup.visible,
+      propWaterActive: propWaterStage.active,
+      propWaterY: propWaterStage.surfMesh ? propWaterStage.surfMesh.position.y : null,
+      wlWaterVisual: wlState.waterVisual ? {
+        visible: wlState.waterVisual.surfMesh.visible,
+        y: wlState.waterVisual.surfMesh.position.y,
+        bedY: wlState.waterVisual.bedY,
+        usesOpticalShader: wlState.waterVisual.usesOpticalShader,
+        isLowWater: wlState.host && wlState.host.studioWater ? wlState.host.studioWater.isLowWater() : null,
+      } : null,
+    }),
     refreshColliders: () => {
       refreshColliderOverlay();
       if (window.HKColliderRegistry && typeof window.HKColliderRegistry.refresh === 'function' && isColliderOn()) window.HKColliderRegistry.refresh();

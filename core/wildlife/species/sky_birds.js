@@ -223,7 +223,7 @@ var __swallow_exports = (function (ctx, scene, EnvState, animators, showToast) {
         const cy = SKY2.y + f.oy + altDrift + Math.sin(th) * 0.16;
         f.holder.position.set(cx, cy, cz);
         const isDuskWin = (EnvState.hour >= 16.0 && EnvState.hour <= 19.3) && (EnvState.weather === 'clear' || EnvState.weather === 'windy');
-        const manualSw = (EnvState.mode === 'manual' && EnvState.activeId === 'dusk_bird_silhouette');
+        const manualSw = (typeof window !== 'undefined' && !!window.HIKARI_PROP_STUDIO_MODE) || (EnvState.mode === 'manual' && EnvState.activeId === 'dusk_bird_silhouette');
         f.holder.scale.setScalar(1.0);
         const _swS = HKSceneMap.MAP.stage; f.holder.visible = (isDuskWin || manualSw) && (Math.abs(cx - _swS.cx) <= _swS.w * 0.5 + 0.6 && Math.abs(cz - _swS.cz) <= _swS.d * 0.5 + 0.6);
 

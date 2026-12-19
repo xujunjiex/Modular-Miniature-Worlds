@@ -275,6 +275,7 @@
     'cave.batRoost':   { x: -4.40, y: -1.62, z: -3.90 },
     'wire.roost':      { x: wireMid.x, y: wireMid.y, z: wireMid.z },
     'sky.swallow':     { x: -2.00, y: 11.50, z: -6.00 },
+    'sky.swallowB':    { x: -2.00, y: 11.50, z: -6.00 },
     'hutch.home':      { x: 21.05, y: 0.72, z: 8.35 },
     'hutch.door':      { x: 22.10, y: 0.08, z: 8.35 },
     'shelter.eave':    { x: -4.15, y: 1.43, z: 4.65 },
