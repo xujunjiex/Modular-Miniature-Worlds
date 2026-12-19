@@ -15,8 +15,9 @@ HTTP server and drives real Headless Chrome via CDP:
        - live scene-graph census:
            0 parkStool, 0 primitive ButterflyFlower, 0 pierThrowables/addPierCanEntry,
            0 flat leafInst confetti, 4 ticketGate, 3 ticketMachine, 1 subwayCab desk,
-           1 paperWad, parkBasketV32 outside sandbox (> 1.65m), parkSlide flat
-           (rx === rz === 0), all with non-empty userData.colliders
+           1 paperWad, parkBasketV32 outside sandbox (> 1.65m), parkSlide naturally tilted
+           & grounded (boxMinY <= 0.08, all footings seated in y=0.075 grass, zero floating feet),
+           all with non-empty userData.colliders
        - park low-wall static boxes maxY <= 0.70 (NOT legacy 0.95) & ZERO coarse
          turnstile / ticket-machine boxes; exact stairwell/vent/booth/rail/columns/back-wall shells
        - clicking phoneBooth, valveAssembly, breakerBox, parkSwing, trashBin and ticketGate #2
@@ -570,7 +571,28 @@ ZONE04_CENSUS_JS = r"""
   const basket = basketRoots[0] || null;
   const basketDist = basket ? Math.hypot(basket.position.x - sandboxCenter.x, basket.position.z - sandboxCenter.z) : null;
   const slide = slideRoots[0] || null;
-  const slideFlat = !!slide && Math.abs(slide.rotation.x) < 1e-4 && Math.abs(slide.rotation.z) < 1e-4;
+  // [Slide Polish] 自然风化倾斜必须贴地无悬空脚：整梯 Box3.min.y <= 0.08 且每座柱础最低角均嵌入/坐落于 y=0.075 草地。
+  const T3 = (typeof T !== 'undefined') ? T : (window.THREE || (window.DioramaThree && window.DioramaThree.THREE));
+  let slideBoxMinY = null, slideMaxFootingMinY = null, slideFootingCount = 0;
+  if (slide && T3) {
+    slide.updateMatrixWorld(true);
+    const sb = new T3.Box3().setFromObject(slide);
+    slideBoxMinY = Number(sb.min.y.toFixed(4));
+    const fg = slide.getObjectByName('footings');
+    if (fg) {
+      let maxFootMin = -Infinity;
+      fg.traverse((o) => {
+        if (!o || !o.isMesh) return;
+        slideFootingCount++;
+        const fb = new T3.Box3().setFromObject(o);
+        if (Number.isFinite(fb.min.y) && fb.min.y > maxFootMin) maxFootMin = fb.min.y;
+      });
+      if (Number.isFinite(maxFootMin)) slideMaxFootingMinY = Number(maxFootMin.toFixed(4));
+    }
+  }
+  const slideGrounded = !!slide && Number.isFinite(slideBoxMinY) && slideBoxMinY <= 0.08
+    && (slideFootingCount === 0 || (Number.isFinite(slideMaxFootingMinY) && slideMaxFootingMinY <= 0.08));
+  const slideTilted = !!slide && (Math.abs(slide.rotation.x) > 1e-4 || Math.abs(slide.rotation.z) > 1e-4);
 
   // ---- Static architectural shell boxes ----
   const staticBoxes = (window.Physics3D && Array.isArray(window.Physics3D.staticBoxes)) ? window.Physics3D.staticBoxes : [];
@@ -618,7 +640,7 @@ ZONE04_CENSUS_JS = r"""
     subwayCabDesk: gallery(cabRoots),
     paperWads: gallery(paperWadRoots),
     parkBasket: basket ? { name: String(basket.name || ''), pos: [Number(basket.position.x.toFixed(3)), Number(basket.position.y.toFixed(3)), Number(basket.position.z.toFixed(3))], distToSandbox: Number(basketDist.toFixed(3)), hasCols: hasCols(basket), cols: Array.isArray(basket.userData.colliders) ? basket.userData.colliders.length : 0 } : null,
-    parkSlide: slide ? { name: String(slide.name || ''), rx: slide.rotation.x, ry: slide.rotation.y, rz: slide.rotation.z, y: Number(slide.position.y.toFixed(3)), flat: slideFlat, hasCols: hasCols(slide), cols: Array.isArray(slide.userData.colliders) ? slide.userData.colliders.length : 0 } : null,
+    parkSlide: slide ? { name: String(slide.name || ''), rx: slide.rotation.x, ry: slide.rotation.y, rz: slide.rotation.z, y: Number(slide.position.y.toFixed(3)), boxMinY: slideBoxMinY, maxFootingMinY: slideMaxFootingMinY, footingCount: slideFootingCount, grounded: slideGrounded, tilted: slideTilted, hasCols: hasCols(slide), cols: Array.isArray(slide.userData.colliders) ? slide.userData.colliders.length : 0 } : null,
     staticBoxCount: staticBoxes.length,
     parkWallBoxCount: parkWallBoxes.length + westWallBoxes.length,
     parkWallY1List: parkWallBoxes.concat(westWallBoxes).map((b) => b.y1),
@@ -634,7 +656,7 @@ ZONE04_CENSUS_JS = r"""
   const cabOk = cabRoots.length === 1 && hasCols(cabRoots[0]);
   const paperOk = paperWadRoots.length === 1 && hasCols(paperWadRoots[0]);
   const basketOk = !!basket && hasCols(basket) && basketDist !== null && basketDist > 1.65;
-  const slideOk = !!slide && slideFlat && hasCols(slide);
+  const slideOk = !!slide && slideGrounded && slideTilted && hasCols(slide);
   const gateXExpected = [9.25, 10.53, 11.81, 13.09];
   const gateXOk = gateRoots.length === 4 && gateXExpected.every((gx) => gateRoots.some((r) => Math.abs(r.position.x - gx) < 0.05));
   const machineXExpected = [10.20, 11.02, 11.84];
@@ -650,7 +672,7 @@ ZONE04_CENSUS_JS = r"""
     oneSubwayCabDesk: cabOk,
     onePaperWad: paperOk,
     basketOutsideSandbox: basketOk,
-    parkSlideFlat: slideOk,
+    parkSlideGrounded: slideOk,
     parkWallMaxYLe070: parkWallBoxes.length >= 2 && westWallBoxes.length >= 1 && parkWallMaxY <= 0.70 && parkWallMaxY >= 0.60,
     zeroCoarseTurnstileBoxes: coarseGateBoxes.length === 0,
     zeroCoarseTicketMachineBoxes: coarseMachineBoxes.length === 0,

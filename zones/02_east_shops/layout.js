@@ -1,4 +1,91 @@
 // [SOURCE_SLICE L8414..L8962]
+(() => {
+  'use strict';
+
+  // ---------------------------------------------------------------------------
+  // [Step 3] Zone-02 Architectural Shell Static Boxes — 100% owned by this zone.
+  // Migrated verbatim out of core/overview/collider_registry.js (core keeps ZERO
+  // hardcoded Zone-02 boxes). All HKProps assets carry their own multi-primitive
+  // colliders; no coarse duplicate boxes are registered for them.
+  // ---------------------------------------------------------------------------
+  const ZONE02_SHELL_BOXES = [
+    // East shop building walls (純喫茶ひかり & 古書ひかり堂)
+    { id: 'zone02_eastb_north_wall',     x0:  7.78, x1: 13.72, y0: 0.0, y1: 6.3, z0: -6.24, z1: -5.92 },
+    { id: 'zone02_eastb_east_wall',      x0: 13.42, x1: 13.72, y0: 0.0, y1: 6.3, z0: -6.24, z1:  1.20 },
+    { id: 'zone02_eastb_west_wall_1f2f', x0:  7.78, x1:  8.08, y0: 0.0, y1: 4.35, z0: -6.24, z1:  1.15 },
+    { id: 'zone02_eastb_west_wall_3f_n', x0:  7.78, x1:  8.08, y0: 4.35, y1: 6.3, z0: -6.24, z1: -5.36 },
+    { id: 'zone02_eastb_west_wall_3f_s', x0:  7.78, x1:  8.08, y0: 4.35, y1: 6.3, z0: -3.92, z1:  0.05 },
+    // Basement shell walls (x: 7.95..13.55, z: -7.25..1.10)
+    { id: 'zone02_basement_west_wall',   x0:  7.88, x1:  8.22, y0: -4.4, y1: -0.8, z0: -7.25, z1:  1.20 },
+    { id: 'zone02_basement_east_wall',   x0: 13.38, x1: 13.70, y0: -4.4, y1: -0.8, z0: -7.25, z1:  1.20 },
+    { id: 'zone02_basement_south_wall',  x0:  7.88, x1: 13.70, y0: -4.4, y1: -0.8, z0:  0.88, z1:  1.22 },
+    // 1F cafe L-shaped bar counter shell & back-wall coffee cabinet body
+    { id: 'zone02_cafe_bar_horizontal',  x0:  9.08, x1: 12.28, y0: 0.15, y1: 1.45, z0: -2.06, z1: -1.24 },
+    { id: 'zone02_cafe_bar_vertical',    x0: 11.58, x1: 12.28, y0: 0.15, y1: 1.45, z0: -3.28, z1: -1.85 },
+    { id: 'zone02_cafe_back_cabinet',    x0:  8.12, x1: 10.68, y0: 0.15, y1: 2.05, z0: -5.95, z1: -5.54 },
+    // 2F street-facing timber sign beam (previously lost on broken legacy call signature)
+    { id: 'zone02_eastb_sign_beam',      x0:  7.85, x1: 13.65, y0: 2.41, y1: 2.55, z0:  0.87, z1:  1.03 },
+    // East building 1F->2F and 2F->3F stair slabs
+    { id: 'zone02_stair_1f2f_low',       x0: 12.42, x1: 13.38, y0: 0.32, y1: 1.05, z0: -2.05, z1: -1.10 },
+    { id: 'zone02_stair_1f2f_mid',       x0: 12.42, x1: 13.38, y0: 0.92, y1: 1.68, z0: -3.05, z1: -2.05 },
+    { id: 'zone02_stair_1f2f_high',      x0: 12.42, x1: 13.38, y0: 1.58, y1: 2.38, z0: -4.18, z1: -3.05 },
+    { id: 'zone02_stair_2f3f_low',       x0: 11.34, x1: 12.26, y0: 2.48, y1: 3.18, z0: -2.70, z1: -1.80 },
+    { id: 'zone02_stair_2f3f_mid',       x0: 11.34, x1: 12.26, y0: 3.08, y1: 3.74, z0: -3.65, z1: -2.70 },
+    { id: 'zone02_stair_2f3f_high',      x0: 11.34, x1: 12.26, y0: 3.68, y1: 4.35, z0: -4.60, z1: -3.65 },
+    // Bookstore 2F/3F stairwell railings
+    { id: 'zone02_rail_2f_west',         x0: 12.24, x1: 12.44, y0: 2.48, y1: 3.40, z0: -4.18, z1: -1.04 },
+    { id: 'zone02_rail_2f_south',        x0: 12.24, x1: 13.52, y0: 2.48, y1: 3.40, z0: -1.18, z1: -0.98 },
+    { id: 'zone02_rail_3f_west',         x0: 11.16, x1: 11.36, y0: 4.38, y1: 5.25, z0: -4.60, z1: -1.72 },
+    { id: 'zone02_rail_3f_east',         x0: 12.24, x1: 12.44, y0: 4.38, y1: 5.25, z0: -4.60, z1: -1.70 },
+  ];
+
+  function zone02RegisterShellBox(boxDef) {
+    const raw = { x0: boxDef.x0, x1: boxDef.x1, y0: boxDef.y0, y1: boxDef.y1, z0: boxDef.z0, z1: boxDef.z1 };
+    const za = window.HKRuntime && window.HKRuntime.zoneAssembly;
+    const arr = (window.Physics3D && Array.isArray(window.Physics3D.staticBoxes))
+      ? window.Physics3D.staticBoxes
+      : ((window.Hikarizaka && window.Hikarizaka.Physics3D && Array.isArray(window.Hikarizaka.Physics3D.staticBoxes))
+        ? window.Hikarizaka.Physics3D.staticBoxes : null);
+    if (za && typeof za.registerStaticBox === 'function' && arr) {
+      const res = za.registerStaticBox(arr, raw, { role: 'arch_wall' });
+      if (res && res.ok) return res;
+    }
+    if (window.HikarizakaZoneAPI && typeof window.HikarizakaZoneAPI.registerStaticBox === 'function') {
+      return window.HikarizakaZoneAPI.registerStaticBox(raw, { role: 'arch_wall', id: boxDef.id });
+    }
+    if (window.HikarizakaZoneAPI && typeof window.HikarizakaZoneAPI.registerStaticBoxes === 'function') {
+      window.HikarizakaZoneAPI.registerStaticBoxes([raw]);
+    }
+    return { ok: true };
+  }
+  for (let bi = 0; bi < ZONE02_SHELL_BOXES.length; bi++) zone02RegisterShellBox(ZONE02_SHELL_BOXES[bi]);
+
+  function zone02Adopt(parent, built) {
+    const root = built && built.root ? built.root : built;
+    if (!root) return built;
+    const propSource = (root.userData && root.userData.propSource) || `zone02/${root.name || 'prop'}`;
+    if (window.HKRuntime && window.HKRuntime.zoneAssembly && typeof window.HKRuntime.zoneAssembly.placeProp === 'function') {
+      window.HKRuntime.zoneAssembly.placeProp(parent, root, {
+        x: root.position ? root.position.x : 0,
+        y: root.position ? root.position.y : 0,
+        z: root.position ? root.position.z : 0,
+        yaw: root.rotation ? root.rotation.y : 0,
+        propSource,
+        groundMode: 'preserve',
+        skipClearance: true,
+      });
+    } else if (window.HKRuntime && window.HKRuntime.zoneAssembly && typeof window.HKRuntime.zoneAssembly.stampPropSourceDeep === 'function') {
+      window.HKRuntime.zoneAssembly.stampPropSourceDeep(root, propSource);
+    }
+    if (window.HKRuntime && window.HKRuntime.lifecycle && typeof window.HKRuntime.lifecycle.registerProp === 'function') {
+      const lc = window.HKRuntime.lifecycle;
+      if (typeof lc.getRecord !== 'function' || !lc.getRecord(root)) {
+        lc.registerProp(root, { propSource });
+      }
+    }
+    return built;
+  }
+
 // ----------------------------------------------------------------------------
 // 2A. 东侧商铺本区地台、街道、东延积水池、人行道、护栏与北缘地质切面 (x: 7.25..14.80, z: -7.25..7.25)
 // ----------------------------------------------------------------------------
@@ -34,8 +121,9 @@
   }
   box(plankBridge, EM.darkWood, -0.92, -0.035, 0, 0.12, 0.05, 0.72);
   box(plankBridge, EM.darkWood, 0.92, -0.035, 0, 0.12, 0.05, 0.72);
-  moss(7.1, 0.12, 4.82, 0.18, eastShopsGround);
-  moss(8.1, 0.10, 4.55, 0.16, eastShopsGround);
+  // 桥头草岸苔藓改用统一资产库 buildGroundFlora
+  zone02Adopt(eastShopsGround, HKProps.buildGroundFlora(eastShopsGround, { variant: 'moss', x: 7.06, y: 0.055, z: 4.78, ry: 0.3, scale: 0.40, seed: 150, weathering: 0.64, name: '桥头石缝苔藓' }));
+  zone02Adopt(eastShopsGround, HKProps.buildGroundFlora(eastShopsGround, { variant: 'moss', x: 8.42, y: 0.055, z: 5.62, ry: 1.1, scale: 0.34, seed: 151, weathering: 0.66, name: '水洼岸边苔藓' }));
 
   // 东侧商铺前道路中心虚线（仅绘制在干沥青路面上，绝不浮在水洼上空！）
   for (const [x, z, w, l, rot] of [
@@ -57,11 +145,11 @@
     }
   }
   // [v3.2 公共资产还原] 2 段临街歪斜护栏（分配不同 damageMode: dent / brokenMid 与不同 seed，精确贴沥青地面 y=0.055）
-  HKProps.buildGuardrail(eastShopsGround, { variant: 'urbanPipe', damageMode: 'dent',      x:  8.65, y: 0.055, z: 2.42, ry:  0.14, seed: 201, weathering: 0.72 });
-  HKProps.buildGuardrail(eastShopsGround, { variant: 'urbanPipe', damageMode: 'brokenMid', x: 11.45, y: 0.055, z: 2.52, ry: -0.18, seed: 202, weathering: 0.86 });
+  zone02Adopt(eastShopsGround, HKProps.buildGuardrail(eastShopsGround, { variant: 'standard', damageMode: 'dent',      x:  8.65, y: 0.055, z: 2.42, ry:  0.14, seed: 201, weathering: 0.72 }));
+  zone02Adopt(eastShopsGround, HKProps.buildGuardrail(eastShopsGround, { variant: 'waveBeam', damageMode: 'brokenMid', x: 11.45, y: 0.055, z: 2.52, ry: -0.18, seed: 202, weathering: 0.86 }));
   // 临街人行道昭和细节：店门旁可掀盖送奶箱 + 东角可开盖铁皮垃圾桶（精确贴人行道砖面 y=0.14）
-  HKProps.buildCratesAndBoxes(eastShopsGround, { variant: 'milkBox',  x:  7.58, y: 0.14, z: -1.12, ry: -Math.PI / 2, seed: 203, weathering: 0.65 });
-  HKProps.buildUtilityBins(eastShopsGround,    { variant: 'trashBin', x: 14.08, y: 0.14, z:  1.42, ry: -0.25,       seed: 204, weathering: 0.76 });
+  zone02Adopt(eastShopsGround, HKProps.buildCratesAndBoxes(eastShopsGround, { variant: 'milkBox',  x:  7.58, y: 0.14, z: -1.12, ry: -Math.PI / 2, seed: 203, weathering: 0.65 }));
+  zone02Adopt(eastShopsGround, HKProps.buildUtilityBins(eastShopsGround,    { variant: 'trashBin', x: 14.08, y: 0.14, z:  1.42, ry: -0.25,       seed: 204, weathering: 0.76 }));
   // 北缘切面（为东侧书店地下室 x: 7.95..13.55 敞开剖面！）
   buildCutWall(14.80, -7.25, 13.55, -7.25, 0.04, -4.75, 4, eastShopsGround);
   buildCutWall(13.55, -7.25, 7.95, -7.25, 0.04, -0.88, 10, eastShopsGround);
@@ -275,18 +363,13 @@ const wWin = group(eastBldg, 7.92, 1.54, -2.80);
 wWin.rotation.y = -Math.PI / 2;
 completeWindow(wWin, 0, 0, 0, 1.82, 1.36, 1);
 
-// 木构焦糖色腰线横梁与招牌「純喫茶 ひかり」（显式补齐横梁实体碰撞体，杜绝跳穿！）
+// 木构焦糖色腰线横梁与招牌「純喫茶 ひかり」（腰梁静态盒已在上方 zone02RegisterShellBox 登记）
 box(eastBldg, EM.trimWood, 10.75, 2.48, 0.95, 5.80, 0.14, 0.16);
-if (window.HikarizakaZoneAPI && typeof window.HikarizakaZoneAPI.registerStaticBoxes === 'function') {
-  window.HikarizakaZoneAPI.registerStaticBoxes('02_east_shops', [
-    { x0: 7.85, x1: 13.65, y0: 2.41, y1: 2.55, z0: 0.87, z1: 1.03 }, // 2F 临街焦糖色木横梁
-  ]);
-}
-const cafeSign = group(eastBldg, 7.72, 2.65, -0.65, '纯喫茶招牌');
-cafeSign.rotation.y = -Math.PI / 2;
-cafeSign.rotation.z = 0.04;
-rounded(cafeSign, EM.darkWood, 0, 0, 0, 2.25, 0.56, 0.14, 0.03);
-plaque(cafeSign, 2.14, 0.47, 0, 0, 0.078, vintagePrint('純喫茶 ひかり', 'COFFEE & BOOKS', '#d8c599', '#5a3d2d', true));
+// [HKProps SSOT] 临街「純喫茶 ひかり」木构横匾与双鹅颈灯改由 buildRetroSignboard('cafeSign') 原版壁挂资产构建
+zone02Adopt(eastBldg, HKProps.buildRetroSignboard(eastBldg, {
+  variant: 'cafeSign', x: 7.80, y: 2.17, z: -0.65, ry: -Math.PI / 2,
+  seed: 298, weathering: 0.42, name: '純喫茶ひかり招牌',
+}));
 
 // 步行天桥东端断口衔接（与原步行天桥 x=5.88, z=-5.45..-4.05, y=4.38 精准对齐！）
 const bridgeEast = [[6.92, -5.45], [7.90, -5.45], [7.90, -4.05], [7.08, -4.05], [6.84, -4.55], [7.12, -4.95]];
@@ -299,9 +382,12 @@ for (const bz of [-5.36, -4.16]) {
   }
   curve(eastBldg, M.steel, [[7.88, 4.98, bz], [7.42, 4.95, bz], [6.96, 4.82, bz + 0.05]], 0.025, 10);
 }
-// 横跨天桥断口的垂落电线与藤蔓
+// 横跨天桥断口的垂落电线与藤蔓（藤蔓改由 HKProps.buildWallVinesAndIvy 原版垂帘资产）
 curve(eastBldg, M.dark, [[5.65, 4.88, -4.18], [6.32, 4.18, -4.16], [7.02, 4.84, -4.14]], 0.015, 16, 5);
-ivy(7.05, 4.36, -4.12, [[0, 0, 0], [-0.15, -0.35, 0.06], [-0.28, -0.95, 0.02], [-0.18, -1.65, 0.08]], 0.14, 0.14, true, V(0, 0.15, 1), eastBldg);
+zone02Adopt(eastBldg, HKProps.buildWallVinesAndIvy(eastBldg, {
+  variant: 'hangingCurtain', x: 7.80, y: 2.30, z: -4.12, ry: -Math.PI / 2,
+  scale: 0.82, seed: 149, weathering: 0.72, name: '天桥断口垂落藤蔓',
+}));
 
 // 零穿模人字双坡波形瓦屋顶（覆盖西段 x: 7.7..12.1，屋脊 z = -3.60, y = 7.02，瓦片顺坡向外倾斜！）
 box(eastBldg, EM.trimWood, 9.90, 7.04, -3.60, 4.58, 0.16, 0.22, true);
@@ -390,40 +476,19 @@ box(eastBldg, M.concrete, 12.90, 6.32, -6.12, 1.65, 0.28, 0.16, true);
   }
 
   // 3) 左侧转角铁皮落水管 + 4) 北墙可开门昭和电表箱 + 5) 壁挂空调外机与三角铁支架（全部升级为 HKProps v3.2 显式贴墙资产！）
-  HKProps.buildWallUtilities(nwG,  { variant: 'drainPipeSet', x:  8.06, y: 0.14, z: -6.20, ry: Math.PI, seed: 205, weathering: 0.82 });
-  HKProps.buildPipesAndValves(nwG, { variant: 'wallMeterBox', x: 10.78, y: 1.62, z: -6.20, ry: Math.PI, seed: 206, weathering: 0.78 });
-  HKProps.buildAcOutdoorUnit(nwG,  { variant: 'wallBracket',  x: 13.02, y: 1.72, z: -6.20, ry: Math.PI, seed: 207, weathering: 0.85 });
+  zone02Adopt(nwG, HKProps.buildWallUtilities(nwG,  { variant: 'drainPipeSet', x:  8.06, y: 0.14, z: -6.20, ry: Math.PI, seed: 205, weathering: 0.82 }));
+  zone02Adopt(nwG, HKProps.buildPipesAndValves(nwG, { variant: 'wallMeterBox', x: 10.78, y: 1.62, z: -6.20, ry: Math.PI, seed: 206, weathering: 0.78 }));
+  zone02Adopt(nwG, HKProps.buildAcOutdoorUnit(nwG,  { variant: 'wallBracket',  x: 13.02, y: 1.72, z: -6.20, ry: Math.PI, seed: 207, weathering: 0.85 }));
 
-  // 6) 零悬空攀墙藤蔓（右主藤顺墙攀至 2F 右破窗窗台，90° 翻越窗台后沿室内窗台与书架桌面横爬进屋！）
-  buildGroundedWallVine(nwG, [
-    [8.28, 0.32, -6.24],
-    [8.38, 1.05, -6.24],
-    [8.64, 1.88, -6.24],
-    [8.86, 2.62, -6.23],
-    [8.96, 2.97, -6.14], // 紧贴翻越 2F 破窗窗台
-    [9.22, 2.99, -5.82], // 横向爬入室内书架上方！
-    [9.56, 2.94, -5.54], // 沿室内书堆与桌边蔓延
-    [9.84, 2.74, -5.32], // 垂落向室内地板
-  ], {
-    face: V(0, 0.16, -1), leafSize: 0.115, leafCount: 34, flowerProb: 0.06, seed: 73,
-    subBranches: [
-      { t: 0.36, offsets: [[0.26, 0.20, -0.01], [0.52, 0.32, -0.01]], leaves: 8 },
-      { t: 0.64, offsets: [[0.28, 0.04, 0.18], [0.58, -0.02, 0.34]], leaves: 10 }, // 室内窗台横蔓分枝
-      { t: 0.72, offsets: [[-0.08, 0.28, 0.10], [-0.14, 0.48, 0.18]], leaves: 6 }, // 室内窗框内侧卷须
-    ],
-  });
-  buildGroundedWallVine(nwG, [
-    [13.38, 0.32, -6.24],
-    [13.26, 0.92, -6.24],
-    [13.08, 1.48, -6.25],
-    [12.88, 1.88, -6.34], // 缠绕废弃空调锈支架托臂
-    [12.74, 2.18, -6.24],
-  ], {
-    face: V(0, 0.14, -1), leafSize: 0.105, leafCount: 20, flowerProb: 0.05, seed: 89,
-    subBranches: [
-      { t: 0.55, offsets: [[0.26, 0.24, -0.02], [0.42, 0.48, -0.01]], leaves: 7 },
-    ],
-  });
+  // 6) 零悬空攀墙藤蔓（改用统一资产库 buildWallVinesAndIvy 原版攀墙/转角藤蔓）
+  zone02Adopt(nwG, HKProps.buildWallVinesAndIvy(nwG, {
+    variant: 'wallClimber', x: 8.35, y: 0.32, z: -6.20, ry: Math.PI,
+    scale: 0.78, seed: 73, weathering: 0.74, name: '北墙攀墙藤蔓',
+  }));
+  zone02Adopt(nwG, HKProps.buildWallVinesAndIvy(nwG, {
+    variant: 'cornerWrap', x: 13.28, y: 0.32, z: -6.20, ry: Math.PI,
+    scale: 0.62, seed: 89, weathering: 0.78, name: '空调支架转角攀藤',
+  }));
 })();
 box(eastBldg, M.concrete, 13.64, 6.32, -4.20, 0.16, 0.28, 4.00, true);
 const tankG = group(eastBldg, 12.90, 6.19, -4.85, '天台水塔');
@@ -442,175 +507,92 @@ cylinder(tvAnt, M.steel, [-0.45, 1.35, 0], [0.45, 1.35, 0], 0.014, 5);
 for (let i = 0; i < 4; i++) cylinder(tvAnt, M.rust, [-0.32 + i * 0.22, 1.35, -0.26], [-0.32 + i * 0.22, 1.35, 0.26], 0.01, 4);
 
 // 1F 内饰：昭和純喫茶「ひかり」（移除不自然的悬空积水，保留干燥复古瓷砖与边角苔藓！）
-moss(8.35, 0.35, 0.72, 0.28, eastBldg);
-moss(12.25, 0.35, 0.85, 0.24, eastBldg);
+zone02Adopt(eastBldg, HKProps.buildGroundFlora(eastBldg, { variant: 'moss', x: 8.35, y: 0.32, z: 0.72, ry: 0.5, scale: 0.32, seed: 152, weathering: 0.68, name: '吧台墙角苔藓' }));
+zone02Adopt(eastBldg, HKProps.buildGroundFlora(eastBldg, { variant: 'moss', x: 12.25, y: 0.32, z: 0.85, ry: 1.3, scale: 0.28, seed: 153, weathering: 0.70, name: '柜台角苔藓' }));
 // L型深木吧台
 rounded(eastBldg, EM.darkWood, 10.65, 0.78, -1.65, 2.95, 0.86, 0.62, 0.03);
 rounded(eastBldg, EM.trimWood, 10.65, 1.22, -1.65, 3.05, 0.07, 0.72, 0.02);
 rounded(eastBldg, EM.darkWood, 11.95, 0.78, -2.55, 0.58, 0.86, 1.35, 0.03);
-// 吧台上老式虹吸壶、咖啡杯与装满昭和甜品的玻璃甜品柜（图1补全！）
-cylinder(eastBldg, M.glass, [9.75, 1.26, -1.62], [9.75, 1.56, -1.62], 0.075, 10);
-cylinder(eastBldg, M.rust, [9.75, 1.26, -1.62], [9.75, 1.32, -1.62], 0.085, 10);
-// 玻璃甜品柜底座木托盘与内部甜品：焦糖布丁、草莓奶油蛋糕、黄油厚吐司！
-const dessertTray = group(eastBldg, 11.25, 1.275, -1.65, '甜品木托盘');
-box(dessertTray, EM.darkWood, 0, 0, 0, 0.70, 0.03, 0.42);
-// 1) 银脚碟昭和焦糖布丁（プリン）+ 红樱桃
-cylinder(eastBldg, M.steel, [11.04, 1.29, -1.65], [11.04, 1.33, -1.65], 0.085, 12);
-mesh(new T.CylinderGeometry(0.048, 0.068, 0.075, 12), M.yellow, eastBldg).position.set(11.04, 1.368, -1.65);
-mesh(new T.CylinderGeometry(0.049, 0.052, 0.022, 12), EM.darkWood, eastBldg).position.set(11.04, 1.405, -1.65);
-ellipsoid(eastBldg, M.red, 11.04, 1.432, -1.65, 0.022, 0.022, 0.022, smoothStone);
-// 2) 白瓷碟草莓奶油短蛋糕（ショートケーキ）
-cylinder(eastBldg, M.cream, [11.27, 1.29, -1.64], [11.27, 1.305, -1.64], 0.09, 12);
-box(eastBldg, M.cream, 11.27, 1.355, -1.64, 0.11, 0.095, 0.085);
-box(eastBldg, M.red,   11.27, 1.355, -1.64, 0.112, 0.018, 0.087);
-ellipsoid(eastBldg, M.red, 11.27, 1.418, -1.64, 0.024, 0.028, 0.024, smoothStone);
-// 3) 金黄厚切黄油吐司碟
-cylinder(eastBldg, M.cream, [11.48, 1.29, -1.66], [11.48, 1.305, -1.66], 0.085, 12);
-rounded(eastBldg, M.oak, 11.48, 1.34, -1.66, 0.11, 0.055, 0.10, 0.015);
-box(eastBldg, M.yellow, 11.48, 1.372, -1.66, 0.045, 0.018, 0.045);
-// 独立可拿起/抛掷/盖回的透明玻璃甜品罩（绝不悬空浮在半空！）
-const dessertGlassLid = group(effects, 11.25, 1.45, -1.65, '純喫茶甜品玻璃罩');
-dessertGlassLid.userData.noMerge = true;
-rounded(dessertGlassLid, M.glass, 0, 0, 0, 0.72, 0.36, 0.44, 0.02);
-window.__worldDetachables = window.__worldDetachables || [];
-window.__worldDetachables.push({
-  id: 'dessertGlassLid', label: '純喫茶甜品玻璃罩', codexId: 'cafe',
-  story: '店主撤离前仔细盖好的昭和甜品玻璃罩，拿在手里沉甸甸的（可按 G 扔掉，或对准甜品木托盘按 E 盖回）。',
-  node: dessertGlassLid, parentNode: effects,
-  restPos: [11.25, 1.45, -1.65], restRot: [0, 0, 0],
-  returnNode: dessertTray, returnOffsetY: 0.16, returnRadius: 0.44,
-  holdOffset: [0, -0.08, -0.18],
-  detached: false,
-  physOpts: { hx: 0.36, hy: 0.18, hz: 0.22, cy: 0.0, r: 0.34, mass: 0.75, matType: 'ceramic', buoyant: false, restEuler: [0, 0], restHy: 0.18 }
-});
-// 4把红绒高脚凳（升级为 HKProps v3.2 cafeStool，全部平稳落于 1F 地板 y=0.34，杜绝初始倒地乱滚穿楼梯/掉水洼！）
-const cafeStools = [];
+// 吧台上老式保温壶与昭和玻璃甜品展示柜（全部改用 HKProps 原版资产：cafeDessertSet + cafeShowcase）
+zone02Adopt(eastBldg, HKProps.buildCafeDessertSet(eastBldg, {
+  variant: 'thermos', x: 9.75, y: 1.255, z: -1.62, ry: 0.25,
+  seed: 252, weathering: 0.44, name: '吧台昭和保温咖啡壶',
+}));
+zone02Adopt(eastBldg, HKProps.buildCafeShowcase(eastBldg, {
+  variant: 'cafe', x: 11.25, y: 1.255, z: -1.65, ry: 0,
+  seed: 250, weathering: 0.44, name: '純喫茶甜品玻璃展示柜',
+}));
+// 4把红绒高脚凳（HKProps cafeStool，全部平稳落于 1F 地板 y=0.34）
 for (let i = 0; i < 4; i++) {
-  const st = HKProps.buildSeating(eastBldg, {
+  zone02Adopt(eastBldg, HKProps.buildSeating(eastBldg, {
     variant: 'cafeStool', x: 9.55 + i * 0.64, y: 0.34, z: -0.92,
-    ry: i * 0.55, seed: 210 + i, weathering: 0.42 + i * 0.09
-  }).root;
-  cafeStools.push(st);
+    ry: i * 0.55, seed: 210 + i, weathering: 0.42 + i * 0.09,
+  }));
 }
-// 1F 吧台昭和拨盘座机（通用连线听筒协议：连线拿起/挂回/超距自动脱手落回座机旁）+ 临西橱窗复古卡座角（双人沙发 + 可推撞喫茶方桌）
-HKProps.buildRetroAppliances(eastBldg, { variant: 'rotaryPhone', x: 10.28, y: 1.255, z: -1.65, ry: 0.16, seed: 217, weathering: 0.68 });
-HKProps.buildSeating(eastBldg,         { variant: 'retroSofa',   x:  8.48, y: 0.34,  z: -3.55, ry: Math.PI / 2, seed: 215, weathering: 0.55 });
-const eastCafeTable = HKProps.buildTablesAndDesks(eastBldg, { variant: 'cafeTable', x: 9.38, y: 0.34, z: -3.55, ry: 0.04, seed: 216, weathering: 0.52 }).root;
-// 后墙咖啡柜与手写菜单黑板（三层货架每次加载按多样式随机刷新可拾取酒瓶/糖浆/汽水罐/咖啡豆罐/果酱瓶！）
+// 1F 吧台昭和拨盘座机 + 临西橱窗复古卡座角（双人沙发 + 喫茶方桌）
+zone02Adopt(eastBldg, HKProps.buildRetroAppliances(eastBldg, { variant: 'rotaryPhone', x: 10.28, y: 1.255, z: -1.65, ry: 0.16, seed: 217, weathering: 0.68 }));
+zone02Adopt(eastBldg, HKProps.buildSeating(eastBldg,         { variant: 'retroSofa',   x:  8.48, y: 0.34,  z: -3.55, ry: Math.PI / 2, seed: 215, weathering: 0.55 }));
+zone02Adopt(eastBldg, HKProps.buildTablesAndDesks(eastBldg,  { variant: 'cafeTable',  x:  9.38, y: 0.34,  z: -3.55, ry: 0.04, seed: 216, weathering: 0.52 }));
+// 后墙咖啡柜三层开放货架（建筑木壳保留；货架商品全部改由 HKProps.buildBottlesAndCans 静态资产刷新）
 box(eastBldg, EM.darkWood, 9.4, 1.15, -5.65, 2.4, 1.65, 0.42, true);
-window.__eastShelfPickups = [];
-(function populateRandomizedCafeShelf() {
-  const shelfTemplates = [
-    {
-      name: '昭和清酒瓶', story: '贴着泛黄手写酒标的细长清酒瓶，瓶底还留着一指浅琥珀色酒液。',
-      matType: 'ceramic', h: 0.24, r: 0.036, lieFlat: true,
-      build: (g, col) => buildLatheBottle(g, toon(col), 0, 0, 0, { r: 0.036, h: 0.24, capMat: M.yellow, labelMat: M.paper }),
-      colors: [0x2d5e3a, 0x5c3a21, 0x3b6e5c]
-    },
-    {
-      name: '喫茶琥珀糖浆瓶', story: '纯喫茶调配冰咖啡用的宽肩糖浆玻璃瓶，瓶口结了一圈淡淡的糖霜。',
-      matType: 'ceramic', h: 0.185, r: 0.043, lieFlat: true,
-      build: (g, col) => buildLatheBottle(g, toon(col), 0, 0, 0, { r: 0.043, h: 0.185, capMat: M.red, labelMat: M.cream }),
-      colors: [0x9e5324, 0x7c3626, 0xb8732a]
-    },
-    {
-      name: '蓝玻璃弹珠汽水瓶', story: '夏日祭典款式的透蓝细腰玻璃瓶，轻轻一晃还能听见玻璃弹珠清脆碰撞。',
-      matType: 'ceramic', h: 0.205, r: 0.031, lieFlat: true,
-      build: (g, col) => buildLatheBottle(g, toon(col), 0, 0, 0, { r: 0.031, h: 0.205, capMat: M.cream, labelMat: M.paper }),
-      colors: [0x3d8ea8, 0x4ca896, 0x5682b8]
-    },
-    {
-      name: '深焙珈琲豆铁罐', story: '印着「ひかり自家焙煎」的密封铁罐，打开仿佛还能闻到微微焦香。',
-      matType: 'can', h: 0.165, r: 0.044, lieFlat: true,
-      build: (g, col) => {
-        const mBody = toon(col);
-        cylinder(g, mBody, [0, 0.004, 0], [0, 0.152, 0], 0.044, 12);
-        cylinder(g, M.steel, [0, 0.150, 0], [0, 0.166, 0], 0.046, 12);
-        cylinder(g, M.cream, [0, 0.045, 0], [0, 0.115, 0], 0.0455, 12);
-      },
-      colors: [0x8b3a2e, 0x2e584e, 0x3e4d63, 0xb06a32]
-    },
-    {
-      name: '复古果汁汽水罐', story: '昭和末期设计的彩色拉环铝罐，冰凉轻巧（可拿在手里或按 G 抛掷）。',
-      matType: 'can', h: 0.125, r: 0.033, lieFlat: true,
-      build: (g, col) => {
-        const mBody = toon(col);
-        cylinder(g, mBody, [0, 0.005, 0], [0, 0.118, 0], 0.033, 12);
-        cylinder(g, M.steel, [0, 0.116, 0], [0, 0.125, 0], 0.031, 12);
-        cylinder(g, M.cream, [0, 0.038, 0], [0, 0.088, 0], 0.034, 12);
-      },
-      colors: [0xd85a48, 0xe09b42, 0x4ca896, 0xd4b448]
-    },
-    {
-      name: '方糖果酱玻璃瓶', story: '装着焦糖色水果酱与方糖的小圆玻璃罐，红白格子铁盖已经微锈。',
-      matType: 'ceramic', h: 0.115, r: 0.037, lieFlat: false,
-      build: (g, col) => {
-        const mBody = toon(col);
-        cylinder(g, mBody, [0, 0.004, 0], [0, 0.092, 0], 0.037, 12);
-        cylinder(g, M.red, [0, 0.090, 0], [0, 0.114, 0], 0.033, 12);
-        cylinder(g, M.paper, [0, 0.028, 0], [0, 0.068, 0], 0.038, 12);
-      },
-      colors: [0xc45a3b, 0xd8a848, 0x7e4268]
-    }
+for (let row = 0; row < 3; row++) {
+  box(eastBldg, EM.trimWood, 9.4, 0.66 + row * 0.42, -5.36, 2.36, 0.04, 0.18, true);
+}
+(function populateCafeShelfAssets() {
+  const shelfPlan = [
+    // row 0 (y = 0.68)
+    { variant: 'sakeBottle',   row: 0, col: 0, ry:  0.18, seed: 260, weathering: 0.58, name: '货架·昭和清酒瓶' },
+    { variant: 'coffeeCan',    row: 0, col: 2, ry: -0.32, seed: 261, weathering: 0.62, name: '货架·深焙珈琲豆铁罐' },
+    { variant: 'ramuneBottle', row: 0, col: 3, ry:  0.44, seed: 262, weathering: 0.54, name: '货架·蓝玻璃弹珠汽水瓶' },
+    { variant: 'sodaCan',      row: 0, col: 5, ry: -0.12, seed: 263, weathering: 0.66, name: '货架·复古果汁汽水罐' },
+    // row 1 (y = 1.10)
+    { variant: 'ramuneBottle', row: 1, col: 1, ry: -0.36, seed: 264, weathering: 0.60, name: '货架·蓝玻璃弹珠汽水瓶' },
+    { variant: 'sakeBottle',   row: 1, col: 2, ry:  0.28, seed: 265, weathering: 0.66, name: '货架·昭和清酒瓶' },
+    { variant: 'coffeeCan',    row: 1, col: 4, ry:  0.12, seed: 266, weathering: 0.58, name: '货架·深焙珈琲豆铁罐' },
+    { variant: 'sodaCan',      row: 1, col: 5, ry: -0.24, seed: 267, weathering: 0.62, name: '货架·复古果汁汽水罐' },
+    // row 2 (y = 1.52)
+    { variant: 'sodaCan',      row: 2, col: 0, ry:  0.40, seed: 268, weathering: 0.64, name: '货架·复古果汁汽水罐' },
+    { variant: 'sakeBottle',   row: 2, col: 2, ry: -0.16, seed: 269, weathering: 0.70, name: '货架·昭和清酒瓶' },
+    { variant: 'ramuneBottle', row: 2, col: 4, ry:  0.22, seed: 282, weathering: 0.56, name: '货架·蓝玻璃弹珠汽水瓶' },
+    { variant: 'coffeeCan',    row: 2, col: 5, ry: -0.30, seed: 283, weathering: 0.60, name: '货架·深焙珈琲豆铁罐' },
   ];
-  for (let row = 0; row < 3; row++) {
-    const shelfY = 0.66 + row * 0.42;
-    box(eastBldg, EM.trimWood, 9.4, shelfY, -5.36, 2.36, 0.04, 0.18, true);
-    const slotCount = 6;
-    for (let s = 0; s < slotCount; s++) {
-      // 每次加载真实随机刷新（约 18% 空位留白 + 随机款式与颜色 + 轻微摆位偏移）
-      if (Math.random() < 0.18) continue;
-      const tpl = shelfTemplates[Math.floor(Math.random() * shelfTemplates.length)];
-      const col = tpl.colors[Math.floor(Math.random() * tpl.colors.length)];
-      const bx = 8.42 + s * 0.385 + (Math.random() - 0.5) * 0.06;
-      const bz = -5.35 + (Math.random() - 0.5) * 0.04;
-      const by = shelfY + 0.02;
-      const itemG = new T.Group();
-      itemG.name = `咖啡柜_${tpl.name}_${row}_${s}`;
-      itemG.userData.noMerge = true;
-      itemG.position.set(bx, by, bz);
-      itemG.rotation.y = (Math.random() - 0.5) * 0.8;
-      tpl.build(itemG, col);
-      itemG.traverse((ch) => { if (ch.isMesh) ch.userData.noMerge = true; });
-      effects.add(itemG);
-      window.__eastShelfPickups.push({
-        obj: itemG,
-        name: tpl.name,
-        story: tpl.story,
-        physOpts: {
-          hx: tpl.r, hy: tpl.h * 0.5, hz: tpl.r,
-          cy: tpl.h * 0.5, r: Math.max(0.065, tpl.r * 1.45),
-          mass: tpl.matType === 'can' ? 0.22 : 0.34,
-          matType: tpl.matType,
-          buoyant: tpl.matType === 'can',
-          restEuler: tpl.lieFlat ? [Math.PI * 0.5, 0] : [0, 0],
-          restHy: tpl.lieFlat ? tpl.r : 0.005,
-        }
-      });
-    }
+  for (const sp of shelfPlan) {
+    zone02Adopt(eastBldg, HKProps.buildBottlesAndCans(eastBldg, {
+      variant: sp.variant,
+      x: 8.46 + sp.col * 0.385,
+      y: 0.68 + sp.row * 0.42,
+      z: -5.36,
+      ry: sp.ry, seed: sp.seed, weathering: sp.weathering, name: sp.name,
+    }));
   }
 })();
 const menuBoard = group(eastBldg, 11.85, 1.55, -5.92);
 rounded(menuBoard, EM.trimWood, 0, 0, 0, 1.25, 0.86, 0.05, 0.02);
 plaque(menuBoard, 1.14, 0.76, 0, 0, 0.03, vintagePrint('純喫茶 ひかり', '珈琲 ¥380  プリン ¥300', '#31443c', '#eee4c4', true, 320, 210));
-// 1F 吧台上方双盏昭和搪瓷伞形吊灯（升级为 HKProps v3.2 pendantLamp，贴顶板 y=2.36，一完好一废土）
-HKProps.buildRetroAppliances(eastBldg, { variant: 'pendantLamp', noWallSwitch: true, x:  9.65, y: 2.36, z: -1.65, ry: 0, seed: 218, weathering: 0.32 });
-HKProps.buildRetroAppliances(eastBldg, { variant: 'pendantLamp', noWallSwitch: true, x: 11.35, y: 2.36, z: -1.65, ry: 0, seed: 219, weathering: 0.78 });
+// 1F 吧台上方双盏昭和搪瓷伞形吊灯（HKProps pendantLamp，贴顶板 y=2.36，一完好一废土）
+zone02Adopt(eastBldg, HKProps.buildRetroAppliances(eastBldg, { variant: 'pendantLamp', noWallSwitch: true, x:  9.65, y: 2.36, z: -1.65, ry: 0, seed: 218, weathering: 0.32 }));
+zone02Adopt(eastBldg, HKProps.buildRetroAppliances(eastBldg, { variant: 'pendantLamp', noWallSwitch: true, x: 11.35, y: 2.36, z: -1.65, ry: 0, seed: 219, weathering: 0.78 }));
 const cafeLight = new T.PointLight(0xffcf88, 0.0, 6.8, 1.5);
 cafeLight.position.set(10.5, 1.75, -1.4);
-scene.add(cafeLight);
+window.HKRuntime.zoneAssembly.registerZoneLight(eastBldg, cafeLight, { zoneId: '02_east_shops' });
 
-// 2F & 3F 内饰：古書「ひかり堂」（每区块严格最多 1 座书架开启 hasKeyBook: true；轻型矮桌/课桌椅接入 Physics3D 可正常撞击推动！）
-HKProps.buildShelvingAndStorage(eastBldg, { variant: 'bookshelf', hasKeyBook: true, x: 10.75, y: 2.50, z: -5.79, ry: 0,           seed: 221, weathering: 0.42 });
-HKProps.buildShelvingAndStorage(eastBldg, { variant: 'bookshelf',                   x:  8.21, y: 2.50, z: -4.25, ry: Math.PI / 2, seed: 222, weathering: 0.62 });
-HKProps.buildShelvingAndStorage(eastBldg, { variant: 'cabinet',                     x:  8.27, y: 2.50, z: -2.45, ry: Math.PI / 2, seed: 223, weathering: 0.50 });
-HKProps.buildRetroAppliances(eastBldg,    { variant: 'deskFan',                     x:  8.27, y: 3.36, z: -2.45, ry: Math.PI / 2 - 0.25, seed: 224, weathering: 0.38 });
-// 2F 北窗下方低矮昭和和室矮桌（略南移避开入窗藤蔓，接入可撞击刚体；桌上书本挂入矮桌局部坐标随桌移动不浮空！）
-const eastKotatsuLow = HKProps.buildTablesAndDesks(eastBldg, { variant: 'kotatsuLow', x: 9.40, y: 2.50, z: -5.30, ry: 0.03, seed: 229, weathering: 0.54 }).root;
-for (let i = 0; i < 3; i++) book(eastKotatsuLow, -0.22 + i * 0.20, 0.365, (i % 2 ? 0.04 : -0.04), range(-0.2, 0.2));
-HKProps.buildShelvingAndStorage(eastBldg, { variant: 'bookshelf', x: 10.75, y: 4.40, z: -5.79, ry: 0,           seed: 225, weathering: 0.58 });
-HKProps.buildShelvingAndStorage(eastBldg, { variant: 'bookshelf', x:  8.21, y: 4.40, z: -2.85, ry: Math.PI / 2, seed: 226, weathering: 0.74 });
-// [随机刷新玩法] 书店三楼静态柜架内随机刷新「ひかり坂地铁 IC 通行卡」（全部置于静态书架/窗台，避免撞动课桌后卡片浮空！）
+// 2F & 3F 内饰：古書「ひかり堂」（每区块严格最多 1 座书架开启 hasKeyBook: true；全部 HKProps 标准资产）
+zone02Adopt(eastBldg, HKProps.buildShelvingAndStorage(eastBldg, { variant: 'bookshelf', hasKeyBook: true, x: 10.75, y: 2.50, z: -5.79, ry: 0,           seed: 221, weathering: 0.42 }));
+zone02Adopt(eastBldg, HKProps.buildShelvingAndStorage(eastBldg, { variant: 'bookshelf',                   x:  8.21, y: 2.50, z: -4.25, ry: Math.PI / 2, seed: 222, weathering: 0.62 }));
+zone02Adopt(eastBldg, HKProps.buildShelvingAndStorage(eastBldg, { variant: 'cabinet',                     x:  8.27, y: 2.50, z: -2.45, ry: Math.PI / 2, seed: 223, weathering: 0.50 }));
+zone02Adopt(eastBldg, HKProps.buildRetroAppliances(eastBldg,    { variant: 'deskFan',                     x:  8.27, y: 3.36, z: -2.45, ry: Math.PI / 2 - 0.25, seed: 224, weathering: 0.38 }));
+// 2F 北窗下方低矮昭和和室矮桌（HKProps kotatsuLow；桌面旧书改用 HKProps.buildCampusStationery）
+const eastKotatsuLow = zone02Adopt(eastBldg, HKProps.buildTablesAndDesks(eastBldg, { variant: 'kotatsuLow', x: 9.40, y: 2.50, z: -5.30, ry: 0.03, seed: 229, weathering: 0.54 })).root;
+for (let i = 0; i < 3; i++) {
+  zone02Adopt(eastKotatsuLow, HKProps.buildCampusStationery(eastKotatsuLow, {
+    variant: 'schoolTextbook', bookStyle: i % 4, colorIndex: i,
+    x: -0.22 + i * 0.20, y: 0.353, z: (i % 2 ? 0.04 : -0.04), ry: 0.1 - i * 0.18,
+    seed: 270 + i, weathering: 0.58, name: '和室矮桌上的旧书',
+  }));
+}
+zone02Adopt(eastBldg, HKProps.buildShelvingAndStorage(eastBldg, { variant: 'bookshelf', x: 10.75, y: 4.40, z: -5.79, ry: 0,           seed: 225, weathering: 0.58 }));
+zone02Adopt(eastBldg, HKProps.buildShelvingAndStorage(eastBldg, { variant: 'bookshelf', x:  8.21, y: 4.40, z: -2.85, ry: Math.PI / 2, seed: 226, weathering: 0.74 }));
+// 书店三楼静态柜架内随机刷新「ひかり坂地铁 IC 通行卡」（点击交互迁移至 HKOverviewInteract.registerClickTarget，零 window 全局污染）
 const subwayCardSpots = [
   { pos: V(10.52, 5.075, -5.75), name: '北侧书柜中层' },
   { pos: V(10.95, 5.395, -5.75), name: '北侧书柜上层' },
@@ -623,53 +605,86 @@ const cardBodyMat = new T.MeshPhongMaterial({ color: 0x38a38d, emissive: 0x1c6b5
 box(subwayCardG, cardBodyMat, 0, 0.015, 0, 0.16, 0.016, 0.10, true);
 box(subwayCardG, M.yellow,   -0.042, 0.025, 0, 0.036, 0.004, 0.032); // 金色IC芯片
 box(subwayCardG, M.cream,     0.028, 0.025, 0.012, 0.068, 0.004, 0.018);
-window.__subwayCard = {
-  g: subwayCardG,
-  spotName: chosenCardSpot.name,
-  collected: false,
-  collect() {
-    if (this.collected) return;
-    this.collected = true;
-    this.g.visible = false;
-    AudioEngine.gateBeep();
-    InteractionSystem.showToast(`在书店三楼（${this.spotName}）拾取了「ひかり坂地铁 IC 通行卡」！现在可以去地下车站刷卡通过 2 号闸机了。`, 4200);
-    let badge = document.getElementById('subwayCardBadge');
-    if (!badge) {
-      badge = document.createElement('div');
-      badge.id = 'subwayCardBadge';
-      badge.style.cssText = 'position:fixed;right:18px;bottom:64px;z-index:25;padding:7px 13px;border-radius:10px;background:rgba(38,94,82,0.92);color:#f7f2dc;font:600 13px/1.3 sans-serif;box-shadow:0 4px 14px rgba(0,0,0,0.28);border:1px solid rgba(152,235,212,0.45);pointer-events:none;';
-      document.body.appendChild(badge);
-    }
-    badge.textContent = '🎫 已手持：ひかり坂地铁通行卡';
-  }
-};
+let subwayCardCollected = false;
+if (window.HKOverviewInteract && typeof window.HKOverviewInteract.registerClickTarget === 'function') {
+  window.HKOverviewInteract.registerClickTarget('zone02_subwayCard', {
+    label: 'ひかり坂地铁 IC 通行卡',
+    object: subwayCardG,
+    onClick: () => {
+      if (subwayCardCollected) return false;
+      subwayCardCollected = true;
+      subwayCardG.visible = false;
+      if (typeof AudioEngine !== 'undefined' && AudioEngine.gateBeep) AudioEngine.gateBeep();
+      if (window.InteractionSystem && window.InteractionSystem.showToast) {
+        window.InteractionSystem.showToast(`在书店三楼（${chosenCardSpot.name}）拾取了「ひかり坂地铁 IC 通行卡」！现在可以去地下车站刷卡通过 2 号闸机了。`, 4200);
+      }
+      let badge = document.getElementById('subwayCardBadge');
+      if (!badge) {
+        badge = document.createElement('div');
+        badge.id = 'subwayCardBadge';
+        badge.style.cssText = 'position:fixed;right:18px;bottom:64px;z-index:25;padding:7px 13px;border-radius:10px;background:rgba(38,94,82,0.92);color:#f7f2dc;font:600 13px/1.3 sans-serif;box-shadow:0 4px 14px rgba(0,0,0,0.28);border:1px solid rgba(152,235,212,0.45);pointer-events:none;';
+        document.body.appendChild(badge);
+      }
+      badge.textContent = '🎫 已手持：ひかり坂地铁通行卡';
+      return true;
+    },
+  });
+}
 
-// 3F 阅览课桌与成套学生椅（升级为 HKProps v3.2 schoolDesk + schoolChair，全部接入 Physics3D 可撞击推动！）
-const readDesk = HKProps.buildTablesAndDesks(eastBldg, { variant: 'schoolDesk', x: 9.85, y: 4.40, z: -3.35, ry: 0.18, seed: 227, weathering: 0.55 }).root;
-const eastSchoolChair = HKProps.buildSeating(eastBldg, { variant: 'schoolChair', x: 9.76, y: 4.40, z: -2.84, ry: Math.PI + 0.18, seed: 228, weathering: 0.60 }).root;
-book(readDesk, -0.16, 0.745, -0.05, 0.3);
-sheet(readDesk, 0.16, 0.740,  0.04, 0.45, 0.18);
-// 统一导出东楼轻型可推撞/可撞翻家具清单（由 systems_core.js 接入 Physics3D.addBody，可撞翻并严禁穿墙/上楼梯！）
-window.__eastMovableFurniture = [
-  { obj: eastCafeTable,   opts: { name: '純喫茶方桌', hx: 0.44, hy: 0.36, hz: 0.32, cy: 0.36, r: 0.46, mass: 1.45, matType: 'wood', mode: 'tippable', tipThreshold: 1.05 } },
-  { obj: eastKotatsuLow,  opts: { name: '二楼和室矮桌', hx: 0.45, hy: 0.17, hz: 0.35, cy: 0.17, r: 0.48, mass: 1.35, matType: 'wood', mode: 'tippable', tipThreshold: 1.15 } },
-  { obj: eastSchoolChair, opts: { name: '三楼木学生椅', hx: 0.21, hy: 0.38, hz: 0.22, cy: 0.38, r: 0.29, mass: 0.65, matType: 'wood', mode: 'tippable', tipThreshold: 0.88 } },
+// 3F 阅览课桌与成套学生椅（HKProps schoolDesk + schoolChair）
+const readDesk = zone02Adopt(eastBldg, HKProps.buildTablesAndDesks(eastBldg, { variant: 'schoolDesk', x: 9.85, y: 4.40, z: -3.35, ry: 0.18, seed: 227, weathering: 0.55 })).root;
+const eastSchoolChair = zone02Adopt(eastBldg, HKProps.buildSeating(eastBldg, { variant: 'schoolChair', x: 9.76, y: 4.40, z: -2.84, ry: Math.PI + 0.18, seed: 228, weathering: 0.60 })).root;
+zone02Adopt(readDesk, HKProps.buildCampusStationery(readDesk, {
+  variant: 'schoolTextbook', bookStyle: 1, colorIndex: 2,
+  x: -0.16, y: 0.734, z: -0.05, ry: 0.3,
+  seed: 273, weathering: 0.60, name: '阅览课桌上的翻开课本',
+}));
+zone02Adopt(readDesk, HKProps.buildCleaningAndPaper(readDesk, {
+  variant: 'newspaper', x: 0.16, y: 0.735, z: 0.04, ry: 0.45,
+  scale: 0.56, seed: 274, weathering: 0.66, name: '阅览课桌上的旧报纸',
+}));
+// 2F/3F 散落旧课本与泛黄报纸（全部 HKProps 静态资产，零低模纸片）
+const eastFloorLitter = [
+  { kind: 'book',      x:  8.75, y: 2.48, z: -4.35, ry:  0.40, seed: 276 },
+  { kind: 'book',      x: 12.65, y: 2.48, z: -3.65, ry:  1.20, seed: 277 },
+  { kind: 'newspaper', x: 11.35, y: 2.48, z: -4.95, ry:  0.70, seed: 278 },
+  { kind: 'book',      x:  9.35, y: 4.38, z: -4.75, ry: -0.30, seed: 279 },
+  { kind: 'newspaper', x: 12.25, y: 4.38, z: -4.35, ry:  1.50, seed: 280 },
+  { kind: 'book',      x: 12.75, y: 4.38, z: -2.25, ry:  0.75, seed: 281 },
 ];
-for (let i = 0; i < 16; i++) {
-  const lv = i < 8 ? 2.52 : 4.42;
-  const px = range(8.3, 13.0), pz = range(-5.2, -1.6);
-  if (i % 3) sheet(eastBldg, px, lv + 0.01, pz, range(0, TAU), range(0.12, 0.20));
-  else book(eastBldg, px, lv + 0.03, pz, range(0, TAU));
+for (const lit of eastFloorLitter) {
+  if (lit.kind === 'book') {
+    zone02Adopt(eastBldg, HKProps.buildCampusStationery(eastBldg, {
+      variant: 'schoolTextbook', bookStyle: lit.seed % 4, colorIndex: lit.seed % 5,
+      x: lit.x, y: lit.y, z: lit.z, ry: lit.ry, seed: lit.seed, weathering: 0.64, name: '散落的旧课本',
+    }));
+  } else {
+    zone02Adopt(eastBldg, HKProps.buildCleaningAndPaper(eastBldg, {
+      variant: 'newspaper', x: lit.x, y: lit.y, z: lit.z, ry: lit.ry,
+      scale: 0.58, seed: lit.seed, weathering: 0.68, name: '泛黄的旧报纸',
+    }));
+  }
 }
-// 3F 窗帘与攀附藤蔓（使用本区私有蕨类缓冲，杜绝跨区合批！）
+// 3F 窗帘与攀附藤蔓（藤蔓改由 HKProps.buildWallVinesAndIvy 原版资产）
 linen(8.12, 5.95, -4.65, 0.64, 1.32, Math.PI / 2, 2.4, 0);
-ivy(8.0, 6.18, -1.6, [[0, 0, 0], [0.2, -0.45, 0.15], [0.35, -1.2, 0.25], [0.22, -2.3, 0.20], [0.45, -3.5, 0.30]], 0.17, 0.22, true, V(0, 0.2, 1), eastBldg);
-ivy(12.2, 6.15, -2.3, [[0, 0, 0], [0.15, -0.5, 0.1], [-0.1, -1.3, 0.18], [0.2, -2.1, 0.12]], 0.15, 0.18, true, V(0.1, 0.2, 1), eastBldg);
-const eastShopLeaves = foliageBuffer();
-for (const [fx, fy, fz, fs] of [[8.4, 2.52, -0.8, 0.48], [12.9, 4.42, -1.9, 0.52], [12.6, 6.20, -3.4, 0.50], [8.3, 0.40, 0.85, 0.55]]) {
-  fern(fx, fy, fz, fs, eastShopLeaves, eastBldg);
+zone02Adopt(eastBldg, HKProps.buildWallVinesAndIvy(eastBldg, {
+  variant: 'hangingCurtain', x: 7.80, y: 2.65, z: -1.60, ry: -Math.PI / 2,
+  scale: 0.92, seed: 147, weathering: 0.70, name: '书店西墙垂藤',
+}));
+zone02Adopt(eastBldg, HKProps.buildWallVinesAndIvy(eastBldg, {
+  variant: 'wallClimber', x: 13.68, y: 2.50, z: -2.30, ry: Math.PI / 2,
+  scale: 0.86, seed: 148, weathering: 0.76, name: '书店东墙攀藤',
+}));
+// 店内外低模蕨类迁移为 HKProps.buildGroundFlora 标准蕨类/苔藓
+for (const [idx, [fx, fy, fz, fs, fv]] of [
+  [8.40, 0.32, -0.80, 0.48, 'fern'], [12.90, 4.38, -1.90, 0.52, 'fern'],
+  [8.30, 0.32,  0.85, 0.42, 'fern'], [12.55, 2.48, -3.40, 0.46, 'moss'],
+].entries()) {
+  zone02Adopt(eastBldg, HKProps.buildGroundFlora(eastBldg, {
+    variant: fv, x: fx, y: fy, z: fz, ry: idx * 1.1, scale: fs,
+    seed: 157 + idx, weathering: 0.66, name: fv === 'fern' ? '室内角落蕨类' : '楼板墙角苔藓',
+  }));
 }
-flushLeaves(eastShopLeaves, leafM, eastBldg);
 
 // ============================================================================
 // 2B. [归位至 #2] 北东地下秘境 2：純喫茶&旧书店秘密地下室 (x: 7.95..13.55, z: -7.25..1.10)
@@ -715,68 +730,87 @@ taper(baseG, M.rootDark, [[8.10, -2.35, -5.45], [8.24, -3.15, -5.10], [8.45, -3.
 taper(baseG, M.root,     [[8.10, -1.45, -4.25], [8.85, -1.12, -4.10], [9.85, -1.10, -4.35], [10.65, -1.18, -4.12]], [0.095, 0.075, 0.055, 0.03], { sides: 6, steps: 12 });
 taper(baseG, M.rootDark, [[8.10, -3.45, -4.15], [8.45, -3.68, -3.85], [8.68, -4.12, -3.55], [9.15, -4.19, -3.25]], [0.08, 0.06, 0.04, 0.02], { sides: 6, steps: 10 });
 taper(baseG, M.root,     [[8.10, -2.05, -2.35], [8.48, -2.25, -2.20], [8.56, -3.15, -1.95], [8.65, -4.18, -1.65]], [0.07, 0.055, 0.04, 0.02], { sides: 6, steps: 10 });
-ivy(8.22, -1.25, -5.45, [[0,0,0],[0.12,-0.55,-0.08],[0.08,-1.35,0.06],[0.18,-2.15,-0.04]], 0.15, 0.16, true, V(1, 0.1, 0.2), baseG);
-ivy(9.75, -1.12, -4.15, [[0,0,0],[0.06,-0.45,0.08],[-0.08,-1.05,0.04],[0.05,-1.55,-0.06]], 0.13, 0.14, true, V(0, 0.1, -1), baseG);
-ivy(12.95, -0.95, -4.95, [[0,0,0],[-0.08,-0.65,0.10],[0.06,-1.55,0.05],[-0.05,-2.45,-0.08]], 0.14, 0.15, true, V(-1, 0.1, 0), baseG);
-ivy(10.65, -1.15,  0.65, [[0,0,0],[-0.15,-0.55,-0.08],[0.10,-1.35,-0.05],[-0.08,-2.05,-0.10]], 0.15, 0.16, true, V(0, 0.1, -1), baseG);
-for (const [mx, my, mz, ms] of [
-  [8.65, -4.18, -5.45, 0.42], [9.15, -4.18, -4.95, 0.34], [8.55, -4.18, -3.75, 0.32],
-  [12.35, -4.18, -4.55, 0.30], [11.45, -4.18, -2.55, 0.28], [10.65, -4.18, -0.15, 0.35],
-  [8.22, -3.00, -5.35, 0.24], [9.65, -1.15, -4.15, 0.22]
-]) moss(mx, my, mz, ms, baseG);
-const baseLeaves = foliageBuffer();
-for (const [fx, fz, fs] of [[8.52, -5.65, 0.46], [9.18, -5.85, 0.38], [8.48, -3.35, 0.42], [12.75, -5.25, 0.44], [11.15, -0.35, 0.40]]) {
-  fern(fx, -4.20, fz, fs, baseLeaves, baseG);
+zone02Adopt(baseG, HKProps.buildWallVinesAndIvy(baseG, { variant: 'wallClimber',  x:  8.16, y: -4.22, z: -4.95, ry:  Math.PI / 2, scale: 0.82, seed: 161, weathering: 0.72, name: '地下室西墙攀藤' }));
+zone02Adopt(baseG, HKProps.buildWallVinesAndIvy(baseG, { variant: 'wallClimber',  x:  9.75, y: -4.22, z:  0.94, ry:  Math.PI,     scale: 0.74, seed: 162, weathering: 0.76, name: '地下室南墙攀藤' }));
+zone02Adopt(baseG, HKProps.buildWallVinesAndIvy(baseG, { variant: 'cornerWrap',   x: 13.36, y: -4.22, z: -4.55, ry: -Math.PI / 2, scale: 0.78, seed: 163, weathering: 0.74, name: '地下室东墙转角藤' }));
+zone02Adopt(baseG, HKProps.buildWallVinesAndIvy(baseG, { variant: 'wallClimber',  x: 11.45, y: -4.22, z:  0.94, ry:  Math.PI,     scale: 0.66, seed: 164, weathering: 0.78, name: '地下室南墙西藤' }));
+for (const [idx, [mx, mz, ms]] of [
+  [8.65, -5.45, 0.44], [9.15, -4.95, 0.38], [8.55, -3.75, 0.36],
+  [12.35, -4.55, 0.34], [11.45, -2.55, 0.32], [10.65, -0.15, 0.38],
+].entries()) {
+  zone02Adopt(baseG, HKProps.buildGroundFlora(baseG, {
+    variant: 'moss', x: mx, y: -4.22, z: mz, ry: idx * 0.9, scale: ms,
+    seed: 165 + idx, weathering: 0.70, name: '地下室潮苔',
+  }));
 }
-flushLeaves(baseLeaves, leafM, baseG);
-// 地下室荧光蘑菇群（升级为 HKProps v3.2 bioMushrooms，自带 trigger 穿过摇曳交互！）
-HKProps.buildBioMushrooms(baseG, { variant: 'shelfCluster', x: 8.48, y: -4.22, z: -5.38, ry: 0.5, seed: 247, weathering: 0.70 });
-HKProps.buildBioMushrooms(baseG, { variant: 'ringCap',      x: 8.78, y: -4.22, z: -4.85, ry: 1.2, seed: 248, weathering: 0.75 });
+for (const [idx, [fx, fz, fs]] of [
+  [8.52, -5.65, 0.46], [9.18, -5.85, 0.38], [8.48, -3.35, 0.42],
+  [12.75, -5.25, 0.44], [11.15, -0.35, 0.40],
+].entries()) {
+  zone02Adopt(baseG, HKProps.buildGroundFlora(baseG, {
+    variant: 'fern', x: fx, y: -4.22, z: fz, ry: idx * 1.05, scale: fs,
+    seed: 171 + idx, weathering: 0.68, name: '地下室耐阴蕨类',
+  }));
+}
+// 地下室荧光蘑菇群（HKProps bioMushrooms，自带 trigger 穿过摇曳交互！）
+zone02Adopt(baseG, HKProps.buildBioMushrooms(baseG, { variant: 'cluster', x: 8.48, y: -4.22, z: -5.38, ry: 0.5, seed: 247, weathering: 0.70 }));
+zone02Adopt(baseG, HKProps.buildBioMushrooms(baseG, { variant: 'cluster', x: 8.78, y: -4.22, z: -4.85, ry: 1.2, seed: 258, weathering: 0.75 }));
 line(baseG, [[8.15, -1.85, -4.85], [8.15, -2.35, -4.55], [8.15, -2.75, -4.70], [8.15, -3.20, -4.35]]);
 line(baseG, [[10.85, -1.45, 0.91], [11.15, -1.85, 0.91], [10.95, -2.35, 0.91]]);
-for (let i = 0; i < 6; i++) sheet(baseG, range(8.6, 11.8), -4.19, range(-5.6, -1.8), range(0, TAU), range(0.14, 0.22));
+// 散落废纸堆改由 HKProps.buildCleaningAndPaper('newspaper') 原版旧报纸铺地
+for (const [idx, [nx, nz, nry]] of [
+  [8.95, -4.85, 0.35], [10.20, -5.35, 1.15], [11.35, -3.10, -0.42], [12.25, -4.45, 0.78],
+].entries()) {
+  zone02Adopt(baseG, HKProps.buildCleaningAndPaper(baseG, {
+    variant: 'newspaper', x: nx, y: -4.22, z: nz, ry: nry,
+    scale: 0.56, seed: 176 + idx, weathering: 0.72, name: '地下室受潮旧报纸',
+  }));
+}
 
 // 4) 后墙（南墙 z=+0.72）双联昭和书架 + 斜靠木梯 + 东墙可开合工业配电箱 + 南墙昭和大摆钟（HKProps v3.2）
-HKProps.buildShelvingAndStorage(baseG, { variant: 'bookshelf', x:  9.55, y: -4.22, z: 0.72, ry: Math.PI, seed: 231, weathering: 0.48 });
-HKProps.buildShelvingAndStorage(baseG, { variant: 'bookshelf', x: 11.75, y: -4.22, z: 0.72, ry: Math.PI, seed: 232, weathering: 0.70 });
+zone02Adopt(baseG, HKProps.buildShelvingAndStorage(baseG, { variant: 'bookshelf', x:  9.55, y: -4.22, z: 0.72, ry: Math.PI, seed: 231, weathering: 0.48 }));
+zone02Adopt(baseG, HKProps.buildShelvingAndStorage(baseG, { variant: 'bookshelf', x: 11.75, y: -4.22, z: 0.72, ry: Math.PI, seed: 232, weathering: 0.70 }));
 const libLadder = group(baseG, 10.65, -4.22, 0.15);
 libLadder.rotation.x = 0.24;
 for (const lx of [-0.22, 0.22]) box(libLadder, EM.trimWood, lx, 1.15, 0, 0.045, 2.30, 0.055);
 for (let r = 0; r < 7; r++) box(libLadder, EM.darkWood, 0, 0.28 + r * 0.30, 0, 0.44, 0.035, 0.05);
-HKProps.buildPipesAndValves(baseG, { variant: 'breakerBox', x: 13.18, y: -4.22, z: -5.85, ry: -Math.PI / 2, seed: 233, weathering: 0.78 });
+zone02Adopt(baseG, HKProps.buildPipesAndValves(baseG, { variant: 'breakerBox', x: 13.18, y: -4.22, z: -5.85, ry: -Math.PI / 2, seed: 233, weathering: 0.78 }));
 plaque(baseG, 0.72, 0.98, 13.36, -2.25, -3.85, vintagePrint('珈琲工房', 'ひかり自家焙煎', '#e8d8b2', '#4c3224', true, 220, 300)).rotation.y = -Math.PI / 2;
 plaque(baseG, 0.72, 0.98,  8.18, -2.25, -3.65, vintagePrint('古書 ひかり堂', '稀覯本・文学全集', '#dfd8c0', '#2f5348', true, 220, 300)).rotation.y = Math.PI / 2;
-HKProps.buildRetroAppliances(baseG, { variant: 'wallClock', x: 10.65, y: -1.68, z: 0.89, ry: Math.PI, seed: 234, weathering: 0.42 });
+zone02Adopt(baseG, HKProps.buildRetroAppliances(baseG, { variant: 'wallClock', x: 10.65, y: -1.68, z: 0.89, ry: Math.PI, seed: 234, weathering: 0.42 }));
 
-// 5) 东侧储藏角：2 只昭和橡木酒桶 + 3 只真中空货箱（木箱/啤酒筐/翻盖纸箱，保留 baseCrates 数组引用！）+ 珈琲豆麻袋堆
-HKProps.buildCratesAndBoxes(baseG, { variant: 'oakBarrel', x: 12.35, y: -4.16, z: -2.85, ry:  0.08, seed: 235, weathering: 0.52 });
-HKProps.buildCratesAndBoxes(baseG, { variant: 'oakBarrel', x: 11.45, y: -4.16, z: -2.65, ry: -0.12, seed: 236, weathering: 0.68 });
-for (const [bx, by, bz, ry] of [[12.42, -3.96, -4.35, 0.08], [11.78, -3.96, -4.42, -0.10], [12.10, -3.64, -4.38, 0.04]]) {
-  const bag = rounded(baseG, M.oak, bx, by, bz, 0.62, 0.32, 0.44, 0.09);
-  bag.rotation.y = ry;
+// 5) 东侧储藏角：2 只昭和橡木酒桶 + 3 只真中空货箱 + 珈琲豆麻袋堆（全部 HKProps 标准资产）
+zone02Adopt(baseG, HKProps.buildCellarStorageItems(baseG, { variant: 'standingBarrel', x: 12.35, y: -4.22, z: -2.85, ry:  0.08, seed: 235, weathering: 0.52, name: '昭和橡木酒桶' }));
+zone02Adopt(baseG, HKProps.buildCellarStorageItems(baseG, { variant: 'standingBarrel', x: 11.45, y: -4.22, z: -2.65, ry: -0.12, seed: 236, weathering: 0.68, name: '昭和橡木酒桶' }));
+zone02Adopt(baseG, HKProps.buildCellarStorageItems(baseG, { variant: 'burlapSack', x: 12.42, y: -4.22, z: -4.35, ry:  0.08, seed: 180, weathering: 0.60, name: '珈琲豆麻袋' }));
+zone02Adopt(baseG, HKProps.buildCellarStorageItems(baseG, { variant: 'burlapSack', x: 11.78, y: -4.22, z: -4.42, ry: -0.10, seed: 181, weathering: 0.66, name: '珈琲豆麻袋' }));
+zone02Adopt(baseG, HKProps.buildCellarStorageItems(baseG, { variant: 'burlapSack', x: 12.10, y: -3.82, z: -4.38, ry:  0.04, seed: 182, weathering: 0.58, name: '堆叠珈琲豆麻袋' }));
+zone02Adopt(baseG, HKProps.buildCratesAndBoxes(baseG, { variant: 'woodCrate',  x: 12.55, y: -4.22, z: -1.55, ry:  0.12, seed: 237, weathering: 0.62 }));
+zone02Adopt(baseG, HKProps.buildCratesAndBoxes(baseG, { variant: 'beerCrate',  x: 11.78, y: -4.22, z: -1.52, ry: -0.18, seed: 238, weathering: 0.56 }));
+zone02Adopt(baseG, HKProps.buildCratesAndBoxes(baseG, { variant: 'cardboardBox', x: 8.65, y: -4.22, z: -3.55, ry: 0.15, seed: 239, weathering: 0.72 }));
+
+// 6) 西侧古书修复书房（HKProps 书架 + 带台虎钳双抽屉工作台 + 银行家绿罩台灯 + 真空管收音机 + 靠背木椅！）
+zone02Adopt(baseG, HKProps.buildShelvingAndStorage(baseG, { variant: 'bookshelf', x: 8.36, y: -4.22, z: -2.15, ry: Math.PI / 2, seed: 240, weathering: 0.60 }));
+const workBench = zone02Adopt(baseG, HKProps.buildTablesAndDesks(baseG, { variant: 'workBench', x: 9.75, y: -4.22, z: -4.55, ry: 0, seed: 241, weathering: 0.55 })).root;
+// 工作台桌面顶高度 y = -4.22 + 0.95 = -3.27，精准放置台灯与复古收音机（0 悬空！）
+zone02Adopt(baseG, HKProps.buildRetroAppliances(baseG, { variant: 'bankerLamp', x: 10.22, y: -3.27, z: -4.42, ry: -0.35, seed: 242, weathering: 0.25 }));
+zone02Adopt(baseG, HKProps.buildRetroAppliances(baseG, { variant: 'woodRadio',  x:  9.28, y: -3.27, z: -4.72, ry:  0.22, seed: 243, weathering: 0.35 }));
+zone02Adopt(baseG, HKProps.buildSeating(baseG, { variant: 'woodChair', x: 9.75, y: -4.22, z: -3.72, ry: Math.PI + 0.22, seed: 244, weathering: 0.58 }));
+// 工作台旁散落旧课本堆（HKProps.buildCampusStationery 原版书本，逐层叠放）
+for (let i = 0; i < 3; i++) {
+  zone02Adopt(baseG, HKProps.buildCampusStationery(baseG, {
+    variant: 'schoolTextbook', bookStyle: i % 4, colorIndex: i,
+    x: 10.85 + (i % 2 ? 0.025 : -0.02), y: -4.22 + i * 0.03, z: -4.35,
+    ry: -0.18 + i * 0.2, seed: 183 + i, weathering: 0.68, name: '古书修复散落旧课本',
+  }));
 }
-plaque(baseG, 0.44, 0.22, 12.10, -3.64, -4.61, vintagePrint('珈琲豆', 'MOCHA', '#ccb288', '#4a3222', false, 160, 80)).rotation.y = Math.PI;
-const baseCrates = [
-  HKProps.buildCratesAndBoxes(baseG, { variant: 'woodCrate', x: 12.55, y: -4.16, z: -1.55, ry:  0.12, seed: 237, weathering: 0.62 }).root,
-  HKProps.buildCratesAndBoxes(baseG, { variant: 'beerCrate', x: 11.78, y: -4.16, z: -1.52, ry: -0.18, seed: 238, weathering: 0.56 }).root,
-];
 
-// 6) 西侧古书修复书房（HKProps v3.2 书架 + 带台虎钳双抽屉工作台 + 银行家绿罩台灯 + 真空管收音机 + 靠背木椅！）
-HKProps.buildShelvingAndStorage(baseG, { variant: 'bookshelf', x: 8.36, y: -4.22, z: -2.15, ry: Math.PI / 2, seed: 240, weathering: 0.60 });
-const workBench = HKProps.buildTablesAndDesks(baseG, { variant: 'workBench', x: 9.75, y: -4.22, z: -4.55, ry: 0, seed: 241, weathering: 0.55 }).root;
-// 工作台桌面顶高度 y = -4.22 + 0.866 = -3.354，精准放置台灯与复古收音机（0 悬空！）
-HKProps.buildRetroAppliances(baseG, { variant: 'bankerLamp', x: 10.22, y: -3.354, z: -4.42, ry: -0.35, seed: 242, weathering: 0.25 });
-HKProps.buildRetroAppliances(baseG, { variant: 'woodRadio',  x:  9.28, y: -3.354, z: -4.72, ry:  0.22, seed: 243, weathering: 0.35 });
-const bChair = HKProps.buildSeating(baseG, { variant: 'woodChair', x: 9.75, y: -4.22, z: -3.72, ry: Math.PI + 0.22, seed: 244, weathering: 0.58 }).root;
-for (let i = 0; i < 6; i++) book(baseG, 10.85 + range(-0.04, 0.04), -4.18 + i * 0.06, -4.35 + range(-0.04, 0.04), range(-0.22, 0.22));
-baseCrates.push(HKProps.buildCratesAndBoxes(baseG, { variant: 'cardboardBox', x: 8.65, y: -4.22, z: -3.55, ry: 0.15, seed: 239, weathering: 0.72 }).root);
-
-// 7) 双盏搪瓷绿罩吊灯（升级为 HKProps v3.2 pendantLamp，贴地下室顶板 y=-0.96）+ 生物微光补光
-HKProps.buildRetroAppliances(baseG, { variant: 'pendantLamp', noWallSwitch: true, x:  9.75, y: -0.96, z: -4.45, ry: 0, seed: 245, weathering: 0.30 });
-HKProps.buildRetroAppliances(baseG, { variant: 'pendantLamp', noWallSwitch: true, x: 11.95, y: -0.96, z: -3.65, ry: 0, seed: 246, weathering: 0.80 });
+// 7) 双盏搪瓷绿罩吊灯（HKProps pendantLamp，贴地下室顶板 y=-0.96）+ 生物微光补光
+zone02Adopt(baseG, HKProps.buildRetroAppliances(baseG, { variant: 'pendantLamp', noWallSwitch: true, x:  9.75, y: -0.96, z: -4.45, ry: 0, seed: 245, weathering: 0.30 }));
+zone02Adopt(baseG, HKProps.buildRetroAppliances(baseG, { variant: 'pendantLamp', noWallSwitch: true, x: 11.95, y: -0.96, z: -3.65, ry: 0, seed: 246, weathering: 0.80 }));
 const basementLight = new T.PointLight(0x7ef5d8, 0.8, 10.5, 1.5);
 basementLight.position.set(9.1, -3.15, -4.85);
-scene.add(basementLight);
+window.HKRuntime.zoneAssembly.registerZoneLight(baseG, basementLight, { zoneId: '02_east_shops' });
 
 // 2C. [归位至 #2] 东侧积水马路白鹭（在 x: 9.0..13.6, z: 2.5..6.3 自主漫步/啄水/理羽）+ 书店破屋顶光束
 const egret = moving(effects, 11.4, 0.04, 4.90);
@@ -897,8 +931,7 @@ if (typeof lightShaft === 'function') {
 if (window.HikarizakaZoneAPI && typeof window.HikarizakaZoneAPI.onPostCoreReady === 'function') {
   window.HikarizakaZoneAPI.onPostCoreReady('02_east_shops', () => {
     const WP = window.__WP2;
-    const sculptedRock = window.__sculptedRock2;
-    if (!WP || !sculptedRock) return;
+    if (!WP) return;
     const culX = 11.40, culR = 0.625, culFloorY = -2.95, culCenterY = culFloorY + culR;
     const bnG = group(baseG, 0, 0, 0, '地下室北墙与涵管入口细节');
     const wSh = new T.Shape();
@@ -916,11 +949,14 @@ if (window.HikarizakaZoneAPI && typeof window.HikarizakaZoneAPI.onPostCoreReady 
     cylinder(bnG, WP.rustMetal, [8.15, -1.55, -7.05], [13.35, -1.55, -7.05], 0.048, 8);
     cylinder(bnG, WP.ironDark,  [8.15, -1.85, -7.06], [10.45, -1.85, -7.06], 0.036, 8);
     // 地下室北墙管阀（升级为 HKProps v3.2 valveAssembly，手轮可交互旋转！）
-    HKProps.buildPipesAndValves(bnG, { variant: 'valveAssembly', x: 9.25, y: -4.22, z: -6.88, ry: 0, seed: 249, weathering: 0.82 });
+    zone02Adopt(bnG, HKProps.buildPipesAndValves(bnG, { variant: 'valveAssembly', x: 9.25, y: -4.22, z: -6.88, ry: 0, seed: 249, weathering: 0.82 }));
     taper(bnG, M.rootDark, [[8.30, -1.10, -7.06], [8.55, -2.20, -6.98], [8.35, -3.55, -6.95], [8.65, -4.22, -6.80]], [0.09, 0.065, 0.045, 0.02], { sides: 6 });
-    for (const [mx, my, mz, mr] of [[8.42, -3.85, -6.95, 0.08], [8.58, -4.08, -6.88, 0.065], [10.22, -3.95, -7.02, 0.07]]) {
-      cylinder(bnG, glowStemMat, [mx, my - 0.08, mz], [mx, my, mz], mr * 0.28, 6);
-      ellipsoid(bnG, glowMushroomMat, mx, my + mr * 0.25, mz, mr, mr * 0.52, mr, smoothStone);
+    // 北墙根荧光菌菇群（HKProps.bioMushrooms 原版）
+    for (const [idx, [mx, mz]] of [[8.42, -6.92], [8.66, -6.86], [10.22, -6.96]].entries()) {
+      zone02Adopt(bnG, HKProps.buildBioMushrooms(bnG, {
+        variant: 'cluster', x: mx, y: -4.22, z: mz,
+        ry: idx * 0.9, seed: 286 + idx, weathering: 0.76, name: '北墙根荧光菌菇',
+      }));
     }
     for (const hy of [culCenterY - 0.26, culCenterY + 0.26]) {
       box(bnG, WP.rustMetal, culX - culR - 0.06, hy, -7.08, 0.14, 0.10, 0.12, true).rotation.z = 0.22;
@@ -934,11 +970,14 @@ if (window.HikarizakaZoneAPI && typeof window.HikarizakaZoneAPI.onPostCoreReady 
       const sa = sp * Math.PI * 0.5;
       cylinder(fallenHatchG, WP.rustMetal, [0.06, 0.18, 0], [0.06 + Math.cos(sa) * 0.21, 0.18, Math.sin(sa) * 0.21], 0.015, 5);
     }
-    sculptedRock(bnG, 10.22, -4.16, -6.38, 0.34, 0.18, 0.28, 31, M.broken, 0.6);
+    zone02Adopt(bnG, HKProps.buildLandscapeRocks(bnG, {
+      variant: 'rubbleStone', x: 10.22, y: -4.22, z: -6.38, ry: 0.6,
+      scale: 0.82, seed: 171, weathering: 0.88, name: '涵管口碎岩',
+    }));
     for (let st = 0; st < 3; st++) {
       const sy = -4.25 + (st + 1) * 0.42;
       box(bnG, WP.stoneMoss, culX, -4.25 + (sy + 4.25) * 0.5, -6.38 - st * 0.36, 1.38, sy + 4.25, 0.38, true);
     }
   });
 }
-
+})();

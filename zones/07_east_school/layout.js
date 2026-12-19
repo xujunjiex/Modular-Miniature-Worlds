@@ -1,11 +1,88 @@
 // [SOURCE_SLICE L23553..L25947]
-// =========================================================================
-// [PHASE 2 - ROUND 2] 22项微精修终极版：零闪烁操场、精准对接石板路、真实3D同步机械时钟、精工水龙头瓷砖池与L型昭和分校
-// =========================================================================
-(function buildPhase2Round2() {
-  const EP = window.__EP;
-  const WP = window.__WP2;
-  const sX0 = 19.50, sX1 = 35.50, sW = sX1 - sX0, sCX = (sX0 + sX1) * 0.5;
+(() => {
+  'use strict';
+
+  // ---------------------------------------------------------------------------
+  // Zone-07 self-contained overview module:
+  //   - strict IIFE with zero top-level global pollution (only the eastFloorY
+  //     compat floor bridge consumed by core overview collider_registry / wildlife)
+  //   - local eastScene / eastDynamic groups (never depends on zone 06 globals)
+  //   - local material fallbacks so split preview_07_east_school.html boots alone
+  //   - ZERO dynamic rigid bodies / FP hooks / legacy global exports
+  // ---------------------------------------------------------------------------
+  const EP = window.__EP || {
+    plaster: toon(0xe8e0cb, { paint: 'stucco' }), plasterDmg: toon(0xcfc5ad, { paint: 'stucco' }),
+    cedar: toon(0x96704b, { paint: 'wood' }), cedarDark: toon(0x63452b, { paint: 'wood' }),
+    cedarLite: toon(0xb48e66, { paint: 'wood' }),
+    tinGreen: toon(0x749483, { paint: 'roof' }), tinDark: toon(0x557062, { paint: 'roof' }),
+    tinRust: toon(0x8f5236, { paint: 'rust', noSnow: true }),
+    brickRed: toon(0x9e5340, { paint: 'stone' }), brickDark: toon(0x753b2c, { paint: 'stone' }),
+    ginkgo: toon(0xd8bf48, { paint: 'foliage' }),
+    fenceWire: toon(0x5a6362, { paint: 'metal', noSnow: true }),
+    flowerW: toon(0xf8f3e2), flowerY: toon(0xf0c94d), flowerP: toon(0xe496a8),
+    tireRed: toon(0xa64e44, { paint: 'metal' }), tireYel: toon(0xc69d46, { paint: 'metal' }), tireBlu: toon(0x4d738a, { paint: 'metal' }),
+  };
+  const WP = window.__WP2 || {
+    ironDark: toon(0x3a4042, { paint: 'metal', noSnow: true }),
+    stone: toon(0x969388, { paint: 'stone' }), stoneMoss: toon(0x748662, { paint: 'stone' }),
+    terrain: new T.MeshToonMaterial({ vertexColors: true, gradientMap: toonRamp, side: T.DoubleSide }),
+  };
+
+  const eastScene = group(world, 0, 0, 0, '东侧校园_静态');
+  const eastDynamic = group(world, 0, 0, 0, '东侧校园_动态');
+  staticRoots.push(eastScene);
+
+  function zone07RegisterShellBox(boxDef) {
+    const raw = { x0: boxDef.x0, x1: boxDef.x1, y0: boxDef.y0, y1: boxDef.y1, z0: boxDef.z0, z1: boxDef.z1 };
+    const za = window.HKRuntime && window.HKRuntime.zoneAssembly;
+    const arr = (window.Physics3D && Array.isArray(window.Physics3D.staticBoxes))
+      ? window.Physics3D.staticBoxes
+      : ((window.Hikarizaka && window.Hikarizaka.Physics3D && Array.isArray(window.Hikarizaka.Physics3D.staticBoxes))
+        ? window.Hikarizaka.Physics3D.staticBoxes : null);
+    if (za && typeof za.registerStaticBox === 'function' && arr) {
+      const res = za.registerStaticBox(arr, raw, { role: boxDef.role || 'arch_wall' });
+      if (res && res.ok) return res;
+    }
+    if (window.HikarizakaZoneAPI && typeof window.HikarizakaZoneAPI.registerStaticBox === 'function') {
+      return window.HikarizakaZoneAPI.registerStaticBox(raw, { role: boxDef.role || 'arch_wall', id: boxDef.id });
+    }
+    if (window.HikarizakaZoneAPI && typeof window.HikarizakaZoneAPI.registerStaticBoxes === 'function') {
+      window.HikarizakaZoneAPI.registerStaticBoxes([raw]);
+    }
+    return { ok: true };
+  }
+
+  function zone07Adopt(parent, built) {
+    const root = built && built.root ? built.root : built;
+    if (!root) return built;
+    const propSource = (root.userData && root.userData.propSource) || `zone07/${root.name || 'prop'}`;
+    if (window.HKRuntime && window.HKRuntime.zoneAssembly && typeof window.HKRuntime.zoneAssembly.placeProp === 'function') {
+      window.HKRuntime.zoneAssembly.placeProp(parent, root, {
+        x: root.position ? root.position.x : 0,
+        y: root.position ? root.position.y : 0,
+        z: root.position ? root.position.z : 0,
+        yaw: root.rotation ? root.rotation.y : 0,
+        propSource,
+        groundMode: 'preserve',
+        skipClearance: true,
+      });
+    } else if (window.HKRuntime && window.HKRuntime.zoneAssembly && typeof window.HKRuntime.zoneAssembly.stampPropSourceDeep === 'function') {
+      window.HKRuntime.zoneAssembly.stampPropSourceDeep(root, propSource);
+    }
+    if (window.HKRuntime && window.HKRuntime.lifecycle && typeof window.HKRuntime.lifecycle.registerProp === 'function') {
+      const lc = window.HKRuntime.lifecycle;
+      if (typeof lc.getRecord !== 'function' || !lc.getRecord(root)) {
+        lc.registerProp(root, { propSource });
+      }
+    }
+    return built;
+  }
+
+  // =========================================================================
+  // [PHASE 2 - ROUND 2] L型昭和分校・操场・兔笼・植被 (pure static HKProps SSOT)
+  // =========================================================================
+  (function buildPhase2Round2() {
+    const sX0 = 19.50, sX1 = 35.50, sW = sX1 - sX0, sCX = (sX0 + sX1) * 0.5;
   const sZ0 = -7.25, sZ1 = 25.50, sD = sZ1 - sZ0, sCZ = (sZ0 + sZ1) * 0.5;
 
   // 1) L型外扩校园基座 + 真正向内凹陷的暗腔地下剖面
@@ -95,20 +172,16 @@
     const ln = mesh(new T.PlaneGeometry(0.11, cl), chalkMat, eastScene, false, false);
     ln.rotation.x = -Math.PI / 2; ln.position.set(cx, 0.093, cz);
   }
-  // [HKProps v3.0] 操场残损木长椅（damageMode: strippedRuin 空架散落断板，与 #4 overturned 严格去重，保持原碰撞范围与 __benchMinY）
-  const { root: fBench } = HKProps.buildParkBench(eastScene, {
+  // [HKProps v3.0] 操场残损木长椅（damageMode: strippedRuin 空架散落断板）
+  zone07Adopt(eastScene, HKProps.buildParkBench(eastScene, {
     x: 30.65, y: 0.08, z: 13.65, ry: -0.42,
     variant: 'classicIron', damageMode: 'strippedRuin', seed: 701, weathering: 0.88, name: '操场残损旧长椅',
-  });
-  eastScene.updateMatrixWorld(true);
-  window.__benchMinY = Number(new T.Box3().setFromObject(fBench).min.y.toFixed(3));
+  }));
   // [HKProps Single Source of Truth · @correct] 体育用具箱统一升级为资产库标准真中空可开合资产
-  const eqRes = HKProps.buildSportsEquipmentBox(eastScene, {
+  zone07Adopt(eastScene, HKProps.buildSportsEquipmentBox(eastScene, {
     variant: 'schoolChest', x: 33.45, y: 0.088, z: -0.15, ry: -0.18,
     seed: 730, weathering: 0.58, name: '体育用具箱',
-  });
-  const eqBox = eqRes.root;
-  window.__schoolEqBoxRoot = eqBox;
+  }));
   // 【第3批精修 #30/#31】自然不规则温润旧石板小径（干净止步于玄关踏步前，绝不穿进踏步底、绝不像麻将牌！）
   const pathPts = [
     [27.30, -6.30, 0.84, 0.56], [27.34, -5.05, 0.76, 0.52], [27.44, -3.75, 0.90, 0.58],
@@ -293,7 +366,7 @@
   box(signG, EP.cedarDark, -0.012, 0, 0, 0.028, 0.25, 0.90, true);
   box(signG, M.rust,        0.002, 0.13, 0, 0.045, 0.02, 0.92);
   plaque(signG, 0.82, 0.19, 0.008, 0, 0, vintagePrint('ひかり坂分校', 'Hikarizaka School', '#e8dec4', '#3c2d1e', false, 260, 64)).rotation.y = Math.PI / 2;
-  // 镂空铁环旧雨伞架（里边插着 1 把歪斜旧伞）+ 踏步上落单的一只旧小白室内鞋（上履き）！
+  // 镂空铁环旧雨伞架（建筑铁环架保留；旧伞改由 HKProps.buildDebrisScatter('umbrella')）
   const umbG = group(porch, 0.48, 0.0, 0.64);
   torus(umbG, WP.ironDark, 0, 0.06, 0, 0.13, 0.014, 12).rotation.x = Math.PI / 2;
   torus(umbG, WP.ironDark, 0, 0.46, 0, 0.14, 0.014, 12).rotation.x = Math.PI / 2;
@@ -301,15 +374,20 @@
     const a = k * Math.PI * 0.5;
     cylinder(umbG, WP.ironDark, [Math.cos(a) * 0.13, 0.06, Math.sin(a) * 0.13], [Math.cos(a) * 0.14, 0.46, Math.sin(a) * 0.14], 0.010, 4);
   }
-  cylinder(umbG, M.steel, [-0.04, 0.04, 0.02], [0.08, 0.72, -0.05], 0.013, 5);
-  const strayShoe = rounded(porch, M.cream, 0.92, -0.14, -0.32, 0.18, 0.055, 0.085, 0.02);
-  strayShoe.rotation.set(0.18, 0.65, -0.25);
+  zone07Adopt(scG, HKProps.buildDebrisScatter(scG, {
+    variant: 'umbrella', x: 26.60, y: 0.32, z: 13.44, ry: 0.55,
+    scale: 0.72, seed: 738, weathering: 0.70, name: '玄关雨伞架里的旧伞',
+  }));
+  // 踏步上落单的一只旧室内鞋（HKProps.buildUwabakiShoes 标准便携鞋）
+  zone07Adopt(scG, HKProps.buildUwabakiShoes(scG, {
+    variant: 'redToe', x: 27.04, y: 0.16, z: 12.48, ry: 0.65,
+    seed: 737, weathering: 0.62, name: '玄关落单的旧室内鞋（上履き）',
+  }));
   // [v66 图2修复] 昭和玄关真实上下滑轨 + 可推拉木格磨砂玻璃拉门（完全嵌合门框零穿模，[E]/点击可滑动开关！）
   box(scG, EP.cedarDark, 25.30, flY + 0.025, 12.80, 0.16, 0.045, 1.32, true); // 下木滑轨
   box(scG, EP.cedarDark, 25.30, flY + 2.085, 12.80, 0.16, 0.055, 1.32, true); // 上木滑轨
   const slideDoorG = group(scG, 25.27, flY + 0.05, 12.50, '玄关木格拉门');
   slideDoorG.userData.noMerge = true;
-  slideDoorG.userData.dynamic = true;
   // 拉门外框（左右立梃 + 上下冒头 + 中腰板）
   box(slideDoorG, EP.cedarDark, 0, 1.01, -0.34, 0.048, 2.02, 0.065, true);
   box(slideDoorG, EP.cedarDark, 0, 1.01,  0.34, 0.048, 2.02, 0.065, true);
@@ -323,19 +401,28 @@
   for (const ly of [1.10, 1.39, 1.68]) box(slideDoorG, EP.cedarDark, 0, ly, 0, 0.036, 0.024, 0.62);
   box(slideDoorG, WP.ironDark,  0.028, 0.96, 0.25, 0.016, 0.11, 0.045);
   box(slideDoorG, WP.ironDark, -0.028, 0.96, 0.25, 0.016, 0.11, 0.045);
-  const slideDoorState = { open: true, z: 12.50, targetZ: 12.50 };
-  window.__schoolSlideDoorState = slideDoorState;
-  window.__toggleSchoolSlideDoor = () => {
-    slideDoorState.open = !slideDoorState.open;
-    slideDoorState.targetZ = slideDoorState.open ? 12.48 : 12.84;
-    if (typeof showToast === 'function') showToast(slideDoorState.open ? '推开了玄关木格拉门' : '拉上了玄关木格拉门');
-  };
+  // 玄关木格拉门点击交互：迁移至 HKOverviewInteract.registerClickTarget，零 window 全局污染
+  let slideDoorOpen = true, slideDoorZ = 12.50, slideDoorTargetZ = 12.50;
+  if (window.HKOverviewInteract && typeof window.HKOverviewInteract.registerClickTarget === 'function') {
+    window.HKOverviewInteract.registerClickTarget('zone07_slideDoor', {
+      label: '玄关木格拉门',
+      object: slideDoorG,
+      onClick: () => {
+        slideDoorOpen = !slideDoorOpen;
+        slideDoorTargetZ = slideDoorOpen ? 12.48 : 12.84;
+        if (window.InteractionSystem && typeof window.InteractionSystem.showToast === 'function') {
+          window.InteractionSystem.showToast(slideDoorOpen ? '推开了玄关木格拉门' : '拉上了玄关木格拉门');
+        }
+        return true;
+      },
+    });
+  }
   let _sdLastT = 0;
   if (typeof animators !== 'undefined') animators.push((t) => {
     const dt = Math.min(0.08, Math.max(0.004, t - _sdLastT));
     _sdLastT = t;
-    slideDoorState.z += (slideDoorState.targetZ - slideDoorState.z) * Math.min(1, dt * 7.5);
-    slideDoorG.position.z = slideDoorState.z;
+    slideDoorZ += (slideDoorTargetZ - slideDoorZ) * Math.min(1, dt * 7.5);
+    slideDoorG.position.z = slideDoorZ;
   });
 
   // [v66 图2修复] 真中空 3列×3层 日式下駄箱鞋柜（挪至靠北墙 x=23.65, z=10.18 避开窗格与通道，无穿模！）
@@ -363,10 +450,10 @@
     [ 0.48, 0.735, 0.05,  0.35, 'redToe',  716],
   ];
   for (const [lx, ly, lz, ry, v, sd] of uwabakiPlacements) {
-    HKProps.buildUwabakiShoes(scG, {
+    zone07Adopt(scG, HKProps.buildUwabakiShoes(scG, {
       variant: v, x: 23.65 + lx, y: flY + ly, z: 10.20 + lz, ry,
       seed: sd, weathering: 0.45, name: v === 'blueToe' ? '蓝色胶头室内鞋（上履き）' : '红色胶头室内鞋（上履き）',
-    });
+    }));
   }
   // 缘侧木走廊荒废叙事：2 处腐朽深色破板洞 + 歪挂值日木牌 + 倒地扫帚 + 倾翻旧铁水桶 + 校铃喇叭！
   for (const [hx, hz] of [[25.88, 10.65], [25.92, 14.85]]) {
@@ -377,14 +464,14 @@
   const dutyBoard = box(scG, EP.cedarLite, 25.32, flY + 1.48, 10.75, 0.03, 0.42, 0.34, true);
   dutyBoard.rotation.x = 0.18; // 歪斜挂在走廊墙上的旧值日牌
   // [HKProps Single Source of Truth · @correct] 校舍壁挂广播号角与走廊扫帚统一替换为标准资产
-  HKProps.buildPaHornSpeaker(scG, {
+  zone07Adopt(scG, HKProps.buildPaHornSpeaker(scG, {
     variant: 'wallHorn', x: 25.36, y: flY + 2.30, z: 11.20, ry: Math.PI * 0.5,
     seed: 734, weathering: 0.58, name: '昭和校舍号角喇叭',
-  });
-  const { root: corMop } = HKProps.buildCleaningAndPaper(scG, {
+  }));
+  const { root: corMop } = zone07Adopt(scG, HKProps.buildCleaningAndPaper(scG, {
     variant: 'woodenMop', x: 25.95, y: flY + 0.08, z: 13.85, ry: 0.78,
     seed: 735, weathering: 0.65, name: '走廊倒地旧拖把',
-  });
+  }));
   corMop.rotation.order = 'YXZ';
   corMop.rotation.set(Math.PI * 0.5, 0.78, 0.0);
   corMop.updateMatrixWorld(true);
@@ -394,15 +481,13 @@
   }
   corMop.userData.hkGroundExempt = { reason: 'tipped_ruin', note: '走廊倒地木柄拖把（横向平躺于木廊地板）' };
   // [HKProps Single Source of Truth · Class 91] 清除全库最后 1 处私有 buildHollowBucket，统一接入标准中空蓝水桶
-  const { root: corBkt } = HKProps.buildUtilityBins(scG, {
+  const { root: corBkt } = zone07Adopt(scG, HKProps.buildUtilityBins(scG, {
     variant: 'hollowBucket', x: 25.96, y: flY + 0.195, z: 15.05, ry: -0.52,
     scale: 0.88, seed: 707, weathering: 0.62,
-  });
+  }));
   corBkt.name = '走廊倾翻蓝水桶';
   corBkt.userData.noMerge = true;
-  corBkt.userData.dynamic = true;
-  corBkt.userData.__hkDynamicBody = true;
-  corBkt.userData.hkGroundExempt = { reason: 'tipped_ruin', note: '走廊倾翻蓝水桶（横向侧躺可踢滚）' };
+  corBkt.userData.hkGroundExempt = { reason: 'tipped_ruin', note: '走廊倾翻蓝水桶（横向侧躺）' };
   corBkt.rotation.order = 'YXZ';
   corBkt.rotation.set(1.48, -0.52, 0.15);
   corBkt.updateMatrixWorld(true);
@@ -410,7 +495,7 @@
     const _bb = new THREE.Box3().setFromObject(corBkt);
     if (isFinite(_bb.min.y)) { corBkt.position.y += (flY - _bb.min.y); corBkt.updateMatrixWorld(true); }
   }
-  // [Unified Runtime] 走廊蓝水桶已完全交由 HKWorldUnifier + Physics3D 统一驱动，移除私有 __schoolBucket 循环
+  // 走廊蓝水桶已交由标准 HKProps 资产静态总览呈现（零私有动态循环）
 
   // 【计划4+5合并 — 模块1：真实 45° 斜沟裁剪 L 型铁皮屋顶（零互穿、两翼压条统一、掀翘锈皮、断卡下坠西檐天沟与 S 形落水管！）】
   function addRoofSlope(verts, mat, thick = 0.08) {
@@ -703,51 +788,23 @@
   cylinder(scG, EP.cedarDark, [29.45, 1.405, 20.92], [30.18, 1.405, 20.86], 0.008, 5); // 木制教鞭
   box(scG, M.red, 30.16, 1.425, 21.14, 0.12, 0.055, 0.09, false); // 粉笔纸盒
 
-  // [v66 独立多样式3D书本资产工厂] 4种独立样式（精装教科书/翻开双页练习册/错落叠放作业本/带铅笔笔记本），每本独立刚体可推动与桌沿自由落体！
-  const schoolBooks = window.__schoolBooks = [];
-  const bookCoverMats = [
-    toon(0x3b6382, { paint: 'rough' }), // 国语靛蓝
-    toon(0xb85d3b, { paint: 'rough' }), // 算数陶橘
-    toon(0x4b7454, { paint: 'rough' }), // 理科松绿
-    toon(0x8a6b48, { paint: 'rough' }), // 社会褐布
-    toon(0xc8a45c, { paint: 'rough' }), // 音乐姜黄
-  ];
-  // [HKProps Single Source of Truth · @correct] 教室书本统一升级为标准便携资产 HKProps.buildCampusStationery('schoolTextbook')
-  function buildSchoolBook(style, colIdx, x, y, z, yaw, deskRef, localDx, localDz) {
-    const bg = HKProps.buildCampusStationery(scG, {
+  // [HKProps Single Source of Truth · @correct] 教室9套静置课桌椅 + 桌面书本（纯静态总览，零动态物理队列）
+  function buildSchoolBook(style, colIdx, x, y, z, yaw, seed) {
+    zone07Adopt(scG, HKProps.buildCampusStationery(scG, {
       variant: 'schoolTextbook', bookStyle: style, colorIndex: colIdx,
-      x, y, z, ry: yaw, seed: 760 + colIdx * 7 + style, weathering: 0.45,
+      x, y, z, ry: yaw, seed, weathering: 0.45,
       name: style === 1 ? '翻开的练习册' : (style === 3 ? '笔记本与铅笔' : '昭和小学课本'),
-    }).root;
-    const hw = style === 1 ? 0.15 : 0.105;
-    const hd = style === 1 ? 0.098 : 0.08;
-    const h = style === 2 ? 0.042 : 0.034;
-    const bookObj = {
-      g: bg, x, y, z, vx: 0, vy: 0, vz: 0, yaw, vyaw: 0,
-      r: Math.max(hw, hd) * 0.95, hw, hd, h,
-      muStatic: 0.46, muKinetic: 0.30,
-      desk: deskRef, ldx: localDx, ldz: localDz, lyaw: yaw - (deskRef ? deskRef.yaw : 0),
-      fallen: false,
-    };
-    schoolBooks.push(bookObj);
-    return bookObj;
+    }));
   }
-
-  // [HKProps Single Source of Truth · @correct] 教室9套动态可推动+可[Q]推倒课桌椅 + 库仑静摩擦书本
-  const schoolPushables = window.__schoolPushables = [];
-  function attachPushableTipHandler() {}
 
   function buildSchoolDesk(dx, dz, tilt = 0, hasBag = false, idx = 0) {
     const yaw = tilt * 1.4;
-    const deskRoot = HKProps.buildTablesAndDesks(scG, {
+    const deskRoot = zone07Adopt(scG, HKProps.buildTablesAndDesks(scG, {
       x: dx, y: flY + 0.03, z: dz, ry: yaw,
       variant: 'schoolDesk', seed: 702 + idx, weathering: 0.56, name: '昭和课桌',
-    }).root;
-    deskRoot.userData.dynamic = true;
-    deskRoot.userData.__hkDynamicBody = true;
+    })).root;
     if (hasBag) {
-      const bagParent = (deskRoot.userData && deskRoot.userData.__vehiclePhysics && deskRoot.userData.__vehiclePhysics.rollNode) || deskRoot;
-      const bagG = group(bagParent, 0.30, 0.35, 0);
+      const bagG = group(deskRoot, 0.30, 0.35, 0);
       box(bagG, M.red, 0, 0.15, 0, 0.14, 0.30, 0.24, true);
       box(bagG, M.dark, 0, 0.305, 0, 0.15, 0.025, 0.25, true);
       curve(bagG, M.dark, [[-0.04, 0.30, 0], [-0.02, 0.335, 0], [0.02, 0.335, 0], [0.04, 0.30, 0]], 0.008, 6, 4);
@@ -755,44 +812,24 @@
         window.HKRuntime.zoneAssembly.stampPropSourceDeep(deskRoot, deskRoot.userData.propSource);
       }
     }
-    const deskObj = {
-      g: deskRoot, kind: 'desk', room: 'class',
-      x: dx, z: dz, y: flY + 0.03, baseY: flY + 0.03, yaw,
-      vx: 0, vz: 0, prevVx: 0, prevVz: 0, vyaw: 0,
-      tipped: false, tipAngle: 0, tipVel: 0, tipDirX: 0, tipDirZ: 1,
-      hw: 0.325, hd: 0.225, h: 0.733, r: 0.36, mass: 1.8,
-    };
-    attachPushableTipHandler(deskObj, '昭和课桌');
-    schoolPushables.push(deskObj);
 
     const deskTopY = flY + 0.03 + 0.733;
     const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
     const ldx1 = (idx % 2 === 0 ? -0.10 : 0.08), ldz1 = (idx % 3 === 0 ? 0.04 : -0.03);
     const bx1 = dx + ldx1 * cosY + ldz1 * sinY, bz1 = dz - ldx1 * sinY + ldz1 * cosY;
-    buildSchoolBook(idx % 4, idx, bx1, deskTopY, bz1, yaw + ((idx % 3) - 1) * 0.18, deskObj, ldx1, ldz1);
+    buildSchoolBook(idx % 4, idx, bx1, deskTopY, bz1, yaw + ((idx % 3) - 1) * 0.18, 760 + idx * 4 + (idx % 4));
     if (idx % 3 === 0) {
       const ldx2 = 0.18, ldz2 = -0.08;
       const bx2 = dx + ldx2 * cosY + ldz2 * sinY, bz2 = dz - ldx2 * sinY + ldz2 * cosY;
-      buildSchoolBook((idx + 2) % 4, idx + 3, bx2, deskTopY, bz2, yaw - 0.32, deskObj, ldx2, ldz2);
+      buildSchoolBook((idx + 2) % 4, idx + 3, bx2, deskTopY, bz2, yaw - 0.32, 761 + idx * 4 + ((idx + 2) % 4));
     }
 
     const cx = dx - Math.sin(yaw) * 0.44, cz = dz - Math.cos(yaw) * 0.44;
     const chairYaw = yaw + tilt * 0.18;
-    const chairRoot = HKProps.buildSeating(scG, {
+    zone07Adopt(scG, HKProps.buildSeating(scG, {
       x: cx, y: flY + 0.03, z: cz, ry: chairYaw,
       variant: 'schoolChair', seed: 711 + idx, weathering: 0.56, name: '昭和学生椅',
-    }).root;
-    chairRoot.userData.dynamic = true;
-    chairRoot.userData.__hkDynamicBody = true;
-    const chairObj = {
-      g: chairRoot, kind: 'chair', room: 'class',
-      x: cx, z: cz, y: flY + 0.03, baseY: flY + 0.03, yaw: chairYaw,
-      vx: 0, vz: 0, prevVx: 0, prevVz: 0, vyaw: 0,
-      tipped: false, tipAngle: 0, tipVel: 0, tipDirX: 0, tipDirZ: 1,
-      hw: 0.19, hd: 0.18, h: 0.756, r: 0.24, mass: 0.9,
-    };
-    attachPushableTipHandler(chairObj, '昭和学生椅');
-    schoolPushables.push(chairObj);
+    }));
   }
   let _deskIdx = 0;
   // [Class 95] 课桌三排整体北移留足讲台前 >=0.90m 宽敞通道，彻底杜绝角色在讲台边沿被课桌与讲桌夹卡！
@@ -802,66 +839,55 @@
   }));
   // 教室地板散落旧报纸/试卷（统一升级为 HKProps.buildCleaningAndPaper('newspaper')）
   [[28.45, 17.85, 0.6], [30.85, 18.25, -0.9], [29.15, 19.65, 1.3], [31.55, 16.95, 0.3]].forEach(([px, pz, ry], pi) => {
-    HKProps.buildCleaningAndPaper(scG, {
+    zone07Adopt(scG, HKProps.buildCleaningAndPaper(scG, {
       variant: 'newspaper', x: px, y: flY + 0.025, z: pz, ry,
-      seed: 780 + pi, weathering: 0.62,
-    });
+      seed: 780 + pi, weathering: 0.62, scale: 0.56, name: '教室地板散落旧报纸',
+    }));
   });
 
-  // [HKProps Single Source of Truth · @correct] 职员室室内：全部桌面物品升级为可拾取标准资产 + 书柜/木椅替换 + 煤炉西移确保铁柜完全可达！
-  box(scG, EP.cedarDark, 23.15, flY + 0.40, 18.25, 1.48, 0.78, 0.82, true);
-  box(scG, EP.cedarLite, 23.15, flY + 0.80, 18.25, 1.56, 0.06, 0.88, true);
+  // [HKProps Single Source of Truth · @correct] 职员室办公桌改由 buildTablesAndDesks('workBench') 原版资产（桌面顶 y = 1.30）
+  zone07Adopt(scG, HKProps.buildTablesAndDesks(scG, {
+    variant: 'workBench', x: 23.15, y: flY + 0.03, z: 18.25, ry: 0,
+    seed: 720, weathering: 0.58, name: '职员室办公桌',
+  }));
   // 1) 银行台灯
-  const { root: bankerLampRoot } = HKProps.buildRetroAppliances(scG, {
-    variant: 'bankerLamp', x: 22.54, y: 1.15, z: 18.44, ry: -0.35,
-    seed: 720, weathering: 0.58,
-  });
-  bankerLampRoot.userData.hkGroundExempt = { reason: 'elevated_platform', note: '职员室办公桌桌面银行台灯' };
+  zone07Adopt(scG, HKProps.buildRetroAppliances(scG, {
+    variant: 'bankerLamp', x: 22.72, y: 1.30, z: 18.44, ry: -0.35,
+    seed: 721, weathering: 0.58, name: '职员室办公桌银行台灯',
+  }));
   // 2) 陶瓷茶杯与茶托 / 教案册与钢笔 / 铁质笔筒 / 复古台历（全部 hkPortable: true，[E]可拾取！）
-  HKProps.buildCampusStationery(scG, {
-    variant: 'teacupSaucer', x: 23.56, y: flY + 0.83, z: 18.14, ry: 0.20,
-    seed: 751, weathering: 0.42,
-  });
-  HKProps.buildCampusStationery(scG, {
-    variant: 'lessonLedger', x: 22.92, y: flY + 0.83, z: 18.18, ry: 0.12,
-    seed: 752, weathering: 0.48,
-  });
-  HKProps.buildCampusStationery(scG, {
-    variant: 'penCup', x: 23.62, y: flY + 0.83, z: 18.42, ry: -0.15,
-    seed: 753, weathering: 0.45,
-  });
-  HKProps.buildCampusStationery(scG, {
-    variant: 'deskCalendar', x: 23.30, y: flY + 0.83, z: 18.44, ry: -0.22,
-    seed: 754, weathering: 0.44,
-  });
+  zone07Adopt(scG, HKProps.buildCampusStationery(scG, {
+    variant: 'teacupSaucer', x: 23.56, y: 1.30, z: 18.14, ry: 0.20,
+    seed: 751, weathering: 0.42, name: '职员室陶瓷茶杯',
+  }));
+  zone07Adopt(scG, HKProps.buildCampusStationery(scG, {
+    variant: 'lessonLedger', x: 22.92, y: 1.30, z: 18.18, ry: 0.12,
+    seed: 752, weathering: 0.48, name: '职员室教案册',
+  }));
+  zone07Adopt(scG, HKProps.buildCampusStationery(scG, {
+    variant: 'penCup', x: 23.62, y: 1.30, z: 18.42, ry: -0.15,
+    seed: 753, weathering: 0.45, name: '职员室铁质笔筒',
+  }));
+  zone07Adopt(scG, HKProps.buildCampusStationery(scG, {
+    variant: 'deskCalendar', x: 23.30, y: 1.30, z: 18.44, ry: -0.22,
+    seed: 754, weathering: 0.44, name: '职员室复古台历',
+  }));
 
-  // 3) 职员室老师木椅（替换手搓方块为 HKProps.buildSeating('woodChair')，可推可[Q]推倒，绝不穿模煤炉）
-  const tChairG = HKProps.buildSeating(scG, {
+  // 3) 职员室老师木椅（HKProps.buildSeating('woodChair') 静置标准资产）
+  zone07Adopt(scG, HKProps.buildSeating(scG, {
     variant: 'woodChair', x: 23.15, y: flY + 0.03, z: 19.12, ry: Math.PI,
     seed: 726, weathering: 0.58, name: '职员室老师木椅',
-  }).root;
-  tChairG.userData.noMerge = true;
-  tChairG.userData.dynamic = true;
-  tChairG.userData.__hkDynamicBody = true;
-  const staffChairObj = {
-    g: tChairG, kind: 'chair', room: 'staff',
-    x: 23.15, z: 19.12, y: flY + 0.03, baseY: flY + 0.03, yaw: Math.PI,
-    vx: 0, vz: 0, prevVx: 0, prevVz: 0, vyaw: 0,
-    tipped: false, tipAngle: 0, tipVel: 0, tipDirX: 0, tipDirZ: 1,
-    hw: 0.22, hd: 0.22, h: 0.86, r: 0.25, mass: 1.0,
-  };
-  attachPushableTipHandler(staffChairObj, '职员室老师木椅');
-  schoolPushables.push(staffChairObj);
+  }));
 
-  // 4) 教员室后墙书柜（彻底替换劣质手搓 bcG，改用 2 座并排 HKProps 标准书柜，留出右侧宽敞通道直达蓝色铁柜！）
-  HKProps.buildShelvingAndStorage(scG, {
+  // 4) 教员室后墙书柜（HKProps 标准书柜）
+  zone07Adopt(scG, HKProps.buildShelvingAndStorage(scG, {
     variant: 'bookshelf', hasKeyBook: false, x: 22.15, y: flY, z: 22.08, ry: Math.PI,
     seed: 725, weathering: 0.58, name: '教员室木质书柜（西）',
-  });
-  HKProps.buildShelvingAndStorage(scG, {
+  }));
+  zone07Adopt(scG, HKProps.buildShelvingAndStorage(scG, {
     variant: 'bookshelf', hasKeyBook: false, x: 23.15, y: flY, z: 22.08, ry: Math.PI,
     seed: 727, weathering: 0.62, name: '教员室木质书柜（东）',
-  });
+  }));
 
   // 5) 铸铁煤炉 + 四面安全护栏 + 屋顶烟囱（西移至 stX=21.68, stZ=20.30，彻底让开东侧蓝色铁柜前的 1.45m 宽通行净空！）
   const stX = 21.68, stZ = 20.30;
@@ -949,23 +975,20 @@
     }
   }
   // [Class 94] 东侧门柱爬藤严密贴靠东门柱外侧东南角表面 (柱体 x:29.16..29.74, z:-7.39..-6.81)，绝不埋入柱心！
-  HKProps.buildWallVinesAndIvy(eastScene, {
+  zone07Adopt(eastScene, HKProps.buildWallVinesAndIvy(eastScene, {
     variant: 'cornerWrap', x: 29.76, y: 0.08, z: -6.78,
-    ry: 0, scale: 0.56, seed: 734, weathering: 0.62,
-  });
+    ry: 0, scale: 0.56, seed: 734, weathering: 0.62, name: '东门柱爬藤',
+  }));
   plaque(eastScene, 0.24, 0.74, 25.15, 1.15, -7.41, vintagePrint('ひかり坂', '小学校分校', '#ddd5be', '#2b4238', false, 80, 220));
-  // [v66] 铁艺双开门改为真实铰链可碰撞旋转刚体（人物撞推门扇按力臂平滑旋转，带锈蚀阻尼与限位，绝不穿柱！）
-  const schoolGates = window.__schoolGates = [];
-  for (const [gx, dir, ang, sag, minA, maxA, mass] of [
-    [25.46,  1,  1.15, 0.0,   -1.35, 1.45, 1.0],
-    [29.06, -1, -0.82, 0.082, -1.45, 1.35, 1.35]
+  // 铁艺双开门静置为半敞校门（建筑门扇）
+  for (const [gx, dir, ang, sag] of [
+    [25.46,  1,  1.15, 0.0],
+    [29.06, -1, -0.82, 0.082]
   ]) {
     const pivotY = 0.38; // 下铰链支点高度
     const gateLeaf = group(eastScene, gx, pivotY, -7.10);
     gateLeaf.userData.noMerge = true;
-    gateLeaf.userData.dynamic = true;
     gateLeaf.rotation.set(0, ang, sag);
-    schoolGates.push({ g: gateLeaf, px: gx, py: pivotY, pz: -7.10, dir, len: 1.80, ang, minA, maxA, vang: 0, sag, mass });
     // 门柱侧固定下铰链与崩断残留的上铰链座
     box(gateLeaf, WP.ironDark, -dir * 0.02, 0.04, 0, 0.10, 0.09, 0.09, true);
     if (sag === 0) {
@@ -1121,25 +1144,24 @@
   })();
 
   // [HKProps Single Source of Truth · @correct] 操场排球 / 石灰划线车 / 接力棒统一替换为标准资产
-  const { root: vbG } = HKProps.buildCampusSportsGear(eastScene, {
+  zone07Adopt(eastScene, HKProps.buildCampusSportsGear(eastScene, {
     variant: 'volleyball', x: 31.35, y: 0.088, z: -0.35, ry: 0.4,
     seed: 741, weathering: 0.52, name: '操场排球',
-  });
-  window.__schoolVolleyball = { g: vbG, x: 31.35, z: -0.35, vx: 0, vz: 0, r: 0.14 };
+  }));
 
-  HKProps.buildCampusSportsGear(eastScene, {
+  zone07Adopt(eastScene, HKProps.buildCampusSportsGear(eastScene, {
     variant: 'chalkLineCart', x: 32.35, y: 0.088, z: 0.62, ry: -0.68,
     seed: 742, weathering: 0.58, name: '操场石灰划线车',
-  });
+  }));
 
-  HKProps.buildCampusSportsGear(eastScene, {
+  zone07Adopt(eastScene, HKProps.buildCampusSportsGear(eastScene, {
     variant: 'relayBaton', batonColor: 'red', x: 31.95, y: 0.088, z: 0.205, ry: -0.29,
     seed: 743, weathering: 0.45, name: '红色运动接力棒',
-  });
-  HKProps.buildCampusSportsGear(eastScene, {
+  }));
+  zone07Adopt(eastScene, HKProps.buildCampusSportsGear(eastScene, {
     variant: 'relayBaton', batonColor: 'yellow', x: 32.08, y: 0.088, z: 0.38, ry: 0.28,
     seed: 744, weathering: 0.45, name: '黄色运动接力棒',
-  });
+  }));
   // 操场褪色残缺「跳房子」粉笔圈（半被砂土落叶掩埋）
   for (const [hx, hz] of [[28.4, 3.2], [28.4, 3.85], [28.08, 4.45], [28.72, 4.45], [28.4, 5.05]]) {
     const ring = mesh(new T.RingGeometry(0.24, 0.28, 16), new T.MeshBasicMaterial({ color: 0xeae4d2, transparent: true, opacity: 0.34, side: T.DoubleSide }), eastScene, false, false);
@@ -1270,11 +1292,10 @@
   const gx = 22.65, gz = 3.25;
   let gSeed = 29;
   const gRand = () => { gSeed = (gSeed * 16807) % 2147483647; return (gSeed - 1) / 2147483646; };
-  HKProps.buildHeroTrees(eastScene, {
+  zone07Adopt(eastScene, HKProps.buildHeroTrees(eastScene, {
     variant: 'ginkgo', x: gx, y: 0.08, z: gz, ry: 0.28,
-    scale: 1.08, seed: 729, weathering: 0.55,
-  });
-  window.__ginkgoTwigCount = 28;
+    scale: 1.08, seed: 729, weathering: 0.55, name: '校庭大银杏',
+  }));
 
   // 4) 36 片动态实时风吹飘落银杏叶粒子（扇形薄片 + 螺旋翻转飘坠 + 联动大风/暴雨/雪天！）
   const fallLeafGeo = new T.CircleGeometry(0.085, 5, 0.2, Math.PI * 0.85);
@@ -1345,13 +1366,13 @@
     if (!isZone07Clear(fx, fz, 0.42)) continue;
     if (fx > 24.5 && fx < 32.5 && fz > -3.5 && fz < 12.0 && i % 4 !== 0) continue;
     const vKind = (i % 7 === 0) ? 'fern' : ((i % 5 === 0) ? 'moss' : ((i % 4 === 0) ? 'dandelion' : 'grassTuft'));
-    HKProps.buildGroundFlora(eastScene, {
+    zone07Adopt(eastScene, HKProps.buildGroundFlora(eastScene, {
       variant: vKind, x: fx, y: 0.09, z: fz,
       ry: gRand() * TAU, scale: vKind === 'fern' ? (0.68 + gRand() * 0.22) : (0.62 + gRand() * 0.26),
-      seed: 770 + i, weathering: 0.56,
-    });
+      seed: 770 + i, weathering: 0.56, name: '校园围栏边野草',
+    }));
   }
-  // 大银杏树下无人清扫的金黄银杏落叶厚毯（InstancedMesh 单 DrawCall，零遗留 foliageBuffer）
+  // 大银杏树下无人清扫的金黄银杏落叶厚毯（InstancedMesh 单 DrawCall，纯静态观感细节）
   const fallGkCols = [new T.Color(0xe6cf4e), new T.Color(0xd5b83c), new T.Color(0xf0e072), new T.Color(0xc99c38)];
   const fallenPts = [];
   for (let k = 0; k < 115; k++) {
@@ -1422,7 +1443,7 @@
       }
     }
     if (x >= 29.85 && x <= 31.45 && z >= 13.15 && z <= 14.22 && curY >= 0.34) return 0.56;
-    if (x >= 32.85 && x <= 34.05 && z >= -0.52 && z <= 0.22 && curY >= 0.58 && !(window.__schoolEqBoxState && window.__schoolEqBoxState.open)) return 0.86;
+    if (x >= 32.85 && x <= 34.05 && z >= -0.52 && z <= 0.22 && curY >= 0.58) return 0.86;
     // 3) 操场砂土与公路
     if (z >= -7.25) return 0.10;
     if (z >= -8.95 || (z >= -15.35 && z <= -14.25)) return 0.105;
@@ -1442,727 +1463,71 @@
     return typeof window.__eastBankY === 'function' ? window.__eastBankY(x, z) : -3.78;
   };
 
-  // 脱轨第 3 节尾车精确局部空间真中空壳体碰撞（西侧中央 1.56m 车门完全敞开可自由进出，四壁与封尾实心阻挡！）
-  // [@correct 统一物理] 课桌椅可推动 + 可[Q]推倒 + 职员室煤炉/书柜/铁柜防穿模 + 桌面库仑静/动摩擦书本物理
-  const resolveSchoolPushables = (fp, dt) => {
-    const list = window.__schoolPushables;
-    if (Array.isArray(list) && list.length) {
-      const fpR = (fp && fp.radius) || 0.34;
-      const stepDt = Math.min(0.05, Math.max(0.008, dt || 0.016));
-      // [Class 95] 倾倒态真实水平重心偏移与包络半径（彻底杜绝倒地课桌贯穿直立/倒地学生椅！）
-      const getFootprint = (item) => {
-        const sTip = item.tipAngle > 1e-3 ? Math.sin(item.tipAngle) : 0;
-        const shift = sTip * (item.h * 0.44);
-        return {
-          cx: item.x + (item.tipDirX || 0) * shift,
-          cz: item.z + (item.tipDirZ || 0) * shift,
-          r: item.r + sTip * (item.h * 0.22),
-        };
-      };
-      const pushOutBox = (a, bx0, bx1, bz0, bz1) => {
-        const fpA = getFootprint(a);
-        const cx = clamp(fpA.cx, bx0, bx1), cz = clamp(fpA.cz, bz0, bz1);
-        const dx = fpA.cx - cx, dz = fpA.cz - cz;
-        const d = Math.hypot(dx, dz);
-        if (d < fpA.r) {
-          if (d > 1e-4) {
-            const nx = dx / d, nz = dz / d;
-            const corr = fpA.r - d;
-            a.x += nx * corr; a.z += nz * corr;
-            const vn = a.vx * nx + a.vz * nz;
-            if (vn < 0) { a.vx -= nx * vn * 1.1; a.vz -= nz * vn * 1.1; }
-          } else {
-            const dL = Math.abs(fpA.cx - bx0), dR = Math.abs(bx1 - fpA.cx);
-            const dN = Math.abs(fpA.cz - bz0), dS = Math.abs(bz1 - fpA.cz);
-            const m = Math.min(dL, dR, dN, dS);
-            if (m === dL) { a.x -= (fpA.cx - (bx0 - fpA.r)); a.vx = Math.min(0, a.vx); }
-            else if (m === dR) { a.x += ((bx1 + fpA.r) - fpA.cx); a.vx = Math.max(0, a.vx); }
-            else if (m === dN) { a.z -= (fpA.cz - (bz0 - fpA.r)); a.vz = Math.min(0, a.vz); }
-            else { a.z += ((bz1 + fpA.r) - fpA.cz); a.vz = Math.max(0, a.vz); }
-          }
-        }
-      };
-
-      for (let i = 0; i < list.length; i++) {
-        const p = list[i];
-        p.prevVx = p.vx; p.prevVz = p.vz;
-        // 统一吸收 __vehiclePhysics 位移与速度至课桌椅主坐标，杜绝 rig 与 wireBox/书本分离漂浮！
-        const vSimP = p.g && p.g.userData && p.g.userData.__vehiclePhysics;
-        if (vSimP && vSimP.rollNode) {
-          const rn = vSimP.rollNode;
-          if (Math.abs(rn.position.x) > 1e-4 || Math.abs(rn.position.z) > 1e-4 || Math.abs(vSimP.vx) > 1e-4 || Math.abs(vSimP.vz) > 1e-4) {
-            const cP = Math.cos(p.yaw), sP = Math.sin(p.yaw);
-            p.x += rn.position.x * cP + rn.position.z * sP;
-            p.z += -rn.position.x * sP + rn.position.z * cP;
-            p.vx += vSimP.vx * cP + vSimP.vz * sP;
-            p.vz += -vSimP.vx * sP + vSimP.vz * cP;
-            p.yaw += vSimP.yaw || 0;
-            p.vyaw += vSimP.yawVel || 0;
-            rn.position.set(0, 0, 0);
-            rn.rotation.set(0, 0, 0, 'YXZ');
-            vSimP.vx = 0; vSimP.vz = 0; vSimP.yaw = 0; vSimP.yawVel = 0;
-          }
-          if (vSimP.tipped && !p.tipped) {
-            p.tipped = true;
-            p.tipDirX = Math.sin(p.yaw); p.tipDirZ = Math.cos(p.yaw);
-          }
-        }
-        // 1) 玩家推动桌椅（[Class 95] 绝不反推玩家嵌入讲台/墙体静态碰撞盒，由桌椅吸收全部退让！）
-        if (fp && Math.abs(fp.y - p.baseY) < 1.1) {
-          const fpP = getFootprint(p);
-          const dx = fpP.cx - fp.x, dz = fpP.cz - fp.z;
-          const d = Math.hypot(dx, dz), minD = fpR + fpP.r;
-          if (d < minD && d > 1e-4) {
-            const nx = dx / d, nz = dz / d, ov = minD - d;
-            const pushK = 1.0 / (0.6 + p.mass);
-            p.x += nx * ov * 1.0; p.z += nz * ov * 1.0;
-            p.vx += nx * ov * 16.0 * pushK; p.vz += nz * ov * 16.0 * pushK;
-            const cross = (nx * Math.cos(p.yaw) - nz * Math.sin(p.yaw));
-            p.vyaw += cross * ov * 4.5 * pushK;
-          }
-        }
-        // 2) [Q] 推倒倾倒角运动学（沿底边自然倾倒至 90°，贴地不沉地板）
-        if (p.tipped && p.tipAngle < Math.PI * 0.5) {
-          p.tipVel += 12.5 * stepDt;
-          p.tipAngle = Math.min(Math.PI * 0.5, p.tipAngle + p.tipVel * stepDt);
-          if (p.tipAngle >= Math.PI * 0.5) p.tipVel = 0;
-        }
-        p.x += p.vx * stepDt; p.z += p.vz * stepDt; p.yaw += p.vyaw * stepDt;
-        const damp = Math.exp(-9.5 * stepDt);
-        p.vx *= damp; p.vz *= damp; p.vyaw *= Math.exp(-10.5 * stepDt);
-        if (Math.abs(p.vx) < 0.005) p.vx = 0;
-        if (Math.abs(p.vz) < 0.005) p.vz = 0;
-        if (Math.abs(p.vyaw) < 0.005) p.vyaw = 0;
-      }
-      // 3) 桌椅之间互相碰撞推挤（[Class 95] 4 轮全量分离 + 倾倒重心感知，杜绝倒地课桌穿插学生椅！）
-      for (let iter = 0; iter < 4; iter++) {
-        for (let i = 0; i < list.length; i++) {
-          const a = list[i];
-          for (let j = i + 1; j < list.length; j++) {
-            const b = list[j];
-            if (a.room !== b.room) continue;
-            const fa = getFootprint(a), fb = getFootprint(b);
-            const dx = fb.cx - fa.cx, dz = fb.cz - fa.cz, d = Math.hypot(dx, dz);
-            const minD = fa.r + fb.r;
-            if (d < minD) {
-              const nx = d > 1e-4 ? dx / d : 1, nz = d > 1e-4 ? dz / d : 0;
-              const ov = minD - d;
-              const tot = a.mass + b.mass;
-              const wa = b.mass / tot, wb = a.mass / tot;
-              a.x -= nx * ov * wa; a.z -= nz * ov * wa;
-              b.x += nx * ov * wb; b.z += nz * ov * wb;
-              if (iter === 0) {
-                a.vx -= nx * ov * 7.5 * wa; a.vz -= nz * ov * 7.5 * wa;
-                b.vx += nx * ov * 7.5 * wb; b.vz += nz * ov * 7.5 * wb;
-              }
-            }
-          }
-          // 4) 室内硬边界约束（含职员室铸铁煤炉护栏、书柜、蓝色铁柜，彻底杜绝任何穿模！）
-          const faB = getFootprint(a);
-          if (a.room === 'class') {
-            if (faB.cx < 25.55 + faB.r) a.x += (25.55 + faB.r - faB.cx);
-            if (faB.cx > 33.95 - faB.r) a.x -= (faB.cx - (33.95 - faB.r));
-            if (faB.cz < 16.45 + faB.r) a.z += (16.45 + faB.r - faB.cz);
-            if (faB.cz > 22.15 - faB.r) a.z -= (faB.cz - (22.15 - faB.r));
-            pushOutBox(a, 28.35, 31.40, 20.52, 22.25); // 教室讲台
-            for (const [rx, rz, rr] of [[29.05, 16.48, 0.34], [33.55, 16.52, 0.38], [33.65, 17.85, 0.42]]) {
-              const fc = getFootprint(a);
-              const rdx = fc.cx - rx, rdz = fc.cz - rz, rd = Math.hypot(rdx, rdz), rMin = fc.r + rr;
-              if (rd < rMin && rd > 1e-4) {
-                a.x += (rdx / rd) * (rMin - rd); a.z += (rdz / rd) * (rMin - rd);
-              }
-            }
-          } else if (a.room === 'staff') {
-            if (faB.cx < 21.15 + faB.r) a.x += (21.15 + faB.r - faB.cx);
-            if (faB.cx > 25.05 - faB.r) a.x -= (faB.cx - (25.05 - faB.r));
-            if (faB.cz < 16.50 + faB.r) a.z += (16.50 + faB.r - faB.cz);
-            if (faB.cz > 21.72 - faB.r) a.z -= (faB.cz - (21.72 - faB.r));
-            pushOutBox(a, 22.30, 24.00, 17.75, 18.75); // 职员室办公桌
-            pushOutBox(a, 21.21, 22.15, 19.83, 20.77); // 铸铁煤炉与四面护栏（零穿模！）
-            pushOutBox(a, 21.65, 23.65, 21.88, 22.30); // 后墙双书柜
-            pushOutBox(a, 24.05, 25.05, 21.75, 22.30); // 蓝色三门铁柜
-          }
-          // 更新 3D 变换（支持未倒直立与 [Q] 推倒侧卧两种姿态）
-          const liftY = pTipLift(a);
-          a.y = a.baseY + liftY;
-          a.g.position.set(a.x, a.y, a.z);
-          if (a.tipAngle > 1e-3) {
-            const qYaw = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), a.yaw);
-            const ax = new T.Vector3(a.tipDirZ || 1, 0, -(a.tipDirX || 0)).normalize();
-            const qTip = new T.Quaternion().setFromAxisAngle(ax, a.tipAngle);
-            a.g.quaternion.copy(qTip).multiply(qYaw);
-          } else {
-            a.g.rotation.set(0, a.yaw, 0);
-          }
-          if (a.wireBox) { a.wireBox.position.set(a.x, a.y + a.h * 0.5, a.z); a.wireBox.rotation.y = a.yaw; }
-        }
-      }
-    }
-    function pTipLift(a) {
-      return a.tipAngle > 1e-3 ? Math.sin(a.tipAngle) * Math.min(a.hw, a.hd) : 0;
-    }
-
-    // 5) 操场排球真实踢滚物理（若被玩家 [E] 拾取或抛出交由统一物理接管时自动让权）
-    const vb = window.__schoolVolleyball;
-    if (vb && vb.g && !(vb.g.userData && (vb.g.userData.__hkHeld || vb.g.userData.__hkPhysBody))) {
-      const stepDt = Math.min(0.05, Math.max(0.008, dt || 0.016));
-      if (fp && Math.abs(fp.y - 0.12) < 0.9) {
-        const dx = vb.x - fp.x, dz = vb.z - fp.z, d = Math.hypot(dx, dz), minD = ((fp.radius || 0.34) + vb.r);
-        if (d < minD && d > 1e-4) {
-          const nx = dx / d, nz = dz / d, ov = minD - d;
-          vb.x += nx * ov * 1.1; vb.z += nz * ov * 1.1;
-          vb.vx += nx * (2.6 + ov * 12.0); vb.vz += nz * (2.6 + ov * 12.0);
-        }
-      }
-      vb.x += vb.vx * stepDt; vb.z += vb.vz * stepDt;
-      vb.g.rotation.z -= (vb.vx * stepDt) / vb.r;
-      vb.g.rotation.x += (vb.vz * stepDt) / vb.r;
-      const bDamp = Math.exp(-1.9 * stepDt);
-      vb.vx *= bDamp; vb.vz *= bDamp;
-      if (vb.x < 20.2 || vb.x > 34.8) { vb.x = clamp(vb.x, 20.2, 34.8); vb.vx *= -0.55; }
-      if (vb.z < -6.4 || vb.z > 15.2) { vb.z = clamp(vb.z, -6.4, 15.2); vb.vz *= -0.55; }
-      vb.g.position.set(vb.x, 0.088, vb.z);
-    }
-
-    // 6) [v66] 校门双扇铁艺门真实铰链碰撞旋转物理
-    const gates = window.__schoolGates;
-    if (Array.isArray(gates) && gates.length) {
-      const stepDt = Math.min(0.05, Math.max(0.008, dt || 0.016));
-      const fpR = (fp && fp.radius) || 0.34;
-      for (const gt of gates) {
-        const ux = gt.dir * Math.cos(gt.ang);
-        const uz = -gt.dir * Math.sin(gt.ang);
-        if (fp && fp.y < 1.85) {
-          const rx = fp.x - gt.px, rz = fp.z - gt.pz;
-          const proj = clamp(rx * ux + rz * uz, 0.06, gt.len);
-          const cx = gt.px + ux * proj, cz = gt.pz + uz * proj;
-          const dx = fp.x - cx, dz = fp.z - cz;
-          const dist = Math.hypot(dx, dz), minD = fpR + 0.08;
-          if (dist < minD && dist > 1e-4) {
-            const nx = dx / dist, nz = dz / dist, ov = minD - dist;
-            const duX = -gt.dir * Math.sin(gt.ang), duZ = -gt.dir * Math.cos(gt.ang);
-            const pushDot = (-nx) * duX + (-nz) * duZ;
-            const lever = proj / gt.len;
-            gt.vang += (pushDot * lever * (3.8 + ov * 18.0)) / gt.mass;
-            fp.x += nx * ov * 0.72;
-            fp.z += nz * ov * 0.72;
-          }
-        }
-        gt.ang += gt.vang * stepDt;
-        gt.vang *= Math.exp(-4.6 * stepDt);
-        if (Math.abs(gt.vang) < 0.004) gt.vang = 0;
-        if (gt.ang < gt.minA) { gt.ang = gt.minA; gt.vang = Math.max(0, -gt.vang * 0.25); }
-        if (gt.ang > gt.maxA) { gt.ang = gt.maxA; gt.vang = Math.min(0, -gt.vang * 0.25); }
-        gt.g.rotation.y = gt.ang;
-        if (gt.wireBox) {
-          const ux2 = gt.dir * Math.cos(gt.ang), uz2 = -gt.dir * Math.sin(gt.ang);
-          gt.wireBox.position.set(gt.px + ux2 * gt.len * 0.5, gt.py + 0.62, gt.pz + uz2 * gt.len * 0.5);
-          gt.wireBox.rotation.y = gt.ang;
-        }
-      }
-    }
-
-    // 7) [@correct 库仑静/动摩擦] 课桌书本刚体物理（轻推静摩擦锁死同移；猛推/推倒突破静摩擦阈值后滑落翻滚；被 [E] 拾取时自动让权）
-    const books = window.__schoolBooks;
-    if (Array.isArray(books) && books.length) {
-      const stepDt = Math.min(0.05, Math.max(0.008, dt || 0.016));
-      const fpR = (fp && fp.radius) || 0.34;
-      const floorBookY = 0.356;
-      const G = 9.81;
-      for (let i = 0; i < books.length; i++) {
-        const b = books[i];
-        if (!b || !b.g) continue;
-        // 若已被玩家 [E] 拾取或经统一物理系统扔出/摆放，停止旧循环覆盖
-        if (b.g.userData && (b.g.userData.__hkHeld || b.g.userData.__hkPhysBody)) continue;
-        const d = b.desk;
-        if (!b.fallen && d) {
-          const muS = b.muStatic || 0.46;
-          const muK = b.muKinetic || 0.30;
-          const cY = Math.cos(d.yaw), sY = Math.sin(d.yaw);
-          const axDesk = (d.vx - (d.prevVx || 0)) / stepDt;
-          const azDesk = (d.vz - (d.prevVz || 0)) / stepDt;
-          const aMag = Math.hypot(axDesk, azDesk);
-          // 课桌倾倒超过静摩擦角 atan(muS)≈0.43 rad 时，书本直接滑落
-          if (d.tipAngle > Math.atan(muS)) {
-            b.fallen = true;
-            b.vx = d.vx + (d.tipDirX || 0) * 1.35;
-            b.vz = d.vz + (d.tipDirZ || 1) * 1.35;
-            b.vy = -0.25;
-            b.vyaw += (i % 2 === 0 ? 1 : -1) * 3.2;
-          } else {
-            // 静摩擦判定：加速度低于 muS * g 且相对速度近似为 0 -> 1:1 刚性随桌移动，杜绝“冰面漂移”！
-            const relV = Math.hypot(b.vx, b.vz);
-            if (aMag <= muS * G && relV < 0.04) {
-              b.vx = 0; b.vz = 0; b.vyaw = 0;
-            } else {
-              // 突破静摩擦：施加惯性反向加速度 + 库仑动摩擦减速
-              if (aMag > muS * G) {
-                const excess = (aMag - muS * G) / aMag;
-                b.vx -= axDesk * excess * stepDt;
-                b.vz -= azDesk * excess * stepDt;
-              }
-              const sp = Math.hypot(b.vx, b.vz);
-              if (sp > 1e-4) {
-                const decel = Math.min(sp, muK * G * stepDt);
-                b.vx -= (b.vx / sp) * decel;
-                b.vz -= (b.vz / sp) * decel;
-              }
-              // 更新相对课桌的局部坐标
-              const dLocalX = (b.vx * cY - b.vz * sY) * stepDt;
-              const dLocalZ = (b.vx * sY + b.vz * cY) * stepDt;
-              b.ldx += dLocalX;
-              b.ldz += dLocalZ;
-            }
-            b.x = d.x + b.ldx * cY + b.ldz * sY;
-            b.z = d.z - b.ldx * sY + b.ldz * cY;
-            b.y = d.baseY + d.h;
-            b.yaw = d.yaw + b.lyaw;
-            if (Math.abs(b.ldx) > d.hw + 0.02 || Math.abs(b.ldz) > d.hd + 0.02) {
-              b.fallen = true;
-              b.vx += d.vx * 0.6; b.vz += d.vz * 0.6;
-              b.vy = -0.15;
-              b.vyaw += (Math.sin(i * 3.1) > 0 ? 1 : -1) * 2.2;
-            }
-          }
-        } else {
-          if (b.y > floorBookY) {
-            b.vy -= G * stepDt;
-            b.y += b.vy * stepDt;
-            if (b.y <= floorBookY) {
-              b.y = floorBookY;
-              b.vy = Math.abs(b.vy) > 0.8 ? -b.vy * 0.20 : 0;
-            }
-          } else if (fp && Math.abs(fp.y - 0.32) < 0.8) {
-            const dx = b.x - fp.x, dz = b.z - fp.z, dist = Math.hypot(dx, dz), minD = fpR + b.r;
-            if (dist < minD && dist > 1e-4) {
-              const nx = dx / dist, nz = dz / dist, ov = minD - dist;
-              b.x += nx * ov * 1.1; b.z += nz * ov * 1.1;
-              b.vx += nx * 1.6; b.vz += nz * 1.6; b.vyaw += (nx - nz) * 2.2;
-            }
-          }
-          b.x = clamp(b.x + b.vx * stepDt, 25.55, 33.90);
-          b.z = clamp(b.z + b.vz * stepDt, 16.45, 22.10);
-          b.yaw += b.vyaw * stepDt;
-          const spF = Math.hypot(b.vx, b.vz);
-          if (spF > 1e-4) {
-            const decel = Math.min(spF, (b.muKinetic || 0.30) * G * stepDt);
-            b.vx -= (b.vx / spF) * decel;
-            b.vz -= (b.vz / spF) * decel;
-          }
-          b.vyaw *= Math.exp(-7.5 * stepDt);
-        }
-        b.g.position.set(b.x, b.y, b.z);
-        b.g.rotation.y = b.yaw;
-        if (b.wireBox) { b.wireBox.position.set(b.x, b.y + b.h * 0.5, b.z); b.wireBox.rotation.y = b.yaw; }
-      }
-    }
-    // 8) [v67] 玄关木格玻璃拉门实时动态碰撞（关门挡人、推开畅通，[B] 线框实时同步）
-    const sd = window.__schoolSlideDoorState;
-    if (sd) {
-      const dX0 = 25.20, dX1 = 25.34, dZ0 = sd.z - 0.35, dZ1 = sd.z + 0.35;
-      if (fp && fp.y < 2.35) {
-        const fpR = fp.radius || 0.34;
-        const cx = clamp(fp.x, dX0, dX1), cz = clamp(fp.z, dZ0, dZ1);
-        const dx = fp.x - cx, dz = fp.z - cz, d = Math.hypot(dx, dz);
-        if (d < fpR && d > 1e-4) {
-          const pen = fpR - d;
-          fp.x += (dx / d) * pen;
-          fp.z += (dz / d) * pen;
-        }
-      }
-      if (sd.wireBox) sd.wireBox.position.set(25.27, 1.38, sd.z);
-    }
-    // 9) [Unified Runtime] 所有水桶已统一由 HKWorldUnifier + Physics3D 驱动，严禁分区循环覆盖 position
-
-    // 10) [v68] 桥墩底全套动态物理：工具箱开盖、手推车/自行车/啤酒筐/垃圾桶/安全锥/折叠椅推滑、玻璃瓶分离与投掷碎裂！
-    const pDt = Math.min(0.05, Math.max(0.008, dt || 0.016));
-    if (window.__pierToolboxState) {
-      const tb = window.__pierToolboxState;
-      tb.ang += (tb.tgt - tb.ang) * Math.min(1, pDt * 8.0);
-      if (tb.pivot) tb.pivot.rotation.x = tb.ang;
-    }
-    const pierObs = [
-      // 8 根高架桥墩墩座
-      { x0: 15.44, x1: 16.46, z0: -5.74, z1: -4.66 }, { x0: 17.34, x1: 18.36, z0: -5.74, z1: -4.66 },
-      { x0: 15.44, x1: 16.46, z0: -1.14, z1: -0.06 }, { x0: 17.34, x1: 18.36, z0: -1.14, z1: -0.06 },
-      { x0: 15.44, x1: 16.46, z0: 11.66, z1: 12.74 }, { x0: 17.34, x1: 18.36, z0: 11.66, z1: 12.74 },
-      { x0: 15.44, x1: 16.46, z0: 15.86, z1: 16.94 }, { x0: 17.34, x1: 18.36, z0: 15.86, z1: 16.94 },
-      // 坠落残桥、水泥管堆、枕木垛、工具箱、木长椅
-      { x0: 15.15, x1: 18.65, z0:  4.60, z1:  8.70 },
-      { x0: 14.04, x1: 15.98, z0: 13.10, z1: 15.02 },
-      { x0: 15.62, x1: 17.15, z0: -3.92, z1: -2.45 },
-      { x0: 16.95, x1: 17.62, z0: -2.85, z1: -2.25 },
-      { x0: 11.72, x1: 13.18, z0: 10.80, z1: 11.50 },
-    ];
-    const pushOutObs = (obj, rad) => {
-      let hit = false;
-      for (const o of pierObs) {
-        const cx = clamp(obj.x, o.x0, o.x1), cz = clamp(obj.z, o.z0, o.z1);
-        const dx = obj.x - cx, dz = obj.z - cz, d2 = dx * dx + dz * dz;
-        if (d2 < rad * rad) {
-          hit = true;
-          if (d2 > 1e-8) {
-            const d = Math.sqrt(d2), pen = rad - d;
-            const nx = dx / d, nz = dz / d;
-            obj.x += nx * pen; obj.z += nz * pen;
-            const vn = obj.vx * nx + obj.vz * nz;
-            if (vn < 0) { obj.vx -= nx * vn * 1.25; obj.vz -= nz * vn * 1.25; }
-          } else {
-            obj.x += rad;
-          }
-        }
-      }
-      // 东西墙边界约束（校园西围墙 x<=19.40，书店东墙 x>=13.80 当 z<1.5）
-      if (obj.x > 19.42 - rad) { obj.x = 19.42 - rad; if (obj.vx > 0) obj.vx *= -0.3; hit = true; }
-      if (obj.z < 1.5 && obj.x < 13.82 + rad) { obj.x = 13.82 + rad; if (obj.vx < 0) obj.vx *= -0.3; hit = true; }
-      if (obj.z > 17.75 - rad) { obj.z = 17.75 - rad; if (obj.vz > 0) obj.vz *= -0.3; hit = true; }
-      if (obj.z < -7.05 + rad) { obj.z = -7.05 + rad; if (obj.vz < 0) obj.vz *= -0.3; hit = true; }
-      return hit;
-    };
-
-    const pList = window.__pierPushables;
-    if (Array.isArray(pList) && pList.length) {
-      for (const b of pList) {
-        // 自行车扶起/放倒 & 安全锥扶正/推倒平滑插值
-        if (b.kind === 'bike' && b.inner) {
-          b.rollCur += (b.rollTgt - b.rollCur) * Math.min(1, pDt * 8.0);
-          b.inner.rotation.x = b.rollCur;
-          const tStand = 1 - Math.abs(b.rollCur) / (Math.PI * 0.5);
-          b.inner.position.y = mix(b.layOffY, b.standOffY, tStand);
-          b.h = mix(0.42, 0.96, tStand);
-        }
-        if (b.kind === 'cone' && b.inner) {
-          b.tiltCur += (b.tiltTgt - b.tiltCur) * Math.min(1, pDt * 9.0);
-          b.inner.rotation.x = b.tiltCur;
-          b.inner.position.y = mix(0.24, 0.135, b.tiltCur / 1.44);
-          b.h = mix(0.48, 0.28, b.tiltCur / 1.44);
-        }
-        // 第一人称玩家推撞
-        if (fp && fp.x > 9.5 && fp.x < 19.8 && Math.abs(fp.y - 0.08) < 1.1) {
-          const c = Math.cos(-b.yaw), s = Math.sin(-b.yaw);
-          const dx = fp.x - b.x, dz = fp.z - b.z;
-          const lx = dx * c - dz * s, lz = dx * s + dz * c;
-          const rFp = fp.radius || 0.34;
-          const cx = clamp(lx, -b.hw, b.hw), cz = clamp(lz, -b.hd, b.hd);
-          const ox = lx - cx, oz = lz - cz, d2 = ox * ox + oz * oz;
-          if (d2 < rFp * rFp && d2 > 1e-8) {
-            const d = Math.sqrt(d2), pen = rFp - d;
-            const lnx = ox / d, lnz = oz / d;
-            const wnx = lnx * c + lnz * s, wnz = -lnx * s + lnz * c;
-            const pushShare = 0.65 / Math.max(0.6, b.mass * 0.6);
-            b.x -= wnx * pen * clamp(pushShare, 0.35, 0.85);
-            b.z -= wnz * pen * clamp(pushShare, 0.35, 0.85);
-            fp.x += wnx * pen * (1 - clamp(pushShare, 0.35, 0.85));
-            fp.z += wnz * pen * (1 - clamp(pushShare, 0.35, 0.85));
-            const imp = (1.6 + pen * 10.0) / Math.max(0.7, b.mass);
-            b.vx -= wnx * imp; b.vz -= wnz * imp;
-            // 偏心推力产生自然旋转力矩
-            const cross = (lx * (-lnz) - lz * (-lnx));
-            b.vyaw += clamp(cross * 1.4 / b.mass, -2.5, 2.5);
-          }
-        }
-        // 运动积分 + 手推车定向万向轮阻尼
-        b.x += b.vx * pDt; b.z += b.vz * pDt; b.yaw += b.vyaw * pDt;
-        if (b.kind === 'cart') {
-          const fx = Math.cos(b.yaw), fz = -Math.sin(b.yaw);
-          const rx = -fz, rz = fx;
-          const vFwd = b.vx * fx + b.vz * fz;
-          const vLat = b.vx * rx + b.vz * rz;
-          const nf = vFwd * Math.exp(-b.fric * pDt);
-          const nl = vLat * Math.exp(-b.latFric * pDt);
-          b.vx = fx * nf + rx * nl;
-          b.vz = fz * nf + rz * nl;
-          b.vyaw *= Math.exp(-5.0 * pDt);
-        } else {
-          const dmp = Math.exp(-b.fric * pDt);
-          b.vx *= dmp; b.vz *= dmp; b.vyaw *= Math.exp(-5.2 * pDt);
-        }
-        if (b.kind === 'bin' && b.inner) {
-          const spd = Math.hypot(b.vx, b.vz);
-          if (spd > 0.02) {
-            b.rollAngle += spd * pDt * 5.2;
-            b.inner.rotation.x = b.rollAngle;
-          }
-        }
-        pushOutObs(b, Math.min(b.hw, b.hd) * 0.92);
-        b.g.position.set(b.x, b.y, b.z);
-        b.g.rotation.y = b.yaw;
-        if (b.wireBox) {
-          b.wireBox.position.set(b.x, b.y + b.h * 0.5, b.z);
-          b.wireBox.rotation.y = b.yaw;
-        }
-      }
-      // 动态刚体互相推挤分离
-      for (let i = 0; i < pList.length; i++) {
-        for (let j = i + 1; j < pList.length; j++) {
-          const a = pList[i], b = pList[j];
-          const ra = Math.max(a.hw, a.hd) * 0.85, rb = Math.max(b.hw, b.hd) * 0.85;
-          const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz), minD = ra + rb;
-          if (d < minD && d > 1e-4) {
-            const nx = dx / d, nz = dz / d, ov = (minD - d) * 0.5;
-            a.x -= nx * ov; a.z -= nz * ov; b.x += nx * ov; b.z += nz * ov;
-          }
-        }
-      }
-    }
-
-    // 独立玻璃瓶与易拉罐物理：跟随载体(未翻倒时)、踢推滚动、手持定位、抛物线投掷与高速碎裂！
-    const tList = window.__pierThrowables;
-    if (Array.isArray(tList) && tList.length) {
-      for (const b of tList) {
-        if (b.broken) continue;
-        if (b.held) {
-          if (typeof fpCamera !== 'undefined' && fp && fp.active) {
-            const fwd = new T.Vector3(0, 0, -1).applyQuaternion(fpCamera.quaternion);
-            const right = new T.Vector3(1, 0, 0).applyQuaternion(fpCamera.quaternion);
-            const up = new T.Vector3(0, 1, 0).applyQuaternion(fpCamera.quaternion);
-            const hp = fpCamera.position.clone().addScaledVector(fwd, 0.52).addScaledVector(right, 0.24).addScaledVector(up, -0.22);
-            b.x = hp.x; b.y = hp.y; b.z = hp.z;
-            b.g.position.copy(hp);
-            b.g.quaternion.copy(fpCamera.quaternion);
-            b.g.rotateX(0.18);
-          }
-          if (b.wireBox) b.wireBox.visible = false;
-          continue;
-        }
-        if (b.carrier) {
-          const cr = b.carrier;
-          const cSpd = Math.hypot(cr.vx, cr.vz);
-          // 载体被猛推时，瓶子脱离载体惯性滚落！
-          if (cSpd > 1.25) {
-            b.carrier = null;
-            b.vx = cr.vx * 1.15 + (Math.random() - 0.5) * 0.6;
-            b.vz = cr.vz * 1.15 + (Math.random() - 0.5) * 0.6;
-            b.vy = 0.45;
-            b.lying = true; b.pitch = Math.PI * 0.5;
-          } else {
-            const cy = Math.cos(cr.yaw), sy = Math.sin(cr.yaw);
-            b.x = cr.x + b.localOx * cy + b.localOz * sy;
-            b.z = cr.z - b.localOx * sy + b.localOz * cy;
-            b.y = cr.y + b.localOy;
-            b.g.position.set(b.x, b.y, b.z);
-            b.g.rotation.set(b.pitch, b.yaw + cr.yaw, 0);
-            if (b.wireBox) { b.wireBox.visible = true; b.wireBox.position.set(b.x, b.y + 0.12, b.z); }
-            continue;
-          }
-        }
-        // 玩家脚踢
-        if (fp && !b.thrown && !b.inPipe && Math.abs(fp.y - b.y) < 0.75) {
-          const dx = b.x - fp.x, dz = b.z - fp.z, d = Math.hypot(dx, dz), minD = (fp.radius || 0.34) + b.r + 0.06;
-          if (d < minD && d > 1e-4) {
-            const nx = dx / d, nz = dz / d, ov = minD - d;
-            b.x += nx * ov * 1.2; b.z += nz * ov * 1.2;
-            b.vx += nx * 2.4; b.vz += nz * 2.4;
-            b.lying = true; b.pitch = Math.PI * 0.5;
-            if (b.kind === 'bottle') window.__playPierGlassSfx(false);
-          }
-        }
-        // 重力与位移
-        const groundY = b.inPipe ? 0.146 : (b.lying ? 0.110 : 0.075);
-        if (b.y > groundY + 0.004 || b.vy > 0.01) {
-          b.vy -= 18.0 * pDt;
-        }
-        b.x += b.vx * pDt; b.y += b.vy * pDt; b.z += b.vz * pDt;
-        const hitWall = pushOutObs(b, b.r);
-        const spd3 = Math.hypot(b.vx, b.vy, b.vz);
-        if (hitWall && b.kind === 'bottle' && b.thrown && spd3 > 3.2) {
-          window.__shatterPierBottle(b, b.x, b.y, b.z);
-          continue;
-        }
-        if (b.y <= groundY) {
-          const impactSpd = Math.abs(b.vy) + Math.hypot(b.vx, b.vz) * 0.5;
-          b.y = groundY;
-          if (b.kind === 'bottle' && b.thrown && impactSpd > 3.6) {
-            window.__shatterPierBottle(b, b.x, groundY + 0.04, b.z);
-            continue;
-          }
-          if (Math.abs(b.vy) > 0.6) {
-            b.vy = -b.vy * 0.32;
-            b.vx *= 0.72; b.vz *= 0.72;
-            b.lying = true; b.pitch = Math.PI * 0.5;
-            if (b.kind === 'can' && typeof AudioEngine !== 'undefined' && AudioEngine.impact) AudioEngine.impact('metal', 0.25);
-          } else {
-            b.vy = 0; b.thrown = false;
-            const fr = Math.exp(-3.4 * pDt);
-            b.vx *= fr; b.vz *= fr;
-          }
-        }
-        if (b.thrown) {
-          b.pitch += b.vpitch * pDt;
-          b.yaw += b.vyaw * pDt;
-        } else if (b.lying) {
-          b.yaw += (b.vx - b.vz) * pDt * 4.5;
-          b.pitch = Math.PI * 0.5;
-        }
-        b.g.position.set(b.x, b.y, b.z);
-        b.g.rotation.set(b.pitch, b.yaw, 0);
-        if (b.wireBox) { b.wireBox.visible = !b.broken; b.wireBox.position.set(b.x, b.y + (b.lying ? 0.04 : 0.14), b.z); }
-      }
-    }
-
-    // 3D 碎玻璃渣飞溅落定
-    const sList = window.__pierShards;
-    if (Array.isArray(sList) && sList.length) {
-      for (const s of sList) {
-        if (s.settled) continue;
-        s.vy -= 18.0 * pDt;
-        s.x += s.vx * pDt; s.y += s.vy * pDt; s.z += s.vz * pDt;
-        s.m.rotation.x += pDt * 7.0; s.m.rotation.z += pDt * 5.0;
-        if (s.y <= 0.078) {
-          s.y = 0.078;
-          if (Math.abs(s.vy) > 0.5) { s.vy = -s.vy * 0.28; s.vx *= 0.55; s.vz *= 0.55; }
-          else { s.vy = 0; s.vx = 0; s.vz = 0; s.m.rotation.x = Math.PI * 0.5; s.settled = true; }
-        }
-        s.m.position.set(s.x, s.y, s.z);
-      }
-    }
-  };
-  if (typeof animators !== 'undefined') animators.push(() => resolveSchoolPushables(null, 0.016));
-
-  window.__eastResolveFP = function(fp, mvx, mvz, dt, t) {
-    resolveSchoolPushables(fp, dt);
-    if (!window.__car3InvMat || !window.__car3Mat) return;
-    if (fp.x < 20.8 || fp.x > 28.0 || fp.z > -14.8 || fp.z < -22.0) return;
-    tmpCar3V.set(fp.x, fp.y + 0.55, fp.z).applyMatrix4(window.__car3InvMat);
-    if (Math.abs(tmpCar3V.x) > 1.45 || Math.abs(tmpCar3V.z) > 3.75 || tmpCar3V.y < -1.45 || tmpCar3V.y > 1.35) return;
-    const r = fp.radius || 0.28;
-    let pushed = false;
-    const wallBoxes = [
-      { x0:  0.84, x1:  1.02, z0: -3.28, z1:  3.28 }, // 东侧整壁
-      { x0: -1.02, x1: -0.84, z0: -3.28, z1: -0.78 }, // 西侧后半壁（留空中央敞开车门 -0.78..+0.78！）
-      { x0: -1.02, x1: -0.84, z0:  0.78, z1:  3.28 }, // 西侧前半壁
-      { x0: -0.96, x1:  0.96, z0: -3.32, z1: -3.14 }, // 封闭尾端墙
-    ];
-    for (const b of wallBoxes) {
-      const cx = clamp(tmpCar3V.x, b.x0, b.x1);
-      const cz = clamp(tmpCar3V.z, b.z0, b.z1);
-      const dx = tmpCar3V.x - cx, dz = tmpCar3V.z - cz;
-      const d2 = dx * dx + dz * dz;
-      if (d2 < r * r && d2 > 1e-8) {
-        const d = Math.sqrt(d2), pen = r - d;
-        tmpCar3V.x += (dx / d) * pen;
-        tmpCar3V.z += (dz / d) * pen;
-        pushed = true;
-      }
-    }
-    if (pushed) {
-      tmpCar3Out.copy(tmpCar3V).applyMatrix4(window.__car3Mat);
-      fp.x = tmpCar3Out.x;
-      fp.z = tmpCar3Out.z;
-    }
-  };
-
-  if (typeof Physics3D !== 'undefined' && Array.isArray(Physics3D.staticBoxes)) {
-    const _zaReg = (window.HKRuntime && window.HKRuntime.zoneAssembly && window.HKRuntime.zoneAssembly.registerStaticBox);
-    const _addArchBoxes = (list) => {
-      for (let i = 0; i < list.length; i++) {
-        const b = list[i];
-        if (_zaReg) _zaReg(Physics3D.staticBoxes, b, { role: b.role || 'arch_wall' });
-        else Physics3D.staticBoxes[Physics3D.staticBoxes.length] = Object.assign({ role: b.role || 'arch_wall' }, b);
-      }
-    };
-    _addArchBoxes([
-      // --- 校园四周铁丝网围栏碰撞（仅留空石砌校门 x: 25.25..29.35, z = -7.10！）---
-      { x0: 19.60, x1: 24.90, y0: 0.05, y1: 1.95, z0: -7.25, z1: -6.95 },
-      { x0: 29.70, x1: 35.40, y0: 0.05, y1: 1.95, z0: -7.25, z1: -6.95 },
-      { x0: 35.15, x1: 35.42, y0: 0.05, y1: 1.95, z0: -7.20, z1: 25.35 },
-      { x0: 19.60, x1: 35.40, y0: 0.05, y1: 1.95, z0: 25.05, z1: 25.35 },
-      { x0: 19.58, x1: 19.86, y0: 0.05, y1: 1.95, z0: -7.20, z1: 25.35 },
-      // --- L型校舍外墙与隔墙 ---
-      { x0: 20.78, x1: 34.32, y0: 0.05, y1: 3.40, z0: 22.28, z1: 22.54 },
-      { x0: 20.78, x1: 21.04, y0: 0.05, y1: 3.40, z0:  9.68, z1: 22.52 },
-      { x0: 20.78, x1: 25.42, y0: 0.05, y1: 3.40, z0:  9.68, z1:  9.94 },
-      { x0: 25.18, x1: 25.44, y0: 0.05, y1: 3.40, z0:  9.70, z1: 12.18 },
-      { x0: 25.18, x1: 25.44, y0: 0.05, y1: 3.40, z0: 13.42, z1: 17.42 },
-      { x0: 25.18, x1: 25.44, y0: 0.05, y1: 3.40, z0: 18.58, z1: 22.45 },
-      { x0: 25.20, x1: 28.55, y0: 0.05, y1: 3.40, z0: 16.08, z1: 16.34 },
-      { x0: 34.08, x1: 34.34, y0: 0.05, y1: 3.40, z0: 18.80, z1: 22.52 },
-      // --- 室内硬质陈设 ---
-      { x0: 29.32, x1: 30.38, y0: 0.30, y1: 1.42, z0: 20.75, z1: 21.42 },
-      { x0: 22.35, x1: 23.95, y0: 0.30, y1: 1.145, z0: 17.80, z1: 18.70 },
-      // [@correct] 教员室后墙书柜碰撞已由 HKProps.buildShelvingAndStorage('bookshelf') 显式碰撞体接管
-      { x0: 21.21, x1: 22.15, y0: 0.30, y1: 2.30, z0: 19.83, z1: 20.77 }, // [@correct] 铸铁煤炉与护栏西移至 (21.68, 20.30)
-      { x0: 22.96, x1: 24.34, y0: 0.30, y1: 1.38, z0: 9.98, z1: 10.42 }, // [v66] 靠北墙新位置真中空下駄箱鞋柜
-      // --- 室外校园设施 ---
-      { x0: 24.78, x1: 25.52, y0: 0.05, y1: 2.15, z0: -7.48, z1: -6.72 },
-      { x0: 29.08, x1: 29.82, y0: 0.05, y1: 2.15, z0: -7.48, z1: -6.72 },
-      // [@correct] 校园公告栏碰撞已由 HKProps.buildNoticeBoard('school') 接管
-      { x0: 20.35, x1: 22.55, y0: 0.05, y1: 0.49, z0: -6.48, z1: -5.36 }, // [v66精准对齐+可跳上] 西红砖花坛
-      { x0: 30.18, x1: 34.52, y0: 0.05, y1: 0.49, z0: -6.48, z1: -5.36 }, // [v66精准对齐+可跳上] 东红砖花坛
-      // [@correct] 户外洗手池与雨棚碰撞已由 HKProps.buildSchoolWashbasin 显式碰撞体接管
-      // [@correct] 校庭时钟塔碰撞已由 HKProps.buildSchoolClockTower 接管
-      { x0: 20.48, x1: 21.65, y0: 0.05, y1: 1.55, z0:  7.88, z1:  8.82 }, // 木制兔笼主体
-      { x0: 21.12, x1: 21.66, y0: 0.55, y1: 1.40, z0:  7.36, z1:  7.96 }, // [v67] 兔笼敞开铁丝网门
-      { x0: 21.58, x1: 22.22, y0: 0.08, y1: 0.56, z0:  8.14, z1:  8.56 }, // [v67] 兔笼木坡道
-      // [HKProps Single Source of Truth · Class 91] 大银杏树干碰撞已由 HKProps.buildHeroTrees('ginkgo') 胶囊碰撞体接管
-      // [@correct] 体育用具箱真中空+铰链盖碰撞已由 HKProps.buildSportsEquipmentBox 接管
-      // [v67] 朝礼台主体 y1=0.56（低于顶面 0.57 可顺台阶走上，移除封死台阶的旧盒！）
-      { x0: 31.22, x1: 33.58, y0: 0.05, y1: 0.55, z0: -3.34, z1: -1.46 }, // 朝礼台混凝土台体
-      { x0: 32.22, x1: 32.68, y0: 0.56, y1: 5.80, z0: -3.12, z1: -2.74 }, // 旗杆底座与旗杆柱
-      // [@correct] 石灰划线车碰撞已由 HKProps.buildCampusSportsGear('chalkLineCart') 接管
-      // [v67] 三段式铁单杠拆分为 4 根独立立柱 + 3 根悬空横杠（下方留空可真实钻过！）
-      { x0: 33.00, x1: 33.30, y0: 0.05, y1: 1.18, z0:  2.06, z1:  2.34 }, // 单杠立柱 #1
-      { x0: 33.00, x1: 33.30, y0: 0.05, y1: 1.50, z0:  3.46, z1:  3.74 }, // 单杠立柱 #2
-      { x0: 33.00, x1: 33.30, y0: 0.05, y1: 1.82, z0:  4.86, z1:  5.14 }, // 单杠立柱 #3
-      { x0: 33.00, x1: 33.30, y0: 0.05, y1: 1.82, z0:  6.26, z1:  6.54 }, // 单杠立柱 #4
-      { x0: 33.08, x1: 33.22, y0: 1.07, y1: 1.17, z0:  2.20, z1:  3.60 }, // 低档横杠
-      { x0: 33.08, x1: 33.22, y0: 1.39, y1: 1.49, z0:  3.60, z1:  5.00 }, // 中档横杠（蹲伏可钻过）
-      { x0: 33.08, x1: 33.22, y0: 1.71, y1: 1.81, z0:  5.00, z1:  6.40 }, // 高档横杠（下方自由穿过）
-      // [v67] 4 只半埋彩色轮胎拆为 4 个独立盒（留出缝隙，且起跳可踩上轮胎顶！）
-      { x0: 32.95, x1: 33.35, y0: 0.05, y1: 0.72, z0:  7.64, z1:  8.76 }, // 红色轮胎 #1
-      { x0: 32.95, x1: 33.35, y0: 0.05, y1: 0.72, z0:  8.89, z1: 10.01 }, // 黄色轮胎 #2
-      { x0: 32.95, x1: 33.35, y0: 0.05, y1: 0.70, z0: 10.14, z1: 11.26 }, // 蓝色微歪轮胎 #3
-      { x0: 32.95, x1: 33.35, y0: 0.05, y1: 0.72, z0: 11.39, z1: 12.51 }, // 绿色轮胎 #4
-      // （倾倒操场木长椅已升级为 HKProps v3.2 fBench 显式多原语碰撞，移除旧块！）
-      // [v67 纠偏] 玄关雨棚立柱 (26.90, 11.96/13.64)、雨伞架 (26.60, 13.44)、缘侧走廊立柱 (25.72, 10.15/15.65)
-      { x0: 26.82, x1: 26.98, y0: 0.05, y1: 2.50, z0: 11.88, z1: 12.04 }, // 玄关雨棚北立柱（已校准）
-      { x0: 26.82, x1: 26.98, y0: 0.05, y1: 2.50, z0: 13.56, z1: 13.72 }, // 玄关雨棚南立柱（已校准）
-      { x0: 26.45, x1: 26.75, y0: 0.05, y1: 0.80, z0: 13.29, z1: 13.59 }, // 玄关门口铁环雨伞架（已校准）
-      { x0: 25.65, x1: 25.79, y0: 0.05, y1: 3.20, z0: 10.08, z1: 10.22 }, // 缘侧走廊立柱 #1（已校准）
-      { x0: 25.65, x1: 25.79, y0: 0.05, y1: 3.20, z0: 15.58, z1: 15.72 }, // 缘侧走廊立柱 #2（已校准）
-      // [v66/v67] 教室正面 3.92m 豁口敞开 + 精确残墙段 + 3 块真实落石低盒（移除东南角幽灵空气墙与讲台阻挡盒！）
-      { x0: 28.48, x1: 29.40, y0: 0.05, y1: 1.44, z0: 16.08, z1: 16.34 }, // 教室北墙西端残墙
-      { x0: 33.32, x1: 34.34, y0: 0.05, y1: 0.94, z0: 16.08, z1: 16.34 }, // 教室北墙东端矮残墙
-      { x0: 34.08, x1: 34.34, y0: 0.05, y1: 1.24, z0: 17.28, z1: 18.42 }, // 教室东墙中段矮残墙
-      { x0: 34.08, x1: 34.34, y0: 0.05, y1: 2.04, z0: 18.40, z1: 19.32 }, // 教室东墙南段残墙
-      // [HKProps Single Source of Truth · Class 91] 教室 3 处残墙落石碰撞已由 HKProps.buildLandscapeRocks('rubbleStone') 多球体接管
-    ]);
-    if (!window.HIKARI_SINGLE_ZONE) {
-      // --- [v68] 桥墩下剩余碎石静态碰撞盒（仅全图合包保留，待 03/06 区翻新时迁移） ---
-      _addArchBoxes([
-        { x0: 11.65, x1: 12.45, y0: 0.05, y1: 0.24, z0: 13.52, z1: 14.18, role: 'terrain_cliff' },
-        { x0: 14.05, x1: 14.60, y0: 0.05, y1: 0.34, z0: 11.52, z1: 11.98, role: 'terrain_cliff' },
-        { x0: 18.14, x1: 18.70, y0: 0.05, y1: 0.34, z0: 15.12, z1: 15.58, role: 'terrain_cliff' },
-        { x0: 17.58, x1: 18.12, y0: 0.05, y1: 0.34, z0:  9.32, z1:  9.78, role: 'terrain_cliff' },
-        { x0: 27.95, x1: 28.20, y0: -1.35, y1: -0.35, z0: -21.05, z1: -18.85, role: 'terrain_cliff' },
-        { x0: 29.50, x1: 29.75, y0: -1.35, y1: -0.35, z0: -21.05, z1: -18.85, role: 'terrain_cliff' },
-      ]);
-    }
-    // [v70 Batch C] 静态碰撞盒去重与完全内嵌冗余碎片清理（消除重复盒与被大盒完全包覆的微小碎盒）
-    const rawBoxes = Physics3D.staticBoxes;
-    const kept = [];
-    for (let i = 0; i < rawBoxes.length; i++) {
-      const a = rawBoxes[i];
-      let redundant = false;
-      for (let j = 0; j < rawBoxes.length; j++) {
-        if (i === j) continue;
-        const b = rawBoxes[j];
-        const nearDup = Math.abs(a.x0 - b.x0) < 0.06 && Math.abs(a.x1 - b.x1) < 0.06
-                     && Math.abs(a.y0 - b.y0) < 0.06 && Math.abs(a.y1 - b.y1) < 0.06
-                     && Math.abs(a.z0 - b.z0) < 0.06 && Math.abs(a.z1 - b.z1) < 0.06;
-        if (nearDup) {
-          if (j < i) { redundant = true; break; }
-          continue;
-        }
-        const enclosed = a.x0 >= b.x0 - 0.015 && a.x1 <= b.x1 + 0.015
-                      && a.y0 >= b.y0 - 0.015 && a.y1 <= b.y1 + 0.015
-                      && a.z0 >= b.z0 - 0.015 && a.z1 <= b.z1 + 0.015;
-        if (enclosed) { redundant = true; break; }
-      }
-      if (!redundant) kept.push(a);
-    }
-    window.__v70StaticBoxStats = { before: rawBoxes.length, after: kept.length, removed: rawBoxes.length - kept.length };
-    rawBoxes.length = 0;
-    for (let k = 0; k < kept.length; k++) rawBoxes.push(kept[k]);
-  }
+  // ---------------------------------------------------------------------------
+  // Zone-07 Architectural Shell Static Boxes — 100% owned by this zone.
+  // Migrated out of legacy inline registration; every box is registered through
+  // HKRuntime.zoneAssembly.registerStaticBox (core/overview/collider_registry.js
+  // keeps ZERO hardcoded Zone-07 boxes). HKProps assets carry their own precise
+  // colliders, so no coarse boxes duplicate upgraded assets (e.g. removed the
+  // old teacher-desk box after upgrading to buildTablesAndDesks('workBench')).
+  // ---------------------------------------------------------------------------
+  const ZONE07_SHELL_BOXES = [
+    // 校园四周铁丝网围栏（仅留空石砌校门 x: 25.25..29.35, z = -7.10）
+    { id: 'zone07_fence_nw',        x0: 19.60, x1: 24.90, y0: 0.05, y1: 1.95, z0: -7.25, z1: -6.95 },
+    { id: 'zone07_fence_ne',        x0: 29.70, x1: 35.40, y0: 0.05, y1: 1.95, z0: -7.25, z1: -6.95 },
+    { id: 'zone07_fence_east',      x0: 35.15, x1: 35.42, y0: 0.05, y1: 1.95, z0: -7.20, z1: 25.35 },
+    { id: 'zone07_fence_south',     x0: 19.60, x1: 35.40, y0: 0.05, y1: 1.95, z0: 25.05, z1: 25.35 },
+    { id: 'zone07_fence_west',      x0: 19.58, x1: 19.86, y0: 0.05, y1: 1.95, z0: -7.20, z1: 25.35 },
+    // L型校舍外墙与隔墙
+    { id: 'zone07_school_south_wall', x0: 20.78, x1: 34.32, y0: 0.05, y1: 3.40, z0: 22.28, z1: 22.54 },
+    { id: 'zone07_school_west_wall',  x0: 20.78, x1: 21.04, y0: 0.05, y1: 3.40, z0:  9.68, z1: 22.52 },
+    { id: 'zone07_school_north_wall', x0: 20.78, x1: 25.42, y0: 0.05, y1: 3.40, z0:  9.68, z1:  9.94 },
+    { id: 'zone07_school_east_wall_n', x0: 25.18, x1: 25.44, y0: 0.05, y1: 3.40, z0:  9.70, z1: 12.18 },
+    { id: 'zone07_school_east_wall_m', x0: 25.18, x1: 25.44, y0: 0.05, y1: 3.40, z0: 13.42, z1: 17.42 },
+    { id: 'zone07_school_east_wall_s', x0: 25.18, x1: 25.44, y0: 0.05, y1: 3.40, z0: 18.58, z1: 22.45 },
+    { id: 'zone07_school_mid_wall',    x0: 25.20, x1: 28.55, y0: 0.05, y1: 3.40, z0: 16.08, z1: 16.34 },
+    { id: 'zone07_school_east_wing',   x0: 34.08, x1: 34.34, y0: 0.05, y1: 3.40, z0: 18.80, z1: 22.52 },
+    // 室内硬质建筑/设备陈设（讲台、铸铁煤炉、真中空下駄箱）
+    { id: 'zone07_class_podium',    x0: 29.32, x1: 30.38, y0: 0.30, y1: 1.42, z0: 20.75, z1: 21.42 },
+    { id: 'zone07_staff_stove',     x0: 21.21, x1: 22.15, y0: 0.30, y1: 2.30, z0: 19.83, z1: 20.77 },
+    { id: 'zone07_shoe_cabinet',    x0: 22.96, x1: 24.34, y0: 0.30, y1: 1.38, z0:  9.98, z1: 10.42 },
+    // 室外校园建筑设施
+    { id: 'zone07_gate_pillar_w',   x0: 24.78, x1: 25.52, y0: 0.05, y1: 2.15, z0: -7.48, z1: -6.72 },
+    { id: 'zone07_gate_pillar_e',   x0: 29.08, x1: 29.82, y0: 0.05, y1: 2.15, z0: -7.48, z1: -6.72 },
+    { id: 'zone07_flowerbed_w',     x0: 20.35, x1: 22.55, y0: 0.05, y1: 0.49, z0: -6.48, z1: -5.36 },
+    { id: 'zone07_flowerbed_e',     x0: 30.18, x1: 34.52, y0: 0.05, y1: 0.49, z0: -6.48, z1: -5.36 },
+    // 兔笼本体 / 敞开门 / 坡道（建筑木构与铁丝网设施）
+    { id: 'zone07_rabbit_hutch',    x0: 20.48, x1: 21.65, y0: 0.05, y1: 1.55, z0:  7.88, z1:  8.82 },
+    { id: 'zone07_hutch_door',      x0: 21.12, x1: 21.66, y0: 0.55, y1: 1.40, z0:  7.36, z1:  7.96 },
+    { id: 'zone07_hutch_ramp',      x0: 21.58, x1: 22.22, y0: 0.08, y1: 0.56, z0:  8.14, z1:  8.56 },
+    // 朝礼台台体与旗杆
+    { id: 'zone07_podium_base',     x0: 31.22, x1: 33.58, y0: 0.05, y1: 0.55, z0: -3.34, z1: -1.46 },
+    { id: 'zone07_flagpole',        x0: 32.22, x1: 32.68, y0: 0.56, y1: 5.80, z0: -3.12, z1: -2.74 },
+    // 三段式铁单杠 4 根独立立柱 + 3 根悬空横杠
+    { id: 'zone07_bar_post_1',      x0: 33.00, x1: 33.30, y0: 0.05, y1: 1.18, z0:  2.06, z1:  2.34 },
+    { id: 'zone07_bar_post_2',      x0: 33.00, x1: 33.30, y0: 0.05, y1: 1.50, z0:  3.46, z1:  3.74 },
+    { id: 'zone07_bar_post_3',      x0: 33.00, x1: 33.30, y0: 0.05, y1: 1.82, z0:  4.86, z1:  5.14 },
+    { id: 'zone07_bar_post_4',      x0: 33.00, x1: 33.30, y0: 0.05, y1: 1.82, z0:  6.26, z1:  6.54 },
+    { id: 'zone07_bar_low',         x0: 33.08, x1: 33.22, y0: 1.07, y1: 1.17, z0:  2.20, z1:  3.60 },
+    { id: 'zone07_bar_mid',         x0: 33.08, x1: 33.22, y0: 1.39, y1: 1.49, z0:  3.60, z1:  5.00 },
+    { id: 'zone07_bar_high',        x0: 33.08, x1: 33.22, y0: 1.71, y1: 1.81, z0:  5.00, z1:  6.40 },
+    // 4 只半埋彩色轮胎
+    { id: 'zone07_tire_red',        x0: 32.95, x1: 33.35, y0: 0.05, y1: 0.72, z0:  7.64, z1:  8.76 },
+    { id: 'zone07_tire_yellow',     x0: 32.95, x1: 33.35, y0: 0.05, y1: 0.72, z0:  8.89, z1: 10.01 },
+    { id: 'zone07_tire_blue',       x0: 32.95, x1: 33.35, y0: 0.05, y1: 0.70, z0: 10.14, z1: 11.26 },
+    { id: 'zone07_tire_green',      x0: 32.95, x1: 33.35, y0: 0.05, y1: 0.72, z0: 11.39, z1: 12.51 },
+    // 玄关雨棚立柱 / 雨伞架 / 缘侧走廊立柱
+    { id: 'zone07_porch_post_n',    x0: 26.82, x1: 26.98, y0: 0.05, y1: 2.50, z0: 11.88, z1: 12.04 },
+    { id: 'zone07_porch_post_s',    x0: 26.82, x1: 26.98, y0: 0.05, y1: 2.50, z0: 13.56, z1: 13.72 },
+    { id: 'zone07_umbrella_rack',   x0: 26.45, x1: 26.75, y0: 0.05, y1: 0.80, z0: 13.29, z1: 13.59 },
+    { id: 'zone07_engawa_post_1',   x0: 25.65, x1: 25.79, y0: 0.05, y1: 3.20, z0: 10.08, z1: 10.22 },
+    { id: 'zone07_engawa_post_2',   x0: 25.65, x1: 25.79, y0: 0.05, y1: 3.20, z0: 15.58, z1: 15.72 },
+    // 教室正面残墙段
+    { id: 'zone07_class_nwall_w',   x0: 28.48, x1: 29.40, y0: 0.05, y1: 1.44, z0: 16.08, z1: 16.34 },
+    { id: 'zone07_class_nwall_e',   x0: 33.32, x1: 34.34, y0: 0.05, y1: 0.94, z0: 16.08, z1: 16.34 },
+    { id: 'zone07_class_ewall_mid', x0: 34.08, x1: 34.34, y0: 0.05, y1: 1.24, z0: 17.28, z1: 18.42 },
+    { id: 'zone07_class_ewall_s',   x0: 34.08, x1: 34.34, y0: 0.05, y1: 2.04, z0: 18.40, z1: 19.32 },
+  ];
+  for (let bi = 0; bi < ZONE07_SHELL_BOXES.length; bi++) zone07RegisterShellBox(ZONE07_SHELL_BOXES[bi]);
+})();
 })();

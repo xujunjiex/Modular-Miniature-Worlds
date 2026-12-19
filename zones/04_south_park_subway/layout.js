@@ -276,8 +276,11 @@ for (let i = 0; i < 7; i++) {
 window.__hkParkPhoneEntry = (window.HKRuntime && window.HKRuntime.lifecycle && window.HKRuntime.lifecycle.getRecord(booth)?.interactiveEntry) || null;
 
 // [HKProps 统一资产库重构] 锈蚀破败昭和儿童滑梯改由 HKProps.buildParkSlide 构建（自带 10 个立柱/扶梯/平台/滑槽多图元碰撞体）
+// [Slide Polish] 废土公园微倾做旧：rx=0.032 / ry=-0.26 / rz=-0.042。倾斜后最高柱础角较根原点抬升 +0.066m。
+// 注：runtimePost static polish 首帧会把可见包围盒底面吸附到初始 opts.y；此处传 opts.y=-0.088（目标世界 Box3.min.y），
+// 首帧后根节点实际 y≈0.004，全部 8 座柱础最低角 ≤0.070m 稳嵌 y=0.075 公园草地（零悬空脚；整梯 Box3.min.y ≈ -0.088m）。
   const { root: slide } = zone04Adopt(southPark, HKProps.buildParkSlide(southPark, {
-    variant: 'metalSlide', x: -4.60, y: 0.075, z: 12.60, rx: 0, ry: -0.18, rz: 0,
+    variant: 'metalSlide', x: -4.60, y: -0.088, z: 12.60, rx: 0.032, ry: -0.26, rz: -0.042,
     seed: 411, weathering: 0.78, name: '锈蚀破败儿童滑梯',
   }));
 

@@ -127,11 +127,13 @@
       },
       "uses": [],
       "propPacks": [
+        "atomic_food_drink",
         "foliage_erosion",
         "street_municipal",
         "containers_debris",
         "interior_furnishings",
-        "industrial_infra"
+        "industrial_infra",
+        "station_campus"
       ],
       "defaultCamera": {
         "pos": [
@@ -199,6 +201,7 @@
         "water_spec"
       ],
       "propPacks": [
+        "atomic_food_drink",
         "foliage_erosion",
         "street_municipal",
         "containers_debris",
