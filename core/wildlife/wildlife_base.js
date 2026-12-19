@@ -3471,64 +3471,131 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 统一水体波纹/涟漪底层系统（主世界与 /studio 共享）
-  // 同时驱动：① 3D 扩散同心白沫涟漪环池（零每帧 GC）；② HKProps.Water GPU 光学水面涟漪
+  // 统一吉卜力/新海诚风格 GLSL 光学水纹底层系统（主世界与 /studio 共享）
+  // 彻底杜绝廉价纯白圆环！采用：
+  //   ① 主世界/工坊 HKProps.Water GPU 原生折射波纹直连（修正坐标符号精确落位）
+  //   ② 定制 GLSL 噪声断续双波峰毛细涟漪贴片（含柔边高光弧 + 水槽微暗折射对比，丝滑融入水面）
   // ---------------------------------------------------------------------------
+  const RIPPLE_VERT = `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `;
+  const RIPPLE_FRAG = `
+    uniform float uProgress;
+    uniform float uSeed;
+    uniform float uStrength;
+    varying vec2 vUv;
+    float hash21(vec2 p) {
+      p = fract(p * vec2(123.34, 456.21));
+      p += dot(p, p + 45.32);
+      return fract(p.x * p.y);
+    }
+    float vnoise(vec2 p) {
+      vec2 i = floor(p), f = fract(p);
+      f = f * f * (3.0 - 2.0 * f);
+      return mix(
+        mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+        mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+        f.y
+      );
+    }
+    void main() {
+      vec2 p = (vUv - 0.5) * 2.0;
+      float r = length(p);
+      if (r > 1.0) discard;
+      float ang = atan(p.y, p.x);
+      // 有机噪声扰动：打散机械几何正圆，形成自然手绘水波弧段
+      float n1 = vnoise(vec2(cos(ang) * 2.4 + uSeed, sin(ang) * 2.4 - uSeed * 0.7));
+      float n2 = vnoise(p * 4.5 + vec2(uSeed * 1.3, -uProgress * 2.2));
+      float organicBreak = smoothstep(0.26, 0.72, n1 * 0.62 + n2 * 0.38);
+      float rWarped = r + (n1 - 0.5) * 0.065;
+
+      // 主波峰 + 跟随次波峰（极细柔边毛细波，绝非粗白圈！）
+      float front = mix(0.10, 0.88, 1.0 - pow(1.0 - uProgress, 1.85));
+      float crest1 = exp(-pow((rWarped - front) / 0.036, 2.0));
+      float trough1 = exp(-pow((rWarped - (front - 0.048)) / 0.044, 2.0));
+      float crest2 = exp(-pow((rWarped - max(0.04, front - 0.145)) / 0.030, 2.0)) * 0.52;
+
+      float lifeFade = smoothstep(0.0, 0.14, uProgress) * pow(1.0 - uProgress, 1.75);
+      float edgeFade = smoothstep(1.0, 0.78, r);
+      float glint = (crest1 + crest2) * (0.42 + 0.58 * organicBreak);
+      float shadow = trough1 * (0.35 + 0.45 * organicBreak);
+
+      // 阳光水纹高光 + 轻微波谷暗折射对比
+      vec3 crestCol = vec3(0.88, 0.98, 0.99);
+      vec3 troughCol = vec3(0.14, 0.44, 0.52);
+      vec3 col = mix(troughCol, crestCol, clamp(glint / max(0.001, glint + shadow * 0.65), 0.0, 1.0));
+      float alpha = (glint * 0.46 + shadow * 0.16) * lifeFade * edgeFade * uStrength;
+      if (alpha < 0.008) discard;
+      gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.52));
+    }
+  `;
+
   function createWaterRipplePool(parent, getSurfaceY, getShaderInfo) {
-    const MAX_RINGS = 28;
+    const MAX_RINGS = 20;
     const rings = [];
-    const ringGeo = new T.RingGeometry(0.86, 1.0, 32);
-    ringGeo.rotateX(-Math.PI * 0.5);
+    const quadGeo = new T.PlaneGeometry(2.0, 2.0, 1, 1);
+    quadGeo.rotateX(-Math.PI * 0.5);
     const poolGroup = new T.Group();
     poolGroup.name = 'HKWaterRipplePool';
     if (parent) parent.add(poolGroup);
 
     for (let i = 0; i < MAX_RINGS; i++) {
-      const mat = new T.MeshBasicMaterial({
-        color: 0xeaf8fb,
+      const mat = new T.ShaderMaterial({
+        vertexShader: RIPPLE_VERT,
+        fragmentShader: RIPPLE_FRAG,
         transparent: true,
-        opacity: 0.0,
         depthWrite: false,
-        side: T.DoubleSide,
+        uniforms: {
+          uProgress: { value: 1.0 },
+          uSeed: { value: (i * 1.73 + 0.5) },
+          uStrength: { value: 0.85 },
+        },
       });
-      const m = new T.Mesh(ringGeo, mat);
+      const m = new T.Mesh(quadGeo, mat);
       m.visible = false;
-      m.renderOrder = 6;
+      m.renderOrder = 5;
       poolGroup.add(m);
-      rings.push({ mesh: m, mat, active: false, age: 0, life: 1.0, r0: 0.06, r1: 0.42, x: 0, z: 0 });
+      rings.push({ mesh: m, mat, active: false, age: 0, life: 1.15, maxRad: 0.48, x: 0, z: 0 });
     }
     let cursor = 0;
     let lastT = 0;
 
-    function spawn(x, z, scale = 0.6) {
+    function spawn(x, z, scale = 0.55) {
       if (!Number.isFinite(x) || !Number.isFinite(z)) return;
-      const sc = clamp(Number(scale) || 0.5, 0.22, 1.8);
+      const sc = clamp(Number(scale) || 0.5, 0.22, 1.6);
       const wy = typeof getSurfaceY === 'function' ? getSurfaceY(x, z) : 0;
-      // 1) 驱动 3D 同心扩散泡沫环（双环错峰更有真实水波感）
-      for (let k = 0; k < (sc >= 0.65 ? 2 : 1); k++) {
-        const slot = rings[cursor];
-        cursor = (cursor + 1) % MAX_RINGS;
-        slot.active = true;
-        slot.age = -k * 0.14;
-        slot.life = 0.85 + sc * 0.42;
-        slot.r0 = 0.055 * sc;
-        slot.r1 = (0.34 + 0.28 * sc) * (k === 1 ? 0.82 : 1.0);
-        slot.x = x;
-        slot.z = z;
-        slot.mesh.position.set(x, wy + 0.010, z);
-        slot.mesh.scale.setScalar(slot.r0);
-        slot.mesh.visible = (k === 0);
-        slot.mat.opacity = 0.62;
-      }
-      // 2) 若宿主挂载了 HKProps.Water 光学水面 Shader，同步注入真实折射波纹
+
+      // 1) 直连 HKProps.Water GPU 光学水面 Shader 原生波纹（PlaneGeometry -PI/2 下 lp = vec2(worldX, worldZ)，无需取反 Z！）
+      let hasGpuWater = false;
       if (typeof getShaderInfo === 'function') {
         const info = getShaderInfo();
         if (info && info.mat && info.mat.userData && typeof info.mat.userData.spawnRipple === 'function') {
           const lx = x - (info.cx || 0);
-          const lz = -(z - (info.cz || 0)); // PlaneGeometry rotated -PI/2 around X maps local +Y -> -Z
-          info.mat.userData.spawnRipple(lx, lz, clamp(0.45 + sc * 0.55, 0.35, 1.15));
+          const lz = z - (info.cz || 0);
+          info.mat.userData.spawnRipple(lx, lz, clamp(0.42 + sc * 0.52, 0.35, 1.10));
+          hasGpuWater = true;
         }
       }
+
+      // 2) 柔边 GLSL 有机毛细波纹贴片（与光学水体叠加时轻柔和融合，主世界同样丝滑清晰）
+      const slot = rings[cursor];
+      cursor = (cursor + 1) % MAX_RINGS;
+      slot.active = true;
+      slot.age = 0;
+      slot.life = 0.95 + sc * 0.45;
+      slot.maxRad = 0.26 + sc * 0.34;
+      slot.x = x;
+      slot.z = z;
+      slot.mat.uniforms.uProgress.value = 0.0;
+      slot.mat.uniforms.uSeed.value = (cursor * 3.17 + x * 2.3 + z * 1.9);
+      slot.mat.uniforms.uStrength.value = hasGpuWater ? clamp(0.45 + sc * 0.28, 0.42, 0.78) : clamp(0.65 + sc * 0.35, 0.55, 1.0);
+      slot.mesh.position.set(x, wy + 0.006, z);
+      slot.mesh.scale.setScalar(slot.maxRad);
+      slot.mesh.visible = true;
     }
 
     function update(t) {
@@ -3538,20 +3605,16 @@
         const r = rings[i];
         if (!r.active) continue;
         r.age += dt;
-        if (r.age < 0) { r.mesh.visible = false; continue; }
         const u = r.age / r.life;
         if (u >= 1.0) {
           r.active = false;
           r.mesh.visible = false;
           continue;
         }
-        const ease = 1 - Math.pow(1 - u, 2.2);
-        const rad = mix(r.r0, r.r1, ease);
         const wy = typeof getSurfaceY === 'function' ? getSurfaceY(r.x, r.z) : r.mesh.position.y;
         r.mesh.visible = true;
-        r.mesh.position.set(r.x, wy + 0.010, r.z);
-        r.mesh.scale.setScalar(rad);
-        r.mat.opacity = Math.pow(1 - u, 1.65) * 0.62;
+        r.mesh.position.set(r.x, wy + 0.006, r.z);
+        r.mat.uniforms.uProgress.value = u;
       }
     }
 
@@ -3627,7 +3690,8 @@
       ROAM[k] = Object.assign({}, roamOverride[k]);
     }
 
-    // Reset desync trackers cleanly on fresh host init
+    // Reset desync trackers & stale fish separation pool cleanly on fresh host init
+    if (Array.isArray(global.__surfaceFishPool)) global.__surfaceFishPool.length = 0;
     [catDesync, rabbitDesync, duckDesync, bfDesync, dfDesync, batDesync].forEach(d => {
       if (d && typeof d.reset === 'function') d.reset();
     });

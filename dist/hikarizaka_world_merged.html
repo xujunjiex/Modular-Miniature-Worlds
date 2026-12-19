@@ -71567,64 +71567,131 @@ staticRoots.push(eastScene);
   }
 
   // ---------------------------------------------------------------------------
-  // 统一水体波纹/涟漪底层系统（主世界与 /studio 共享）
-  // 同时驱动：① 3D 扩散同心白沫涟漪环池（零每帧 GC）；② HKProps.Water GPU 光学水面涟漪
+  // 统一吉卜力/新海诚风格 GLSL 光学水纹底层系统（主世界与 /studio 共享）
+  // 彻底杜绝廉价纯白圆环！采用：
+  //   ① 主世界/工坊 HKProps.Water GPU 原生折射波纹直连（修正坐标符号精确落位）
+  //   ② 定制 GLSL 噪声断续双波峰毛细涟漪贴片（含柔边高光弧 + 水槽微暗折射对比，丝滑融入水面）
   // ---------------------------------------------------------------------------
+  const RIPPLE_VERT = `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `;
+  const RIPPLE_FRAG = `
+    uniform float uProgress;
+    uniform float uSeed;
+    uniform float uStrength;
+    varying vec2 vUv;
+    float hash21(vec2 p) {
+      p = fract(p * vec2(123.34, 456.21));
+      p += dot(p, p + 45.32);
+      return fract(p.x * p.y);
+    }
+    float vnoise(vec2 p) {
+      vec2 i = floor(p), f = fract(p);
+      f = f * f * (3.0 - 2.0 * f);
+      return mix(
+        mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+        mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+        f.y
+      );
+    }
+    void main() {
+      vec2 p = (vUv - 0.5) * 2.0;
+      float r = length(p);
+      if (r > 1.0) discard;
+      float ang = atan(p.y, p.x);
+      // 有机噪声扰动：打散机械几何正圆，形成自然手绘水波弧段
+      float n1 = vnoise(vec2(cos(ang) * 2.4 + uSeed, sin(ang) * 2.4 - uSeed * 0.7));
+      float n2 = vnoise(p * 4.5 + vec2(uSeed * 1.3, -uProgress * 2.2));
+      float organicBreak = smoothstep(0.26, 0.72, n1 * 0.62 + n2 * 0.38);
+      float rWarped = r + (n1 - 0.5) * 0.065;
+
+      // 主波峰 + 跟随次波峰（极细柔边毛细波，绝非粗白圈！）
+      float front = mix(0.10, 0.88, 1.0 - pow(1.0 - uProgress, 1.85));
+      float crest1 = exp(-pow((rWarped - front) / 0.036, 2.0));
+      float trough1 = exp(-pow((rWarped - (front - 0.048)) / 0.044, 2.0));
+      float crest2 = exp(-pow((rWarped - max(0.04, front - 0.145)) / 0.030, 2.0)) * 0.52;
+
+      float lifeFade = smoothstep(0.0, 0.14, uProgress) * pow(1.0 - uProgress, 1.75);
+      float edgeFade = smoothstep(1.0, 0.78, r);
+      float glint = (crest1 + crest2) * (0.42 + 0.58 * organicBreak);
+      float shadow = trough1 * (0.35 + 0.45 * organicBreak);
+
+      // 阳光水纹高光 + 轻微波谷暗折射对比
+      vec3 crestCol = vec3(0.88, 0.98, 0.99);
+      vec3 troughCol = vec3(0.14, 0.44, 0.52);
+      vec3 col = mix(troughCol, crestCol, clamp(glint / max(0.001, glint + shadow * 0.65), 0.0, 1.0));
+      float alpha = (glint * 0.46 + shadow * 0.16) * lifeFade * edgeFade * uStrength;
+      if (alpha < 0.008) discard;
+      gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.52));
+    }
+  `;
+
   function createWaterRipplePool(parent, getSurfaceY, getShaderInfo) {
-    const MAX_RINGS = 28;
+    const MAX_RINGS = 20;
     const rings = [];
-    const ringGeo = new T.RingGeometry(0.86, 1.0, 32);
-    ringGeo.rotateX(-Math.PI * 0.5);
+    const quadGeo = new T.PlaneGeometry(2.0, 2.0, 1, 1);
+    quadGeo.rotateX(-Math.PI * 0.5);
     const poolGroup = new T.Group();
     poolGroup.name = 'HKWaterRipplePool';
     if (parent) parent.add(poolGroup);
 
     for (let i = 0; i < MAX_RINGS; i++) {
-      const mat = new T.MeshBasicMaterial({
-        color: 0xeaf8fb,
+      const mat = new T.ShaderMaterial({
+        vertexShader: RIPPLE_VERT,
+        fragmentShader: RIPPLE_FRAG,
         transparent: true,
-        opacity: 0.0,
         depthWrite: false,
-        side: T.DoubleSide,
+        uniforms: {
+          uProgress: { value: 1.0 },
+          uSeed: { value: (i * 1.73 + 0.5) },
+          uStrength: { value: 0.85 },
+        },
       });
-      const m = new T.Mesh(ringGeo, mat);
+      const m = new T.Mesh(quadGeo, mat);
       m.visible = false;
-      m.renderOrder = 6;
+      m.renderOrder = 5;
       poolGroup.add(m);
-      rings.push({ mesh: m, mat, active: false, age: 0, life: 1.0, r0: 0.06, r1: 0.42, x: 0, z: 0 });
+      rings.push({ mesh: m, mat, active: false, age: 0, life: 1.15, maxRad: 0.48, x: 0, z: 0 });
     }
     let cursor = 0;
     let lastT = 0;
 
-    function spawn(x, z, scale = 0.6) {
+    function spawn(x, z, scale = 0.55) {
       if (!Number.isFinite(x) || !Number.isFinite(z)) return;
-      const sc = clamp(Number(scale) || 0.5, 0.22, 1.8);
+      const sc = clamp(Number(scale) || 0.5, 0.22, 1.6);
       const wy = typeof getSurfaceY === 'function' ? getSurfaceY(x, z) : 0;
-      // 1) 驱动 3D 同心扩散泡沫环（双环错峰更有真实水波感）
-      for (let k = 0; k < (sc >= 0.65 ? 2 : 1); k++) {
-        const slot = rings[cursor];
-        cursor = (cursor + 1) % MAX_RINGS;
-        slot.active = true;
-        slot.age = -k * 0.14;
-        slot.life = 0.85 + sc * 0.42;
-        slot.r0 = 0.055 * sc;
-        slot.r1 = (0.34 + 0.28 * sc) * (k === 1 ? 0.82 : 1.0);
-        slot.x = x;
-        slot.z = z;
-        slot.mesh.position.set(x, wy + 0.010, z);
-        slot.mesh.scale.setScalar(slot.r0);
-        slot.mesh.visible = (k === 0);
-        slot.mat.opacity = 0.62;
-      }
-      // 2) 若宿主挂载了 HKProps.Water 光学水面 Shader，同步注入真实折射波纹
+
+      // 1) 直连 HKProps.Water GPU 光学水面 Shader 原生波纹（PlaneGeometry -PI/2 下 lp = vec2(worldX, worldZ)，无需取反 Z！）
+      let hasGpuWater = false;
       if (typeof getShaderInfo === 'function') {
         const info = getShaderInfo();
         if (info && info.mat && info.mat.userData && typeof info.mat.userData.spawnRipple === 'function') {
           const lx = x - (info.cx || 0);
-          const lz = -(z - (info.cz || 0)); // PlaneGeometry rotated -PI/2 around X maps local +Y -> -Z
-          info.mat.userData.spawnRipple(lx, lz, clamp(0.45 + sc * 0.55, 0.35, 1.15));
+          const lz = z - (info.cz || 0);
+          info.mat.userData.spawnRipple(lx, lz, clamp(0.42 + sc * 0.52, 0.35, 1.10));
+          hasGpuWater = true;
         }
       }
+
+      // 2) 柔边 GLSL 有机毛细波纹贴片（与光学水体叠加时轻柔和融合，主世界同样丝滑清晰）
+      const slot = rings[cursor];
+      cursor = (cursor + 1) % MAX_RINGS;
+      slot.active = true;
+      slot.age = 0;
+      slot.life = 0.95 + sc * 0.45;
+      slot.maxRad = 0.26 + sc * 0.34;
+      slot.x = x;
+      slot.z = z;
+      slot.mat.uniforms.uProgress.value = 0.0;
+      slot.mat.uniforms.uSeed.value = (cursor * 3.17 + x * 2.3 + z * 1.9);
+      slot.mat.uniforms.uStrength.value = hasGpuWater ? clamp(0.45 + sc * 0.28, 0.42, 0.78) : clamp(0.65 + sc * 0.35, 0.55, 1.0);
+      slot.mesh.position.set(x, wy + 0.006, z);
+      slot.mesh.scale.setScalar(slot.maxRad);
+      slot.mesh.visible = true;
     }
 
     function update(t) {
@@ -71634,20 +71701,16 @@ staticRoots.push(eastScene);
         const r = rings[i];
         if (!r.active) continue;
         r.age += dt;
-        if (r.age < 0) { r.mesh.visible = false; continue; }
         const u = r.age / r.life;
         if (u >= 1.0) {
           r.active = false;
           r.mesh.visible = false;
           continue;
         }
-        const ease = 1 - Math.pow(1 - u, 2.2);
-        const rad = mix(r.r0, r.r1, ease);
         const wy = typeof getSurfaceY === 'function' ? getSurfaceY(r.x, r.z) : r.mesh.position.y;
         r.mesh.visible = true;
-        r.mesh.position.set(r.x, wy + 0.010, r.z);
-        r.mesh.scale.setScalar(rad);
-        r.mat.opacity = Math.pow(1 - u, 1.65) * 0.62;
+        r.mesh.position.set(r.x, wy + 0.006, r.z);
+        r.mat.uniforms.uProgress.value = u;
       }
     }
 
@@ -71723,7 +71786,8 @@ staticRoots.push(eastScene);
       ROAM[k] = Object.assign({}, roamOverride[k]);
     }
 
-    // Reset desync trackers cleanly on fresh host init
+    // Reset desync trackers & stale fish separation pool cleanly on fresh host init
+    if (Array.isArray(global.__surfaceFishPool)) global.__surfaceFishPool.length = 0;
     [catDesync, rabbitDesync, duckDesync, bfDesync, dfDesync, batDesync].forEach(d => {
       if (d && typeof d.reset === 'function') d.reset();
     });
@@ -78069,82 +78133,132 @@ var __fish_exports = (function (ctx, scene, EnvState, WorldState, animators, Stu
           const depthRatio = isUG ? 1.0 : clamp((surfY - (POND_BED_Y + 0.08)) / refDepth, 0.35, 1.0);
           const effRx = rx * depthRatio, effRz = rz * depthRatio;
 
-          // 鱼群游动/疾驰/跃水持续在水面激起同心涟漪
+          // 鱼群仅在疾驰/跃水或靠近水面游动时激起细腻水纹（深水静游不滥刷圆圈）
           st.ripCd = (st.ripCd || 0) - dt;
-          if (!isUG && ctx.water && typeof ctx.water.spawnSwimRipple === 'function' && st.ripCd <= 0 && (isBurst || st.jumpT >= 0 || localDepth < 0.38)) {
-            ctx.water.spawnSwimRipple(st.x, st.z, (st.jumpT >= 0 || isBurst) ? 0.68 : 0.34);
-            st.ripCd = isBurst ? 0.24 : 0.62;
+          const nearSurf = (surfY - st.y) < 0.16;
+          if (!isUG && ctx.water && typeof ctx.water.spawnSwimRipple === 'function' && st.ripCd <= 0 && (isBurst || st.jumpT >= 0 || nearSurf)) {
+            ctx.water.spawnSwimRipple(st.x, st.z, (st.jumpT >= 0) ? 0.85 : (isBurst ? 0.56 : 0.34));
+            st.ripCd = isBurst ? 0.34 : 0.85;
           }
 
           if (st.sepCd > 0) st.sepCd = Math.max(0, st.sepCd - dt);
-          // 仅在浅水(<0.14m)时平滑引导回深水区，鱼绝不主动游向岸上搁浅！
-          if (!isUG && localDepth < 0.14) {
-            st.tx = centerX + (Math.random() - 0.5) * effRx * 0.65;
-            st.tz = centerZ + (Math.random() - 0.5) * effRz * 0.65;
+          if (st.escapeT > 0) st.escapeT = Math.max(0, st.escapeT - dt);
+
+          // [根治浅滩颤抖与卡死] 严禁每帧 Math.random 重随目标！
+          // 靠近浅滩(localDepth < 0.16m)时一次性锁定 12 方向最深水域逃逸目标并保持 0.85s 稳定游出！
+          if (!isUG && localDepth < 0.16 && st.escapeT <= 0) {
+            let bestA = Math.atan2(centerX - st.x, centerZ - st.z);
+            let bestD = localDepth;
+            if (typeof pondDepthAt === 'function') {
+              for (let k = 0; k < 12; k++) {
+                const ta = (k / 12) * TAU;
+                for (const probeR of [0.55, 1.05]) {
+                  const px = st.x + Math.sin(ta) * probeR, pz = st.z + Math.cos(ta) * probeR;
+                  const td = surfY - pondDepthAt(px, pz);
+                  if (td > bestD + 0.01) { bestD = td; bestA = ta; }
+                }
+              }
+            }
+            const escDist = Math.min(1.15, Math.max(0.65, effRx * 0.75));
+            let exT = st.x + Math.sin(bestA) * escDist;
+            let ezT = st.z + Math.cos(bestA) * escDist;
+            if (ctx.water && typeof ctx.water.clampWater === 'function') {
+              const cw = ctx.water.clampWater(exT, ezT);
+              exT = cw[0]; ezT = cw[1];
+            }
+            st.tx = exT; st.tz = ezT;
+            st.escapeT = 0.85;
           }
+
           const dx = st.tx - st.x, dz = st.tz - st.z, dist = Math.hypot(dx, dz);
-          if (dist < 0.35 || (!isUG && typeof pondDepthAt === 'function' && (surfY - pondDepthAt(st.tx, st.tz)) < 0.16)) {
-            for (let tries = 0; tries < 10; tries++) {
-              const a = Math.random() * TAU, r = 0.20 + Math.random() * 0.78;
+          if (st.escapeT <= 0 && (dist < 0.32 || (!isUG && typeof pondDepthAt === 'function' && (surfY - pondDepthAt(st.tx, st.tz)) < 0.16))) {
+            for (let tries = 0; tries < 12; tries++) {
+              const a = Math.random() * TAU, r = 0.20 + Math.random() * 0.76;
               const candX = centerX + Math.cos(a) * effRx * r, candZ = centerZ + Math.sin(a) * effRz * r;
               const okD = isUG || typeof pondDepthAt !== 'function' || (surfY - pondDepthAt(candX, candZ)) >= 0.18;
-              const okO = isUG || !(typeof HK !== 'undefined' && HK.Collide && HK.Collide.built && HK.Collide.penetration({ x: candX, z: candZ, y: surfY - 0.25, r: 0.28, h: 0.25, aquatic: true }));
-              if (okD && okO) { st.tx = candX; st.tz = candZ; break; }
+              if (okD) { st.tx = candX; st.tz = candZ; break; }
             }
           }
           let dirX = dx / Math.max(0.001, dist), dirZ = dz / Math.max(0.001, dist);
-          // 全局鱼间切向+径向柔和避让（跨锦鲤/溪鱼/河鱼/东河鱼所有个体，顺滑错身零颤抖！）
-          if (!isUG && window.__surfaceFishPool) {
-            const _fp = window.__surfaceFishPool;
-            for (let pi = 0; pi < _fp.length; pi++) {
-              const o = _fp[pi];
-              if (o === m.poolNode) continue;
+
+          // 全局 3D 鱼群最小间距柔性避让（考虑垂直水层差，保持 >= 0.50m 优雅间距，零高频颤抖！）
+          const MIN_FISH_GAP = 0.52;
+          const fishList = (!isUG && window.__surfaceFishPool) ? window.__surfaceFishPool : null;
+          if (fishList) {
+            for (let pi = 0; pi < fishList.length; pi++) {
+              const o = fishList[pi];
+              if (!o || o === m.poolNode) continue;
+              const ody = Math.abs(st.y - (typeof o.y === 'number' ? o.y : st.y));
+              if (ody > 0.22) continue; // 垂直已错层则无需水平硬推
               const odx = st.x - o.x, odz = st.z - o.z, od = Math.hypot(odx, odz);
-              const avoidR = (m.poolNode ? m.poolNode.r : 0.18) + o.r + 0.42;
+              const avoidR = Math.max(MIN_FISH_GAP, (m.poolNode ? m.poolNode.r : 0.18) + (o.r || 0.18) + 0.24);
               if (od < avoidR && od > 0.001) {
-                const w = (avoidR - od) / avoidR;
+                const w = Math.pow((avoidR - od) / avoidR, 1.35) * (1.0 - ody / 0.24);
                 const nx = odx / od, nz = odz / od;
-                dirX += (nx * 2.4 - nz * 1.4) * w;
-                dirZ += (nz * 2.4 + nx * 1.4) * w;
+                // 固定以个体索引决定绕行侧，杜绝双鱼对称互顶抽搐
+                const sideS = (m.idx % 2 === 0 ? 1 : -1);
+                dirX += (nx * 1.9 + (-nz * sideS) * 0.85) * w;
+                dirZ += (nz * 1.9 + ( nx * sideS) * 0.85) * w;
               }
             }
           } else {
             for (const o of members) {
               if (o === m) continue;
+              const ody = Math.abs(st.y - o.st.y);
+              if (ody > 0.22) continue;
               const odx = st.x - o.st.x, odz = st.z - o.st.z, od = Math.hypot(odx, odz);
-              if (od < 0.42 && od > 0.001) {
-                const w = (0.42 - od) / 0.42;
+              if (od < MIN_FISH_GAP && od > 0.001) {
+                const w = Math.pow((MIN_FISH_GAP - od) / MIN_FISH_GAP, 1.35);
                 const nx = odx / od, nz = odz / od;
-                dirX += (nx * 2.2 - nz * 1.2) * w;
-                dirZ += (nz * 2.2 + nx * 1.2) * w;
+                const sideS = (m.idx % 2 === 0 ? 1 : -1);
+                dirX += (nx * 1.9 + (-nz * sideS) * 0.85) * w;
+                dirZ += (nz * 1.9 + ( nx * sideS) * 0.85) * w;
               }
             }
           }
-          // 前方浅滩/岸坡预判转向：提前 0.70m 探测浅水(< 0.14m)并转向最深水域（绝不自寻搁浅）
-          if (!isUG && typeof pondDepthAt === 'function') {
-            const _fx = st.x + Math.sin(st.yaw) * 0.70, _fz = st.z + Math.cos(st.yaw) * 0.70;
-            if ((surfY - pondDepthAt(_fx, _fz)) < 0.14) {
-              let bestA = st.yaw + Math.PI, bestD = -9;
-              for (let k = 0; k < 6; k++) {
-                const ta = st.yaw + (k / 6) * TAU;
-                const td = surfY - pondDepthAt(st.x + Math.sin(ta) * 0.9, st.z + Math.cos(ta) * 0.9);
+
+          // 前方浅滩预判转向（仅在非逃逸锁定期平缓偏航，避免与锁定目标打架）
+          if (!isUG && st.escapeT <= 0 && typeof pondDepthAt === 'function') {
+            const _fx = st.x + Math.sin(st.yaw) * 0.62, _fz = st.z + Math.cos(st.yaw) * 0.62;
+            if ((surfY - pondDepthAt(_fx, _fz)) < 0.15) {
+              let bestA = Math.atan2(centerX - st.x, centerZ - st.z), bestD = -9;
+              for (let k = 0; k < 8; k++) {
+                const ta = (k / 8) * TAU;
+                const td = surfY - pondDepthAt(st.x + Math.sin(ta) * 0.85, st.z + Math.cos(ta) * 0.85);
                 if (td > bestD) { bestD = td; bestA = ta; }
               }
-              dirX += Math.sin(bestA) * 3.8; dirZ += Math.cos(bestA) * 3.8;
+              dirX += Math.sin(bestA) * 2.4; dirZ += Math.cos(bestA) * 2.4;
             }
           }
-          if (!isUG && typeof HK !== 'undefined' && HK.Collide && HK.Collide.built) {
-            const _fProbe = HK.Collide.penetration({ x: st.x + Math.sin(st.yaw) * 0.58, z: st.z + Math.cos(st.yaw) * 0.58, y: st.y, r: 0.24, h: 0.24, aquatic: true });
-            if (_fProbe) {
+
+          // 3D 水柱障碍检测：若前方河石顶部下方虽有石头但上方仍有足够水层(>=0.11m)，直接优雅上浮越石，绝不贴底撞墙卡死！
+          let rockTopClearY = -999;
+          if (!isUG && typeof HK !== 'undefined' && HK.Collide && HK.Collide.built && Array.isArray(HK.Collide.boxes)) {
+            const probeX = st.x + Math.sin(st.yaw) * 0.45, probeZ = st.z + Math.cos(st.yaw) * 0.45;
+            let wallBlocked = false;
+            for (let bi = 0; bi < HK.Collide.boxes.length; bi++) {
+              const bx = HK.Collide.boxes[bi];
+              if (!bx || bx._suppressed) continue;
+              if (probeX < bx.x0 - 0.24 || probeX > bx.x1 + 0.24 || probeZ < bx.z0 - 0.24 || probeZ > bx.z1 + 0.24) continue;
+              const clearAbove = surfY - bx.y1;
+              if (clearAbove >= 0.11) {
+                // 上方有充裕水深：抬升游动水层从石顶优雅游过！
+                if (bx.y1 + 0.055 > rockTopClearY) rockTopClearY = bx.y1 + 0.055;
+              } else {
+                // 真正露出水面/堵死全水层的障碍才水平绕行
+                wallBlocked = true;
+              }
+            }
+            if (wallBlocked) {
               const _la = st.yaw + 0.90, _ra = st.yaw - 0.90;
-              const _lh = HK.Collide.penetration({ x: st.x + Math.sin(_la) * 0.62, z: st.z + Math.cos(_la) * 0.62, y: st.y, r: 0.24, h: 0.24, aquatic: true });
-              const _rh = HK.Collide.penetration({ x: st.x + Math.sin(_ra) * 0.62, z: st.z + Math.cos(_ra) * 0.62, y: st.y, r: 0.24, h: 0.24, aquatic: true });
+              const _lh = HK.Collide.penetration({ x: st.x + Math.sin(_la) * 0.56, z: st.z + Math.cos(_la) * 0.56, y: st.y, r: 0.22, h: 0.18, aquatic: true });
+              const _rh = HK.Collide.penetration({ x: st.x + Math.sin(_ra) * 0.56, z: st.z + Math.cos(_ra) * 0.56, y: st.y, r: 0.22, h: 0.18, aquatic: true });
               const _turn = !_lh ? _la : (!_rh ? _ra : st.yaw + Math.PI * 0.75);
-              dirX += Math.sin(_turn) * 4.5; dirZ += Math.cos(_turn) * 4.5;
+              dirX += Math.sin(_turn) * 3.2; dirZ += Math.cos(_turn) * 3.2;
             }
           }
           const wantYaw = Math.atan2(dirX, dirZ);
-          st.yaw = rotateYawSmooth(st.yaw, wantYaw, (isBurst ? 7.5 : 4.2), dt);
+          st.yaw = rotateYawSmooth(st.yaw, wantYaw, (isBurst ? 5.8 : 3.6), dt);
 
           // 避让鸭子、小鸭、白鹭与涉水玩家
           if (!isUG && ctx.dynamicAgents) {
@@ -78152,51 +78266,46 @@ var __fish_exports = (function (ctx, scene, EnvState, WorldState, animators, Stu
               const da = ctx.dynamicAgents[ai];
               if (!da || (da.isPlayer && !da.active)) continue;
               const daY = (typeof da.y === 'number') ? da.y : surfY;
-              if (Math.abs(daY - st.y) > 0.72) continue;
+              if (Math.abs(daY - st.y) > 0.55) continue;
               const adx = st.x - da.x, adz = st.z - da.z, ad = Math.hypot(adx, adz);
-              const avR = (m.poolNode ? m.poolNode.r : 0.18) + (da.r || 0.30) + 0.45;
+              const avR = (m.poolNode ? m.poolNode.r : 0.18) + (da.r || 0.30) + 0.40;
               if (ad < avR && ad > 1e-4) {
                 const k = (avR - ad) / avR;
                 const rxN = adx / ad, rzN = adz / ad;
-                dirX += (rxN * 1.7 + (-rzN) * 1.35) * k;
-                dirZ += (rzN * 1.7 + ( rxN) * 1.35) * k;
+                dirX += (rxN * 1.5 + (-rzN) * 1.1) * k;
+                dirZ += (rzN * 1.5 + ( rxN) * 1.1) * k;
               }
             }
-            st.yaw = rotateYawSmooth(st.yaw, Math.atan2(dirX, dirZ), 5.0, dt);
+            st.yaw = rotateYawSmooth(st.yaw, Math.atan2(dirX, dirZ), 4.2, dt);
           }
 
           const prevX = st.x, prevZ = st.z;
-          const effStepSpd = Math.max((!isUG && localDepth < 0.14) ? 0.42 : 0.0, st.speed);
+          const effStepSpd = Math.max((!isUG && localDepth < 0.16) ? 0.48 : 0.0, st.speed);
           const nextX = st.x + Math.sin(st.yaw) * effStepSpd * dt;
           const nextZ = st.z + Math.cos(st.yaw) * effStepSpd * dt;
           const nextDepth = (!isUG && typeof pondDepthAt === 'function') ? (surfY - pondDepthAt(nextX, nextZ)) : 1.0;
-          // 允许浅水刚脱困的鱼朝更深水域游出，严禁向浅滩/干岸移动，绝不原地卡死！
-          if (isUG || nextDepth >= 0.09 || (localDepth < 0.14 && nextDepth >= localDepth - 0.004)) {
+          // 允许浅水脱困鱼稳步向更深处游出；严禁被回拉卡死！
+          if (isUG || nextDepth >= 0.085 || (localDepth < 0.16 && nextDepth >= localDepth - 0.006)) {
             st.x = nextX; st.z = nextZ;
           } else {
-            let bestA = st.yaw + 2.2 * dt, bestD = localDepth;
-            if (typeof pondDepthAt === 'function') {
-              for (let k = 0; k < 8; k++) {
-                const ta = (k / 8) * TAU;
-                const td = surfY - pondDepthAt(st.x + Math.sin(ta) * 0.65, st.z + Math.cos(ta) * 0.65);
-                if (td > bestD) { bestD = td; bestA = ta; }
-              }
-            }
-            st.yaw = rotateYawSmooth(st.yaw, bestA, 6.5, dt);
-            if (bestD > localDepth + 0.01) {
-              st.x += Math.sin(bestA) * effStepSpd * 0.72 * dt;
-              st.z += Math.cos(bestA) * effStepSpd * 0.72 * dt;
-              st.tx = st.x + Math.sin(bestA) * 1.6;
-              st.tz = st.z + Math.cos(bestA) * 1.6;
+            const escYaw = Math.atan2(st.tx - st.x, st.tz - st.z);
+            st.yaw = rotateYawSmooth(st.yaw, escYaw, 5.2, dt);
+            const sx = st.x + Math.sin(escYaw) * effStepSpd * 0.75 * dt;
+            const sz = st.z + Math.cos(escYaw) * effStepSpd * 0.75 * dt;
+            if (typeof pondDepthAt !== 'function' || (surfY - pondDepthAt(sx, sz)) >= localDepth - 0.005) {
+              st.x = sx; st.z = sz;
             }
           }
-          const ex = (st.x - centerX) / effRx, ez = (st.z - centerZ) / effRz, er = Math.hypot(ex, ez);
-          if (er > 1.0) {
-            const pull = Math.min(1, dt * 4.5);
-            const px = mix(st.x, centerX + (ex / er) * effRx * 0.94, pull);
-            const pz = mix(st.z, centerZ + (ez / er) * effRz * 0.94, pull);
-            if (isUG || typeof pondDepthAt !== 'function' || (surfY - pondDepthAt(px, pz)) >= 0.08) {
-              st.x = px; st.z = pz;
+          // 仅在非浅滩逃逸期施加柔和外圈边界约束（避免与逃逸方向拔河卡住）
+          if (st.escapeT <= 0) {
+            const ex = (st.x - centerX) / effRx, ez = (st.z - centerZ) / effRz, er = Math.hypot(ex, ez);
+            if (er > 1.0) {
+              const pull = Math.min(1, dt * 3.5);
+              const px = mix(st.x, centerX + (ex / er) * effRx * 0.94, pull);
+              const pz = mix(st.z, centerZ + (ez / er) * effRz * 0.94, pull);
+              if (isUG || typeof pondDepthAt !== 'function' || (surfY - pondDepthAt(px, pz)) >= 0.09) {
+                st.x = px; st.z = pz;
+              }
             }
           }
 
@@ -78237,50 +78346,52 @@ var __fish_exports = (function (ctx, scene, EnvState, WorldState, animators, Stu
             }
           }
 
-          // 动态深度夹紧：永远保持在水面之下且河床之上，随水位顺滑下潜/回升
+          // 自由 3D 垂直水层巡游：根据当前水深自由上下调深浅（默认中上水层，绝不擦着河底卡在石头上！）
           const curBedY = isUG ? POND_BED_Y : ((typeof pondDepthAt === 'function') ? pondDepthAt(st.x, st.z) : POND_BED_Y);
-          const minSafeY = curBedY + 0.045;
-          const maxSafeY = Math.max(minSafeY, surfY - 0.055);
-          const wantSwimY = isUG ? (baseY + (m.cfg.yOff || 0)) : clamp(surfY - 0.28 + (m.cfg.yOff || 0), minSafeY, maxSafeY);
+          const minSafeY = Math.max(curBedY + 0.075, rockTopClearY);
+          const maxSafeY = Math.max(minSafeY, surfY - 0.060);
+          // 每只鱼拥有独立可缓慢起伏的水层偏好 (0.28 / 0.50 / 0.72)，随水位涨落自由舒展上下空间
+          st.depthPrefCd = (st.depthPrefCd || 0) - dt;
+          if (st.depthPref === undefined || st.depthPrefCd <= 0) {
+            const baseBand = 0.30 + (m.idx % 3) * 0.20;
+            st.depthPref = clamp(baseBand + (Math.random() - 0.5) * 0.24, 0.22, 0.78);
+            st.depthPrefCd = 3.2 + Math.random() * 3.0;
+          }
+          const freeWaterSpan = Math.max(0, maxSafeY - minSafeY);
+          const naturalSwimY = minSafeY + freeWaterSpan * st.depthPref;
+          const wantSwimY = isUG ? (baseY + (m.cfg.yOff || 0)) : clamp(naturalSwimY, minSafeY, maxSafeY);
           const dyClimb = wantSwimY - st.y;
-          st.y = mix(st.y, wantSwimY, Math.min(1, dt * 5.0));
-          if (st.jumpT < 0) wantPitch = clamp(-dyClimb * 1.4, -0.32, 0.32);
+          st.y = mix(st.y, wantSwimY, Math.min(1, dt * 4.2));
+          if (st.jumpT < 0) wantPitch = clamp(-dyClimb * 1.15, -0.28, 0.28);
 
-          st.pitch = mix(st.pitch, wantPitch, Math.min(1, dt * 14.0));
-          st.roll = mix(st.roll, st.jumpT >= 0 ? jumpRoll : 0, Math.min(1, dt * 12.0));
+          st.pitch = mix(st.pitch, wantPitch, Math.min(1, dt * 12.0));
+          st.roll = mix(st.roll, st.jumpT >= 0 ? jumpRoll : 0, Math.min(1, dt * 10.0));
 
           const mvX = st.x - prevX, mvZ = st.z - prevZ;
-          if (Math.hypot(mvX, mvZ) > 1e-5) {
+          if (Math.hypot(mvX, mvZ) > 1e-4) {
             const fd = HK.Face.forwardDot(st.yaw, mvX, mvZ, 'z');
-            if (fd < 0.55) st.yaw = rotateYawSmooth(st.yaw, Math.atan2(mvX, mvZ), 10.0, dt);
+            if (fd < 0.45) st.yaw = rotateYawSmooth(st.yaw, Math.atan2(mvX, mvZ), 6.5, dt);
           }
-          m.holder.position.set(st.x, st.y + Math.sin(t * 2.1 + m.idx) * 0.010 + jy, st.z);
+          m.holder.position.set(st.x, st.y + Math.sin(t * 1.9 + m.idx * 2.1) * 0.012 + jy, st.z);
           m.holder.rotation.set(st.pitch, st.yaw, st.roll);
 
           waveFreq = (isHover ? 3.2 : isBurst ? 19.0 : 8.2) * (st.jumpT >= 0 ? jumpTailMul : 1.0);
           waveAmp  = isHover ? 0.35 : isBurst ? 1.35 : 0.85;
         }
-        // 振幅必须**渐变**：动作一切换就从 0.85 跳到 1.35，摆尾幅度当帧变大 → 尾鳍单帧跳 0.4rad。
-        // 频率可以随便切（相位是积分的，不会跳），振幅不行。
-        // 全局鱼间硬分离碰撞（顺势改向不颤抖 + 不推上干岸 + 分离后再执行实心障碍硬解算）
-        if (!isUG && m.poolNode && window.__surfaceFishPool) {
+        // 柔性最小间距兜底（仅在 3D 距离真正贴身 < 0.40m 时平滑轻推，杜绝硬瞬移引发来回颤抖）
+        if (!isUG && !isStranded && m.poolNode && window.__surfaceFishPool) {
           const _fp = window.__surfaceFishPool;
           for (let pi = 0; pi < _fp.length; pi++) {
             const o = _fp[pi];
-            if (o === m.poolNode) continue;
+            if (!o || o === m.poolNode) continue;
+            if (Math.abs(st.y - (typeof o.y === 'number' ? o.y : st.y)) > 0.16) continue;
             const odx = st.x - o.x, odz = st.z - o.z, od = Math.hypot(odx, odz);
-            const minD = m.poolNode.r + o.r;
+            const minD = Math.max(0.42, m.poolNode.r + o.r + 0.08);
             if (od < minD && od > 1e-4) {
-              const push = (minD - od) * 0.52;
+              const push = Math.min(0.018, (minD - od) * 0.18);
               const px = st.x + (odx / od) * push, pz = st.z + (odz / od) * push;
-              if (isStranded || typeof pondDepthAt !== 'function' || (surfY - pondDepthAt(px, pz)) >= 0.08) {
+              if (typeof pondDepthAt !== 'function' || (surfY - pondDepthAt(px, pz)) >= 0.09) {
                 st.x = px; st.z = pz;
-              }
-              if (!isStranded && st.sepCd <= 0) {
-                const awayA = Math.atan2(odx, odz) + 0.35;
-                st.tx = st.x + Math.sin(awayA) * 1.4;
-                st.tz = st.z + Math.cos(awayA) * 1.4;
-                st.sepCd = 0.55;
               }
             }
           }

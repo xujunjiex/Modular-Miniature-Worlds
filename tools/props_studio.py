@@ -1438,7 +1438,7 @@ STUDIO_UI_JS = r"""
         stMesh.receiveShadow = true;
         stMesh.castShadow = true;
         habGroup.add(stMesh);
-        regObs.push({ x: px, z: pz, r: pr * 1.28, y0: py - 0.05, y1: py + pr * 1.35, label: 'studio_pebble_' + idx });
+        regObs.push({ x: px, z: pz, r: pr * 1.18, y0: py - 0.05, y1: py + pr * 0.78, label: 'studio_pebble_' + idx });
       });
       if (typeof host.registerStudioObstacles === 'function') host.registerStudioObstacles(regObs);
 

@@ -114,6 +114,15 @@
   - `tools/props_studio.py`：彻底移除独立 `shoreMesh` 圆柱体，改由 `host.studioBedAt(x,z)` 逐顶点直出连续河床高度场网格（视觉 === 物理 0mm 误差）并直连水纹 Shader。
   - `core/wildlife/species/aquatic.js` / `waterfowl.js` / `perching_birds.js` / `insects_cave.js`：`createRiverFish()` 改读 `pond.riverFish` 锚点；所有鱼类搁浅移除硬编码坐标钳位，升级为 8 方向水深探测向深水区积极蹦跶自救（全干时原地向四周蹦跶永不消失）；鸭/小鸭/白鹭/鱼/蝾螈/翠鸟/蜻蜓全部接入统一 `water.spawnSwimRipple`。
 
+### Class J — 吉卜力 GLSL 光学水纹替换纯白圆环 + 鱼群 3D 水层自由深浅/最小间距/浅滩零卡死（`/correct` 2026-12-20）
+- 根因：
+  1. `createWaterRipplePool` 使用了平铺纯白 `T.RingGeometry`，视觉生硬且直连 `HKProps.Water` 时错误取反了 Z 坐标；
+  2. `window.__surfaceFishPool` 切换物种时未清空，残留幽灵鱼碰撞体；且 `aquatic.js` 浅水分支每帧 `Math.random()` 重随目标导致 60Hz 抽搐卡死；
+  3. 鱼类游深写死 `surfY - 0.28`，常年擦着河床与石块碰撞，未利用上方空余水层。
+- 架构级修复：
+  - `core/wildlife/wildlife_base.js`：彻底移除纯白 `RingGeometry`，升级为定制 GLSL 有机噪声断续双波峰毛细涟漪 Shader + 修正 `HKProps.Water` GPU 折射波纹坐标符号；`bindRuntime()` 重置 `__surfaceFishPool`。
+  - `core/wildlife/species/aquatic.js`：鱼群 3D 最小间距柔性避让（`MIN_FISH_GAP=0.52m` 含垂直错层感知，杜绝对称互顶颤抖）；新增随水位自由舒展的 3D 垂直水层巡游 + 前方河石上方有水时优雅上浮越石；浅滩改用 12 方向锁定逃逸目标（`escapeT=0.85s` 并暂停外圈拉回），彻底根除浅滩颤抖与卡死。
+
 ## 4. 门禁层级架构
 
 | 层级 | 机制 | 覆盖缺陷 |
