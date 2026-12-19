@@ -1,15 +1,165 @@
 // [SOURCE_SLICE L16420..L23552]
 // ============================================================================
-// [北侧水岸、西北里山与大跨度跨河断桥]
-// 范围：x ∈ [-19.25, +19.50], z ∈ [-19.25, -7.25], 基底 y = -4.75
-// 严格按融合设计图构建：
-//   A) 东侧同轴跨河钢桁架桥 (railX = 16.90, y = 5.30, 笔直跨公路+跨河)
-//   B) 东西向滨河公路 + T字路口 (z: -7.25 .. -12.80, y = 0.055)
-//   C) 昭和阶梯堤岸 + 下层滨水栈台 + 东西流向「ひかり川」(waterY = -2.15)
-//   D) 西北里山缓坡与青苔乱石河岸 (x: -19.25 .. -7.25, 无缝接 westTerrainY)
+// [北侧水岸、西北里山与大跨度跨河断桥] — clean static overview module (Batch 2)
+//   - strict IIFE, zero top-level global pollution (only explicit window.* bridges
+//     consumed by wildlife_engine.js / collider_registry.js / sibling zone 07)
+//   - Zone-06 architectural shell boxes 100% owned here (core collider_registry
+//     keeps ZERO Zone-06 boxes)
+//   - every HKProps asset adopted through HKRuntime.zoneAssembly.placeProp
+//   - ZERO dynamic rigid bodies / FP hooks / legacy pickups
 // ============================================================================
+(() => {
+  'use strict';
+
+  const sharedZone06 = {
+    roadKit: null,
+    riverShared: null,
+    onEastWaterLevel: null,
+    noseWaterG: null,
+    fpScareCd: Object.create(null),
+  };
+
+  // ---------------------------------------------------------------------------
+  // Zone-06 Architectural Shell Static Boxes — migrated verbatim out of
+  // core/overview/collider_registry.js + zone-owned retaining walls/stairs.
+  // ---------------------------------------------------------------------------
+  const ZONE06_SHELL_BOXES = [
+    // 西北里山干砌石垣挡土墙
+    { id: 'zone06_nw_wall_south',            x0: -18.35, x1: -11.35, y0: -0.50, y1:  2.20, z0: -13.95, z1: -12.75 },
+    { id: 'zone06_nw_wall_north',            x0: -17.85, x1: -11.75, y0: -1.40, y1:  1.20, z0: -18.15, z1: -17.15 },
+    // 跨河钢桁架桥桥台 / 桥墩 / 断桥分段 / 水下护基
+    { id: 'zone06_bridge_south_abutment',    x0: 15.10, x1: 18.70, y0: -3.70, y1:  5.20, z0: -16.55, z1: -15.35 },
+    { id: 'zone06_bridge_mid_pier',          x0: 15.30, x1: 18.50, y0: -3.65, y1:  4.84, z0: -26.15, z1: -24.95 },
+    { id: 'zone06_bridge_north_pier_stump',  x0: 15.30, x1: 18.50, y0: -3.65, y1: -0.50, z0: -34.42, z1: -33.28 },
+    { id: 'zone06_broken_bridge_upper',      x0: 15.15, x1: 18.55, y0:  2.20, y1:  4.60, z0: -30.50, z1: -28.60 },
+    { id: 'zone06_broken_bridge_mid',        x0: 15.15, x1: 18.55, y0:  0.60, y1:  2.80, z0: -32.20, z1: -30.40 },
+    { id: 'zone06_broken_bridge_lower',      x0: 15.15, x1: 18.55, y0: -0.70, y1:  1.20, z0: -33.90, z1: -32.10 },
+    { id: 'zone06_bridge_mid_pier_footing',  x0: 14.85, x1: 18.95, y0: -3.67, y1: -2.77, z0: -26.52, z1: -24.58 },
+    // 东段完整护岸挡墙 / 河岸巴士亭薄背墙
+    { id: 'zone06_east_riverbank_wall',      x0:  1.90, x1: 15.25, y0: -1.35, y1: -0.02, z0: -15.68, z1: -15.32 },
+    { id: 'zone06_bus_shelter_back_wall',    x0: -6.70, x1: -2.40, y0: -0.10, y1:  2.40, z0:  -8.60, z1:  -8.36 },
+    // 河道木质系船桩群与翠鸟木桩
+    { id: 'zone06_mooring_post_1',           x0:  -6.35, x1:  -5.95, y0: -3.70, y1: -1.20, z0: -20.60, z1: -20.20 },
+    { id: 'zone06_mooring_post_2',           x0:  -5.95, x1:  -5.55, y0: -3.70, y1: -1.50, z0: -21.25, z1: -20.85 },
+    { id: 'zone06_mooring_post_3',           x0:  -6.65, x1:  -6.25, y0: -3.70, y1: -1.70, z0: -22.05, z1: -21.65 },
+    { id: 'zone06_east_mooring_1',           x0:   8.45, x1:   8.85, y0: -3.70, y1: -1.30, z0: -18.45, z1: -18.05 },
+    { id: 'zone06_east_mooring_2',           x0:   9.05, x1:   9.45, y0: -3.70, y1: -1.60, z0: -18.80, z1: -18.40 },
+    { id: 'zone06_kingfisher_post',          x0:  -5.55, x1:  -5.15, y0: -3.70, y1: -1.10, z0: -26.00, z1: -25.60 },
+    // 北岸河堤下层挡土墙（绕开圆形排水涵管洞口 x:10.71..12.09, y:-2.95..-1.70）
+    { id: 'zone06_river_wall_west',          x0:  1.90, x1: 10.71, y0: -3.95, y1: -1.32, z0: -17.38, z1: -15.55 },
+    { id: 'zone06_river_wall_east',          x0: 12.09, x1: 15.25, y0: -3.95, y1: -1.32, z0: -17.38, z1: -15.55 },
+    { id: 'zone06_river_wall_culvert_top',   x0: 10.71, x1: 12.09, y0: -1.68, y1: -1.32, z0: -17.38, z1: -15.55 },
+    { id: 'zone06_river_wall_culvert_bot',   x0: 10.71, x1: 12.09, y0: -3.95, y1: -2.98, z0: -17.38, z1: -15.55 },
+    { id: 'zone06_stair_west_retaining',     x0: -7.25, x1: -5.88, y0: -3.95, y1: -0.02, z0: -15.68, z1: -15.32 },
+    { id: 'zone06_stair_west_wing',          x0: -6.06, x1: -5.70, y0: -3.65, y1:  0.14, z0: -19.40, z1: -15.35 },
+    { id: 'zone06_stair_east_wing',          x0:  1.74, x1:  2.10, y0: -3.65, y1: -1.30, z0: -19.40, z1: -17.15 },
+    { id: 'zone06_stone_bollard',            x0: -6.28, x1: -5.82, y0: -3.65, y1: -1.45, z0: -19.08, z1: -18.62 },
+  ];
+
+  function zone06RegisterShellBox(boxDef) {
+    const raw = { x0: boxDef.x0, x1: boxDef.x1, y0: boxDef.y0, y1: boxDef.y1, z0: boxDef.z0, z1: boxDef.z1 };
+    const za = window.HKRuntime && window.HKRuntime.zoneAssembly;
+    const arr = (window.Physics3D && Array.isArray(window.Physics3D.staticBoxes))
+      ? window.Physics3D.staticBoxes
+      : ((window.Hikarizaka && window.Hikarizaka.Physics3D && Array.isArray(window.Hikarizaka.Physics3D.staticBoxes))
+        ? window.Hikarizaka.Physics3D.staticBoxes : null);
+    if (za && typeof za.registerStaticBox === 'function' && arr) {
+      const res = za.registerStaticBox(arr, raw, { role: 'arch_wall' });
+      if (res && res.ok) return res;
+    }
+    if (window.HikarizakaZoneAPI && typeof window.HikarizakaZoneAPI.registerStaticBox === 'function') {
+      return window.HikarizakaZoneAPI.registerStaticBox(raw, { role: 'arch_wall', id: boxDef.id });
+    }
+    if (window.HikarizakaZoneAPI && typeof window.HikarizakaZoneAPI.registerStaticBoxes === 'function') {
+      window.HikarizakaZoneAPI.registerStaticBoxes([raw]);
+    }
+    return { ok: true };
+  }
+  for (let bi = 0; bi < ZONE06_SHELL_BOXES.length; bi++) zone06RegisterShellBox(ZONE06_SHELL_BOXES[bi]);
+
+  function zone06Adopt(parent, built) {
+    const root = built && built.root ? built.root : built;
+    if (!root) return built;
+    const propSource = (root.userData && root.userData.propSource) || `zone06/${root.name || 'prop'}`;
+    if (window.HKRuntime && window.HKRuntime.zoneAssembly && typeof window.HKRuntime.zoneAssembly.placeProp === 'function') {
+      window.HKRuntime.zoneAssembly.placeProp(parent, root, {
+        x: root.position ? root.position.x : 0,
+        y: root.position ? root.position.y : 0,
+        z: root.position ? root.position.z : 0,
+        yaw: root.rotation ? root.rotation.y : 0,
+        propSource,
+        groundMode: 'preserve',
+        skipClearance: true,
+      });
+    } else if (window.HKRuntime && window.HKRuntime.zoneAssembly && typeof window.HKRuntime.zoneAssembly.stampPropSourceDeep === 'function') {
+      window.HKRuntime.zoneAssembly.stampPropSourceDeep(root, propSource);
+    }
+    if (window.HKRuntime && window.HKRuntime.lifecycle && typeof window.HKRuntime.lifecycle.registerProp === 'function') {
+      const lc = window.HKRuntime.lifecycle;
+      if (typeof lc.getRecord !== 'function' || !lc.getRecord(root)) {
+        lc.registerProp(root, { propSource });
+      }
+    }
+    return built;
+  }
+
+  function zone06ClickTarget(id, spec) {
+    const hi = window.HKOverviewInteract;
+    if (hi && typeof hi.registerClickTarget === 'function') hi.registerClickTarget(id, spec);
+  }
+
+  // Self-contained fallbacks so preview_06_north_river_east_wetland.html boots alone
+  // (split previews load split_runtime_shim AFTER zone layout scripts).
+  const _westKit = window.__westKit || (() => {
+    const WP = {
+      ironDark: toon(0x3a4042, { paint: 'metal', noSnow: true }), vine: toon(0x4f7840, { paint: 'foliage' }),
+      stone: toon(0x969388, { paint: 'stone' }), stoneLight: toon(0xb2afa4, { paint: 'cement' }),
+      stoneMoss: toon(0x748662, { paint: 'stone' }), rockDark: toon(0x61605a, { paint: 'stone' }),
+      woodAged: toon(0x88694c, { paint: 'wood' }), woodDark: toon(0x573f2c, { paint: 'wood' }),
+      woodLight: toon(0xae8d6a, { paint: 'wood' }), ropeStraw: toon(0xc8b27c, { paint: 'wood' }),
+      rustMetal: toon(0x884e35, { paint: 'rust' }),
+      strata: toon(0xffffff, { paint: 'soil', vertices: true, noSnow: true }),
+      terrain: new T.MeshToonMaterial({ vertexColors: true, gradientMap: toonRamp, side: T.DoubleSide }),
+    };
+    const sculptedRock = function (parent, x, y, z, sx, sy, sz, seed, mat, rotY = 0, addInk = false) {
+      const geo = new T.IcosahedronGeometry(0.5, 1);
+      const pos = geo.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const vx = pos.getX(i), vy = pos.getY(i), vz = pos.getZ(i);
+        const n = 0.85 + 0.25 * Math.sin(vx * 5.2 + seed) * Math.cos(vy * 4.7 - seed * 0.7) + 0.10 * Math.sin(vz * 7.1 + seed * 1.3);
+        pos.setXYZ(i, vx * sx * n, vy * sy * n, vz * sz * n);
+      }
+      geo.computeVertexNormals();
+      const m = mesh(geo, mat, parent, true, true);
+      m.position.set(x, y, z); m.rotation.y = rotY;
+      if (addInk) outline(m, lineInk, 34);
+      return m;
+    };
+    return { WP, sculptedRock };
+  })();
+
+  const trainG = (window.trainG && window.trainG.isObject3D) ? window.trainG : (() => {
+    const g = new T.Group();
+    g.name = '昭和悬空旧电车(虚拟锚点)';
+    g.position.set(16.90, 6.46, 1.45);
+    g.rotation.set(0.22, -0.07, -0.04);
+    g.updateMatrixWorld(true);
+    return g;
+  })();
+
+  const zone06RoadWeedSpots = [];
+  function zone06PlaceWeeds(parent, spots, baseSeed) {
+    for (let i = 0; i < spots.length; i++) {
+      const sp = spots[i];
+      zone06Adopt(parent, HKProps.buildGroundFlora(parent, {
+        variant: 'grassTuft', x: sp.x, y: sp.y, z: sp.z, ry: sp.ry,
+        scale: sp.scale, seed: baseSeed + (i % 79), weathering: 0.72, name: '路缘缝隙野草' + (i + 1),
+      }));
+    }
+  }
+
 (function buildNorthWhitebox() {
-  const { WP, sculptedRock, westCoreMat, westLeafMat, pineGreen, bushGreen, susukiBladeCol, susukiPlumeCol, flowerCols, unitIco } = window.__westKit;
+  const { WP, sculptedRock } = _westKit;
   const northScene = group(world, 0, 0, 0, '北侧水岸、西北里山与跨河断桥_静态');
   const northDynamic = group(world, 0, 0, 0, '北侧水岸动态、水体Shader与交互');
   staticRoots.push(northScene);
@@ -212,19 +362,13 @@
       return { pts, segs };
     };
 
-    // 紧凑防穿模 3D 细草簇（支持指定偏向角 leanAngle，避免叶片插进邻近砖块！）
-    const addWeedTuft = (wx, wy, wz, sc, seed, buf, leanAngle = null) => {
-      const cnt = 3 + (seed % 3);
-      for (let i = 0; i < cnt; i++) {
-        const a = leanAngle !== null
-          ? (leanAngle + (i - (cnt - 1) * 0.5) * 0.55)
-          : ((i / cnt) * TAU + seed * 0.91);
-        const r0 = 0.008 + (i % 2) * 0.010;
-        const len = (0.055 + ((seed + i * 3) % 4) * 0.018) * sc;
-        const orig = V(wx + Math.cos(a) * r0, wy, wz + Math.sin(a) * r0);
-        const tip  = V(orig.x + Math.cos(a) * len * 0.45, wy + len * (0.85 + (i % 3) * 0.10), orig.z + Math.sin(a) * len * 0.45);
-        leaf(buf, orig, tip, 0.016 * sc, rwCols[(seed + i) % 4], UP, 'point');
-      }
+    // 路缘/裂缝细草记录落点，稍后统一交由 HKProps.buildGroundFlora('grassTuft') 实例化
+    const addWeedTuft = (wx, wy, wz, sc, seed, _buf, _leanAngle = null) => {
+      zone06RoadWeedSpots.push({
+        x: wx, y: wy, z: wz,
+        scale: 0.30 + ((seed % 4) * 0.06) * (sc || 1),
+        ry: seed * 0.9, seed,
+      });
     };
 
     // 精细 3D 日式昭和铸铁井盖（外承口圈 + 4 锁紧耳座 + 3 道立体防滑同心环 + 8 条径向加强肋 + 2 个暗色撬棍孔 + 菱形中心徽记）
@@ -774,11 +918,10 @@
       addSculptedTactileBlock, flushInstanced, mkLists,
     };
   })();
-  window.__PURE3D_ROAD__ = _R57;
-  window.__showaSlabMats = _R57.mats.showa;
+  sharedZone06.roadKit = _R57;
 
   // ==================== 北段滨河公路（x: -7.25 .. 19.50, z: -13.91 .. -9.23）====================
-  const roadWeedBuf = foliageBuffer();
+  const roadWeedBuf = true;
   const nLists = _R57.mkLists();
   const zRdN = -13.91, zRdS = -9.23;
 
@@ -835,18 +978,18 @@
     strip(northScene, M.stripe, 2.95 + zi * 0.85, -7.85 + (zi % 2) * 0.04, 0.36, zi % 2 ? 0.86 : 0.98, 0, 0.066);
   }
   // [HKProps v3.2] 北岸公路昭和铸铁井盖（真中空井圈 + 通用可拆卸铸铁盖，精确贴合沥青路面 y≈0.058）
-  HKProps.buildRoadSurfaceProps(northScene, {
+  zone06Adopt(northScene, HKProps.buildRoadSurfaceProps(northScene, {
     variant: 'manholeRound', x: 1.25, y: 0.058, z: -10.45, ry: 0,
     seed: 611, weathering: 0.72, name: '北岸公路昭和铸铁井盖',
-  });
+  }));
 
   // 分段 L 型混凝土排水侧沟 + 真镂空 9 栅条铸铁雨水篦子
   // [HKProps v3.2] 原 x=8.8 手写篦子升级为公共资产 drainGrate（其余手写篦子保持原样）
   _R57.buildSegmentedGutterAndGrates(northScene, -7.25, xMax, -14.05, true, [-3.2, 13.8], nLists.grates);
-  HKProps.buildRoadSurfaceProps(northScene, {
+  zone06Adopt(northScene, HKProps.buildRoadSurfaceProps(northScene, {
     variant: 'drainGrate', x: 8.80, y: 0.055, z: -14.05, ry: 0,
     seed: 613, weathering: 0.76, name: '北岸路缘钢格栅雨水篦子',
-  });
+  }));
   _R57.buildSegmentedGutterAndGrates(northScene, -7.25, 2.00,  -9.09, false, [], nLists.grates);
   _R57.buildSegmentedGutterAndGrates(northScene,  7.25, xMax,  -9.09, false, [], nLists.grates);
 
@@ -935,51 +1078,69 @@
     _R57.addWeedTuft(ax, 0.056, az, 0.72, sd, roadWeedBuf, lean);
   }
   _R57.flushInstanced(northScene, nLists);
-  flushLeaves(roadWeedBuf, leafM, northScene);
+  zone06PlaceWeeds(northScene, zone06RoadWeedSpots.splice(0), 900);
 
-  // [v53 图1 护栏破败化] 保留连续安全轮廓，增加立柱基座锈斑、局部歪斜立柱与下凹弯曲横杆！
-  function buildGuardrail(gx0, gx1, gz, gy, weathered = true) {
-    const posts = [];
-    for (let px = gx0 + 0.10; px < gx1 - 0.35; px += 1.45) posts.push(px);
-    posts.push(gx1 - 0.10);
-    for (let i = 0; i < posts.length; i++) {
-      const px = posts[i];
-      const tiltZ = weathered && (i === 3 || i === 6) ? (i === 3 ? 0.065 : -0.055) : 0;
-      const postM = box(northScene, (i % 3 === 1 ? WP.ironDark : M.steel), px, gy + 0.40, gz, 0.07, 0.80, 0.07, true);
-      postM.rotation.z = tiltZ;
-      box(northScene, M.rust, px, gy + 0.06, gz, 0.088, 0.12, 0.088, false); // 立柱脚部锈蚀套环
-      if (!weathered || i !== 5) box(northScene, M.red, px, gy + 0.68, gz + 0.036, 0.10, 0.045, 0.01);
-      if (i < posts.length - 1) {
-        const nx = posts[i + 1], segW = nx - px, midX = (px + nx) * 0.5;
-        const sagY = weathered && i === 5 ? -0.055 : 0;
-        const rotZ = weathered && i === 5 ? -0.045 : (weathered && i === 2 ? 0.025 : 0);
-        const topBar = box(northScene, (i === 5 ? M.slab : M.cream), midX, gy + 0.68 + sagY, gz, segW + 0.02, 0.075, 0.06, true);
-        topBar.rotation.z = rotZ;
-        if (!weathered || i !== 5) {
-          const lowBar = box(northScene, M.cream, midX, gy + 0.38 + sagY * 0.6, gz, segW + 0.02, 0.055, 0.05, true);
-          lowBar.rotation.z = rotZ * 0.7;
-        }
-      }
-    }
-  }
-  buildGuardrail( 1.95, 15.05, -15.28, 0.11, true);
-  buildGuardrail(-7.05, -5.85, -15.28, 0.11, false);
+  // [HKProps] 北岸连续性昭和金属护栏（21 段全部替换为 HKProps.buildGuardrail 标准资产，自带显式多原语碰撞）
+  zone06Adopt(northScene, HKProps.buildGuardrail(northScene, {
+    variant: 'standard', damageMode: 'auto', x: 2.61, y: 0.072, z: -15.28, ry: 0,
+    seed: 701, weathering: 0.72, name: '北岸东护栏1',
+  }));
+  zone06Adopt(northScene, HKProps.buildGuardrail(northScene, {
+    variant: 'standard', damageMode: 'dent', x: 3.92, y: 0.072, z: -15.28, ry: 0,
+    seed: 702, weathering: 0.73, name: '北岸东护栏2',
+  }));
+  zone06Adopt(northScene, HKProps.buildGuardrail(northScene, {
+    variant: 'standard', damageMode: 'lean', x: 5.23, y: 0.072, z: -15.28, ry: 0,
+    seed: 703, weathering: 0.75, name: '北岸东护栏3',
+  }));
+  zone06Adopt(northScene, HKProps.buildGuardrail(northScene, {
+    variant: 'standard', damageMode: 'brokenMid', x: 6.54, y: 0.072, z: -15.28, ry: 0,
+    seed: 704, weathering: 0.77, name: '北岸东护栏4',
+  }));
+  zone06Adopt(northScene, HKProps.buildGuardrail(northScene, {
+    variant: 'standard', damageMode: 'uprooted', x: 7.85, y: 0.072, z: -15.28, ry: 0,
+    seed: 705, weathering: 0.78, name: '北岸东护栏5',
+  }));
+  zone06Adopt(northScene, HKProps.buildGuardrail(northScene, {
+    variant: 'standard', damageMode: 'shearedCollapse', x: 9.16, y: 0.072, z: -15.28, ry: 0,
+    seed: 706, weathering: 0.79, name: '北岸东护栏6',
+  }));
+  zone06Adopt(northScene, HKProps.buildGuardrail(northScene, {
+    variant: 'standard', damageMode: 'cantilever', x: 10.47, y: 0.072, z: -15.28, ry: 0,
+    seed: 707, weathering: 0.81, name: '北岸东护栏7',
+  }));
+  zone06Adopt(northScene, HKProps.buildGuardrail(northScene, {
+    variant: 'waveBeam', damageMode: 'auto', x: 11.78, y: 0.072, z: -15.28, ry: 0,
+    seed: 708, weathering: 0.82, name: '北岸东护栏8',
+  }));
+  zone06Adopt(northScene, HKProps.buildGuardrail(northScene, {
+    variant: 'waveBeam', damageMode: 'dent', x: 13.09, y: 0.072, z: -15.28, ry: 0,
+    seed: 709, weathering: 0.84, name: '北岸东护栏9',
+  }));
+  zone06Adopt(northScene, HKProps.buildGuardrail(northScene, {
+    variant: 'waveBeam', damageMode: 'lean', x: 14.4, y: 0.072, z: -15.28, ry: 0,
+    seed: 710, weathering: 0.85, name: '北岸东护栏10',
+  }));
+  zone06Adopt(northScene, HKProps.buildGuardrail(northScene, {
+    variant: 'curvedEnd', damageMode: 'auto', x: -6.45, y: 0.072, z: -15.28, ry: 0,
+    seed: 711, weathering: 0.8, name: '北岸西护栏',
+  }));
 
   // [HKProps v3.2] 北岸东西道路凸面镜（各自独立 seed / 朝向；底座+全长杆+高空镜盘显式碰撞，精确落于路缘台地 y=0.11）
-  HKProps.buildStreetLandmarks(northScene, {
+  zone06Adopt(northScene, HKProps.buildStreetLandmarks(northScene, {
     variant: 'convexMirror', x: 7.56, y: 0.11, z: -15.05, ry: 0.55,
     seed: 615, weathering: 0.72, name: '北岸东反射镜杆',
-  });
-  HKProps.buildStreetLandmarks(northScene, {
+  }));
+  zone06Adopt(northScene, HKProps.buildStreetLandmarks(northScene, {
     variant: 'convexMirror', x: 1.86, y: 0.11, z: -15.00, ry: -0.45,
     seed: 616, weathering: 0.74, name: '北岸西反射镜杆',
-  });
+  }));
 
   // [HKProps v3.2] 丸型红邮筒（圆柱+球冠显式碰撞；精确落于站前人行道基准面 y=0.11）
-  HKProps.buildStreetLandmarks(northScene, {
+  zone06Adopt(northScene, HKProps.buildStreetLandmarks(northScene, {
     variant: 'postBoxRound', x: -1.52, y: 0.11, z: -8.15, ry: 0.12,
     seed: 614, weathering: 0.68, name: '丸型红邮筒',
-  });
+  }));
 
   // [v62] 昭和公交站台「ひかり川前」零穿模精修：居中钢竖框分格碎玻璃 + 零穿出断板长椅 + 垃圾桶退离盲道斜靠矮墙 + 左钩承重歪垂站牌 + 去绿饼苔藓换零悬空盘柱藤！
   const busG = group(northScene, -4.55, 0.11, -7.98);
@@ -1011,10 +1172,10 @@
   }
 
   // [HKProps v3.0] 河岸站台破旧木长椅（退离后墙 z=+0.41 与左侧垃圾桶，零穿模）
-  HKProps.buildParkBench(busG, {
+  zone06Adopt(busG, HKProps.buildParkBench(busG, {
     x: 0.20, y: 0, z: 0.04, ry: Math.PI,
     variant: 'backless', damageMode: 'snappedCenter', seed: 602, weathering: 0.78, name: '河岸站台破旧木长椅',
-  });
+  }));
 
   // 左端完整铁挂钩扣紧顶棚横梁、右端挂钩断裂、以左钩为支点自然向右下方歪垂的「ひかり川前」站牌（前移 z=0.22 绝不穿玻璃！）
   const signPivot = group(busG, 0.90, 1.72, 0.22);
@@ -1030,42 +1191,33 @@
   busLampMesh.rotation.z = -0.022;
 
   // [HKProps v3.0] 公交站牌杆（damageMode: headDamage，与 #1 leaning 去重）与站台垃圾桶（正放于左内侧空位）
-  HKProps.buildStreetPost(busG, {
+  zone06Adopt(busG, HKProps.buildStreetPost(busG, {
     x: -2.35, y: 0, z: -0.24, rx: 0.02, ry: Math.PI, rz: 0.04,
     variant: 'busStop', damageMode: 'headDamage', seed: 604, weathering: 0.84, name: 'ひかり川前公交站牌',
-  });
-  HKProps.buildUtilityBins(busG, {
+  }));
+  zone06Adopt(busG, HKProps.buildUtilityBins(busG, {
     x: -1.48, y: 0, z: 0.06, rx: 0, ry: 0.12, rz: 0, scale: 0.86,
     variant: 'streetBin', seed: 606, weathering: 0.76, name: '站台垃圾桶',
-  });
+  }));
   cylinder(busG, M.rust, [-1.18, 0.035, -0.04], [-1.06, 0.035, 0.02], 0.030, 8);
 
-  // 零悬空盘柱野藤（叶柄 100% 焊死在藤茎上，盘绕东侧立柱爬上顶棚边缘并垂落一缕嫩梢）
-  buildGroundedWallVine(busG, [
-    [1.88, 0.06, -0.40],
-    [1.96, 0.56, -0.36],
-    [1.84, 1.12, -0.44],
-    [1.92, 1.72, -0.38],
-    [1.76, 2.16, -0.46],
-    [1.42, 2.18, -0.54],
-  ], {
-    face: V(0.25, 0.12, -1), leafSize: 0.095, leafCount: 22, flowerProb: 0.04, seed: 57,
-    subBranches: [
-      { t: 0.82, offsets: [[-0.08, -0.22, -0.04], [-0.14, -0.48, -0.06]], leaves: 7 },
-    ],
-  });
+  // 零悬空盘柱野藤（HKProps.buildWallVinesAndIvy cornerWrap 原版资产取代手写低模藤叶）
+  zone06Adopt(busG, HKProps.buildWallVinesAndIvy(busG, {
+    variant: 'cornerWrap', x: 1.92, y: 0.04, z: -0.42, ry: Math.PI * 0.25, scale: 0.62,
+    seed: 607, weathering: 0.72, name: '公交站台东柱攀藤',
+  }));
 
   const lampGlowMeshes = [busLampMesh];
   // [HKProps v3.2] 沿河 2 盏昭和路灯（严格去重损毁样式：西侧 headDamage 垂挂碎灯头可摇晃电弧，东侧 bentNeck 折弯死灯严禁通电！
   // 展开为显式数值坐标调用，便于 audit 逐件核验显式碰撞与贴地）
-  HKProps.buildStreetPost(northScene, {
+  zone06Adopt(northScene, HKProps.buildStreetPost(northScene, {
     x: -6.05, y: 0.11, z: -14.85, ry: -Math.PI * 0.5,
     variant: 'streetLamp', damageMode: 'headDamage', seed: 608, weathering: 0.85, name: '沿河西路灯_headDamage',
-  });
-  HKProps.buildStreetPost(northScene, {
+  }));
+  zone06Adopt(northScene, HKProps.buildStreetPost(northScene, {
     x: 8.35, y: 0.11, z: -14.85, ry: -Math.PI * 0.5,
     variant: 'streetLamp', damageMode: 'bentNeck', seed: 609, weathering: 0.88, name: '沿河东路灯_bentNeck',
-  });
+  }));
   const northStreetLight1 = new T.PointLight(0xffcb78, 0.0, 14, 1.6);
   northStreetLight1.position.set(-5.8, 4.3, -13.5); northDynamic.add(northStreetLight1);
   const northStreetLight2 = new T.PointLight(0xffc970, 0.0, 15, 1.6);
@@ -1167,49 +1319,27 @@
   cylinder(northScene, WP.rustMetal, [culX - 0.22, culCenterY - 0.56, -17.42], [culX - 0.26, culCenterY + 0.12, -17.52], 0.018, 6);
   box(northDynamic, WB.culvertGlow, culX, culTopY - 0.09, -11.6, 0.18, 0.06, 0.26);
 
-  // [v53 图1 彻底重构] 摒弃孤立绿环！改为从桥台阴角与阶梯墙角成片蔓延的不对称扁平三渲二爬山虎 + 整条步道墙根杂草碎石淤泥带！
-  {
-    const ivyBuf = foliageBuffer();
-    const ivyCols = [
-      new T.Color(0x2f4d2b), new T.Color(0x416434), new T.Color(0x55773d),
-      new T.Color(0x6d8242), new T.Color(0x7c743e),
-    ];
-    const ivyStem = toon(0x4a5236, { paint: 'wood' });
-    let ivS = 313;
-    const ir = () => { ivS = (ivS * 16807) % 2147483647; return (ivS - 1) / 2147483646; };
-    const addWallFoliagePatch = (pts, r0, r1, density) => {
-      taper(northScene, ivyStem, pts, pts.map((_, i) => mix(r0, r1, i / (pts.length - 1))), { sides: 4 });
-      const path = new T.CatmullRomCurve3(pts.map((p) => V(...p)));
-      for (let k = 0; k < density; k++) {
-        const u = 0.05 + (k / density) * 0.90;
-        const p = path.getPoint(u);
-        const side = (k % 2 === 0 ? 1 : -1) * (0.04 + ir() * 0.14);
-        const sz = mix(0.15, 0.065, u) * (0.78 + ir() * 0.45);
-        const orig = V(p.x + side * 0.45, p.y + (ir() - 0.5) * 0.06, -15.672 - ir() * 0.025);
-        const tip  = V(orig.x + side * 0.95 + (ir() - 0.5) * 0.08, orig.y - sz * (0.55 + ir() * 0.55), orig.z - 0.015);
-        leaf(ivyBuf, orig, tip, sz * 0.68, ivyCols[Math.floor(ir() * ivyCols.length)], V(0, 0, -1), 'round');
-      }
-    };
-    // A) 东侧桥台阴角大面积不对称垂挂蔓延藤群 (x: 13.0..15.15)，自然爬过压顶石并向西侧墙面舒展
-    addWallFoliagePatch([[15.10, 0.12, -15.55], [14.95, 0.06, -15.67], [14.65, -0.32, -15.68], [14.35, -0.82, -15.68], [14.52, -1.24, -15.69]], 0.020, 0.005, 22);
-    addWallFoliagePatch([[14.85, 0.11, -15.58], [14.55, 0.02, -15.67], [14.05, -0.22, -15.68], [13.55, -0.58, -15.68], [13.15, -0.76, -15.69]], 0.016, 0.004, 18);
-    addWallFoliagePatch([[15.12, -0.35, -15.68], [14.78, -0.58, -15.68], [14.18, -0.95, -15.68], [13.68, -1.26, -15.69]], 0.015, 0.004, 16);
-    // B) 西侧阶梯阴角低矮攀附爬山虎 (x: 2.8..5.1)，从步道墙缝潮湿青苔根部自然向外扩散
-    addWallFoliagePatch([[3.95, -1.29, -15.72], [4.10, -1.16, -15.67], [4.45, -0.82, -15.68], [4.95, -0.56, -15.68], [5.38, -0.45, -15.69]], 0.018, 0.004, 18);
-    addWallFoliagePatch([[4.15, -1.28, -15.71], [3.85, -1.04, -15.68], [3.48, -0.78, -15.68], [3.15, -0.62, -15.69]], 0.014, 0.004, 13);
-    // C) 整条下层步道墙根阴角连续淤泥、碎石与疏密杂草丛（彻底把墙与地面自然融合！）
-    for (const [wx, sc] of [[4.2, 1.15], [4.9, 0.85], [6.4, 1.05], [7.6, 0.90], [9.1, 0.80], [11.3, 1.10], [12.4, 0.95], [13.5, 1.15], [14.7, 1.25]]) {
-      const blades = 5 + Math.floor(ir() * 5);
-      for (let b = 0; b < blades; b++) {
-        const a = (b / blades) * Math.PI + Math.PI + (ir() - 0.5) * 0.4;
-        const len = (0.14 + ir() * 0.22) * sc;
-        const orig = V(wx + (ir() - 0.5) * 0.34, -1.295, -15.69 - ir() * 0.14);
-        const tip  = V(orig.x + Math.cos(a) * len * 0.65, -1.295 + len, orig.z + Math.sin(a) * len * 0.55);
-        leaf(ivyBuf, orig, tip, 0.032 * sc, ivyCols[Math.floor(ir() * ivyCols.length)], UP, 'point');
-      }
-      if (ir() < 0.65) cobble(northScene, wx + (ir() - 0.5) * 0.28, -1.28, -15.76 - ir() * 0.22, 0.065 + ir() * 0.04, pick([M.broken, M.concrete, WP.stoneMoss]), 0.45);
-    }
-    flushLeaves(ivyBuf, leafM, northScene);
+  // [Batch 2] 桥台阴角与阶梯墙角爬山虎统一改用 HKProps.buildWallVinesAndIvy（原版高精叶片 + GPU 风动）
+  for (const [vx, vy, vz, vry, vsc, vsd, vnm] of [
+    [14.62, -1.36, -15.67, Math.PI, 0.92, 626, '东桥台南壁爬山虎A'],
+    [14.10, -1.36, -15.67, Math.PI, 0.78, 627, '东桥台南壁爬山虎B'],
+    [13.55, -1.36, -15.67, Math.PI, 0.66, 628, '东桥台南壁爬山虎C'],
+    [4.55, -1.36, -15.69, Math.PI, 0.72, 629, '西阶梯墙角爬山虎A'],
+    [3.65, -1.36, -15.69, Math.PI, 0.56, 630, '西阶梯墙角爬山虎B'],
+  ]) {
+    zone06Adopt(northScene, HKProps.buildWallVinesAndIvy(northScene, {
+      variant: 'wallClimber', x: vx, y: vy, z: vz, ry: vry, scale: vsc,
+      seed: vsd, weathering: 0.74, name: vnm,
+    }));
+  }
+  // 整条下层步道墙根阴角杂草丛（HKProps.buildGroundFlora 原版草簇 + 保留零散卵石地形细节）
+  for (let wi = 0; wi < 9; wi++) {
+    const [wx, wsc] = [[4.2, 1.15], [4.9, 0.85], [6.4, 1.05], [7.6, 0.90], [9.1, 0.80], [11.3, 1.10], [12.4, 0.95], [13.5, 1.15], [14.7, 1.25]][wi];
+    zone06Adopt(northScene, HKProps.buildGroundFlora(northScene, {
+      variant: 'grassTuft', x: wx, y: -1.30, z: -15.80, ry: wi * 1.13,
+      scale: 0.52 * wsc, seed: 740 + wi, weathering: 0.74, name: '下层步道墙根野草' + (wi + 1),
+    }));
+    cobble(northScene, wx + 0.12, -1.28, -15.78, 0.065 + (wi % 3) * 0.015, pick([M.broken, M.concrete, WP.stoneMoss]), 0.45);
   }
   // [v3.5 三角形金字塔拐角阶梯] 严格按参考图 4 红线设计：5 级直角三角形实心踏步逐级外扩，
   // 西边严丝合缝对齐大阶梯东缘(x=1.90)与每级踏步前缘(zFront)，南边贴合护岸墙(z=-15.50)，东北斜边成干净 45° 金字塔阶梯！
@@ -1233,10 +1363,10 @@
   }
   // [v49] 已删除多余的亲水阶梯旁红色锈铁细栏杆
   // [HKProps 统一资产库重构 · Class 70] 滨水警示牌改由 HKProps.buildStreetPost({ variant: 'warningSign' }) 构建（自带立柱 cylinder + 牌面 obb，彻底移除旧硬编码蓝盒）
-  HKProps.buildStreetPost(northScene, {
+  zone06Adopt(northScene, HKProps.buildStreetPost(northScene, {
     variant: 'warningSign', x: 10.05, y: -1.30, z: -16.10, ry: -0.18,
     seed: 616, weathering: 0.68, name: '北岸滨水警示牌',
-  });
+  }));
   const buoyG = group(northScene, 4.10, 0.56, -15.34);
   torus(buoyG, WB.buoyWhite, 0, 0, 0, 0.26, 0.072, 16);
   for (let b = 0; b < 4; b++) {
@@ -1244,14 +1374,14 @@
     box(buoyG, M.red, Math.cos(ba) * 0.26, Math.sin(ba) * 0.26, 0, 0.14, 0.14, 0.155).rotation.z = ba;
   }
   // [HKProps v3.2] 下层滨水步道旧木箱 + 蓝水桶：真中空箱壁/桶壁显式碰撞，底部精确落在步道顶面 y=-1.30
-  HKProps.buildCratesAndBoxes(northScene, {
+  zone06Adopt(northScene, HKProps.buildCratesAndBoxes(northScene, {
     variant: 'woodCrate', x: 8.20, y: -1.30, z: -16.15, ry: 0.22,
     seed: 617, weathering: 0.80, name: '北岸码头旧木箱',
-  });
-  const nBucket = HKProps.buildUtilityBins(northScene, {
+  }));
+  const nBucket = zone06Adopt(northScene, HKProps.buildUtilityBins(northScene, {
     variant: 'hollowBucket', x: 8.75, y: -1.30, z: -16.25, ry: -0.35,
     seed: 618, weathering: 0.78, name: '北岸码头蓝水桶',
-  }).root;
+  })).root;
   // [Unified Runtime] 北岸码头蓝水桶已统一交由 HKWorldUnifier + Physics3D 驱动
 
   // 2B. 中段昭和亲水大阶梯
@@ -1382,187 +1512,60 @@
     const rz = -18.8 - ((i * 0.7548776) % 1) * 15.2;
     const ry = riverBedY(rx, rz);
     const sc = 0.24 + (i % 5) * 0.14;
-    const mat = i % 3 === 0 ? WP.stoneMoss : (i % 2 === 0 ? WP.stone : WP.rockDark);
-    sculptedRock(northScene, rx, ry + sc * 0.22, rz, sc * 1.35, sc * 0.62, sc * 1.15, i * 3.7, mat, i * 0.9);
-    // 真实半宽 = 0.5 * sx，顶高 = (ry + sc*0.22) + 0.5 * (sc*0.62) = ry + sc*0.53
+    const mossy = i % 3 === 0;
+    zone06Adopt(northScene, HKProps.buildLandscapeRocks(northScene, {
+      variant: mossy ? 'mossBoulder' : 'rubbleStone', climbable: mossy,
+      x: rx, y: ry, z: rz, ry: i * 0.9, sx: sc * 1.35, sy: sc * 0.62, sz: sc * 1.15,
+      seed: 1200 + i, weathering: 0.80, name: '河床可踩踏河石' + (i + 1),
+    }));
     __walkRocks.push({ cx: rx, cz: rz, rx: sc * 0.65, rz: sc * 0.55, baseY: ry, topY: ry + sc * 0.50 });
   }
-  for (const [sx, sz, sc] of [[-2.3, -28.6, 0.55], [-0.4, -29.8, 0.68], [1.2, -28.9, 0.48], [-1.5, -30.2, 0.42], [0.5, -27.9, 0.36]]) {
+  for (const [si, [sx, sz, sc]] of [[-2.3, -28.6, 0.55], [-0.4, -29.8, 0.68], [1.2, -28.9, 0.48], [-1.5, -30.2, 0.42], [0.5, -27.9, 0.36]].entries()) {
     const sry = riverBedY(sx, sz);
-    sculptedRock(northScene, sx, sry + sc * 0.20, sz, sc * 1.3, sc * 0.55, sc * 1.1, sx * 7, sx > 0 ? WP.stoneLight : WP.stoneMoss, sx);
-    // 真实半宽 = 0.5 * (sc*1.3) = sc*0.65，顶高 = sry + sc*0.475；玩家与白鹭/鸭群均可自然踩上石顶！
+    const mossy = sx <= 0;
+    zone06Adopt(northScene, HKProps.buildLandscapeRocks(northScene, {
+      variant: mossy ? 'mossBoulder' : 'rubbleStone', climbable: mossy,
+      x: sx, y: sry, z: sz, ry: sx, sx: sc * 1.3, sy: sc * 0.55, sz: sc * 1.1,
+      seed: 1250 + si, weathering: 0.78, name: '沙洲大卵石' + (si + 1),
+    }));
     __walkRocks.push({ cx: sx, cz: sz, rx: sc * 0.64, rz: sc * 0.54, baseY: sry, topY: sry + sc * 0.46 });
   }
-  // [v3.5 自然风化漂流枯木] 柔和日系灰棕风化木纹 + 自然膨大根部与半埋板根 + 锐角折断枯枝 + 局部贴面青苔
+  // [HKProps] 沙洲风化漂流枯木（原版 driftwood 资产，沿沙洲脊线分段摆放并保留可踩踏 __walkableDriftwood 高度场与停落点）
   (function buildSandbarDriftwood() {
-    const driftwoodTex = imageTexture(256, 256, (ctx, w, h) => {
-      // 日系动画感风化灰棕基色（上浅日光晒白灰棕 → 下深湿润褐）
-      const grad = ctx.createLinearGradient(0, 0, 0, h);
-      grad.addColorStop(0.00, '#968776');
-      grad.addColorStop(0.45, '#7e6e5d');
-      grad.addColorStop(0.72, '#635547');
-      grad.addColorStop(1.00, '#443b31');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, w, h);
-      // 柔和自然纵向纤维条纹（低对比不生硬）
-      for (let i = 0; i < 42; i++) {
-        const y0 = (i / 42) * h;
-        const bh = 2 + (i % 4);
-        ctx.fillStyle = i % 2 === 0 ? 'rgba(72,60,48,0.16)' : 'rgba(176,162,144,0.14)';
-        ctx.fillRect(0, y0, w, bh);
-      }
-      // 细微自然干裂木纹
-      ctx.strokeStyle = 'rgba(54,44,35,0.34)';
-      for (let i = 0; i < 14; i++) {
-        const y0 = 10 + ((i * 21) % Math.floor(h * 0.68));
-        const x0 = (i * 47) % (w - 50);
-        const len = 34 + (i * 29) % 85;
-        ctx.lineWidth = 1.0;
-        ctx.beginPath();
-        ctx.moveTo(x0, y0);
-        ctx.quadraticCurveTo(x0 + len * 0.5, y0 + ((i % 2 === 0) ? 2.2 : -2.2), x0 + len, y0 + ((i % 3) - 1) * 1.5);
-        ctx.stroke();
-      }
-      // 底部 28% 湿润深褐与斑驳湿苔
-      const wetY = Math.floor(h * 0.72);
-      for (let i = 0; i < 18; i++) {
-        const mx = (i * 43 + 11) % w;
-        const my = wetY + 4 + ((i * 19) % (h - wetY - 6));
-        ctx.fillStyle = (i % 2 === 0) ? 'rgba(84,112,68,0.52)' : 'rgba(68,92,56,0.42)';
-        ctx.beginPath();
-        ctx.ellipse(mx, my, 9 + (i % 10), 4 + (i % 5), ((i % 5) - 2) * 0.14, 0, TAU);
-        ctx.fill();
-      }
-    });
-    const driftwoodMat = toon(0xffffff, { paint: 'wood' });
-    driftwoodMat.map = driftwoodTex;
-    driftwoodMat.needsUpdate = true;
-    const driftwoodMossMat = toon(0x527245, { paint: 'soil' });
-
-    function taperDriftwood(pts, radii, sides = 12, steps = 36, rugged = 0.055, phaseSeed = 1.7) {
-      const path = new T.CatmullRomCurve3(pts.map((p) => V(...p)));
-      const frames = path.computeFrenetFrames(steps, false);
-      const verts = [], uvs = [], idxs = [];
-      for (let step = 0; step <= steps; step++) {
-        const u = step / steps;
-        const param = u * (radii.length - 1);
-        const i = Math.min(radii.length - 2, Math.floor(param));
-        const center = path.getPoint(u);
-        const radius = mix(radii[i], radii[i + 1], param - i);
-        for (let edge = 0; edge <= sides; edge++) {
-          const angle = (edge % sides) * TAU / sides;
-          const bulge = 1 + rugged * (Math.sin(angle * 3 + phaseSeed + u * 3) + 0.45 * Math.cos(angle * 5 + u * 7));
-          const pos = center.clone()
-            .addScaledVector(frames.normals[step], Math.cos(angle) * radius * bulge)
-            .addScaledVector(frames.binormals[step], Math.sin(angle) * radius * bulge);
-          verts.push(pos.x, pos.y, pos.z);
-          const vNorm = clamp(0.5 + 0.5 * ((pos.y - center.y) / Math.max(0.001, radius)), 0, 1);
-          uvs.push(u * 2.0, vNorm);
-        }
-      }
-      const stride = sides + 1;
-      for (let step = 1; step <= steps; step++) {
-        for (let edge = 0; edge < sides; edge++) {
-          const a = (step - 1) * stride + edge;
-          const b = a + 1;
-          const c = step * stride + edge;
-          const d = c + 1;
-          idxs.push(a, b, d, a, d, c);
-        }
-      }
-      const geo = new T.BufferGeometry();
-      geo.setAttribute('position', new T.Float32BufferAttribute(verts, 3));
-      geo.setAttribute('uv', new T.Float32BufferAttribute(uvs, 2));
-      geo.setIndex(idxs);
-      geo.computeVertexNormals();
-      const m = mesh(geo, driftwoodMat, northScene, true, true);
-      outline(m, lineInk, 28);
-      return { mesh: m, path };
+    const spinePts = [[-2.18, -29.46], [-1.92, -29.34], [-1.38, -29.16], [-0.82, -28.94], [-0.24, -28.76], [0.36, -28.60]];
+    const spineCurveXZ = new T.CatmullRomCurve3(spinePts.map(([x, z]) => V(x, 0, z)));
+    for (let i = 0; i < 3; i++) {
+      const pA = spineCurveXZ.getPoint(i / 3), pB = spineCurveXZ.getPoint((i + 1) / 3);
+      const px = (pA.x + pB.x) * 0.5, pz = (pA.z + pB.z) * 0.5;
+      const yaw = Math.atan2(pB.x - pA.x, pB.z - pA.z);
+      zone06Adopt(northScene, HKProps.buildRiverbankProps(northScene, {
+        variant: 'driftwood', x: px, y: riverBedY(px, pz) + 0.02, z: pz, ry: yaw,
+        scale: 0.62 + i * 0.05, seed: 1270 + i, weathering: 0.78, name: '沙洲风化漂流枯木' + (i + 1),
+      }));
     }
-
-    // 1) 9 点 12 边自然弯曲贴地主干：根部自然收拢埋沙，梢端自然收细成风化断梢（完全不加生硬黄圆片！）
-    const spineXZ = [
-      [-2.18, -29.46], [-1.92, -29.34], [-1.38, -29.16], [-0.82, -28.94], [-0.24, -28.76], [0.36, -28.60]
-    ];
-    const spineCurveXZ = new T.CatmullRomCurve3(spineXZ.map(([x, z]) => V(x, 0, z)));
-    const trunkPts = [], trunkRadii = [];
-    const rProfile = [0.055, 0.128, 0.114, 0.102, 0.092, 0.080, 0.068, 0.050, 0.022];
-    for (let i = 0; i < 9; i++) {
-      const u = i / 8;
-      const pXZ = spineCurveXZ.getPoint(u);
-      const r = rProfile[i];
-      const sink = (i === 0) ? 0.08 : 0.028;
-      const py = riverBedY(pXZ.x, pXZ.z) + r * 0.60 - sink;
-      trunkPts.push([pXZ.x, py, pXZ.z]);
-      trunkRadii.push(r);
-    }
-    const { path: trunkPath } = taperDriftwood(trunkPts, trunkRadii, 12, 36, 0.06, 1.4);
-
-    // 2) 2 条从主干根膨处自然分叉并斜扎入沙的板根（起点嵌入主干内部，平滑过渡无断面）
-    const rootBase = trunkPath.getPoint(0.14);
-    const rootSpecs = [
-      [
-        [rootBase.x + 0.04, rootBase.y, rootBase.z],
-        [rootBase.x - 0.16, riverBedY(rootBase.x - 0.16, rootBase.z + 0.14) + 0.03, rootBase.z + 0.14],
-        [rootBase.x - 0.34, riverBedY(rootBase.x - 0.34, rootBase.z + 0.24) - 0.08, rootBase.z + 0.24]
-      ],
-      [
-        [rootBase.x + 0.02, rootBase.y - 0.01, rootBase.z],
-        [rootBase.x - 0.18, riverBedY(rootBase.x - 0.18, rootBase.z - 0.16) + 0.02, rootBase.z - 0.16],
-        [rootBase.x - 0.32, riverBedY(rootBase.x - 0.32, rootBase.z - 0.28) - 0.09, rootBase.z - 0.28]
-      ]
-    ];
-    for (let ri = 0; ri < rootSpecs.length; ri++) {
-      taperDriftwood(rootSpecs[ri], [0.072, 0.042, 0.014], 8, 12, 0.06, 0.8 + ri * 2.1);
-    }
-
-    // 3) 2 根锐角顺势伸展的自然枯枝（斜向前上方约 35°，自然收细至风化断尖）
-    const b1Base = trunkPath.getPoint(0.42);
-    taperDriftwood([
-      [b1Base.x - 0.04, b1Base.y, b1Base.z],
-      [b1Base.x + 0.16, b1Base.y + 0.08, b1Base.z + 0.16],
-      [b1Base.x + 0.32, b1Base.y + 0.15, b1Base.z + 0.28],
-    ], [0.046, 0.025, 0.008], 9, 14, 0.05, 2.7);
-
-    const b2Base = trunkPath.getPoint(0.72);
-    taperDriftwood([
-      [b2Base.x - 0.03, b2Base.y, b2Base.z],
-      [b2Base.x + 0.12, b2Base.y + 0.06, b2Base.z - 0.11],
-      [b2Base.x + 0.24, b2Base.y + 0.11, b2Base.z - 0.19],
-    ], [0.036, 0.020, 0.007], 8, 12, 0.05, 4.3);
-
-    // 4) 局部贴面湿苔（紧贴树干背阴/向水侧）
-    for (const [uMoss, rx, ry, rz] of [[0.24, 0.13, 0.024, 0.078], [0.56, 0.11, 0.020, 0.068], [0.78, 0.09, 0.018, 0.055]]) {
-      const mp = trunkPath.getPoint(uMoss);
-      const mr = mix(0.11, 0.045, uMoss);
-      const mEl = ellipsoid(northScene, driftwoodMossMat, mp.x, mp.y + mr * 0.42, mp.z + mr * 0.52, rx, ry, rz, smoothStone);
-      mEl.rotation.set(0.24, -0.32, 0.10);
-    }
-
-    // [v3.5 漂流木统一改为可踩踏高度场] 角色与水鸟均可平滑踏上木身，彻底移除阻挡碰撞盒！
+    // 保留沿主脊的可踩踏高度场契约（供 wildlife_engine / 角色 / 水鸟共用）
     for (let di = 0; di < 12; di++) {
       const uSeg = (di + 0.5) / 12;
-      const p = trunkPath.getPoint(uSeg);
-      const rLog = mix(0.115, 0.048, uSeg);
+      const pXZ = spineCurveXZ.getPoint(uSeg);
+      const rLog = mix(0.10, 0.05, uSeg);
+      const pY = riverBedY(pXZ.x, pXZ.z) + rLog * 0.55;
       __walkLogs.push({
-        cx: p.x, cz: p.z,
+        cx: pXZ.x, cz: pXZ.z,
         rx: rLog + 0.14, rz: rLog + 0.12,
-        baseY: p.y - rLog * 0.55,
-        topY: p.y + rLog * 1.02,
-        rLog
+        baseY: pY - rLog * 0.55,
+        topY: pY + rLog * 1.02,
+        rLog,
       });
     }
-    // 导出精确枯木顶面停落点（供蜻蜓脚爪 100% 贴合落木，绝不悬空！）
-    const pPerch0 = trunkPath.getPoint(0.36);
-    const pPerch1 = trunkPath.getPoint(0.74);
-    const rP0 = mix(0.115, 0.048, 0.36), rP1 = mix(0.115, 0.048, 0.74);
+    const pPerch0 = spineCurveXZ.getPoint(0.36);
+    const pPerch1 = spineCurveXZ.getPoint(0.74);
     const bTop = (typeof window.__riverStoneSurfaceY === 'function')
       ? window.__riverStoneSurfaceY(-0.4, -29.8, riverBedY(-0.4, -29.8))
       : riverBedY(-0.4, -29.8) + 0.31;
     window.__sandbarPerches = [
-      { x: pPerch0.x, y: pPerch0.y + rP0 + 0.016, z: pPerch0.z },
-      { x: pPerch1.x, y: pPerch1.y + rP1 + 0.016, z: pPerch1.z },
-      { x: -0.40,     y: bTop + 0.018,           z: -29.80 }
+      { x: pPerch0.x, y: riverBedY(pPerch0.x, pPerch0.z) + 0.16, z: pPerch0.z },
+      { x: pPerch1.x, y: riverBedY(pPerch1.x, pPerch1.z) + 0.16, z: pPerch1.z },
+      { x: -0.40,     y: bTop + 0.018,                       z: -29.80 },
     ];
   })();
 
@@ -1651,46 +1654,15 @@
     if (any) spawnShaderRipple(sx, sz, 0.72);
   }
 
-  // 精致木质和船 + 实时悬链线软质系船绳（v3.5: 系船桩下移至大阶梯西侧翼墙外缘低台，避开整个阶梯踏步区）
-  const bollardTop = V(-6.05, -1.62, -18.85);
+  // 河岸石系船桩（建筑）+ HKProps 原版木质和船（自带精确船舷多分段碰撞、双桨与动态系泊缆绳）
   cylinder(northScene, WP.stone, [-6.05, bedY, -18.85], [-6.05, -1.58, -18.85], 0.16, 10);
   cylinder(northScene, WP.stoneLight, [-6.05, -1.58, -18.85], [-6.05, -1.48, -18.85], 0.21, 10);
   const boatState = { bx: -2.65, bz: -21.35, ox: 0, oz: 0, vx: 0, vz: 0, rock: 0, vRock: 0, grounded: false };
-  const boatG = group(northDynamic, boatState.bx, curWaterY + 0.03, boatState.bz);
-  boatG.rotation.y = 0.28;
-  const hullOuter = new T.Shape();
-  hullOuter.moveTo(-1.45, -0.34); hullOuter.lineTo(0.45, -0.52);
-  hullOuter.quadraticCurveTo(1.18, -0.44, 1.58, 0.0);
-  hullOuter.quadraticCurveTo(1.18,  0.44, 0.45, 0.52);
-  hullOuter.lineTo(-1.45, 0.34); hullOuter.closePath();
-  const hullGeo = new T.ExtrudeGeometry(hullOuter, { depth: 0.10, bevelEnabled: true, bevelThickness: 0.02, bevelSize: 0.02, bevelSegments: 1 });
-  hullGeo.rotateX(-Math.PI / 2);
-  outline(mesh(hullGeo, WP.woodDark, boatG, true, true), lineInk, 26);
-
-  const gunwaleShape = new T.Shape();
-  gunwaleShape.moveTo(-1.45, -0.34); gunwaleShape.lineTo(0.45, -0.52);
-  gunwaleShape.quadraticCurveTo(1.18, -0.44, 1.58, 0.0);
-  gunwaleShape.quadraticCurveTo(1.18,  0.44, 0.45, 0.52);
-  gunwaleShape.lineTo(-1.45, 0.34); gunwaleShape.closePath();
-  const innerHole = new T.Path();
-  innerHole.moveTo(-1.32, -0.26); innerHole.lineTo(0.42, -0.42);
-  innerHole.quadraticCurveTo(1.02, -0.34, 1.38, 0.0);
-  innerHole.quadraticCurveTo(1.02,  0.34, 0.42, 0.42);
-  innerHole.lineTo(-1.32, 0.26); innerHole.closePath();
-  gunwaleShape.holes.push(innerHole);
-  const sideGeo = new T.ExtrudeGeometry(gunwaleShape, { depth: 0.34, bevelEnabled: false });
-  sideGeo.rotateX(-Math.PI / 2);
-  const sideMesh = mesh(sideGeo, WP.woodAged, boatG, true, true);
-  sideMesh.position.y = 0.08;
-  outline(sideMesh, lineInk, 26);
-  box(boatG, WP.woodLight, -0.75, 0.32, 0, 0.26, 0.05, 0.68, true);
-  box(boatG, WP.woodLight,  0.02, 0.33, 0, 0.28, 0.05, 0.84, true);
-  box(boatG, WP.woodLight,  0.75, 0.34, 0, 0.24, 0.05, 0.66, true);
-  for (const rx of [-1.05, -0.38, 0.38, 0.98]) box(boatG, WP.woodDark, rx, 0.13, 0, 0.05, 0.05, 0.56);
-  for (const oz of [-0.18, 0.16]) {
-    cylinder(boatG, WP.woodLight, [-0.95, 0.22, oz], [0.85, 0.38, oz + 0.08], 0.022, 6);
-    box(boatG, WP.woodLight, -1.05, 0.21, oz - 0.01, 0.36, 0.02, 0.11, true);
-  }
+  const boatProp = zone06Adopt(northDynamic, HKProps.buildWoodenRowboat(northDynamic, {
+    variant: 'riverWasen', x: boatState.bx, y: curWaterY + 0.03, z: boatState.bz, ry: -0.94,
+    seed: 631, weathering: 0.82, waterLevel: curWaterY, name: '北岸旧和船',
+  }));
+  const boatG = boatProp.root;
   torus(boatG, WP.rustMetal, -1.42, 0.36, 0.18, 0.055, 0.014, 8);
 
   const ROPE_SEGS = 14;
@@ -1731,10 +1703,10 @@
 
   // [半浮在水面上的雾蓝旧自行车] 使用全局公共资产工厂 HKProps.buildBicycle，归属 #6 且单区独立不缺失
   // 浮具以默认水位 (-2.15 - 0.16 = -2.31) 作为初始静浮高度；下一行按实时 curWaterY 校正，不改变原有漂浮逻辑。
-  const { root: bikeG } = HKProps.buildBicycle(northDynamic, {
+  const { root: bikeG } = zone06Adopt(northDynamic, HKProps.buildBicycle(northDynamic, {
     variant: 'mamachari', x: 3.65, y: -2.31, z: -19.25,
     seed: 610, weathering: 0.82, name: '北岸半浮旧自行车',
-  });
+  }));
   bikeG.userData.__hkWaterFloating = true;
   const bikePos = { x: 3.65, z: -19.25, vx: 0, vz: 0, yawOff: 0, vYaw: 0, bobBoost: 0 };
   bikeG.position.set(bikePos.x, curWaterY - 0.16, bikePos.z);
@@ -1767,24 +1739,21 @@
   let kfDiveT = -1;
 
   // [HKProps v3.2] 河床半沉旧轮胎（轴向圆柱精确碰撞，底部落在河床 y≈-3.586，仍由水面包裹呈半沉态）
-  HKProps.buildDebrisScatter(northScene, {
+  zone06Adopt(northScene, HKProps.buildDebrisScatter(northScene, {
     variant: 'tire', x: 5.15, y: -3.586, z: -20.80, ry: 0.40,
     seed: 619, weathering: 0.88, name: '河床半沉旧轮胎',
-  });
-  const sunkenSign = group(northScene, 7.40, riverBedY(7.40, -24.60), -24.60);
-  sunkenSign.rotation.set(0.32, -0.55, -0.28);
-  cylinder(sunkenSign, WP.rustMetal, [0, 0, 0], [0, 2.35, 0], 0.04, 7);
-  box(sunkenSign, WB.signBlue, 0, 2.05, 0, 0.66, 0.46, 0.04, true);
-  box(sunkenSign, M.cream,     0, 2.05, 0.025, 0.50, 0.08, 0.01);
-  sunkenSign.updateMatrixWorld(true);
+  }));
+  // 河心半沉旧路牌（HKProps.buildStreetPost warningSign 原版资产取代手写低模立杆）
+  const sunkenSignProp = zone06Adopt(northScene, HKProps.buildStreetPost(northScene, {
+    variant: 'warningSign', damageMode: 'strippedRuin', x: 7.40, y: riverBedY(7.40, -24.60), z: -24.60, ry: -0.55,
+    seed: 633, weathering: 0.92, name: '河心半沉旧路牌',
+  }));
+  sunkenSignProp.root.updateMatrixWorld(true);
   {
-    const sb = new T.Box3().setFromObject(sunkenSign);
+    const sb = new T.Box3().setFromObject(sunkenSignProp.root);
     const scx = (sb.min.x + sb.max.x) * 0.5, scz = (sb.min.z + sb.max.z) * 0.5;
     const shx = Math.max(0.22, (sb.max.x - sb.min.x) * 0.5), shz = Math.max(0.22, (sb.max.z - sb.min.z) * 0.5);
     _pushObsBox(scx, scz, shx, shz, sb.min.y, sb.max.y, 'sunken_sign', false);
-    if (typeof Physics3D !== 'undefined' && Array.isArray(Physics3D.staticBoxes)) {
-      Physics3D.staticBoxes.push({ x0: scx - shx, x1: scx + shx, y0: sb.min.y, y1: sb.max.y, z0: scz - shz, z1: scz + shz });
-    }
   }
 
   // [两栖高精度绿头鸭群] 水深时游水，退水露滩时自动切换为河滩摇摆漫步！
@@ -2000,7 +1969,7 @@
 
   const waterLen = 18.55, waterCZ = -25.475;
   const fullWaterX1 = 35.50, fullWaterW = fullWaterX1 - xMin, fullWaterCX = (xMin + fullWaterX1) * 0.5;
-  window.__riverShared = { riverTopMat, riverSideMat, bedY, zNorth, waterLen, waterCZ, getWaterY: () => curWaterY };
+  sharedZone06.riverShared = { riverTopMat, riverSideMat, bedY, zNorth, waterLen, waterCZ, getWaterY: () => curWaterY };
   // 统一合并为单张贯穿东西全河道的连续水面与北侧水断面，从根源消除 x=19.50 重影与接缝线！
   const wPlane = mesh(new T.PlaneGeometry(fullWaterW - 0.04, waterLen), riverTopMat, northDynamic, false, false);
   wPlane.rotation.x = -Math.PI / 2; wPlane.position.set(fullWaterCX, curWaterY, waterCZ);
@@ -2149,30 +2118,16 @@
     wfGeo.computeVertexNormals();
   }
 
-  // 将北侧河道、圆形暗渠与书店地下室倒灌水体接入全局 AssetRegistry.waterZones，实现全场景统一重力与浮力物理！
-  const northRiverZone    = { name: 'ひかり川',     y: curWaterY, minY: -4.2, maxY: curWaterY + 0.35, box: { x0: -19.25, x1: 35.50, z0: -34.75, z1: -15.35 } };
-  const culvertWaterZone  = { name: '排水涵管积水', y: curWaterY, minY: -3.2, maxY: -99,              box: { x0: 10.65,  x1: 12.15, z0: -17.45, z1: -7.20 } };
-  const basementFloodZone = { name: '地下室倒灌水', y: -4.21,     minY: -4.4, maxY: -99,              box: { x0: 7.95,   x1: 13.55, z0: -7.25,  z1: 1.05 } };
-  if (typeof AssetRegistry !== 'undefined' && AssetRegistry.waterZones) {
-    AssetRegistry.waterZones.push(northRiverZone, culvertWaterZone, basementFloodZone);
+  // 书店地下室散落旧书堆与旧木箱（统一改用 HKProps 静态多原语资产，ZERO dynamic rigid bodies）
+  for (const [bkx, bkz, bsry, bsd] of [[10.25, -4.65, 0.45, 625], [10.62, -4.22, 1.05, 626], [9.35, -3.45, -0.35, 627]]) {
+    zone06Adopt(northScene, zone06Adopt(northScene, HKProps.buildDebrisScatter(northScene, {
+      variant: 'bookStack', x: bkx, y: -4.20, z: bkz, ry: bsry, seed: bsd, weathering: 0.86, name: '地下室散落旧书堆',
+    })));
   }
-  // 在书店地下室补充可随涨水自然悬浮的散落旧书与木箱（绑定完整 Physics3D 密度与浮力！）
-  if (typeof Physics3D !== 'undefined' && typeof AssetRegistry !== 'undefined') {
-    const floatBooks = [
-      [10.25, -4.20, -4.65, M.red], [10.62, -4.20, -4.22, M.jade], [11.15, -4.20, -5.05, M.yellow],
-      [9.35,  -4.20, -3.45, M.coral], [12.05, -4.20, -4.40, M.steel], [10.85, -4.20, -2.85, M.red],
-    ];
-    for (const [bx, by, bz, bm] of floatBooks) {
-      const bk = AssetRegistry.spawnBook(bx, by, bz, bm);
-      bk.rotation.y = bx * 2.1;
-      Physics3D.addBody(bk, { name: '地下室旧书', hx: 0.11, hy: 0.025, hz: 0.08, cy: 0.0, r: 0.12, mass: 0.28, density: 0.52, matType: 'book', buoyant: true, mode: 'tumble' });
-    }
-    for (const [cx, cz, ry] of [[9.15, -4.85, 0.32], [12.35, -5.15, -0.24]]) {
-      const cg = group(dynProps, cx, -4.02, cz); cg.rotation.y = ry;
-      box(cg, WP.woodAged, 0, 0.18, 0, 0.48, 0.36, 0.38, true);
-      box(cg, WP.woodLight, 0, 0.36, 0, 0.50, 0.04, 0.40, true);
-      Physics3D.addBody(cg, { name: '地下室旧木箱', hx: 0.25, hy: 0.19, hz: 0.20, cy: 0.19, r: 0.30, mass: 0.65, density: 0.58, matType: 'wood', buoyant: true });
-    }
+  for (const [bcx, bcz, bcry, bcsd] of [[9.15, -4.85, 0.32, 628], [12.35, -5.15, -0.24, 629]]) {
+    zone06Adopt(northScene, zone06Adopt(northScene, HKProps.buildCratesAndBoxes(northScene, {
+      variant: 'woodCrate', x: bcx, y: -4.20, z: bcz, ry: bcry, seed: bcsd, weathering: 0.82, name: '地下室旧木箱',
+    })));
   }
 
   function applyWaterLevel(newY, markDirty = false) {
@@ -2183,7 +2138,7 @@
     wPlane.position.y = curWaterY;
     wNorth.scale.y = h; wNorth.position.set(fullWaterCX, midY, zNorth + 0.01);
     wEast.visible = false;
-    if (typeof window.__onEastWaterLevel === 'function') window.__onEastWaterLevel(curWaterY, bedY, h, midY);
+    if (typeof sharedZone06.onEastWaterLevel === 'function') sharedZone06.onEastWaterLevel(curWaterY, bedY, h, midY);
     wWest.scale.y  = h; wWest.position.set(xMin + 0.01, midY, -29.05);
 
     const overCulvert = curWaterY > culFloorY + 0.04;
@@ -2208,25 +2163,12 @@
     }
     for (const d of splashDrops) d.m.visible = curWaterfallOn;
 
-    // 同步注册并更新 AssetRegistry 动态水体区，唤醒所有受淹刚体触发统一浮力/沉底物理！
-    northRiverZone.y = curWaterY; northRiverZone.maxY = curWaterY + 0.35;
-    culvertWaterZone.y = Math.min(curWaterY, culTopY - 0.08);
-    culvertWaterZone.maxY = overCulvert ? culvertWaterZone.y + 0.30 : -99;
-    basementFloodZone.y = curBaseWaterY;
-    basementFloodZone.maxY = floodK > 0.01 ? curBaseWaterY + 0.35 : -99;
-    if (typeof Physics3D !== 'undefined' && Physics3D.bodies) {
-      for (const b of Physics3D.bodies) {
-        const bp = b.obj.position;
-        if (bp.z < 1.2 && bp.y < -1.0) Physics3D.wake(b);
-      }
-    }
-
     const lbl = document.getElementById('waterLevelLabel');
     if (lbl) {
       const tag = curWaterY < -2.96 ? '枯水' : (curWaterY > -1.92 ? '涨水倒灌' : '平水');
       lbl.textContent = `${tag} ${curWaterY.toFixed(2)}m`;
     }
-    if (markDirty) dirty = true;
+    if (markDirty && typeof window.__markSceneDirty === 'function') window.__markSceneDirty();
   }
   applyWaterLevel(curWaterY, false);
 
@@ -2483,16 +2425,17 @@
     const thx = (tb.max.x - tb.min.x) * 0.36, thz = (tb.max.z - tb.min.z) * 0.32;
     const ty1 = Math.min(tb.max.y, tb.min.y + 1.18);
     _pushObsBox(tcx, tcz, thx, thz, tb.min.y, ty1, 'fallen_truss', false);
-    if (typeof Physics3D !== 'undefined' && Array.isArray(Physics3D.staticBoxes)) {
-      Physics3D.staticBoxes.push({ x0: tcx - thx, x1: tcx + thx, y0: tb.min.y, y1: ty1, z0: tcz - thz, z1: tcz + thz });
-    }
+    zone06RegisterShellBox({ id: 'zone06_river_truss', x0: tcx - thx, x1: tcx + thx, y0: tb.min.y, y1: ty1, z0: tcz - thz, z1: tcz + thz });
   }
-  for (const [rx, rz, sx, sy, sz, sd, mat, rot, yOff] of [
+  for (const [ri, [rx, rz, sx, sy, sz, sd, mat, rot, yOff]] of [
     [14.55, -29.10, 1.15, 0.65, 0.95, 19, M.concrete, 0.4, 0.35],
     [12.60, -30.75, 0.95, 0.52, 0.85, 23, WP.rockDark, 1.2, 0.28],
-  ]) {
+  ].entries()) {
     const cy = riverBedY(rx, rz) + yOff;
-    sculptedRock(northScene, rx, cy, rz, sx, sy, sz, sd, mat, rot);
+    zone06Adopt(northScene, HKProps.buildLandscapeRocks(northScene, {
+      variant: 'rubbleStone', x: rx, y: riverBedY(rx, rz), z: rz, ry: rot,
+      sx, sy, sz, seed: 650 + ri, weathering: 0.86, name: '坠河桥基断岩' + (ri + 1),
+    }));
     __walkRocks.push({ cx: rx, cz: rz, rx: sx * 0.50, rz: sz * 0.50, baseY: cy - sy * 0.35, topY: cy + sy * 0.50 });
   }
 
@@ -2515,9 +2458,16 @@
   const pierMesh = mesh(pierGeo, M.concrete, northScene, true, true);
   pierMesh.position.set(railX, 0, -34.42);
   outline(pierMesh, lineInk, 24);
-  sculptedRock(northScene, railX - 1.25, -1.05, -33.42, 0.82, 0.52, 0.65, 61, M.broken, 0.3);
-  sculptedRock(northScene, railX + 1.22, -1.18, -33.48, 0.88, 0.58, 0.68, 63, WP.rockDark, -0.4);
-  sculptedRock(northScene, railX + 0.15, -0.76, -33.82, 0.95, 0.36, 0.82, 67, M.broken, 0.15);
+  for (const [ri, [rx, ry, rz, sx, sy, sz, sd, rot]] of [
+    [railX - 1.25, -1.31, -33.42, 0.82, 0.52, 0.65, 61, 0.3],
+    [railX + 1.22, -1.47, -33.48, 0.88, 0.58, 0.68, 63, -0.4],
+    [railX + 0.15, -0.94, -33.82, 0.95, 0.36, 0.82, 67, 0.15],
+  ].entries()) {
+    zone06Adopt(northScene, HKProps.buildLandscapeRocks(northScene, {
+      variant: 'rubbleStone', x: rx, y: ry, z: rz, ry: rot,
+      sx, sy, sz, seed: 644 + ri, weathering: 0.88, name: '断桥墩碎块' + (ri + 1),
+    }));
+  }
   box(northScene, WP.stoneMoss, railX, -2.10, -33.85, 3.28, 0.42, 1.20);
   for (const pts of [
     [[railX - 1.15, -0.92, -33.27], [railX - 0.85, -1.65, -33.27], [railX - 1.02, -2.35, -33.27]],
@@ -2532,12 +2482,15 @@
   ]) {
     cylinder(northScene, WP.rustMetal, [railX + rx, ry, rz], [railX + rx + dx, ry + dy, rz + dz], 0.022, 5);
   }
-  for (const [rx, cy, rz, sx, sy, sz, sd, mat, rot] of [
+  for (const [ri, [rx, cy, rz, sx, sy, sz, sd, mat, rot]] of [
     [railX - 1.98, -3.15, -33.42, 0.92, 0.54, 0.78, 41, M.broken, 0.5],
     [railX + 1.82, -3.18, -33.25, 0.86, 0.48, 0.72, 43, M.concrete, 1.1],
     [railX + 0.85, -3.22, -32.85, 0.72, 0.40, 0.65, 47, WP.rockDark, -0.6],
-  ]) {
-    sculptedRock(northScene, rx, cy, rz, sx, sy, sz, sd, mat, rot);
+  ].entries()) {
+    zone06Adopt(northScene, HKProps.buildLandscapeRocks(northScene, {
+      variant: 'rubbleStone', x: rx, y: riverBedY(rx, rz), z: rz, ry: rot,
+      sx, sy, sz, seed: 648 + ri, weathering: 0.88, name: '断桥墩河床碎岩' + (ri + 1),
+    }));
     __walkRocks.push({ cx: rx, cz: rz, rx: sx * 0.50, rz: sz * 0.50, baseY: cy - sy * 0.35, topY: cy + sy * 0.50 });
   }
 
@@ -2572,26 +2525,20 @@
   }
   window.__nwBankY = nwBankY;
 
-  // [v46 低水位裸露河滩生态装饰] 为轮胎浅滩、铁桥冲击浅滩、北缘浅滩与西北浅滩补充芦苇丛、杂草与可踩踏小河石，退水后不再光秃
+  // [v46 低水位裸露河滩生态装饰] 统一改用 HKProps 原版岩石 / 芦苇丛 / 草簇（严格接入 __walkRocks 共享可踩踏高度场）
   (function decorateExposedShoals() {
-    const reedLeafB = foliageBuffer();
-    const reedPlumeB = foliageBuffer();
-    const rGreen = [new T.Color(0x5b8242), new T.Color(0x70964a), new T.Color(0x889e50), new T.Color(0x648a46)];
-    const rPlume = [new T.Color(0xe4dac0), new T.Color(0xd7cab0), new T.Color(0xeee6cf)];
     let sd = 131;
     const rnd = () => { sd = (sd * 16807) % 2147483647; return (sd - 1) / 2147483646; };
     const bedAt = (x, z) => (x < -5.88 ? nwBankY(x, z) : riverBedY(x, z));
-
-    // 4处低水位裸露河滩中心与半径
     const shoalSpecs = [
-      { cx:  5.15, cz: -22.25, rx: 1.35, rz: 1.25, rocks: 4, reeds: 3, grasses: 8 }, // 轮胎浅滩
-      { cx: 12.60, cz: -29.60, rx: 2.10, rz: 1.65, rocks: 6, reeds: 5, grasses: 11 }, // 铁桥西侧冲击浅滩
-      { cx: -3.20, cz: -33.75, rx: 1.75, rz: 0.95, rocks: 4, reeds: 4, grasses: 8 }, // 北缘浅滩
-      { cx: -10.75, cz: -26.85, rx: 1.55, rz: 1.55, rocks: 5, reeds: 4, grasses: 9 }, // 西北圆形浅滩
-      { cx: -15.80, cz: -30.80, rx: 1.65, rz: 1.35, rocks: 4, reeds: 3, grasses: 7 }, // 西北角沙嘴
+      { cx:  5.15, cz: -22.25, rx: 1.35, rz: 1.25, rocks: 4, reeds: 3, grasses: 8 },
+      { cx: 12.60, cz: -29.60, rx: 2.10, rz: 1.65, rocks: 6, reeds: 5, grasses: 11 },
+      { cx: -3.20, cz: -33.75, rx: 1.75, rz: 0.95, rocks: 4, reeds: 4, grasses: 8 },
+      { cx: -10.75, cz: -26.85, rx: 1.55, rz: 1.55, rocks: 5, reeds: 4, grasses: 9 },
+      { cx: -15.80, cz: -30.80, rx: 1.65, rz: 1.35, rocks: 4, reeds: 3, grasses: 7 },
     ];
+    let spIdx = 0;
     for (const sp of shoalSpecs) {
-      // 可踩踏小河石与鹅卵石（接入 __walkRocks 高度场，鸭子/白鹭/角色可自然踩踏不穿模）
       for (let i = 0; i < sp.rocks; i++) {
         const a = (i / sp.rocks) * TAU + rnd() * 0.9;
         const rr = 0.28 + rnd() * 0.58;
@@ -2599,52 +2546,39 @@
         const rz = sp.cz + Math.sin(a) * sp.rz * rr;
         const ry = bedAt(rx, rz);
         const sx = 0.24 + rnd() * 0.28, sy = 0.14 + rnd() * 0.16, sz = 0.22 + rnd() * 0.24;
-        const mat = i % 3 === 0 ? WP.stoneMoss : (i % 2 === 0 ? WP.rockDark : WP.stone);
-        sculptedRock(northScene, rx, ry + sy * 0.14, rz, sx, sy, sz, Math.floor(rnd() * 97) + 11, mat, rnd() * TAU);
+        const rockRot = rnd() * TAU;
+        const mossy = i % 3 === 0;
+        zone06Adopt(northScene, HKProps.buildLandscapeRocks(northScene, {
+          variant: mossy ? 'mossBoulder' : 'rubbleStone', climbable: mossy,
+          x: rx, y: ry, z: rz, ry: rockRot, sx, sy, sz,
+          seed: 820 + spIdx++, weathering: 0.78, name: '浅滩可踩踏河石',
+        }));
         __walkRocks.push({ cx: rx, cz: rz, rx: sx * 0.48, rz: sz * 0.48, baseY: ry - 0.04, topY: ry + sy * 0.72 });
       }
-      // 浅滩芦苇丛（随地形锚固）
       for (let c = 0; c < sp.reeds; c++) {
         const a = (c / sp.reeds) * TAU + 0.5 + rnd() * 0.6;
         const rr = 0.18 + rnd() * 0.48;
         const cx = sp.cx + Math.cos(a) * sp.rx * rr;
         const cz = sp.cz + Math.sin(a) * sp.rz * rr;
-        const stalks = 4 + Math.floor(rnd() * 4);
-        for (let k = 0; k < stalks; k++) {
-          const sa = rnd() * TAU, sdist = rnd() * 0.34;
-          const sx = cx + Math.cos(sa) * sdist, sz = cz + Math.sin(sa) * sdist;
-          const sy = bedAt(sx, sz);
-          const h = 0.72 + rnd() * 0.62;
-          const bendA = 0.35 + (rnd() - 0.5) * 1.1;
-          const bend = 0.16 + rnd() * 0.22;
-          const p0 = [sx, sy - 0.06, sz];
-          const p1 = [sx + Math.cos(bendA) * bend * 0.35, sy + h * 0.55, sz + Math.sin(bendA) * bend * 0.35];
-          const p2 = [sx + Math.cos(bendA) * bend, sy + h, sz + Math.sin(bendA) * bend];
-          curve(northScene, WP.stoneMoss, [p0, p1, p2], 0.011, 5, 4);
-          const lDir = bendA + (rnd() - 0.5) * 1.4;
-          const bx = sx + Math.cos(bendA) * bend * 0.22, by = sy + h * 0.38, bz = sz + Math.sin(bendA) * bend * 0.22;
-          leaf(reedLeafB, V(bx, by, bz), V(bx + Math.cos(lDir) * 0.26, by + 0.14, bz + Math.sin(lDir) * 0.26), 0.048, rGreen[k % rGreen.length], UP, 'point');
-          if (k % 2 === 0) {
-            leaf(reedPlumeB, V(p2[0], p2[1], p2[2]), V(p2[0] + Math.cos(bendA) * 0.10, p2[1] + 0.18, p2[2] + Math.sin(bendA) * 0.10), 0.056, rPlume[k % rPlume.length], UP, 'point');
-          }
-        }
+        const sy = bedAt(cx, cz);
+        zone06Adopt(northScene, HKProps.buildRiverbankProps(northScene, {
+          variant: 'reedClump', x: cx, y: sy, z: cz, ry: rnd() * TAU,
+          scale: 0.52 + rnd() * 0.28, seed: 850 + spIdx++, weathering: 0.74, name: '浅滩挺水芦苇丛',
+        }));
       }
-      // 低矮水草与杂草簇
       for (let g = 0; g < sp.grasses; g++) {
         const a = rnd() * TAU, rr = rnd() * 0.72;
         const gx = sp.cx + Math.cos(a) * sp.rx * rr;
         const gz = sp.cz + Math.sin(a) * sp.rz * rr;
         const gy = bedAt(gx, gz);
-        for (let b = 0; b < 4; b++) {
-          const ba = (b / 4) * TAU + rnd() * 0.6;
-          const bh = 0.18 + rnd() * 0.20, br = 0.14 + rnd() * 0.14;
-          leaf(reedLeafB, V(gx, gy - 0.02, gz), V(gx + Math.cos(ba) * br, gy + bh, gz + Math.sin(ba) * br), 0.045, rGreen[(g + b) % rGreen.length], UP, 'point');
-        }
+        const gyaw = rnd() * TAU;
+        if (g % 2 !== 0) continue;
+        zone06Adopt(northScene, HKProps.buildGroundFlora(northScene, {
+          variant: g % 4 === 0 ? 'dandelion' : 'grassTuft', x: gx, y: gy, z: gz, ry: gyaw,
+          scale: 0.42 + (g % 3) * 0.08, seed: 880 + spIdx++, weathering: 0.74, name: '浅滩低矮水草',
+        }));
       }
     }
-    const shoalLeafMat = new T.MeshToonMaterial({ vertexColors: true, side: T.DoubleSide, gradientMap: toonRamp });
-    flushLeaves(reedLeafB, shoalLeafMat, northScene);
-    flushLeaves(reedPlumeB, shoalLeafMat, northScene, false);
   })();
 
   (function buildNWMountainFinished() {
@@ -2778,6 +2712,8 @@
     return new T.Vector3(0, 1, 0).lerp(n, blend).normalize();
   }
 
+  // 西北里山青苔落点收集器（统一由 HKProps.buildGroundFlora('moss') 实例化）
+  const nwMossSpots = [];
   // v50: 贴合斜坡高度场与法线的破败日式干砌石垣（底部深埋土坡无悬空 + 局部坍塌缺口与滚落碎石）
   function buildNWStoneRetainingWall(xStart, xEnd, zBase, zCurveAmp, courses, breachMin, breachMax) {
     // 暗色石垣内部夯土背衬，彻底消除石缝透光与底部悬空感
@@ -2814,7 +2750,7 @@
         st.rotation.x += -0.24 + Math.sin(r + idx) * 0.05;
         st.rotation.z += clamp(Math.atan(slopeDx), -0.35, 0.35) + Math.sin(r * 2 + idx) * 0.04;
         if (r === courses - 1 && (idx % 3 === 0)) {
-          moss(xm + 0.05, sy + stH * 0.44, zm - 0.04, 0.20, northScene);
+          nwMossSpots.push([xm + 0.05, sy + stH * 0.40, zm - 0.04, 0.20]);
         }
         xCur += sLen * 0.92; idx++;
       }
@@ -2827,8 +2763,12 @@
       const fz = bzCenter - 0.42 - (k % 3) * 0.38;
       const fy = nwBankY(fx, fz);
       const sc = 0.30 + (k % 3) * 0.09;
-      const fMat = k % 2 === 0 ? WP.stoneMoss : WP.stone;
-      sculptedRock(northScene, fx, fy + sc * 0.08, fz, sc * 1.35, sc * 0.72, sc * 1.05, 410 + k * 23, fMat, k * 1.2, false, nwBankNormal(fx, fz, 0.82));
+      zone06Adopt(northScene, HKProps.buildLandscapeRocks(northScene, {
+        variant: k % 2 === 0 ? 'mossBoulder' : 'rubbleStone', climbable: k % 2 === 0,
+        x: fx, y: fy, z: fz, ry: k * 1.2,
+        sx: sc * 1.35, sy: sc * 0.72, sz: sc * 1.05, seed: 1050 + k + (xStart < -18 ? 0 : 20),
+        weathering: 0.82, name: '石垣坍塌碎石' + (k + 1),
+      }));
     }
   }
   buildNWStoneRetainingWall(-18.30, -11.40, -13.20, -0.85, 3, 0.50, 0.68);
@@ -2870,13 +2810,16 @@
       const side = isBrokenRight ? 1 : -1;
       const fx = sx + side * 0.82 * cosY, fz = sz - side * 0.82 * sinY - 0.16;
       const fy = nwBankY(fx, fz);
-      sculptedRock(northScene, fx, fy + 0.05, fz, 0.34, 0.16, 0.28, 500 + s * 19, WP.stone, stepYaw + side * 0.5, false, nwBankNormal(fx, fz, 0.8));
+      zone06Adopt(northScene, HKProps.buildLandscapeRocks(northScene, {
+        variant: 'rubbleStone', x: fx, y: fy, z: fz, ry: stepYaw + side * 0.5,
+        sx: 0.34, sy: 0.16, sz: 0.28, seed: 1070 + s, weathering: 0.84, name: '古石阶崩裂碎块',
+      }));
     }
     // 阶梯接缝与边缘青苔与野草点缀
     if (s % 2 === 1 || isCrackedMid) {
       const edgeSide = (s % 4 === 1) ? -0.68 : 0.66;
       const mx = sx + edgeSide * cosY, mz = sz - edgeSide * sinY;
-      moss(mx, sy + 0.075, mz, 0.17 + (s % 3) * 0.03, northScene);
+      nwMossSpots.push([mx, sy + 0.075, mz, 0.17 + (s % 3) * 0.03]);
       _nwStepCreviceGrass.push([mx, sy + 0.06, mz, 0.22]);
     }
     if (isCrackedMid) {
@@ -2904,7 +2847,7 @@
     // 石质基座深嵌入坡面
     const baseStone = rounded(northScene, WP.stoneMoss, px, py - 0.01, pz, 0.19, 0.18, 0.19, 0.03);
     outline(baseStone, lineInk, 34);
-    if (i === 1 || i === 3) moss(px + 0.04, py + 0.08, pz + 0.03, 0.13, northScene);
+    if (i === 1 || i === 3) nwMossSpots.push([px + 0.04, py + 0.08, pz + 0.03, 0.13]);
     const postG = group(northScene, px, py + 0.04, pz);
     postG.rotation.set(sp.rx, 0.24, sp.rz);
     box(postG, WP.woodDark, 0, sp.h * 0.5, 0, 0.10, sp.h, 0.10, true);
@@ -2922,9 +2865,6 @@
     _postTops.push([topV.x, topV.y, topV.z]);
     _postMids.push([midV.x, midV.y, midV.z]);
     // 每根立柱（含残桩）均写入实体碰撞体
-    if (typeof AssetRegistry !== 'undefined' && Array.isArray(AssetRegistry.solids)) {
-      AssetRegistry.solids.push({ minX: px - 0.12, maxX: px + 0.12, minY: py - 0.10, maxY: py + sp.h + 0.10, minZ: pz - 0.12, maxZ: pz + 0.12, label: '西北石阶木栏杆' });
-    }
     if (!Array.isArray(window.__northObstacles)) window.__northObstacles = [];
     window.__northObstacles.push({ minX: px - 0.12, maxX: px + 0.12, minZ: pz - 0.12, maxZ: pz + 0.12, minY: py - 0.10, maxY: py + sp.h + 0.10, label: '西北石阶木栏杆' });
   }
@@ -2933,9 +2873,6 @@
     for (let k = 0; k <= 3; k++) {
       const u = k / 3;
       const cx = mix(a[0], b[0], u), cy = mix(a[1], b[1], u), cz = mix(a[2], b[2], u);
-      if (typeof AssetRegistry !== 'undefined' && Array.isArray(AssetRegistry.solids)) {
-        AssetRegistry.solids.push({ minX: cx - 0.10, maxX: cx + 0.10, minY: cy - 0.55, maxY: cy + 0.20, minZ: cz - 0.10, maxZ: cz + 0.10, label: '西北石阶木栏杆' });
-      }
       if (!Array.isArray(window.__northObstacles)) window.__northObstacles = [];
       window.__northObstacles.push({ minX: cx - 0.10, maxX: cx + 0.10, minZ: cz - 0.10, maxZ: cz + 0.10, minY: cy - 0.55, maxY: cy + 0.20, label: '西北石阶木栏杆' });
     }
@@ -2990,8 +2927,7 @@
     pav.rotation.set(rx, Math.sin(ox * 5 + oz * 3) * 0.018, rz);
     outline(pav, lineInk, 34);
   }
-  moss(-9.18, platY + 0.08, -20.42, 0.24, northScene);
-  moss(-11.42, platY + 0.08, -18.72, 0.22, northScene);
+  nwMossSpots.push([-9.18, platY + 0.08, -20.42, 0.24], [-11.42, platY + 0.08, -18.72, 0.22]);
   _nwStepCreviceGrass.push([-9.68, platY + 0.05, -19.58, 0.20], [-9.12, platY + 0.04, -20.38, 0.22]);
 
   for (const [rx, rz, rsx, rsy, rsz, sd] of [
@@ -3000,15 +2936,18 @@
   ]) {
     const ry = nwBankY(rx, rz);
     const cy = ry - rsy * 0.20;
-    sculptedRock(northScene, rx, cy, rz, rsx, rsy, rsz, sd, WP.stoneMoss, 0.4, false, nwBankNormal(rx, rz, 0.74));
+    zone06Adopt(northScene, HKProps.buildLandscapeRocks(northScene, {
+      variant: 'mossBoulder', climbable: true, x: rx, y: ry - rsy * 0.16, z: rz, ry: 0.4 + sd,
+      sx: rsx, sy: rsy, sz: rsz, seed: 1080 + sd, weathering: 0.68, name: '西北石台青苔巨石' + sd,
+    }));
     __walkRocks.push({ cx: rx, cz: rz, rx: rsx * 0.50, rz: rsz * 0.50, baseY: cy - rsy * 0.35, topY: cy + rsy * 0.48 });
   }
 
   // [HKProps 统一资产库重构 · Class 70] 西北亲水石灯笼改由 HKProps.buildStoneLantern({ variant: 'standing' }) 构建（自带精确石柱/笠顶碰撞与点烛交互）
-  HKProps.buildStoneLantern(northScene, {
+  zone06Adopt(northScene, HKProps.buildStoneLantern(northScene, {
     variant: 'standing', x: -11.35, y: platY + 0.06, z: -18.85, ry: 0.08,
     seed: 615, weathering: 0.62, name: '西北亲水石灯笼',
-  });
+  }));
 
   // v51: 下段延伸至 8 级入水破败古石阶（自然没入正常河道水位，且内收核心体彻底消除共面闪烁！）
   for (let s = 0; s < 8; s++) {
@@ -3037,12 +2976,14 @@
       const side = (s === 2) ? 1 : -1;
       const rx = sx + side * 0.96 * cosY, rz = sz - side * 0.96 * sinY;
       const ry = nwBankY(rx, rz);
-      sculptedRock(northScene, rx, ry + 0.04, rz, 0.36, 0.18, 0.30, 620 + s * 17, WP.stoneMoss, stepYaw + 0.4, false, nwBankNormal(rx, rz, 0.8));
+      zone06Adopt(northScene, HKProps.buildLandscapeRocks(northScene, {
+        variant: 'rubbleStone', x: rx, y: ry, z: rz, ry: stepYaw + 0.4,
+        sx: 0.36, sy: 0.18, sz: 0.30, seed: 1090 + s, weathering: 0.84, name: '入水古石阶碎块',
+      }));
     }
-    if (s <= 4) moss(sx - 0.70 * cosY, topY + 0.022, sz + 0.70 * sinY, 0.15, northScene);
+    if (s <= 4) nwMossSpots.push([sx - 0.70 * cosY, topY + 0.022, sz + 0.70 * sinY, 0.15]);
   }
 
-  const nwGroundBuf = foliageBuffer();
   // [HKProps 统一资产库重构 · Class 70] 西北里山松树 ×3 与低模灌木球 ×10 全部迁入 foliage_erosion 资产库（自带胶囊主干碰撞体 + 512 手绘叶片图集 + 坡面法线贴合）
   function nwSlopeGroundY(cx, cz, radius = 0.50, embed = 0.08) {
     let minY = nwBankY(cx, cz);
@@ -3056,18 +2997,18 @@
     const n = nwBankNormal(cx, cz, blend);
     return [n.x, n.y, n.z];
   }
-  HKProps.buildHeroTrees(northScene, {
+  zone06Adopt(northScene, HKProps.buildHeroTrees(northScene, {
     variant: 'pine', x: -17.20, y: nwSlopeGroundY(-17.20, -10.80, 0.52, 0.08), z: -10.80,
     ry: 0.85, scale: 0.88, seed: 621, weathering: 0.55, name: '西北里山苍松甲',
-  });
-  HKProps.buildHeroTrees(northScene, {
+  }));
+  zone06Adopt(northScene, HKProps.buildHeroTrees(northScene, {
     variant: 'pine', x: -13.80, y: nwSlopeGroundY(-13.80, -12.60, 0.48, 0.08), z: -12.60,
     ry: -1.25, scale: 0.80, seed: 622, weathering: 0.58, name: '西北里山苍松乙',
-  });
-  HKProps.buildHeroTrees(northScene, {
+  }));
+  zone06Adopt(northScene, HKProps.buildHeroTrees(northScene, {
     variant: 'pine', x: -16.10, y: nwSlopeGroundY(-16.10, -18.20, 0.44, 0.08), z: -18.20,
     ry: 2.10, scale: 0.68, seed: 623, weathering: 0.62, name: '西北水岸小松丙',
-  });
+  }));
 
   for (let i = 0; i < 7; i++) {
     const [bx, bz, sc, kind] = [
@@ -3081,15 +3022,15 @@
     ][i];
     const by = nwBankY(bx, bz);
     if (kind === 'wildRoseBush') {
-      HKProps.buildRiverbankProps(northScene, {
+      zone06Adopt(northScene, HKProps.buildRiverbankProps(northScene, {
         variant: 'wildRoseBush', x: bx, y: by, z: bz, ry: i * 1.45, scale: sc,
         seed: 630 + i, weathering: 0.55, slopeNormal: nwSlopeNormalArr(bx, bz, 0.72), name: '西北山坡野蔷薇' + (i + 1),
-      });
+      }));
     } else {
-      HKProps.buildGroundFlora(northScene, {
+      zone06Adopt(northScene, HKProps.buildGroundFlora(northScene, {
         variant: 'wildShrub', x: bx, y: by, z: bz, ry: i * 1.35, scale: sc,
         seed: 630 + i, weathering: 0.55, slopeNormal: nwSlopeNormalArr(bx, bz, 0.72), name: '西北山坡灌木' + (i + 1),
-      });
+      }));
     }
   }
 
@@ -3104,6 +3045,7 @@
     return false;
   }
 
+  let nwReedIdx = 0;
   for (const [sx, sz, isShoal] of [
     [-15.2, -21.5, false], [-13.6, -22.8, false], [-17.4, -22.4, false], [-16.1, -30.5, false],
     [-18.0, -32.2, false], [-11.8, -21.2, false],
@@ -3117,58 +3059,65 @@
     let bestTip = null;
     for (let k = 0; k < 8; k++) {
       const a = k * (TAU / 8) + sx, h = Math.max(0.72, curWaterY - sy + 0.72) + (k % 3) * 0.22;
-      const p0 = V(sx + Math.cos(a) * 0.08, sy, sz + Math.sin(a) * 0.08);
-      const pm = V(sx + Math.cos(a) * 0.20, sy + h * 0.64, sz + Math.sin(a) * 0.20);
-      const p1 = V(sx + Math.cos(a) * 0.34, sy + h, sz + Math.sin(a) * 0.34);
-      leaf(nwGroundBuf, p0, pm, 0.028, susukiBladeCol, UP, 'point');
-      leaf(nwGroundBuf, pm, p1, 0.022, susukiBladeCol, UP, 'point');
-      if (k % 2 === 0) {
-        for (let pl = -1; pl <= 1; pl++) {
-          const pa = a + pl * 0.26;
-          const tip = p1.clone().add(V(Math.cos(pa) * 0.14, 0.21 - Math.abs(pl) * 0.04, Math.sin(pa) * 0.14));
-          leaf(nwGroundBuf, p1, tip, 0.026, susukiPlumeCol, UP, 'point');
-        }
-        if (isShoal && k === 2) bestTip = p1.clone();
-      }
+      if (isShoal && k === 2) bestTip = V(sx + Math.cos(a) * 0.34, sy + h, sz + Math.sin(a) * 0.34);
     }
     if (isShoal && bestTip && Array.isArray(window.__sandbarPerches)) {
       window.__sandbarPerches.push({ x: bestTip.x, y: bestTip.y + 0.015, z: bestTip.z });
     }
-    // 沙洲石边补缀矮水草团，增强河滩生态层次
+    zone06Adopt(northScene, HKProps.buildRiverbankProps(northScene, {
+      variant: isShoal ? 'reedClump' : 'susukiClump', x: sx, y: sy, z: sz, ry: sx * 1.3,
+      scale: isShoal ? 0.66 : 0.72, seed: 910 + nwReedIdx, weathering: 0.62,
+      name: isShoal ? '沙洲浅滩挺水芦苇' : '西北水岸芒草丛',
+    }));
     if (isShoal && sy > curWaterY - 0.26) {
-      tuft(nwGroundBuf, sx + 0.16, sy, sz - 0.12, 0.30, true);
+      zone06Adopt(northScene, HKProps.buildGroundFlora(northScene, {
+        variant: 'grassTuft', x: sx + 0.16, y: sy, z: sz - 0.12, ry: sx, scale: 0.5,
+        seed: 940 + nwReedIdx, weathering: 0.66, name: '沙洲石边矮水草',
+      }));
     }
+    nwReedIdx++;
   }
-  for (const [fx, fz, sz] of [
+  for (const [fi, [fx, fz, sz]] of [
     [-16.4, -9.2, 0.56], [-14.2, -9.8, 0.52], [-11.6, -10.5, 0.50], [-17.2, -13.8, 0.58],
     [-13.2, -14.8, 0.54], [-15.8, -16.8, 0.56], [-11.2, -16.2, 0.48], [-17.6, -18.0, 0.55],
     [-14.0, -19.5, 0.52], [-12.2, -19.2, 0.48], [-16.6, -20.5, 0.54], [-17.5, -30.8, 0.50],
     // v3.5 补齐大阶梯西侧至石阶之间的斜坡蕨类层次
     [-6.65, -14.40, 0.48], [-7.25, -15.65, 0.52], [-6.85, -16.70, 0.44], [-7.85, -17.30, 0.50],
     [-8.35, -18.65, 0.46], [-7.10, -13.20, 0.44], [-6.45, -15.40, 0.42],
-  ]) {
+  ].entries()) {
     const fy = nwBankY(fx, fz);
-    if (fy > curWaterY + 0.15) fern(fx, fy, fz, sz, nwGroundBuf, northScene);
+    if (fy > curWaterY + 0.15) {
+      zone06Adopt(northScene, HKProps.buildGroundFlora(northScene, {
+        variant: 'fern', x: fx, y: fy, z: fz, ry: fx * 1.4, scale: sz * 1.25,
+        seed: 960 + fi, weathering: 0.62, slopeNormal: nwSlopeNormalArr(fx, fz), name: '西北山坡蕨类' + (fi + 1),
+      }));
+    }
   }
   // v3.5 扩充草坡覆盖全区域（x: -18.8 .. -6.02），自动避开石阶踏面与水下区，彻底消除光秃绿塑坡
+  let nwGrassCount = 0, nwDandCount = 0;
   for (let i = 0; i < 220; i++) {
     const tx = -18.8 + ((i * 1.6180339) % 1) * 12.78, tz = -7.8 - ((i * 0.7548776) % 1) * 14.5;
     if (isOnNWStonePath(tx, tz)) continue;
     if (tx > -7.38 && tz > -15.45) continue;
     const ty = nwBankY(tx, tz);
     if (ty < curWaterY + 0.10) continue;
-    tuft(nwGroundBuf, tx, ty, tz, 0.28 + (i % 5) * 0.075, i % 3 === 0);
-    if (i % 4 === 0) {
-      const fc = flowerCols[i % 3];
-      for (let f = 0; f < 3; f++) {
-        const fx = tx + Math.sin(f * 2.1 + i) * 0.13, fz = tz + Math.cos(f * 2.1 + i) * 0.13;
-        const pBase = V(fx, ty, fz), pTop = V(fx + 0.02, ty + 0.15, fz + 0.02);
-        leaf(nwGroundBuf, pBase, pTop, 0.012, susukiBladeCol, UP, 'point');
-        leaf(nwGroundBuf, pTop, pTop.clone().add(V(0.028, 0.032, 0.024)), 0.032, fc, UP, 'round');
-      }
+    if (i % 4 === 0 && nwDandCount < 10) {
+      zone06Adopt(northScene, HKProps.buildGroundFlora(northScene, {
+        variant: 'dandelion', x: tx, y: ty, z: tz, ry: i * 0.7, scale: 0.46 + (i % 3) * 0.08,
+        seed: 980 + nwDandCount, weathering: 0.64, slopeNormal: nwSlopeNormalArr(tx, tz, 0.72), name: '西北草坡蒲公英' + (nwDandCount + 1),
+      }));
+      nwDandCount++;
+    } else if (nwGrassCount < 34) {
+      zone06Adopt(northScene, HKProps.buildGroundFlora(northScene, {
+        variant: 'grassTuft', x: tx, y: ty, z: tz, ry: i * 0.9, scale: 0.42 + (i % 5) * 0.06,
+        seed: 1000 + nwGrassCount, weathering: 0.62, slopeNormal: nwSlopeNormalArr(tx, tz, 0.72), name: '西北草坡野草' + (nwGrassCount + 1),
+      }));
+      nwGrassCount++;
     }
+    if (nwGrassCount >= 34 && nwDandCount >= 10) break;
   }
   // v3.5 大阶梯西侧翼墙旁至弯岸草坡加密三渲二草丛、野花、低矮灌木与水岸湿卵石（使用 R2 蓝噪序列均匀自然散落，杜绝排成直线）
+  let nwGrass2 = 0, nwDand2 = 0;
   for (let i = 1; i <= 72; i++) {
     const u1 = (i * 0.7548776662) % 1;
     const u2 = (i * 0.5698402910) % 1;
@@ -3177,16 +3126,20 @@
     if (isOnNWStonePath(tx, tz)) continue;
     const ty = nwBankY(tx, tz);
     if (ty < curWaterY + 0.10) continue;
-    tuft(nwGroundBuf, tx, ty, tz, 0.28 + (i % 4) * 0.085, i % 2 === 0);
-    if (i % 4 === 0) {
-      const fc = flowerCols[i % 3];
-      for (let f = 0; f < 2; f++) {
-        const fx = tx + Math.cos(f * 2.5 + i) * 0.12, fz = tz + Math.sin(f * 2.5 + i) * 0.12;
-        const pBase = V(fx, ty, fz), pTop = V(fx + 0.018, ty + 0.14, fz + 0.018);
-        leaf(nwGroundBuf, pBase, pTop, 0.012, susukiBladeCol, UP, 'point');
-        leaf(nwGroundBuf, pTop, pTop.clone().add(V(0.026, 0.030, 0.022)), 0.030, fc, UP, 'round');
-      }
+    if (i % 8 === 0 && nwDand2 < 4) {
+      zone06Adopt(northScene, HKProps.buildGroundFlora(northScene, {
+        variant: 'dandelion', x: tx, y: ty, z: tz, ry: i * 0.8, scale: 0.44 + (i % 3) * 0.07,
+        seed: 1010 + nwDand2, weathering: 0.64, slopeNormal: nwSlopeNormalArr(tx, tz, 0.72), name: '翼墙草坡蒲公英' + (nwDand2 + 1),
+      }));
+      nwDand2++;
+    } else if (nwGrass2 < 16) {
+      zone06Adopt(northScene, HKProps.buildGroundFlora(northScene, {
+        variant: 'grassTuft', x: tx, y: ty, z: tz, ry: i * 1.1, scale: 0.42 + (i % 4) * 0.07,
+        seed: 1020 + nwGrass2, weathering: 0.62, slopeNormal: nwSlopeNormalArr(tx, tz, 0.72), name: '翼墙草坡野草' + (nwGrass2 + 1),
+      }));
+      nwGrass2++;
     }
+    if (nwGrass2 >= 16 && nwDand2 >= 4) break;
   }
   for (let i = 0; i < 3; i++) {
     const [bx, bz, sc, kind] = [
@@ -3197,81 +3150,91 @@
     const by = nwBankY(bx, bz);
     if (by > curWaterY + 0.35) {
       if (kind === 'wildRoseBush') {
-        HKProps.buildRiverbankProps(northScene, {
+        zone06Adopt(northScene, HKProps.buildRiverbankProps(northScene, {
           variant: 'wildRoseBush', x: bx, y: by, z: bz, ry: i * 1.6 + 0.4, scale: sc,
           seed: 640 + i, weathering: 0.58, slopeNormal: nwSlopeNormalArr(bx, bz, 0.76), name: '西北岸坡野蔷薇' + (i + 1),
-        });
+        }));
       } else {
-        HKProps.buildGroundFlora(northScene, {
+        zone06Adopt(northScene, HKProps.buildGroundFlora(northScene, {
           variant: 'wildShrub', x: bx, y: by, z: bz, ry: i * 1.5 + 0.3, scale: sc,
           seed: 640 + i, weathering: 0.58, slopeNormal: nwSlopeNormalArr(bx, bz, 0.76), name: '西北岸坡灌木' + (i + 1),
-        });
+        }));
       }
     }
   }
   // 石阶与平台缝隙长出的破败野草丛
-  for (const [gx, gy, gz, gsz] of _nwStepCreviceGrass) {
-    tuft(nwGroundBuf, gx, gy, gz, gsz, true);
+  for (let gi = 0; gi < _nwStepCreviceGrass.length; gi++) {
+    const [gx, gy, gz, gsz] = _nwStepCreviceGrass[gi];
+    zone06Adopt(northScene, HKProps.buildGroundFlora(northScene, {
+      variant: 'grassTuft', x: gx, y: gy, z: gz, ry: gi * 1.1, scale: 0.34 + gsz * 0.9,
+      seed: 1040 + gi, weathering: 0.66, name: '石阶缝隙野草' + (gi + 1),
+    }));
   }
   // 水岸弯弧与坡面沿线散落湿润卵石与青苔岸石：严格贴合坡面法线并半埋入土，告别浮石
-  for (const [rx, rz, sc, mat] of [
+  for (const [ri, [rx, rz, sc, mat]] of [
     [-6.32, -16.65, 0.34, WP.stoneMoss], [-6.78, -17.15, 0.28, WP.stone],
     [-7.28, -17.65, 0.38, WP.stoneMoss], [-7.72, -18.35, 0.32, WP.rockDark],
     [-8.08, -19.05, 0.42, WP.stoneMoss], [-8.50, -19.85, 0.36, WP.stone],
     [-8.95, -20.45, 0.44, WP.stoneMoss], [-6.45, -15.65, 0.26, WP.stoneLight],
     [-7.15, -16.20, 0.24, WP.stoneMoss], [-7.75, -17.25, 0.26, WP.stoneLight],
     [-6.95, -14.85, 0.28, WP.stoneMoss],
-  ]) {
+  ].entries()) {
     const ry = nwBankY(rx, rz);
     const cy = ry - sc * 0.04;
-    sculptedRock(northScene, rx, cy, rz, sc * 1.25, sc * 0.54, sc * 1.08, rx * 5 + rz, mat, rx, false, nwBankNormal(rx, rz, 0.84));
+    zone06Adopt(northScene, HKProps.buildLandscapeRocks(northScene, {
+      variant: mat === WP.stoneMoss ? 'mossBoulder' : 'rubbleStone', climbable: mat === WP.stoneMoss,
+      x: rx, y: ry, z: rz, ry: rx * 0.9,
+      sx: sc * 1.25, sy: sc * 0.54, sz: sc * 1.08, seed: 890 + ri, weathering: 0.72,
+      name: '西北水岸湿卵石' + (ri + 1),
+    }));
     __walkRocks.push({ cx: rx, cz: rz, rx: sc * 0.62, rz: sc * 0.54, baseY: ry - 0.08, topY: cy + sc * 0.27 });
   }
-  for (const [cx, cy, cz] of [[5.4, -1.30, -15.70], [12.4, -1.30, -15.72]]) {
-    tuft(nwGroundBuf, cx, cy, cz, 0.32, true);
+  for (const [gi, [cx, cy, cz]] of [[5.4, -1.30, -15.70], [12.4, -1.30, -15.72]].entries()) {
+    zone06Adopt(northScene, HKProps.buildGroundFlora(northScene, {
+      variant: 'grassTuft', x: cx, y: cy, z: cz, ry: gi * 1.7, scale: 0.48,
+      seed: 1070 + gi, weathering: 0.68, name: '北岸墙根野草' + (gi + 1),
+    }));
   }
   for (const [mx, mz, mr] of [
     [-15.2, -13.4, 0.38], [-12.8, -17.4, 0.34], [-10.8, -18.6, 0.32], [-16.5, -17.5, 0.36], [-14.2, -20.8, 0.34],
     [-6.35, -14.85, 0.34], [-6.45, -15.95, 0.30], [-7.65, -16.45, 0.32], [-8.15, -18.10, 0.34], [-7.25, -14.25, 0.28],
   ]) {
     const my = nwBankY(mx, mz);
-    if (my > curWaterY + 0.08) moss(mx, my + 0.02, mz, mr, northScene);
+    if (my > curWaterY + 0.08) nwMossSpots.push([mx, my + 0.02, mz, mr]);
   }
-  flushLeaves(nwGroundBuf, westLeafMat, northScene);
+  // 统一将西北里山青苔落点实例化为 HKProps.buildGroundFlora('moss')
+  {
+    const mossStride = Math.max(1, Math.ceil(nwMossSpots.length / 18));
+    let miOut = 0;
+    for (let mi = 0; mi < nwMossSpots.length; mi += mossStride) {
+      const [mx, my, mz, mr] = nwMossSpots[mi];
+      zone06Adopt(northScene, HKProps.buildGroundFlora(northScene, {
+        variant: 'moss', x: mx, y: my, z: mz, ry: mi * 0.9,
+        scale: clamp(mr / 0.42, 0.35, 0.9), seed: 1100 + miOut, weathering: 0.70, name: '西北里山青苔' + (miOut + 1),
+      }));
+      miOut++;
+    }
+  }
 
-  for (const [rx, rz, sx, sy, sz, mIdx] of [
+  for (const [bi, [rx, rz, sx, sy, sz, mIdx]] of [
     [-9.35,  -21.85, 1.25, 0.82, 1.15, 0], [-10.75, -22.95, 1.42, 0.96, 1.32, 1],
     [-13.10, -22.80, 1.88, 1.26, 1.68, 0], [-14.85, -23.65, 1.55, 1.04, 1.40, 2],
     [-16.45, -21.95, 1.98, 1.32, 1.78, 0], [-17.65, -23.05, 1.52, 1.05, 1.44, 1],
     [-15.90, -29.80, 1.42, 0.88, 1.28, 0], [-17.55, -31.30, 1.55, 0.96, 1.38, 2],
     [-12.10, -24.50, 1.02, 0.64, 0.94, 1], [-13.95, -25.45, 1.12, 0.70, 1.02, 0],
     [-17.85, -33.10, 1.28, 0.78, 1.16, 1], [-9.90,  -24.20, 0.88, 0.56, 0.82, 0],
-  ]) {
+  ].entries()) {
     const ry = nwBankY(rx, rz);
     const cy = ry - sy * 0.14;
-    const rMat = mIdx === 0 ? WP.stoneMoss : (mIdx === 1 ? WP.stone : WP.rockDark);
-    sculptedRock(northScene, rx, cy, rz, sx, sy, sz, Math.abs(rx * 5 + rz), rMat, rx * 0.7, false, nwBankNormal(rx, rz, 0.78));
+    zone06Adopt(northScene, HKProps.buildLandscapeRocks(northScene, {
+      variant: mIdx === 0 ? 'mossBoulder' : (mIdx === 1 ? 'rubbleStone' : 'landslideRock'),
+      climbable: true, x: rx, y: ry - sy * 0.12, z: rz, ry: rx * 0.7,
+      sx, sy, sz, seed: 1140 + bi, weathering: 0.74, name: '西北岸青苔巨石' + (bi + 1),
+    }));
     __walkRocks.push({ cx: rx, cz: rz, rx: sx * 0.50, rz: sz * 0.50, baseY: cy - sy * 0.35, topY: cy + sy * 0.46 });
   }
 
   // ---------- 5. 北侧全套交互功能（漂浮/搁浅双态和船、半浮自行车、两栖野鸭、盘旋飞翔白鹭、俯冲翠鸟、圆形防水门！） ----------
-  function interactBoat() {
-    if (boatState.grounded) {
-      boatState.vRock += 0.35;
-      if (typeof AudioEngine !== 'undefined' && AudioEngine.impact) AudioEngine.impact('wood', 0.4, boatG.position);
-      if (typeof InteractionSystem !== 'undefined') {
-        InteractionSystem.showToast('水位太低，旧和船的船底已经死死搁浅在河床泥沙上了！把左下角「河道水位」调高就能重新浮起。', 3800);
-      }
-      return;
-    }
-    boatState.vz -= 1.35; boatState.vx += 0.45; boatState.vRock += 0.85;
-    spawnShaderRipple(boatG.position.x, boatG.position.z, 1.2);
-    if (typeof VFXSystem !== 'undefined') VFXSystem.spawnSplash(boatG.position.x, curWaterY, boatG.position.z, 10);
-    if (typeof AudioEngine !== 'undefined' && AudioEngine.splash) AudioEngine.splash(0.8);
-    if (typeof InteractionSystem !== 'undefined') {
-      InteractionSystem.showToast('你轻推了浮在水面的旧和船，船身荡开层层水波，软缆绳被微微拉直又缓缓垂回。', 3400);
-    }
-  }
   function interactBike(pusher) {
     bikePos.bobBoost = 1.8;
     const isFloating = curWaterY > riverBedY(bikePos.x, bikePos.z) + 0.20;
@@ -3330,84 +3293,22 @@
   function inspectFloodDoor() {
     const msg = curWaterY > culFloorY + 0.03
       ? `河道水位(${curWaterY.toFixed(2)}m)已漫过圆形排水涵管！河水正透过这扇锈蚀歪斜的圆形防水舱门倒灌进书店地下室。`
-      : `当前河道处于枯水期(${curWaterY.toFixed(2)}m)，圆形排水涵管已经完全干涸，按 C 蹲下即可钻过 10 米涵管直通ひかり川河床！`;
+      : `当前河道处于枯水期(${curWaterY.toFixed(2)}m)，圆形排水涵管已经完全干涸，沿下层步道即可走到 10 米涵管口直通ひかり川河床！`;
     if (typeof InteractionSystem !== 'undefined') InteractionSystem.showToast(msg, 4600);
   }
-
-  window.__northInteract = {
-    findFP(fp, p, face) {
-      if (p.distanceTo(boatG.position) < 3.4 && face(boatG.position.x, boatG.position.y + 0.2, boatG.position.z, 0.35)) {
-        return { label: boatState.grounded ? '[E] 检视搁浅的旧和船' : '[E] 轻推河岸旧和船', run: interactBoat };
-      }
-      if (p.distanceTo(bikeG.position) < 3.0 && face(bikeG.position.x, bikeG.position.y + 0.2, bikeG.position.z, 0.90)) {
-        return { label: '[E] 推动水面旧自行车', run: () => interactBike(fp) };
-      }
-      const _wv3 = window.__HIKARI_WILDLIFE_V3__;
-      if (_wv3 && Array.isArray(_wv3.entities)) {
-        const _wpTmp = new T.Vector3();
-        let bestAct = null, bestDist = 3.2;
-        for (const ent of _wv3.entities) {
-          if (!ent || typeof ent.interact !== 'function') continue;
-          // [v3.6 准星精准瞄准规范] 仅当屏幕准星直接对准动物本体且与玩家同层时才弹出互动，杜绝仰望横梁或背身误触！
-          if (Array.isArray(ent.hitMembers) && ent.hitMembers.length > 0) {
-            for (const hm of ent.hitMembers) {
-              if (!hm || !hm.obj) continue;
-              hm.obj.getWorldPosition(_wpTmp);
-              if (Math.abs(_wpTmp.y - fp.y) > 1.35) continue;
-              const d = Math.hypot(_wpTmp.x - fp.x, _wpTmp.y - (fp.y + 0.85), _wpTmp.z - fp.z);
-              if (d < bestDist && face(_wpTmp.x, _wpTmp.y, _wpTmp.z, 0.93)) {
-                bestDist = d;
-                const fn = typeof hm.onHit === 'function' ? hm.onHit : () => ent.interact();
-                bestAct = { label: `[E] 互动：${ent.name || ent.id}`, run: fn };
-              }
-            }
-          } else {
-            const info = ent.getInfo ? ent.getInfo() : null;
-            let tx = 0, ty = 0, tz = 0;
-            if (info && Array.isArray(info.pos)) { tx = info.pos[0]; ty = info.pos[1]; tz = info.pos[2]; }
-            else if (ent.root) { ent.root.getWorldPosition(_wpTmp); tx = _wpTmp.x; ty = _wpTmp.y; tz = _wpTmp.z; }
-            if (Math.abs(ty - fp.y) > 1.35) continue;
-            const d = Math.hypot(tx - fp.x, (ty + 0.18) - (fp.y + 0.85), tz - fp.z);
-            if (d < bestDist && face(tx, ty + 0.18, tz, 0.93)) {
-              bestDist = d;
-              bestAct = { label: `[E] 互动：${ent.name || ent.id}`, run: () => ent.interact() };
-            }
-          }
-        }
-        if (bestAct) return bestAct;
-      } else {
-        for (const d of duckFleet) {
-          if (d.g.visible && p.distanceTo(d.g.position) < 3.5 && face(d.g.position.x, d.g.position.y + 0.1, d.g.position.z, 0.35)) {
-            return { label: d.walking ? '[E] 逗弄河滩漫步的绿头鸭' : '[E] 逗弄游水的绿头鸭', run: triggerDucks };
-          }
-        }
-        if (egretG.visible && p.distanceTo(egretG.position) < 4.2 && face(egretG.position.x, egretG.position.y + 0.4, egretG.position.z, 0.35)) {
-          return { label: '[E] 惊飞沙洲白鹭', run: triggerEgret };
-        }
-        if (kfG.visible && p.distanceTo(kfG.position) < 3.8 && face(kfG.position.x, kfG.position.y, kfG.position.z, 0.35)) {
-          return { label: '[E] 观察木桩翠鸟捕鱼', run: triggerKingfisher };
-        }
-      }
-      const doorPos = V(9.75, -4.05, -6.05);
-      if (p.distanceTo(doorPos) < 2.6 && face(doorPos.x, doorPos.y, doorPos.z, 0.30)) {
-        return { label: '[E] 检视砸落地面的圆形防水盖', run: inspectFloodDoor };
-      }
-      return null;
+  zone06ClickTarget('zone06_bike', { object: bikeG, label: '拨动半浮旧自行车', onClick: () => { interactBike(); return true; } });
+  zone06ClickTarget('zone06_ducks', { objects: duckFleet.map((d) => d.g), label: '惊起河滩绿头鸭群', onClick: () => { triggerDucks(); return true; } });
+  zone06ClickTarget('zone06_egret', { object: egretG, label: '惊飞沙洲白鹭', onClick: () => { triggerEgret(); return true; } });
+  zone06ClickTarget('zone06_kingfisher', { object: kfG, label: '观察木桩翠鸟捕鱼', onClick: () => { triggerKingfisher(); return true; } });
+  zone06ClickTarget('zone06_culvert', { object: pipeMesh, label: '检视圆形排水涵管', onClick: inspectFloodDoor });
+  zone06ClickTarget('zone06_busStop', {
+    object: signPivot, label: '查看ひかり川前公交站牌',
+    onClick: () => {
+      if (typeof InteractionSystem !== 'undefined' && InteractionSystem.showToast) InteractionSystem.showToast('「ひかり川前」公交站牌：往光坂站方向末班车已停运多年，站台玻璃碎了一地。', 3200);
+      return true;
     },
-    handleClick(pt) {
-      if (pt.distanceTo(boatG.position) < 2.2) { interactBoat(); return true; }
-      if (pt.distanceTo(bikeG.position) < 1.6) { interactBike(); return true; }
-      if (!window.__HIKARI_WILDLIFE_V3__) {
-        for (const d of duckFleet) { if (d.g.visible && pt.distanceTo(d.g.position) < 1.35) { triggerDucks(); return true; } }
-        if (egretG.visible && pt.distanceTo(egretG.position) < 2.0) { triggerEgret(); return true; }
-        if (kfG.visible && pt.distanceTo(kfG.position) < 1.3) { triggerKingfisher(); return true; }
-      }
-      if (pt.distanceTo(V(9.75, -4.05, -6.05)) < 1.8 || pt.distanceTo(V(culX, culCenterY, -7.25)) < 1.6 || pt.distanceTo(V(culX, culCenterY, -17.40)) < 1.6) {
-        inspectFloodDoor(); return true;
-      }
-      return false;
-    }
-  };
+  });
+
 
   // ---------- 6. 实时动画循环（三渲二水体Shader、和船漂浮/搁浅、半浮自行车、两栖野鸭、踱步飞翔白鹭、昼夜灯光） ----------
   let lastNorthT = 0;
@@ -3439,7 +3340,6 @@
       boatG.rotation.x = mix(boatG.rotation.x, Math.cos(t * 0.95) * 0.020 + boatState.rock * 0.08, Math.min(1, dt * 8));
     }
     boatG.updateMatrixWorld(true);
-    updateSoftMooringRope(t);
 
     // 2) v51 统一水面浮体物理（雾蓝旧自行车：平滑冲量碰撞、限速推离零瞬移、入池与动物/玩家双向交互！）
     if (bikePos.bobBoost > 0) bikePos.bobBoost = Math.max(0, bikePos.bobBoost - dt * 1.4);
@@ -3654,8 +3554,7 @@
     const _w3Scare = window.__HIKARI_WILDLIFE_V3__;
     const _pScare = (_w3Scare && Array.isArray(_w3Scare.dynamicAgents)) ? _w3Scare.dynamicAgents.find((a) => a && a.isPlayer && a.active) : null;
     if (_pScare) {
-      if (!window.__fpScareCd) window.__fpScareCd = Object.create(null);
-      const _scd = window.__fpScareCd;
+      const _scd = sharedZone06.fpScareCd;
       const _scTmp = new T.Vector3();
       // A) 惊飞/惊走所有鸟类、白鹭、鸭子、蜻蜓、鱼群 (V3 entities)
       if (Array.isArray(_w3Scare.entities)) {
@@ -4080,91 +3979,8 @@
     WB.lanternGlow.color.setHex(nightK > 0.2 ? 0xffd072 : 0xcbc2ab);
   });
 
-  // 查询河道/暗渠/地下室当前水面高度（供第一人称游泳、潜伏与水下滤镜使用）
-  window.__northWaterInfo = function(x, z, curY) {
-    if (z <= -15.35) return { waterY: curWaterY, inRiver: true };
-    if (curY < -1.35 && x >= 7.95 && x <= 13.55 && z >= -7.25 && z <= 0.95 && basementWater.visible) {
-      return { waterY: curBaseWaterY, inRiver: false };
-    }
-    if (curY < -1.45 && x >= culX - culR && x <= culX + culR && z < -7.25 && z > -17.45 && culvertWater.visible) {
-      return { waterY: Math.min(curWaterY, culTopY - 0.08), inRiver: false };
-    }
-    return null;
-  };
 
-  // 第一人称与木舟/半浮自行车的实体碰撞 + 角色水波尾流 + 野生动物近距惊飞物理交互！
-  let fpRipCD = 0, fpDuckCD = 0, fpEgretCD = 0;
-  window.__northResolveFP = function(fp, mvx, mvz, dt, t) {
-    // 1) 木质和船实体船舷碰撞（不可穿模，不登船，撞击船舷推动和船晃动并激起水波！）
-    const bdx = fp.x - boatG.position.x, bdz = fp.z - boatG.position.z;
-    if (Math.abs(fp.y - boatG.position.y) < 1.35 && Math.hypot(bdx, bdz) < 2.2) {
-      const cy = Math.cos(-boatG.rotation.y), sy = Math.sin(-boatG.rotation.y);
-      const lx = bdx * cy - bdz * sy, lz = bdx * sy + bdz * cy;
-      const hx = 1.62 + fp.radius, hz = 0.56 + fp.radius;
-      if (Math.abs(lx) < hx && Math.abs(lz) < hz) {
-        const px = hx - Math.abs(lx), pz = hz - Math.abs(lz);
-        let pushLX = 0, pushLZ = 0;
-        if (px < pz) pushLX = Math.sign(lx || 1) * px;
-        else pushLZ = Math.sign(lz || 1) * pz;
-        const c2 = Math.cos(boatG.rotation.y), s2 = Math.sin(boatG.rotation.y);
-        const pushWX = pushLX * c2 - pushLZ * s2, pushWZ = pushLX * s2 + pushLZ * c2;
-        fp.x += pushWX; fp.z += pushWZ;
-        if (!boatState.grounded) {
-          boatState.vx = clamp(boatState.vx - pushWX * 2.2 + mvx * 0.25, -1.6, 1.6);
-          boatState.vz = clamp(boatState.vz - pushWZ * 2.2 + mvz * 0.25, -1.6, 1.6);
-          boatState.vRock += 0.32;
-          spawnShaderRipple(boatG.position.x, boatG.position.z, 0.95);
-        }
-      }
-    }
-
-    // 2) v52: 半浮旧自行车已交由全局 dynamicAgents.isFloatProp.onPlayerPush 统一执行真实身体碰推（支持任意水深平滑推动，不再单向顶回玩家）
-
-    // 3) 角色涉水/游泳实时发射动态水波与飞溅水花
-    const spd = Math.hypot(mvx, mvz);
-    fpRipCD = Math.max(0, fpRipCD - dt);
-    if (fp.z <= -15.35 && fp.y <= curWaterY + 0.15 && (spd > 0.25 || fp.inSwim) && fpRipCD <= 0) {
-      fpRipCD = spd > 1.8 ? 0.22 : (spd > 0.3 ? 0.38 : 0.85);
-      spawnShaderRipple(fp.x, fp.z, clamp(0.42 + spd * 0.18, 0.42, 1.10));
-      if (spd > 1.4 && typeof VFXSystem !== 'undefined') VFXSystem.spawnSplash(fp.x, curWaterY, fp.z, 4);
-    }
-
-    // 4) 角色游近/走近绿头鸭与沙洲白鹭自动惊动互动
-    fpDuckCD = Math.max(0, fpDuckCD - dt);
-    if (fpDuckCD <= 0) {
-      for (const d of duckFleet) {
-        if (Math.hypot(fp.x - d.g.position.x, fp.z - d.g.position.z) < 2.6 && Math.abs(fp.y - d.g.position.y) < 1.6) {
-          fpDuckCD = 4.0; triggerDucks(); break;
-        }
-      }
-    }
-    if (fp.z <= -16.5 && fp.y <= curWaterY + 0.1 && spd > 0.2) spookRiverFish(fp.x, fp.z, 3.2);
-    fpEgretCD = Math.max(0, fpEgretCD - dt);
-    if (fpEgretCD <= 0 && egretAI.state !== 'fly' && Math.hypot(fp.x - egretAI.x, fp.z - egretAI.z) < 3.2 && Math.abs(fp.y - egretAI.y) < 1.8) {
-      fpEgretCD = 6.0; triggerEgret();
-    }
-  };
-
-  // [v3.5 河滩碰撞审计补全] 将北岸新建/缺失实体统一注册进 Physics3D.staticBoxes 与动物 __northObstacles
-  if (typeof Physics3D !== 'undefined' && Array.isArray(Physics3D.staticBoxes)) {
-    Physics3D.staticBoxes.push(
-      // [v52] 完整北岸河堤下层 concrete 挡土墙碰撞（绕开圆形排水涵管洞口 x:10.71..12.09, y:-2.95..-1.70，彻底杜绝涉水穿墙！）
-      { x0:  1.90, x1: 10.71, y0: -3.95, y1: -1.32, z0: -17.38, z1: -15.55 },
-      { x0: 12.09, x1: 15.25, y0: -3.95, y1: -1.32, z0: -17.38, z1: -15.55 },
-      { x0: 10.71, x1: 12.09, y0: -1.68, y1: -1.32, z0: -17.38, z1: -15.55 },
-      { x0: 10.71, x1: 12.09, y0: -3.95, y1: -2.98, z0: -17.38, z1: -15.55 },
-      // 亲水大阶梯西侧护岸挡墙
-      { x0: -7.25, x1: -5.88, y0: -3.95, y1: -0.02, z0: -15.68, z1: -15.32 },
-      // 大阶梯西翼墙 & 东侧低翼墙（下层步道以下）
-      { x0: -6.06, x1: -5.70, y0: -3.65, y1:  0.14, z0: -19.40, z1: -15.35 },
-      { x0:  1.74, x1:  2.10, y0: -3.65, y1: -1.30, z0: -19.40, z1: -17.15 },
-      // 下移后的石制系船桩 (-6.05, -18.85)
-      { x0: -6.28, x1: -5.82, y0: -3.65, y1: -1.45, z0: -19.08, z1: -18.62 }
-      // [v3.2 公共资产接管] 半沉轮胎 (5.15, -20.80) 与下层步道木箱/蓝水桶已改由 HKProps 显式多原语碰撞，
-      // 旧手写空气墙盒已删除，杜绝双层碰撞与幽灵蓝框。
-      // [v3.5 原西北水岸 4 块青苔岸石已并入可踩踏高度场，此处不再添加阻挡盒]
-    );
-  }
+  // 北岸河堤挡土墙 / 亲水阶梯翼墙 / 石系船桩碰撞盒已统一在顶部 ZONE06_SHELL_BOXES 自注册
   // 补齐动物碰撞表缺失的桥墩、石系船桩、旧自行车与东段护岸前沿
   _pushObsBox(-6.05, -18.85, 0.24, 0.24, -3.70, -1.45, 'stone_bollard', false);
   _pushObsBox( 3.65, -19.25, 0.65, 0.42, -3.70, -1.35, 'sunken_bike', false);
@@ -4298,7 +4114,6 @@ staticRoots.push(eastScene);
     if (addInk) outline(m, lineInk, 34);
     return m;
   }
-  window.__sculptedRock2 = sculptedRock;
 
   // 1) 连续起伏的东岸湿地与河床高度场（彻底替代圆球绿块！精准承托脱轨第3节车厢、无缝衔接公路北缘 z=-15.35）
   function eastBankY(x, z) {
@@ -4438,69 +4253,45 @@ staticRoots.push(eastScene);
     mesh(skGeo, WP.terrain, eastScene, true, true);
   })();
 
-  // [v63 图3&图4] 东岸拐角护岸块石收边 + 低水位裸露土坡生态过渡带 + 水下土坡摇曳沉水水草装饰
+  // [v63 图3&图4] 东岸拐角护岸块石收边 + 低水位裸露土坡生态过渡带 + 水下土坡沉水水草装饰（100% HKProps 植被/岩石）
   (function buildV63RiverbankAndUnderwaterDecor() {
     let sd = 6319;
     const rnd = () => { sd = (sd * 16807) % 2147483647; return (sd - 1) / 2147483646; };
-    const shoreLeafB = foliageBuffer();
-    const shorePlumeB = foliageBuffer();
-    const gCols = [new T.Color(0x527b3c), new T.Color(0x668e46), new T.Color(0x7c984c), new T.Color(0x466b34), new T.Color(0x8a9a50)];
-    const pCols = [new T.Color(0xe4dac0), new T.Color(0xd5c8ac), new T.Color(0xefe6cf)];
-    const mCobbleA = toon(0x7d8078, { paint: 'rough' });
-    const mCobbleB = toon(0x686e67, { paint: 'rough' });
     const mCobbleMoss = toon(0x5b6c52, { paint: 'rough' });
-    const mDrift = toon(0x65523f, { paint: 'rough' });
-
-    const addGrassTuft = (x, y, z, blades = 7, hMin = 0.24, hMax = 0.56) => {
-      for (let b = 0; b < blades; b++) {
-        const a = (b / blades) * TAU + rnd() * 0.65;
-        const h = hMin + rnd() * (hMax - hMin);
-        const r = 0.14 + rnd() * 0.20;
-        const col = gCols[Math.floor(rnd() * gCols.length)];
-        leaf(shoreLeafB, V(x, y - 0.02, z), V(x + Math.cos(a) * r, y + h, z + Math.sin(a) * r), 0.044 + rnd() * 0.022, col, UP, 'point');
-      }
+    let v63FloraSeed = 1300, v63RockSeed = 1500, v63UwSeed = 1700;
+    const addGrassTuft = (x, y, z) => {
+      zone06Adopt(eastScene, HKProps.buildGroundFlora(eastScene, {
+        variant: 'grassTuft', x, y, z, ry: rnd() * TAU, scale: 0.44 + rnd() * 0.24,
+        seed: v63FloraSeed++, weathering: 0.74, name: '东岸湿地野草',
+      }));
     };
-
-    const addReedClump = (x, y, z, stems = 6, hBase = 0.82) => {
-      for (let k = 0; k < stems; k++) {
-        const a = (k / stems) * TAU + rnd() * 0.7;
-        const r = 0.04 + rnd() * 0.26;
-        const sx = x + Math.cos(a) * r, sz = z + Math.sin(a) * r;
-        const sy = eastBankY(sx, sz);
-        const h = hBase + rnd() * 0.56;
-        const bendA = a + (rnd() - 0.5) * 0.8;
-        const bend = 0.16 + rnd() * 0.20;
-        const p0 = [sx, sy - 0.05, sz];
-        const p1 = [sx + Math.cos(bendA) * bend * 0.35, sy + h * 0.55, sz + Math.sin(bendA) * bend * 0.35];
-        const p2 = [sx + Math.cos(bendA) * bend, sy + h, sz + Math.sin(bendA) * bend];
-        curve(eastScene, WP.stoneMoss, [p0, p1, p2], 0.011, 5, 4);
-        const lDir = bendA + (rnd() - 0.5) * 1.2;
-        const bx = sx + Math.cos(bendA) * bend * 0.22, by = sy + h * 0.38, bz = sz + Math.sin(bendA) * bend * 0.22;
-        leaf(shoreLeafB, V(bx, by, bz), V(bx + Math.cos(lDir) * 0.26, by + 0.14, bz + Math.sin(lDir) * 0.26), 0.048, gCols[k % gCols.length], UP, 'point');
-        if (k % 2 === 0) {
-          leaf(shorePlumeB, V(p2[0], p2[1], p2[2]), V(p2[0] + Math.cos(bendA) * 0.10, p2[1] + 0.18, p2[2] + Math.sin(bendA) * 0.10), 0.056, pCols[k % pCols.length], UP, 'point');
-        }
-      }
+    const addReedClump = (x, y, z) => {
+      zone06Adopt(eastScene, HKProps.buildRiverbankProps(eastScene, {
+        variant: 'reedClump', x, y: eastBankY(x, z), z, ry: rnd() * TAU, scale: 0.62 + rnd() * 0.24,
+        seed: v63FloraSeed++, weathering: 0.74, name: '东岸湿地芦苇丛',
+      }));
     };
-
     // 1) 图4 东岸拐角护岸块石群（无缝封边混凝土河墙与土坡交界）
-    const cornerRocks = [
-      [19.62, -15.88, 0.58, 0.42, 0.52, mCobbleB],
+    for (const [ci, [rx, rz, sx, sy, sz, mat]] of [
+      [19.62, -15.88, 0.58, 0.42, 0.52, mCobbleMoss],
       [19.95, -16.25, 0.64, 0.38, 0.56, mCobbleMoss],
-      [19.55, -16.55, 0.52, 0.36, 0.48, mCobbleA],
+      [19.55, -16.55, 0.52, 0.36, 0.48, mCobbleMoss],
       [20.38, -16.65, 0.56, 0.32, 0.46, mCobbleMoss],
-      [20.15, -17.15, 0.48, 0.28, 0.44, mCobbleB],
-      [19.72, -17.28, 0.44, 0.26, 0.40, mCobbleA],
+      [20.15, -17.15, 0.48, 0.28, 0.44, mCobbleMoss],
+      [19.72, -17.28, 0.44, 0.26, 0.40, mCobbleMoss],
       [20.85, -17.35, 0.50, 0.28, 0.42, mCobbleMoss],
-    ];
-    for (const [rx, rz, sx, sy, sz, mat] of cornerRocks) {
-      const ry = eastBankY(rx, rz);
-      const rk = ellipsoid(eastScene, mat, rx, ry + sy * 0.28, rz, sx, sy, sz);
-      rk.rotation.set((rnd() - 0.5) * 0.3, rnd() * TAU, (rnd() - 0.5) * 0.25);
+    ].entries()) {
+      const mossy = ci % 2 === 0;
+      zone06Adopt(eastScene, HKProps.buildLandscapeRocks(eastScene, {
+        variant: mossy ? 'mossBoulder' : 'rubbleStone', climbable: mossy,
+        x: rx, y: eastBankY(rx, rz), z: rz, ry: rnd() * TAU,
+        sx: sx * 1.55, sy: sy * 1.2, sz: sz * 1.5, seed: v63RockSeed++, weathering: 0.80,
+        name: '东岸拐角护岸块石' + (ci + 1),
+      }));
     }
-    addReedClump(20.12, eastBankY(20.12, -16.38), -16.38, 6, 0.78);
-    addReedClump(20.65, eastBankY(20.65, -16.95), -16.95, 5, 0.72);
-    addGrassTuft(19.85, eastBankY(19.85, -16.05), -16.05, 9, 0.28, 0.54);
+    addReedClump(20.12, eastBankY(20.12, -16.38), -16.38);
+    addReedClump(20.65, eastBankY(20.65, -16.95), -16.95);
+    addGrassTuft(19.85, eastBankY(19.85, -16.05), -16.05);
 
     // 2) 图3 东岸低水位裸露棕色泥坡生态过渡带（避开破木栈桥 x:27.55..30.15 与脱轨电车车体）
     const isClearEastBank = (x, z) => {
@@ -4511,7 +4302,6 @@ staticRoots.push(eastScene);
       if (tAlong > -0.10 && tAlong < 1.15 && dPerp < 1.45) return false;
       return true;
     };
-
     for (let i = 0; i < 46; i++) {
       const x = 20.6 + rnd() * 14.0;
       const z = -17.2 - rnd() * 4.5;
@@ -4519,92 +4309,62 @@ staticRoots.push(eastScene);
       const y = eastBankY(x, z);
       if (y > -0.55 || y < -2.42) continue;
       if (y > -1.75) {
-        addGrassTuft(x, y, z, 6 + Math.floor(rnd() * 5), 0.22, 0.52);
+        addGrassTuft(x, y, z);
       } else {
-        const rk = ellipsoid(eastScene, rnd() < 0.5 ? mCobbleA : (rnd() < 0.7 ? mCobbleB : mCobbleMoss),
-          x, y + 0.04, z, 0.16 + rnd() * 0.24, 0.08 + rnd() * 0.10, 0.14 + rnd() * 0.22);
-        rk.rotation.y = rnd() * TAU;
-        if (rnd() < 0.45) addReedClump(x + (rnd() - 0.5) * 0.3, y, z + (rnd() - 0.5) * 0.3, 4 + Math.floor(rnd() * 3), 0.72);
+        const syn = 0.14 + rnd() * 0.16, sxn = 0.34 + rnd() * 0.36, szn = 0.32 + rnd() * 0.34;
+        const ryn = rnd() * TAU;
+        zone06Adopt(eastScene, HKProps.buildLandscapeRocks(eastScene, {
+          variant: 'rubbleStone', x, y, z, ry: ryn, sx: sxn, sy: syn, sz: szn,
+          seed: v63RockSeed++, weathering: 0.80, name: '东岸低水位卵石',
+        }));
+        if (rnd() < 0.45) addReedClump(x + (rnd() - 0.5) * 0.3, y, z + (rnd() - 0.5) * 0.3);
       }
     }
-    const driftLogs = [
+    for (const [li, [lx, lz, len, rad, yaw]] of [
       [25.60, -19.85, 1.15, 0.065, 0.42],
       [23.35, -20.55, 0.92, 0.055, -0.35],
       [31.85, -19.60, 1.05, 0.060, 0.28],
       [33.40, -20.35, 0.85, 0.050, -0.62],
-    ];
-    for (const [lx, lz, len, rad, yaw] of driftLogs) {
+    ].entries()) {
       const ly = eastBankY(lx, lz);
-      const dx = Math.cos(yaw) * len * 0.5, dz = Math.sin(yaw) * len * 0.5;
-      cylinder(eastScene, mDrift, [lx - dx, ly + rad * 0.35, lz - dz], [lx + dx, eastBankY(lx + dx, lz + dz) + rad * 0.35, lz + dz], rad, 6);
-      addGrassTuft(lx - dx * 0.4, ly, lz - dz * 0.4, 5, 0.22, 0.44);
+      zone06Adopt(eastScene, HKProps.buildRiverbankProps(eastScene, {
+        variant: 'driftwood', x: lx, y: ly, z: lz, ry: yaw, scale: 0.52 + len * 0.14,
+        seed: 1290 + li, weathering: 0.80, name: '东岸湿地漂流木' + (li + 1),
+      }));
+      addGrassTuft(lx - Math.cos(yaw) * len * 0.2, ly, lz - Math.sin(yaw) * len * 0.2);
     }
     for (const [rx, rz] of [[31.2, -19.2], [32.6, -19.9], [33.8, -19.5], [26.2, -20.4], [24.4, -20.8], [22.4, -19.9]]) {
-      addReedClump(rx, eastBankY(rx, rz), rz, 6, 0.88);
+      addReedClump(rx, eastBankY(rx, rz), rz);
     }
 
-    const leafMatV63 = toon(0xffffff, { vertexColors: true, side: T.DoubleSide });
-    flushLeaves(shoreLeafB, leafMatV63, eastScene);
-    flushLeaves(shorePlumeB, leafMatV63, eastScene, false);
-
-    // 3) 河水下方水下土坡沉水摇曳水草 + 水下青苔卵石（贴合水下斜坡 y: -3.72..-2.50，低水位下清晰可见且绝不穿出水面！）
-    const underwaterMatA = toon(0x2f6a4f, { side: T.DoubleSide });
-    const underwaterMatB = toon(0x3f7c58, { side: T.DoubleSide });
-    const underwaterMatC = toon(0x4f8a54, { side: T.DoubleSide });
-    const subWeeds = [];
-    const buildUnderwaterTuft = (parent, x, y, z, scale = 1.0) => {
-      const g = group(parent, x, y - 0.02, z);
-      const blades = 5 + Math.floor(rnd() * 3);
-      for (let b = 0; b < blades; b++) {
-        const a = (b / blades) * TAU + rnd() * 0.5;
-        const h = (0.34 + rnd() * 0.26) * scale;
-        const w = (0.045 + rnd() * 0.025) * scale;
-        const geo = new T.PlaneGeometry(w, h, 1, 3);
-        const pa = geo.attributes.position;
-        for (let k = 0; k < pa.count; k++) {
-          const py = pa.getY(k) + h * 0.5;
-          const t = py / h;
-          pa.setY(k, py);
-          pa.setX(k, pa.getX(k) * (1.0 - t * 0.65));
-          pa.setZ(k, Math.sin(t * 2.2) * 0.06 * scale);
-        }
-        geo.computeVertexNormals();
-        const m = mesh(geo, b % 3 === 0 ? underwaterMatA : (b % 3 === 1 ? underwaterMatB : underwaterMatC), g, false, false);
-        m.rotation.y = a;
-        m.rotation.x = 0.16 + rnd() * 0.18;
-      }
-      g.userData.noMerge = true;
-      subWeeds.push({ g, ph: rnd() * TAU, sp: 1.1 + rnd() * 0.6 });
-    };
-
-    for (let i = 0; i < 40; i++) {
+    // 3) 河水下方水下土坡沉水水草 + 水下青苔卵石（HKProps 原版草簇与 rubbleStone，低水位下清晰可见且绝不穿出水面）
+    for (let i = 0; i < 26; i++) {
       const wx = 19.8 + rnd() * 14.8;
       const wz = -20.5 - rnd() * 5.8;
       const wy = eastBankY(wx, wz);
       if (wy > -2.52 || wy < -3.72) continue;
-      buildUnderwaterTuft(eastScene, wx, wy, wz, 0.85 + rnd() * 0.45);
+      zone06Adopt(eastScene, HKProps.buildGroundFlora(eastScene, {
+        variant: 'grassTuft', x: wx, y: wy, z: wz, ry: rnd() * TAU, scale: 0.70 + rnd() * 0.28,
+        seed: v63UwSeed++, weathering: 0.82, name: '河床沉水水草',
+      }));
       if (rnd() < 0.42) {
-        const sr = ellipsoid(eastScene, mCobbleMoss, wx + (rnd() - 0.5) * 0.35, wy + 0.03, wz + (rnd() - 0.5) * 0.35,
-          0.18 + rnd() * 0.22, 0.08 + rnd() * 0.08, 0.16 + rnd() * 0.20);
-        sr.rotation.y = rnd() * TAU;
+        const syU = 0.14 + rnd() * 0.12, sxU = 0.30 + rnd() * 0.34, szU = 0.28 + rnd() * 0.30;
+        const ux2 = wx + (rnd() - 0.5) * 0.35, uz2 = wz + (rnd() - 0.5) * 0.35, ury2 = rnd() * TAU;
+        zone06Adopt(eastScene, HKProps.buildLandscapeRocks(eastScene, {
+          variant: 'rubbleStone', x: ux2, y: eastBankY(ux2, uz2), z: uz2, ry: ury2,
+          sx: sxU, sy: syU, sz: szU, seed: v63RockSeed++, weathering: 0.84, name: '河床青苔卵石',
+        }));
       }
     }
-    for (let i = 0; i < 24; i++) {
+    for (let i = 0; i < 14; i++) {
       const wx = -14.8 + rnd() * 26.0;
       const wz = -22.2 - rnd() * 5.2;
       const wy = (wx < -5.88 && typeof window.__nwBankY === 'function') ? window.__nwBankY(wx, wz) : -3.45;
       if (wy > -2.55 || wy < -3.72) continue;
-      buildUnderwaterTuft(eastScene, wx, wy, wz, 0.85 + rnd() * 0.40);
-    }
-
-    if (subWeeds.length > 0 && typeof animators !== 'undefined') {
-      animators.push((t) => {
-        for (let i = 0; i < subWeeds.length; i++) {
-          const w = subWeeds[i];
-          w.g.rotation.z = Math.sin(t * w.sp + w.ph) * 0.14 + 0.08;
-          w.g.rotation.x = Math.cos(t * w.sp * 0.8 + w.ph) * 0.07;
-        }
-      });
+      zone06Adopt(eastScene, HKProps.buildGroundFlora(eastScene, {
+        variant: 'grassTuft', x: wx, y: wy, z: wz, ry: rnd() * TAU, scale: 0.66 + rnd() * 0.26,
+        seed: v63UwSeed++, weathering: 0.82, name: '北河床沉水水草',
+      }));
     }
   })();
 
@@ -4856,17 +4616,12 @@ staticRoots.push(eastScene);
       }
     }
     if (opts.vines) {
-      const cvBuf = foliageBuffer();
-      const cvCols = [new T.Color(0x527a3e), new T.Color(0x6b9248), new T.Color(0x84a454)];
-      for (const [vx, vy, vz, r] of opts.vines) {
-        for (let k = 0; k < 7; k++) {
-          const a = k * 1.15 + vx * 4 + vz;
-          const orig = V(vx + Math.cos(a) * r * 0.25, vy, vz + Math.sin(a) * r * 0.25);
-          const tip  = V(orig.x + Math.cos(a) * r * 0.55, vy + 0.04 + (k % 3) * 0.025, orig.z + Math.sin(a) * r * 0.55);
-          leaf(cvBuf, orig, tip, 0.068, cvCols[k % 3], UP, 'ivy');
-        }
-      }
-      flushLeaves(cvBuf, leafM, g);
+      opts.vines.forEach(([vx, vy, vz], vi) => {
+        zone06Adopt(g, HKProps.buildWallVinesAndIvy(g, {
+          variant: 'wallClimber', x: vx, y: vy - 0.55, z: vz, ry: 0,
+          scale: 0.34, seed: 1760 + vi, weathering: 0.76, name: '高架车厢侧壁攀藤',
+        }));
+      });
     }
     return g;
   }
@@ -4993,7 +4748,7 @@ staticRoots.push(eastScene);
       const hm = h1.clone().add(h2).multiplyScalar(0.5); hm.y -= 0.24;
       curve(eastScene, M.dark, [[h1.x, h1.y, h1.z], [hm.x, hm.y, hm.z], [h2.x, h2.y, h2.z]], 0.022, 10, 5);
     }
-    window.__couplingAudit = {
+    const couplingAudit = {
       c1RearY: Number(c1RearCenter.y.toFixed(3)),
       c2FrontY: Number(c2Front.y.toFixed(3)),
       gapZ: Number(Math.abs(c1RearCenter.z - c2Front.z).toFixed(3)),
@@ -5067,18 +4822,13 @@ staticRoots.push(eastScene);
   curve(tearG, M.rust,  [[ 0.28, 0.94, -0.04], [ 0.36, 0.66, -0.10], [ 0.42, 0.48, -0.02]], 0.009, 7, 4);
   // 折弯处底梁与带花攀援藤蔓（严密贴合车顶与侧壁！）
   box(tearG, M.dark, 0, -0.92, 0, 1.72, 0.15, 0.48, true).rotation.x = 0.14;
-  const car3IvyBuf = foliageBuffer();
-  const ivyCols = [new T.Color(0x4b773a), new T.Color(0x639045), new T.Color(0x7ca250)];
-  for (let k = 0; k < 18; k++) {
-    const f = k / 17;
-    const vx = mix(-0.84, 0.82, f);
-    const vy = 1.06 + Math.sin(f * Math.PI) * 0.06;
-    const vz = Math.sin(f * 7.0) * 0.16;
-    const a = k * 1.4;
-    leaf(car3IvyBuf, V(vx, vy, vz), V(vx + Math.cos(a) * 0.16, vy + 0.05, vz + Math.sin(a) * 0.16), 0.068, ivyCols[k % 3], UP, 'ivy');
-    if (k % 5 === 2) ellipsoid(tearG, EP.flowerP, vx, vy + 0.06, vz, 0.042, 0.028, 0.042, smoothStone);
+  // 折弯处带花攀援藤蔓（HKProps.buildWallVinesAndIvy 原版资产）
+  for (const [vi, vx] of [-0.45, 0.42].entries()) {
+    zone06Adopt(tearG, HKProps.buildWallVinesAndIvy(tearG, {
+      variant: 'wallClimber', x: vx, y: 0.18, z: 0.06, ry: 0, scale: 0.50,
+      seed: 1770 + vi, weathering: 0.72, name: '3号车折弯处攀援藤蔓' + (vi + 1),
+    }));
   }
-  flushLeaves(car3IvyBuf, leafM, tearG);
   car3.updateMatrixWorld(true);
   window.__car3InvMat = new T.Matrix4().copy(car3.matrixWorld).invert();
   window.__car3Mat = new T.Matrix4().copy(car3.matrixWorld);
@@ -5098,7 +4848,7 @@ staticRoots.push(eastScene);
   ], 0.014, 24, 5);
 
   // 5) 【③ 重做柔和水彩动态涟漪 Shader】替代生硬椭圆白圈，随河水柔和波动扩散 + 半沉浮木与浮萍！
-  const noseWaterG = group(eastDynamic, 26.35, window.__riverShared ? window.__riverShared.getWaterY() + 0.018 : -2.13, -20.45);
+  const noseWaterG = group(eastDynamic, 26.35, sharedZone06.riverShared ? sharedZone06.riverShared.getWaterY() + 0.018 : -2.13, -20.45);
   const rippleUniforms = { uTime: { value: 0 } };
   const softRippleMat = new T.ShaderMaterial({
     transparent: true, depthWrite: false, side: T.DoubleSide,
@@ -5130,18 +4880,7 @@ staticRoots.push(eastScene);
   rippleMesh.rotation.z = -0.78;
   noseWaterG.add(rippleMesh);
   animators.push((t) => { rippleUniforms.uTime.value = t; });
-  // v51: 原 2 块静态半沉浮木升级至下方统一实时水面浮体碰撞系统 (window.__floatingWoodBodies)，此处保留成片绿浮萍
-  const duckweedBuf = foliageBuffer();
-  const dwCols = [new T.Color(0x639448), new T.Color(0x7aa852), new T.Color(0x4e7c3c)];
-  for (const [cx, cz] of [[1.15, -1.15], [1.65, -0.15], [-0.95, -1.45], [0.45, -1.68]]) {
-    for (let k = 0; k < 7; k++) {
-      const a = k * 0.95 + cx;
-      const o = V(cx + Math.cos(a) * 0.16, 0.005, cz + Math.sin(a) * 0.16);
-      leaf(duckweedBuf, o, V(o.x + Math.cos(a) * 0.09, 0.012, o.z + Math.sin(a) * 0.09), 0.055, dwCols[k % 3], UP, 'ivy');
-    }
-  }
-  flushLeaves(duckweedBuf, leafM, noseWaterG, false);
-  window.__noseWaterG = noseWaterG;
+  sharedZone06.noseWaterG = noseWaterG;
 
   // 严格避开车体包围盒的 3 块半埋带弯折钢筋的碎护栏混凝土块（零穿模！）
   const tmpRockV = new T.Vector3();
@@ -5153,13 +4892,16 @@ staticRoots.push(eastScene);
   ]) {
     tmpRockV.set(px, eastBankY(px, pz) + 0.30, pz).applyMatrix4(window.__car3InvMat);
     if (Math.abs(tmpRockV.x) < 1.38 && Math.abs(tmpRockV.z) < 3.55) { clippedRockCount++; continue; }
-    const py = eastBankY(px, pz) + sy * 0.22;
-    sculptedRock(eastScene, px, py, pz, sx, sy, sz, px * 7 + pz * 5, mat, px * 0.6, py > -1.95);
+    const py = eastBankY(px, pz);
+    zone06Adopt(eastScene, HKProps.buildLandscapeRocks(eastScene, {
+      variant: 'rubbleStone', x: px, y: py, z: pz, ry: px * 0.6,
+      sx, sy, sz, seed: 1790 + Math.round(Math.abs(px * 7 + pz * 5)) % 90,
+      weathering: 0.86, name: '车侧半埋混凝土碎块',
+    }));
     if (hasRebar) {
-      curve(eastScene, M.rust, [[px, py + 0.04, pz], [px + 0.18, py + 0.14, pz - 0.08], [px + 0.34, py + 0.06, pz - 0.16]], 0.012, 6, 5);
+      curve(eastScene, M.rust, [[px, py + sy * 0.35, pz], [px + 0.18, py + sy * 0.5, pz - 0.08], [px + 0.34, py + sy * 0.36, pz - 0.16]], 0.012, 6, 5);
     }
   }
-  window.__batch2ClippedRocks = clippedRockCount;
   curve(eastScene, WP.vine, [[22.4, pTop.y + 1.85, -16.3], [24.3, cMid.y + 1.85, -18.2], [26.2, pBot.y + 1.15, -20.2]], 0.036, 14, 5);
   curve(eastScene, WP.vine, [[23.0, pTop.y + 1.35, -17.0], [24.8, cMid.y + 0.95, -18.8], [26.6, pBot.y + 0.35, -20.6]], 0.028, 14, 5);
 
@@ -5168,8 +4910,8 @@ staticRoots.push(eastScene);
   box(eastScene, M.base, eCX, -4.575, -11.33, eW, 0.35, 8.04, true);
   box(eastScene, M.soil, eCX, -2.21,  -11.33, eW, 4.38, 8.04, true);
   // [v58] 东延段公路同步升级：3D 日式井盖 + 合理应力裂纹 + 三层锐利阶梯脱轨剥落坑 + 细节底土与零穿模昭和人行道！
-  const _E57 = window.__PURE3D_ROAD__;
-  const eastRoadWeedBuf = foliageBuffer();
+  const _E57 = sharedZone06.roadKit;
+  const eastRoadWeedBuf = true;
   const eLists = _E57.mkLists();
   const ezRdN = -13.91, ezRdS = -9.23;
 
@@ -5209,10 +4951,10 @@ staticRoots.push(eastScene);
     _E57.addNatural3DDash(eastScene, dx0, dx1, -11.57, 0.145, eastRoadObj.evalY, mode, sd);
   }
   // [HKProps v3.2] 东延段公路昭和铸铁井盖（同规格独立 seed，精确贴合东段沥青 y≈0.060）
-  HKProps.buildRoadSurfaceProps(eastScene, {
+  zone06Adopt(eastScene, HKProps.buildRoadSurfaceProps(eastScene, {
     variant: 'manholeRound', x: 25.20, y: 0.060, z: -10.65, ry: 0,
     seed: 612, weathering: 0.78, name: '东延段公路昭和铸铁井盖',
-  });
+  }));
 
   _E57.buildSegmentedGutterAndGrates(eastScene, eX0, eX1, -14.05, true, [22.4, 28.6, 33.2], eLists.grates);
   _E57.buildSegmentedGutterAndGrates(eastScene, eX0, eX1,  -9.09, false, [], eLists.grates);
@@ -5279,7 +5021,7 @@ staticRoots.push(eastScene);
     _E57.addSculptedTactileBlock(eastScene, bx, -8.40, isGate, inEastDecay(bx, false), h, eLists, eastRoadWeedBuf);
   }
   _E57.flushInstanced(eastScene, eLists);
-  flushLeaves(eastRoadWeedBuf, leafM, eastScene);
+  zone06PlaceWeeds(eastScene, zone06RoadWeedSpots.splice(0), 950);
   // 东侧公路剖面(x=35.50)裸露市政排水管
   cylinder(eastScene, M.concrete, [34.8, -0.85, -12.60], [35.72, -0.85, -12.60], 0.26, 12);
   cylinder(eastScene, M.dark,     [35.65, -0.85, -12.60], [35.74, -0.85, -12.60], 0.19, 10);
@@ -5297,8 +5039,7 @@ staticRoots.push(eastScene);
   // 4.1) 【6层电影级微观细节：撞碎翘起人行道板 + 撞弯昭和金属护栏 + 川辺注意铁牌 + 48颗分层碎土石 + 刨出树根 + 3丛多层野灌木！】
   const deepSoilMat = toon(0x4a3320, { paint: 'earth' });
   const topSoilMat  = toon(0xa87c4b, { paint: 'earth' });
-  const bankDetailBuf = foliageBuffer();
-  const detailCols = [new T.Color(0x4b773a), new T.Color(0x638e46), new T.Color(0x7ca250), new T.Color(0x95a858)];
+  const bankGrassSpots = [];
 
   // A) 车尾冲毁的人行道碎裂翘起石板（x: 20.9..23.2, z ≈ -15.15..-15.48）
   for (const [tx, ty, tz, rx, ry, rz, mat] of [
@@ -5310,33 +5051,52 @@ staticRoots.push(eastScene);
     const slab = box(eastScene, mat, tx, ty, tz, 0.68, 0.055, 0.54, true);
     slab.rotation.set(rx, ry, rz);
   }
-  // B) 沿北侧人行道边的昭和白色双横杆金属护栏（在 3 号车冲破处 x∈[21.2..23.5] 被撞弯 60° 倒向河坡、横杆扭断！）
-  const railPosts = [20.15, 21.35, 23.65, 25.45, 27.25, 29.05, 30.85, 32.65, 34.45];
-  for (let i = 0; i < railPosts.length; i++) {
-    const rx = railPosts[i];
-    const isBentL = (i === 1), isBentR = (i === 2);
-    if (isBentL || isBentR) {
-      // 撞弯 60° 倒向河坡的护栏立柱 + 扭断悬垂的半截横杆！
-      const dirX = isBentL ? -0.28 : 0.32;
-      cylinder(eastScene, M.cream, [rx, 0.08, -15.36], [rx + dirX, 0.46, -15.95], 0.032, 7);
-      cylinder(eastScene, M.rust,  [rx, 0.08, -15.36], [rx + dirX * 0.4, 0.24, -15.60], 0.036, 7);
-      cylinder(eastScene, M.cream, [rx + dirX, 0.44, -15.92], [rx + dirX * 2.4, 0.12, -16.45], 0.024, 6);
-    } else {
-      cylinder(eastScene, M.cream, [rx, 0.08, -15.36], [rx, 0.86, -15.36], 0.032, 7);
-      cylinder(eastScene, M.rust,  [rx, 0.08, -15.36], [rx, 0.22, -15.36], 0.038, 7);
-      // 完整段之间的双层白色横杆（跳过被撞断的 i=1..2 缺口！）
-      if (i >= 3 && i < railPosts.length - 1) {
-        const nx = railPosts[i + 1];
-        cylinder(eastScene, M.cream, [rx, 0.80, -15.36], [nx, 0.80, -15.36], 0.024, 6);
-        cylinder(eastScene, M.cream, [rx, 0.48, -15.36], [nx, 0.48, -15.36], 0.020, 6);
-      }
-    }
-  }
-  // 歪斜插在冲毁边缘草丛里的昭和「川辺注意」铁皮警示牌
-  const warnSign = group(eastScene, 24.48, eastBankY(24.48, -15.62), -15.62);
-  warnSign.rotation.set(-0.24, -0.35, 0.28);
-  cylinder(warnSign, M.rust, [0, -0.10, 0], [0, 0.96, 0], 0.022, 6);
-  plaque(warnSign, 0.48, 0.30, 0, 0.82, 0.022, vintagePrint('川辺注意', '足もと注意', '#f2e4b8', '#3c2a1e', true, 180, 110));
+  // [HKProps] 东延段北侧人行道昭和白色双横杆护栏（全部替换为 HKProps.buildGuardrail 原版资产）
+  zone06Adopt(eastScene, HKProps.buildGuardrail(eastScene, {
+    variant: 'waveBeam', damageMode: 'brokenMid', x: 20.81, y: 0.072, z: -15.36, ry: 0,
+    seed: 712, weathering: 0.72, name: '东延段北侧护栏1',
+  }));
+  zone06Adopt(eastScene, HKProps.buildGuardrail(eastScene, {
+    variant: 'waveBeam', damageMode: 'uprooted', x: 22.26, y: 0.072, z: -15.36, ry: 0,
+    seed: 713, weathering: 0.73, name: '东延段北侧护栏2',
+  }));
+  zone06Adopt(eastScene, HKProps.buildGuardrail(eastScene, {
+    variant: 'waveBeam', damageMode: 'shearedCollapse', x: 23.71, y: 0.072, z: -15.36, ry: 0,
+    seed: 714, weathering: 0.75, name: '东延段北侧护栏3',
+  }));
+  zone06Adopt(eastScene, HKProps.buildGuardrail(eastScene, {
+    variant: 'waveBeam', damageMode: 'cantilever', x: 25.16, y: 0.072, z: -15.36, ry: 0,
+    seed: 715, weathering: 0.77, name: '东延段北侧护栏4',
+  }));
+  zone06Adopt(eastScene, HKProps.buildGuardrail(eastScene, {
+    variant: 'curvedEnd', damageMode: 'dent', x: 26.61, y: 0.072, z: -15.36, ry: 0,
+    seed: 716, weathering: 0.78, name: '东延段北侧护栏5',
+  }));
+  zone06Adopt(eastScene, HKProps.buildGuardrail(eastScene, {
+    variant: 'curvedEnd', damageMode: 'lean', x: 28.06, y: 0.072, z: -15.36, ry: 0,
+    seed: 717, weathering: 0.79, name: '东延段北侧护栏6',
+  }));
+  zone06Adopt(eastScene, HKProps.buildGuardrail(eastScene, {
+    variant: 'curvedEnd', damageMode: 'brokenMid', x: 29.51, y: 0.072, z: -15.36, ry: 0,
+    seed: 718, weathering: 0.81, name: '东延段北侧护栏7',
+  }));
+  zone06Adopt(eastScene, HKProps.buildGuardrail(eastScene, {
+    variant: 'curvedEnd', damageMode: 'uprooted', x: 30.96, y: 0.072, z: -15.36, ry: 0,
+    seed: 719, weathering: 0.82, name: '东延段北侧护栏8',
+  }));
+  zone06Adopt(eastScene, HKProps.buildGuardrail(eastScene, {
+    variant: 'curvedEnd', damageMode: 'shearedCollapse', x: 32.41, y: 0.072, z: -15.36, ry: 0,
+    seed: 720, weathering: 0.84, name: '东延段北侧护栏9',
+  }));
+  zone06Adopt(eastScene, HKProps.buildGuardrail(eastScene, {
+    variant: 'curvedEnd', damageMode: 'cantilever', x: 33.86, y: 0.072, z: -15.36, ry: 0,
+    seed: 721, weathering: 0.85, name: '东延段北侧护栏10',
+  }));
+  // 歪斜插在冲毁边缘草丛里的「川辺注意」警示牌（HKProps.buildStreetPost warningSign 原版资产）
+  zone06Adopt(eastScene, HKProps.buildStreetPost(eastScene, {
+    variant: 'warningSign', damageMode: 'leaning', x: 24.48, y: eastBankY(24.48, -15.62), z: -15.62, ry: -0.35,
+    seed: 634, weathering: 0.86, name: '川辺注意铁皮警示牌',
+  }));
 
   // C) 【剧烈冲破土壤凌乱层次】掀翻倒扣草皮块 + 大小错落凌乱翻泥堆 + 撞断坠落旧枕木 + 68颗分层碎土石 + 刨出树根 + 倒伏草束！
   const ux = 0.6947, uz = -0.7193, nx = 0.7193, nz = 0.6947;
@@ -5375,12 +5135,8 @@ staticRoots.push(eastScene);
       const cMat = band < 0.38 ? deepSoilMat : (band < 0.76 ? topSoilMat : (k % 2 ? M.concrete : WP.stone));
       const rk = sculptedRock(eastScene, cx, cy + cr * 0.32, cz, cr * (1.2 + clodRnd() * 0.5), cr * (0.55 + clodRnd() * 0.35), cr * (1.0 + clodRnd() * 0.4), k * 19 + side, cMat, clodRnd() * TAU, false);
       rk.rotation.x = (clodRnd() - 0.5) * 0.5;
-      if (band > 0.35 && k % 2 === 0 && cy > -1.82) {
-        for (let g = 0; g < 5; g++) {
-          const ga = clodRnd() * 0.8 - 0.4;
-          const o = V(cx + (clodRnd() - 0.5) * 0.12, cy + 0.01, cz + (clodRnd() - 0.5) * 0.12);
-          leaf(bankDetailBuf, o, V(o.x + (ux * 0.20 + nx * side * 0.15) + ga * 0.10, cy + 0.14 + clodRnd() * 0.10, o.z + (uz * 0.20 + nz * side * 0.15)), 0.052, detailCols[g % 4], UP, 'point');
-        }
+      if (band > 0.35 && k % 2 === 0 && cy > -1.82 && bankGrassSpots.length < 16) {
+        bankGrassSpots.push([cx + (clodRnd() - 0.5) * 0.12, cy, cz + (clodRnd() - 0.5) * 0.12]);
       }
     }
     // 3) 4 根被列车从泥坡里刨出的弯曲深棕树根
@@ -5398,209 +5154,167 @@ staticRoots.push(eastScene);
     }
   }
   // 4) 2 处从桥上被撞断一起砸进泥坡里的破损旧木枕木（HKProps v3.2：逐根 climbable OBB，底部贴合东岸泥坡）
-  HKProps.buildRailAndWorkYard(eastScene, {
+  zone06Adopt(eastScene, HKProps.buildRailAndWorkYard(eastScene, {
     variant: 'woodSleeper', x: 25.15, y: -0.096, z: -16.65, ry: 0.48,
     seed: 620, weathering: 0.86, name: '3号车旁断裂旧枕木A',
-  });
-  HKProps.buildRailAndWorkYard(eastScene, {
+  }));
+  zone06Adopt(eastScene, HKProps.buildRailAndWorkYard(eastScene, {
     variant: 'woodSleeper', x: 21.95, y: -1.018, z: -18.45, ry: -0.62,
     seed: 621, weathering: 0.88, name: '3号车旁断裂旧枕木B',
-  });
+  }));
 
   // [HKProps v3.2] 东岸河滩 3 丛地表植被（粗粒度 trigger 碰撞，穿行摇曳但不挡路）
-  HKProps.buildGroundFlora(eastScene, {
+  zone06Adopt(eastScene, HKProps.buildGroundFlora(eastScene, {
     variant: 'grassTuft', x: 21.00, y: 0.029, z: -15.62, ry: 0.40,
     seed: 622, weathering: 0.62, name: '东岸河滩野草',
-  });
-  HKProps.buildGroundFlora(eastScene, {
+  }));
+  zone06Adopt(eastScene, HKProps.buildGroundFlora(eastScene, {
     variant: 'fern', x: 33.30, y: -0.044, z: -15.90, ry: 1.20,
     seed: 623, weathering: 0.66, name: '东岸河滩蕨类',
-  });
-  HKProps.buildGroundFlora(eastScene, {
+  }));
+  zone06Adopt(eastScene, HKProps.buildGroundFlora(eastScene, {
     variant: 'moss', x: 33.90, y: -0.858, z: -17.60, ry: 0.80,
     seed: 624, weathering: 0.70, name: '东岸河滩青苔',
-  });
+  }));
 
   // 【② 补齐西侧混凝土墙角与草坡交界处细节（x: 19.45..21.1, z: -15.4..-18.0），彻底告别空洞暗影缝！】
   // 墙角半露老旧市政混凝土排水管口 + 顺墙垂落的常春藤蔓 + 墙脚茂密野灌木、蕨类与半埋青苔大石！
   cylinder(eastScene, M.concrete, [19.42, -0.68, -15.95], [19.95, -0.76, -15.95], 0.20, 12);
   cylinder(eastScene, M.dark,     [19.86, -0.75, -15.95], [19.97, -0.77, -15.95], 0.145, 10);
-  // 顺着西侧混凝土墙角(x≈19.52)向下攀爬垂落的常春藤蔓 + 叶片簇
-  for (const vz of [-15.58, -16.22]) {
-    curve(eastScene, WP.vine, [[19.50, 0.10, vz], [19.62, -0.65, vz - 0.12], [19.72, -1.55, vz - 0.22]], 0.026, 10, 5);
-    for (let k = 0; k < 10; k++) {
-      const f = k / 9, vy = mix(0.05, -1.52, f), vx = 19.54 + f * 0.20, lz = vz - f * 0.22;
-      leaf(bankDetailBuf, V(vx, vy, lz), V(vx + 0.14, vy - 0.04, lz + (k % 2 ? 0.12 : -0.12)), 0.072, detailCols[k % 3], UP, 'ivy');
+  // 顺着西侧混凝土墙角(x≈19.52)向下攀爬垂落的常春藤蔓（HKProps.buildWallVinesAndIvy 原版资产）
+  for (const [vi, vz] of [-15.58, -16.22].entries()) {
+    zone06Adopt(eastScene, HKProps.buildWallVinesAndIvy(eastScene, {
+      variant: 'wallClimber', x: 19.52, y: -1.35, z: vz, ry: -Math.PI * 0.5, scale: 0.78,
+      seed: 1520 + vi, weathering: 0.74, name: '墙角垂落常春藤' + (vi + 1),
+    }));
+  }
+  // [HKProps] 墙角至东岸草坡 5 丛湿地灌木与野蔷薇（原版 buildGroundFlora / buildRiverbankProps）
+  for (const [bi, [bx, bz, rad]] of [[20.15, -16.08, 0.50], [20.55, -16.65, 0.52], [25.45, -16.25, 0.58], [27.35, -16.45, 0.70], [21.15, -16.65, 0.52]].entries()) {
+    const bankY = eastBankY(bx, bz);
+    if (bi >= 2 && bankY < -1.65) continue;
+    const by = Math.max(-1.85, bankY);
+    if (bi >= 2 && bi % 2 === 1) {
+      zone06Adopt(eastScene, HKProps.buildRiverbankProps(eastScene, {
+        variant: 'wildRoseBush', x: bx, y: by, z: bz, ry: bi * 1.2, scale: 0.72 + rad * 0.35,
+        seed: 1530 + bi, weathering: 0.66, name: '东岸野蔷薇灌木' + (bi + 1),
+      }));
+    } else {
+      zone06Adopt(eastScene, HKProps.buildGroundFlora(eastScene, {
+        variant: 'wildShrub', x: bx, y: by, z: bz, ry: bi * 1.3, scale: 0.66 + rad * 0.4,
+        seed: 1536 + bi, weathering: 0.66, name: '东岸湿地灌木' + (bi + 1),
+      }));
     }
   }
-  // [v69] 墙角交界处两丛木质分枝湿地灌木 + 蕨类 + 半埋青苔河石（彻底告别海星阔叶）
-  const buildBankShrub = (bx, bz, rad, withFlowers) => {
-    const by = Math.max(-1.85, eastBankY(bx, bz));
-    const nStems = 6;
-    for (let st = 0; st < nStems; st++) {
-      const sa = st * (TAU / nStems) + bx * 1.7;
-      const sLen = rad * (0.62 + (st % 3) * 0.16);
-      const sH = rad * (0.58 + (st % 2) * 0.24);
-      const p0 = [bx + Math.cos(sa) * 0.05, by - 0.03, bz + Math.sin(sa) * 0.05];
-      const p1 = [bx + Math.cos(sa) * sLen * 0.55, by + sH * 0.58, bz + Math.sin(sa) * sLen * 0.55];
-      const p2 = [bx + Math.cos(sa) * sLen, by + sH * 0.92, bz + Math.sin(sa) * sLen];
-      curve(eastScene, WP.woodDark, [p0, p1, p2], 0.011, 5, 4);
-      for (let lk = 0; lk < 5; lk++) {
-        const tL = 0.36 + lk * 0.15;
-        const lx = mix(p1[0], p2[0], tL), ly = mix(p1[1], p2[1], tL), lz = mix(p1[2], p2[2], tL);
-        const la = sa + (lk % 2 ? 0.95 : -0.95) + (lk - 2) * 0.18;
-        const tip = V(lx + Math.cos(la) * 0.16, ly + 0.07 + (lk % 2) * 0.04, lz + Math.sin(la) * 0.16);
-        leaf(bankDetailBuf, V(lx, ly, lz), tip, 0.048 + (lk % 2) * 0.014, detailCols[lk < 2 ? 0 : (lk < 4 ? 1 : 2)], UP, 'ivy');
-      }
-      if (withFlowers && st % 2 === 0) {
-        const fTip = [p2[0] + Math.cos(sa) * 0.06, p2[1] + 0.09, p2[2] + Math.sin(sa) * 0.06];
-        cylinder(eastScene, EP.clover, p2, fTip, 0.0055, 4);
-        ellipsoid(eastScene, st % 4 === 0 ? EP.flowerW : EP.flowerY, fTip[0], fTip[1] + 0.012, fTip[2], 0.026, 0.016, 0.026, smoothStone);
-      }
-    }
-  };
-  for (const [bx, bz, rad] of [[20.15, -16.08, 0.50], [20.55, -16.65, 0.52]]) {
-    buildBankShrub(bx, bz, rad, false);
-  }
-  fern(20.22, Math.max(-1.4, eastBankY(20.22, -16.18)), -16.18, 0.42, bankDetailBuf, eastScene);
-  for (const [rx, rz, sc, mat] of [[19.88, -16.42, 0.58, WP.stoneMoss], [20.32, -17.15, 0.64, WP.stone], [19.95, -17.45, 0.52, WP.stoneMoss]]) {
+  zone06Adopt(eastScene, HKProps.buildGroundFlora(eastScene, {
+    variant: 'fern', x: 20.22, y: Math.max(-1.4, eastBankY(20.22, -16.18)), z: -16.18, ry: 0.8, scale: 0.54,
+    seed: 1542, weathering: 0.68, name: '墙角蕨类',
+  }));
+  for (const [ri, [rx, rz, sc, mat]] of [[19.88, -16.42, 0.58, WP.stoneMoss], [20.32, -17.15, 0.64, WP.stone], [19.95, -17.45, 0.52, WP.stoneMoss]].entries()) {
     const gy = eastBankY(rx, rz);
-    sculptedRock(eastScene, rx, Math.max(-2.10, gy) + sc * 0.18, rz, sc * 1.25, sc * 0.58, sc * 1.10, rx * 9 + rz, mat, rx, gy > -1.95);
+    zone06Adopt(eastScene, HKProps.buildLandscapeRocks(eastScene, {
+      variant: mat === WP.stoneMoss ? 'mossBoulder' : 'rubbleStone', climbable: mat === WP.stoneMoss && gy > -1.95,
+      x: rx, y: Math.max(-2.10, gy), z: rz, ry: rx,
+      sx: sc * 1.25, sy: sc * 0.58, sz: sc * 1.10, seed: 1550 + ri, weathering: 0.78, name: '墙角半埋青苔河石' + (ri + 1),
+    }));
   }
-
-  // D) [v69] 东岸草坡 3 丛木质分枝多层次野灌木
-  for (const [bx, bz, rad] of [[25.45, -16.25, 0.58], [27.35, -16.45, 0.70], [21.15, -16.65, 0.52]]) {
-    const by = eastBankY(bx, bz);
-    if (by < -1.65) continue;
-    buildBankShrub(bx, bz, rad, true);
-  }
-  // E) [v69] 草坡有茎带基叶小白花与蒲公英黄花（告别无茎浮空圆球）
-  for (const [fx, fz, isY] of [
+  // E) [HKProps] 东岸草坡蒲公英与白色野花
+  for (const [di, [fx, fz, isY]] of [
     [26.25, -16.20, true], [26.65, -16.55, false], [27.85, -16.75, true], [28.15, -16.20, false],
     [25.95, -17.15, false], [26.85, -17.65, true], [20.95, -16.05, true], [21.55, -17.25, false],
     [30.35, -16.45, true], [31.25, -16.85, false], [32.45, -16.25, true],
-  ]) {
+  ].entries()) {
     const fy = eastBankY(fx, fz);
     if (fy > -1.65 && !isNearCar3(fx, fz)) {
-      const fh = 0.14 + (Math.abs(Math.sin(fx * 7.3)) * 0.08);
-      const leanX = Math.cos(fx * 5.1) * 0.035, leanZ = Math.sin(fz * 4.7) * 0.035;
-      cylinder(eastScene, EP.clover, [fx, fy - 0.02, fz], [fx + leanX, fy + fh, fz + leanZ], 0.0055, 4);
-      for (let bl = 0; bl < 3; bl++) {
-        const ba = bl * (TAU / 3) + fx;
-        leaf(bankDetailBuf, V(fx, fy + 0.01, fz), V(fx + Math.cos(ba) * 0.09, fy + 0.075, fz + Math.sin(ba) * 0.09), 0.024, detailCols[bl % 3], UP, 'point');
-      }
-      ellipsoid(eastScene, isY ? EP.flowerY : EP.flowerW, fx + leanX, fy + fh + 0.012, fz + leanZ, 0.028, 0.016, 0.028, smoothStone);
+      zone06Adopt(eastScene, HKProps.buildGroundFlora(eastScene, {
+        variant: 'dandelion', x: fx, y: fy, z: fz, ry: fx * 1.1, scale: 0.48 + (di % 3) * 0.06,
+        seed: 1560 + di, weathering: 0.66, name: isY ? '东岸蒲公英黄花' : '东岸白色野花',
+      }));
     }
   }
-  flushLeaves(bankDetailBuf, leafM, eastScene);
+  // 草坡碎土堆边野草（HKProps.buildGroundFlora）
+  for (let gi = 0; gi < bankGrassSpots.length; gi++) {
+    const [gx, gy, gz] = bankGrassSpots[gi];
+    zone06Adopt(eastScene, HKProps.buildGroundFlora(eastScene, {
+      variant: 'grassTuft', x: gx, y: gy, z: gz, ry: gi * 0.9, scale: 0.42 + (gi % 3) * 0.06,
+      seed: 1575 + gi, weathering: 0.70, name: '冲毁土堆边野草' + (gi + 1),
+    }));
+  }
 
-  // 4.2) 少量不同样式、尺寸与倾角的半埋天然青苔河石（贴合草坡与水际）
-  for (const [rx, rz, sx, sy, sz, ry, tiltX, tiltZ, mat] of [
+  // 4.2) 半埋天然青苔河石（HKProps.buildLandscapeRocks 原版资产）
+  for (const [ri, [rx, rz, sx, sy, sz, ry, tiltX, tiltZ, mat]] of [
     [26.45, -16.12, 0.72, 0.32, 0.58,  0.42,  0.14, -0.08, WP.stone],
     [27.15, -16.95, 0.52, 0.26, 0.44, -0.85,  0.10,  0.12, WP.stoneMoss],
     [27.82, -17.85, 0.82, 0.38, 0.68,  1.15,  0.18, -0.10, WP.stoneMoss],
     [25.40, -16.32, 0.46, 0.22, 0.40,  0.90,  0.08, -0.14, WP.rockDark],
     [21.25, -17.85, 0.66, 0.30, 0.56, -0.35,  0.12,  0.06, WP.stoneMoss],
     [20.45, -16.85, 0.54, 0.26, 0.46, -0.62,  0.12, -0.06, WP.stone],
-  ]) {
+  ].entries()) {
     if (isNearCar3(rx, rz)) continue;
     const gy = eastBankY(rx, rz);
-    const rk = sculptedRock(eastScene, rx, gy + sy * 0.22, rz, sx, sy, sz, rx * 7 + rz * 5, mat, ry, gy > -1.92);
-    rk.rotation.x = tiltX; rk.rotation.z = tiltZ;
+    zone06Adopt(eastScene, HKProps.buildLandscapeRocks(eastScene, {
+      variant: mat === WP.stoneMoss ? 'mossBoulder' : 'rubbleStone', climbable: mat === WP.stoneMoss && gy > -1.92,
+      x: rx, y: gy, z: rz, ry,
+      sx, sy, sz, seed: 1590 + ri, weathering: 0.80, name: '东岸草坡半埋河石' + (ri + 1),
+    }));
   }
-  window.__batch2ClippedStones = clippedStoneCount;
-  // B) 水际与河床天然卵石（水下石头关闭生硬黑线框 addInk=false，质感柔和自然！）
-  const eastWetBuf = foliageBuffer();
-  for (const [rx, rz, sc, mat] of [
+  // B) 水际与河床天然卵石（HKProps.buildLandscapeRocks 原版多球碰撞资产）
+  for (const [ri, [rx, rz, sc, mat]] of [
     [27.6, -18.8, 0.64, WP.stoneMoss], [28.4, -19.2, 0.70, WP.stone],
     [29.8, -19.5, 0.62, WP.stoneMoss], [31.5, -19.0, 0.68, WP.stone],
     [33.4, -18.6, 0.65, WP.stoneMoss], [33.5, -29.8, 0.72, WP.stoneMoss],
     [32.2, -31.2, 0.64, WP.stone],     [26.6, -24.8, 0.78, WP.rockDark],
     [22.4, -24.2, 0.72, WP.stone],     [25.2, -27.5, 0.80, WP.rockDark],
-  ]) {
+  ].entries()) {
     const gy = eastBankY(rx, rz);
-    sculptedRock(eastScene, rx, gy + sc * 0.16, rz, sc * 1.25, sc * 0.62, sc * 1.15, rx * 7 + rz * 3, mat, rx, gy > -1.95);
+    zone06Adopt(eastScene, HKProps.buildLandscapeRocks(eastScene, {
+      variant: mat === WP.stoneMoss ? 'mossBoulder' : 'rubbleStone', climbable: mat === WP.stoneMoss && gy > -1.95,
+      x: rx, y: gy, z: rz, ry: rx,
+      sx: sc * 1.25, sy: sc * 0.62, sz: sc * 1.15, seed: 1610 + ri, weathering: 0.82,
+      name: '东岸水际天然卵石' + (ri + 1),
+    }));
   }
-  // C) 东岸湿地多样野草叶片簇 + 少量点缀野花与人行道缝隙细草芽（告别重复蕨类与扁绿圆饼！）
-  const wetGrassCols = [new T.Color(0x5a7f42), new T.Color(0x70944b), new T.Color(0x8aa154), new T.Color(0x4b6d38)];
+  // C) 东岸湿地多样野草簇 + 少量蕨类（HKProps.buildGroundFlora 原版资产）
   let ewSeed = 61;
   const ewRand = () => { ewSeed = (ewSeed * 16807) % 2147483647; return (ewSeed - 1) / 2147483646; };
+  let ewGrass = 0, ewFern = 0;
   for (let i = 0; i < 68; i++) {
     const fx = 19.9 + ewRand() * 14.9;
     const fz = -15.95 - ewRand() * 3.95;
     if (isNearCar3(fx, fz, 1.55, 3.65)) continue;
     const fy = eastBankY(fx, fz);
+    const ryW = ewRand() * TAU, scW = 0.38 + ewRand() * 0.22;
     if (fy > -1.85) {
-      const blades = 3 + Math.floor(ewRand() * 4);
-      for (let b = 0; b < blades; b++) {
-        const a = ewRand() * TAU, len = 0.18 + ewRand() * 0.28;
-        const orig = V(fx + (ewRand() - 0.5) * 0.18, fy, fz + (ewRand() - 0.5) * 0.18);
-        const tip  = V(orig.x + Math.cos(a) * len * 0.7, fy + 0.14 + ewRand() * 0.22, orig.z + Math.sin(a) * len * 0.7);
-        leaf(eastWetBuf, orig, tip, 0.055 + ewRand() * 0.03, wetGrassCols[Math.floor(ewRand() * wetGrassCols.length)], UP, 'point');
+      if (i % 7 === 0 && ewFern < 5) {
+        zone06Adopt(eastScene, HKProps.buildGroundFlora(eastScene, {
+          variant: 'fern', x: fx, y: fy, z: fz, ry: ryW, scale: 0.36 + ewRand() * 0.14,
+          seed: 1600 + ewFern, weathering: 0.68, name: '东岸湿地蕨类' + (ewFern + 1),
+        }));
+        ewFern++;
+      } else if (ewGrass < 24) {
+        zone06Adopt(eastScene, HKProps.buildGroundFlora(eastScene, {
+          variant: 'grassTuft', x: fx, y: fy, z: fz, ry: ryW, scale: scW,
+          seed: 1620 + ewGrass, weathering: 0.68, name: '东岸湿地野草' + (ewGrass + 1),
+        }));
+        ewGrass++;
       }
-      if (i % 7 === 0) fern(fx, fy, fz, 0.34 + ewRand() * 0.14, eastWetBuf, eastScene);
     }
+    if (ewGrass >= 24 && ewFern >= 5) break;
   }
-  // [v58] 移除原先穿插进东段实体路缘石与完好砖块内部的 7 处硬编码草芽，彻底消除植物穿砖！
-  flushLeaves(eastWetBuf, leafM, eastScene);
-  // 【v51 图 3 精修】东岸芦苇丛改为 360° 自然辐射倾角 + 错相实时随风摇曳动画（彻底告别整齐划一静态歪斜！）
-  const reedGreenCols = [new T.Color(0x5e8344), new T.Color(0x74964c), new T.Color(0x8fa354), new T.Color(0x9a9656)];
-  const reedPlumeCols = [new T.Color(0xe6dcc2), new T.Color(0xd9ccb0), new T.Color(0xf0e8d2), new T.Color(0xcabca0)];
-  let rdSeed = 73;
-  const rdRand = () => { rdSeed = (rdSeed * 16807) % 2147483647; return (rdSeed - 1) / 2147483646; };
-  const _eastReedSwayGroups = [];
-  for (const [rx, rz, count] of [
+  // 【HKProps】东岸芦苇丛（buildRiverbankProps 'reedClump' 原版资产，自带 GPU 风动与 trigger 碰撞）
+  for (const [ri, [rx, rz, count]] of [
     [26.3, -19.9, 9], [27.4, -20.5, 8], [29.9, -20.4, 9], [31.5, -19.7, 10], [33.1, -19.2, 8],
     [33.1, -29.7, 10], [34.2, -30.9, 9], [33.4, -32.0, 8], [25.7, -21.1, 7], [30.5, -21.1, 7],
-  ]) {
-    // 每簇拆分为 2 个错相子簇，风吹过时呈现自然起伏波浪感
+  ].entries()) {
     for (let sub = 0; sub < 2; sub++) {
-      const subCnt = sub === 0 ? Math.ceil(count / 2) : Math.floor(count / 2);
-      const gy0 = eastBankY(rx, rz);
-      const clumpG = group(eastDynamic, rx, gy0, rz);
-      const rLeafBuf = foliageBuffer(), rPlumeBuf = foliageBuffer();
-      for (let k = 0; k < subCnt; k++) {
-        const a = rdRand() * TAU, dist = rdRand() * 0.62;
-        const lx = Math.cos(a) * dist, lz = Math.sin(a) * dist;
-        const ly = eastBankY(rx + lx, rz + lz) - gy0;
-        const h = 0.88 + rdRand() * 0.76;
-        // 360° 自然向外散射倾角（不再全朝同一方向！）
-        const bendA = a + (rdRand() - 0.5) * 1.15;
-        const bend = 0.14 + rdRand() * 0.22;
-        const p0 = [lx, ly - 0.08, lz];
-        const p1 = [lx + Math.cos(bendA) * bend * 0.38, ly + h * 0.55, lz + Math.sin(bendA) * bend * 0.38];
-        const p2 = [lx + Math.cos(bendA) * bend,        ly + h,        lz + Math.sin(bendA) * bend];
-        curve(clumpG, EP.clover, [p0, p1, p2], 0.013, 6, 4);
-        for (let lb = 0; lb < 3; lb++) {
-          const la = a + lb * 2.1 + rdRand() * 0.7;
-          const lh = ly + h * (0.14 + lb * 0.16);
-          const orig = V(lx + Math.cos(bendA) * bend * 0.12, lh, lz + Math.sin(bendA) * bend * 0.12);
-          const tip  = V(orig.x + Math.cos(la) * (0.32 + rdRand() * 0.22), lh + 0.15 - rdRand() * 0.24, orig.z + Math.sin(la) * (0.32 + rdRand() * 0.22));
-          leaf(rLeafBuf, orig, tip, 0.034 + rdRand() * 0.014, reedGreenCols[Math.floor(rdRand() * reedGreenCols.length)], UP, 'point');
-        }
-        if ((k + sub) % 3 !== 2) {
-          for (let pl = 0; pl < 5; pl++) {
-            const pa = bendA + (pl - 2) * 0.42;
-            const base = V(mix(p1[0], p2[0], 0.78 + pl * 0.05), mix(p1[1], p2[1], 0.78 + pl * 0.05), mix(p1[2], p2[2], 0.78 + pl * 0.05));
-            const tip  = V(base.x + Math.cos(pa) * (0.16 + rdRand() * 0.10), base.y + 0.18 - pl * 0.03, base.z + Math.sin(pa) * (0.16 + rdRand() * 0.10));
-            leaf(rPlumeBuf, base, tip, 0.026, reedPlumeCols[pl % reedPlumeCols.length], UP, 'point');
-          }
-        }
-      }
-      flushLeaves(rLeafBuf, leafM, clumpG);
-      flushLeaves(rPlumeBuf, leafM, clumpG, false);
-      _eastReedSwayGroups.push({ g: clumpG, ph: rx * 0.55 + rz * 0.42 + sub * 1.9, amp: 0.055 + (sub * 0.018) });
+      const ox = (sub === 0 ? -0.26 : 0.26) * ((ri % 2) ? 1 : -1);
+      const ox2 = rx + ox, oz2 = rz + ox * 0.4;
+      zone06Adopt(eastScene, HKProps.buildRiverbankProps(eastScene, {
+        variant: 'reedClump', x: ox2, y: eastBankY(ox2, oz2), z: oz2,
+        ry: ri * 1.1 + sub * 0.9, scale: (sub === 0 ? 0.80 : 0.66) + (ri % 3) * 0.05,
+        seed: 1680 + ri * 2 + sub, weathering: 0.72, name: '东岸芦苇丛' + (ri + 1) + (sub ? 'B' : 'A'),
+      }));
     }
   }
-  animators.push((t) => {
-    const windMul = (window.__HIKARI_WILDLIFE_V3__ && window.__HIKARI_WILDLIFE_V3__.EnvState && window.__HIKARI_WILDLIFE_V3__.EnvState.wind) ? window.__HIKARI_WILDLIFE_V3__.EnvState.wind : 1.0;
-    for (let i = 0; i < _eastReedSwayGroups.length; i++) {
-      const r = _eastReedSwayGroups[i];
-      const gust = Math.sin(t * 1.45 + r.ph) * 0.65 + Math.sin(t * 2.85 + r.ph * 1.7) * 0.35;
-      r.g.rotation.z = gust * r.amp * windMul;
-      r.g.rotation.x = Math.cos(t * 1.15 + r.ph * 0.8) * r.amp * 0.65 * windMul;
-    }
-  });
 
   // 5) 【第2批精修】废墟风破损倾斜旧木观鸟栈道（断板、塌陷远端、折断歪斜护栏、穿缝野草与水中浮板！）
   const dockX = 28.85, dockY = -1.28;
@@ -5676,7 +5390,7 @@ staticRoots.push(eastScene);
     { id: 'float_log_tram2',  x: 25.15,        z: -21.75, len: 0.92, w: 0.17, h: 0.065, yaw: -0.68, mat: WP.woodAged, ph: 5.2 },
   ];
   for (const sp of _floatWoodSpecs) {
-    const wy0 = window.__riverShared ? window.__riverShared.getWaterY() : -2.15;
+    const wy0 = sharedZone06.riverShared ? sharedZone06.riverShared.getWaterY() : -2.15;
     const wg = group(eastDynamic, sp.x, wy0 - 0.01, sp.z, sp.id);
     const plank = rounded(wg, sp.mat, 0, 0, 0, sp.len, sp.h, sp.w, 0.015);
     outline(plank, lineInk, 32);
@@ -5685,12 +5399,11 @@ staticRoots.push(eastScene);
     const body = { id: sp.id, g: wg, x: sp.x, z: sp.z, y: wy0 - 0.01, vx: 0, vz: 0, yaw: sp.yaw, vYaw: 0, r: sp.len * 0.42, bobBoost: 0, ph: sp.ph, grounded: false };
     _floatWoods.push(body);
   }
-  window.__floatingWoodBodies = _floatWoods;
   let _lastFwT = 0;
   animators.push((t) => {
     const dt = Math.min(0.05, Math.max(0.001, t - _lastFwT));
     _lastFwT = t;
-    const wy = window.__riverShared ? window.__riverShared.getWaterY() : -2.15;
+    const wy = sharedZone06.riverShared ? sharedZone06.riverShared.getWaterY() : -2.15;
     const _w3Fw = window.__HIKARI_WILDLIFE_V3__;
     const _agents = (_w3Fw && Array.isArray(_w3Fw.dynamicAgents)) ? _w3Fw.dynamicAgents : [];
     for (let i = 0; i < _floatWoods.length; i++) {
@@ -5706,7 +5419,7 @@ staticRoots.push(eastScene);
         ag = {
           id: b.id, x: b.x, y: b.y, z: b.z, r: Math.max(0.42, b.r * 0.92), aquatic: true, isFloatProp: true,
           onPlayerPush: (nx, nz, pen, mvx, mvz, pdt) => {
-            const wyNow = window.__riverShared ? window.__riverShared.getWaterY() : -2.15;
+            const wyNow = sharedZone06.riverShared ? sharedZone06.riverShared.getWaterY() : -2.15;
             const sep = Math.min(0.055, pen * (b.grounded ? 0.35 : 0.65));
             const tx = clamp(b.x + nx * sep, 20.4, 34.4), tz = clamp(b.z + nz * sep, -32.8, -19.2);
             if (wyNow - eastBankY(tx, tz) >= 0.01 || b.grounded) { b.x = tx; b.z = tz; }
@@ -5799,24 +5512,13 @@ staticRoots.push(eastScene);
     }
   });
   curve(eastScene, WP.vine, [[dockX - 0.78, -1.95, -20.9], [dockX - 0.88, dockY + 0.15, -20.85], [dockX - 0.80, dockY + 0.72, -21.02]], 0.024, 8, 5);
-  const dockWeedBuf = foliageBuffer();
-  for (const [wx, wy, wz] of [[dockX + 0.25, dockY - 0.04, -20.40], [dockX - 0.30, dockY - 0.08, -22.14], [dockX + 0.18, -0.78, -18.18]]) {
-    for (let k = 0; k < 5; k++) {
-      const a = k * 1.3 + wx;
-      const o = V(wx, wy, wz);
-      leaf(dockWeedBuf, o, V(wx + Math.cos(a) * 0.20, wy + 0.22 + (k % 2) * 0.06, wz + Math.sin(a) * 0.20), 0.052, wetGrassCols[k % 4], UP, 'point');
-    }
+  // 栈道缝隙野草（HKProps.buildGroundFlora 原版草簇）
+  for (const [wi, [wx, wy, wz]] of [[dockX + 0.25, dockY - 0.04, -20.40], [dockX - 0.30, dockY - 0.08, -22.14], [dockX + 0.18, -0.78, -18.18]].entries()) {
+    zone06Adopt(eastScene, HKProps.buildGroundFlora(eastScene, {
+      variant: 'grassTuft', x: wx, y: wy, z: wz, ry: wi * 1.3, scale: 0.52,
+      seed: 1720 + wi, weathering: 0.76, name: '栈道缝隙野草' + (wi + 1),
+    }));
   }
-  // 栈道木板上飘落的几片秋日黄银杏叶
-  const gkCols = [new T.Color(0xdcc246), new T.Color(0xe8cf56), new T.Color(0xc9a838)];
-  for (const [gx, gy, gz, ga] of [
-    [dockX - 0.32, dockY + 0.04, -19.25, 0.4], [dockX + 0.28, dockY + 0.04, -19.82, 1.7],
-    [dockX - 0.14, dockY + 0.04, -20.68, 2.5], [dockX + 0.42, dockY + 0.02, -21.55, 0.9],
-    [dockX - 0.22, -0.64, -17.74, 1.2],
-  ]) {
-    leaf(dockWeedBuf, V(gx, gy, gz), V(gx + Math.cos(ga) * 0.12, gy + 0.012, gz + Math.sin(ga) * 0.12), 0.085, gkCols[Math.round(ga) % 3], UP, 'ivy');
-  }
-  flushLeaves(dockWeedBuf, leafM, eastScene);
   // 缠绕在栈道斜桩上的旧麻绳系船缆 + 引桥边倾倒的锈铁皮旧水桶
   for (let k = 0; k < 3; k++) {
     const rp = torus(eastScene, M.oak, dockX - 0.82, dockY + 0.38 + k * 0.045, -20.92, 0.105, 0.018, 10);
@@ -5824,27 +5526,27 @@ staticRoots.push(eastScene);
   }
   curve(eastScene, M.oak, [[dockX - 0.88, dockY + 0.38, -20.92], [dockX - 0.96, dockY - 0.25, -20.82], [dockX - 1.12, -1.96, -20.68]], 0.016, 8, 5);
   // [HKProps 统一资产库重构 · Class 70] 废除私写水桶，改用资产库标准便携中空蓝塑料水桶（自带真双壁厚碰撞体与 [E] 拾取 / [G] 抛掷交互）
-  HKProps.buildUtilityBins(eastScene, {
+  zone06Adopt(eastScene, HKProps.buildUtilityBins(eastScene, {
     variant: 'hollowBucket', x: dockX + 0.54, y: -0.10, z: -17.32,
     ry: 0.55, seed: 619, weathering: 0.78, name: '东湿地栈道旧水桶',
-  });
+  }));
 
   // [已归位] v68 高架桥墩废墟与南侧公园过渡荒地道具已分别迁回 zones/03_viaduct_rail 与 zones/04_south_park_subway
 
 
   // 6) 扩展河道东端水断面（顶面与北断面已与主河道合并为单张连续网格，零重影零接缝！）
-  if (window.__riverShared) {
-    const rs = window.__riverShared;
+  if (sharedZone06.riverShared) {
+    const rs = sharedZone06.riverShared;
     const initY = rs.getWaterY();
     const ewEast = mesh(new T.PlaneGeometry(rs.waterLen, 1), rs.riverSideMat, eastDynamic, false, false);
     ewEast.rotation.y = Math.PI / 2;
     const syncEastWater = (wy, by, h, midY) => {
       ewEast.scale.y = h; ewEast.position.set(eX1 - 0.01, midY, rs.waterCZ);
-      if (window.__noseWaterG) window.__noseWaterG.position.y = wy + 0.02;
+      if (sharedZone06.noseWaterG) sharedZone06.noseWaterG.position.y = wy + 0.02;
     };
     const h0 = Math.max(0.05, initY - rs.bedY);
     syncEastWater(initY, rs.bedY, h0, (initY + rs.bedY) * 0.5);
-    window.__onEastWaterLevel = syncEastWater;
+    sharedZone06.onEastWaterLevel = syncEastWater;
   }
   // 扩展河道游动鱼群（统一平滑转向 + 鱼间切向防颤抖碰撞 + 避障 + 仅被动搁浅拍打 + 偶发跃水，彻底消除 t*surge 极速瞬移！）
   const eastFish = [];
@@ -5870,7 +5572,7 @@ staticRoots.push(eastScene);
   let _efLastT = 0;
   animators.push((t) => {
     const dt = Math.min(0.05, Math.max(0.001, t - _efLastT)); _efLastT = t;
-    const wy = window.__riverShared ? window.__riverShared.getWaterY() : -2.15;
+    const wy = sharedZone06.riverShared ? sharedZone06.riverShared.getWaterY() : -2.15;
     const _efBedAt = (px, pz) => {
       const rb = (px > 19.45 && typeof window.__eastBankY === 'function')
         ? window.__eastBankY(px, pz)
@@ -6101,5 +5803,5 @@ staticRoots.push(eastScene);
     }
   });
 })();
-
+})();
 

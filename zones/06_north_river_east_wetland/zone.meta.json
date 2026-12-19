@@ -73,6 +73,7 @@
     "containers_debris",
     "vehicles_mobility",
     "industrial_infra",
-    "shrine_heritage"
+    "shrine_heritage",
+    "water_facilities"
   ]
 }
