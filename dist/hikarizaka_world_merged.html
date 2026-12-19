@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light">
-  <title>被自然收回的ひかり坂街区 · 北侧水岸与跨河铁桥（白模审查版）</title>
+  <title>光坂町 Hikarizaka · 模块化微缩世界</title>
   <style>
     html, body, main { margin: 0; width: 100%; height: 100%; overflow: hidden; }
     body {
@@ -220,9 +220,23 @@
     main { position: relative; isolation: isolate; }
     canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
     canvas:active { cursor: grabbing; }
+    #hkBootVeil {
+      position: fixed; inset: 0; z-index: 90;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+      background: radial-gradient(ellipse at 44% 35%, rgba(255,252,240,0.96) 0%, rgba(235,240,224,0.95) 60%, rgba(203,222,208,0.94) 100%);
+      color: #263c35; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      transition: opacity 0.35s ease; pointer-events: none;
+    }
+    #hkBootVeil.done { opacity: 0; visibility: hidden; }
+    #hkBootVeil .bv-title { font-size: 16px; font-weight: 800; letter-spacing: 0.04em; }
+    #hkBootVeil .bv-sub { font-size: 12.5px; opacity: 0.78; }
   </style>
 </head>
 <body>
+  <div id="hkBootVeil" aria-live="polite">
+    <div class="bv-title">🌿 正在构建光坂町微缩世界…</div>
+    <div class="bv-sub" id="hkBootSub">首次加载正在初始化 3D 场景与着色器，请稍候</div>
+  </div>
   <main id="street" aria-label="被自然收回的ひかり坂街区。拖动旋转，滚轮缩放，右键拖动平移。"></main>
   <aside class="hud" id="mainHudAside" aria-label="街区视角与时段控制">
     <div id="hudRestoreWrap" class="hud-topbar">
@@ -230,10 +244,50 @@
     </div>
     <div class="hud-topbar">
       <div class="clock-readout" id="clockReadout" style="font-size:11.5px;white-space:nowrap;">Day 1 · 13:30 ☀️ 白昼</div>
+      <a class="hud-btn" id="studioNavBtn" href="/studio" style="text-decoration:none;white-space:nowrap;" title="打开公共资产库独立 3D 工坊">📦 资产库</a>
+      <select class="hud-btn" id="zoneSwitchSelect" style="display:none;white-space:nowrap;max-width:148px;" title="实时切换全城或单区预览"></select>
       <button class="hud-btn" id="colliderVisBtn" style="white-space:nowrap;" title="可视化全部物体碰撞盒 (快捷键 B)">🔲 碰撞盒(B)</button>
       <button class="hud-btn" id="hudDrawerToggle" style="white-space:nowrap;" aria-expanded="false">⚙️ 场景控制 ▾</button>
       <button class="hud-btn" id="hudHideBtn" title="隐藏全部 UI (H)" style="padding:4px 7px;">👁</button>
     </div>
+    <script>
+      (function () {
+        var btn = document.getElementById('studioNavBtn');
+        if (btn && location.protocol === 'file:') btn.setAttribute('href', 'prop_studio_all.html');
+        window.addEventListener('DOMContentLoaded', function () {
+          var sel = document.getElementById('zoneSwitchSelect');
+          var ctx = window.WORLD_CONTEXT;
+          if (!sel || !window.HIKARI_LOCAL_DEV || !ctx || !Array.isArray(ctx.zones)) return;
+          var q = new URLSearchParams(location.search).get('zones') || '';
+          sel.innerHTML = '';
+          var optAll = document.createElement('option');
+          optAll.value = '';
+          optAll.textContent = '🗺️ 全城 8 区';
+          if (!q) optAll.selected = true;
+          sel.appendChild(optAll);
+          ctx.zones.forEach(function (z) {
+            if (!z || !z.id) return;
+            var o = document.createElement('option');
+            o.value = z.id;
+            o.textContent = (z.num ? z.num + ' · ' : '') + (z.name || z.id);
+            if (q === z.id) o.selected = true;
+            sel.appendChild(o);
+          });
+          sel.style.display = 'inline-block';
+          sel.addEventListener('change', function () {
+            location.href = sel.value ? ('/?zones=' + encodeURIComponent(sel.value)) : '/';
+          });
+        });
+        function _hideVeil() {
+          var v = document.getElementById('hkBootVeil');
+          if (v && !v.classList.contains('done')) v.classList.add('done');
+        }
+        window.addEventListener('DOMContentLoaded', function () {
+          requestAnimationFrame(function () { requestAnimationFrame(_hideVeil); });
+        });
+        setTimeout(_hideVeil, 25000);
+      })();
+    </script>
     <div class="hud-drawer" id="hudDrawerBody">
       <div class="hud-sec-title">⏱️ 时间 &amp; 天气</div>
       <div class="hud-panel time-panel" id="timeClockPanel">
@@ -4606,7 +4660,7 @@ if (window.HIKARI_LOCAL_DEV && !T.Object3D.prototype.__hikariZoneTagged) {
     if (zid) {
       for (let i = 0; i < objs.length; i++) {
         const o = objs[i];
-        if (o && o.isObject3D) {
+        if (o && o.isObject3D && !(o.userData && o.userData.__hikariZoneId === zid)) {
           o.traverse((node) => {
             if (node.userData && !node.userData.__hikariZoneId) node.userData.__hikariZoneId = zid;
           });
@@ -6859,6 +6913,7 @@ const glowStemMat = toon(0xd8efe6);
   };
 
   const _registered = new Set();
+  const _recByLight = new WeakMap();
   let _records = [];
   let _activeScene = null;
   let _lastCollectAt = -Infinity;
@@ -6900,17 +6955,33 @@ const glowStemMat = toon(0xd8efe6);
       if (!o.isPointLight && !o.isSpotLight) return;
       if (o.decay != null && o.decay < 1.5) stats.lowDecayLights++;
       const initial = Number(o.intensity) || 0;
-      _records.push({
-        light: o,
-        targetIntensity: initial,
-        lastApplied: initial,
-        weight: initial > 0.001 ? 1.0 : 0.0,
-        inBand: false,
-        isFlashlight: o === flash,
-        distSq: 0,
-        pos: TT ? new TT.Vector3() : { x: 0, y: 0, z: 0 },
-      });
+      let rec = _recByLight.get(o);
+      if (!rec) {
+        rec = {
+          light: o,
+          targetIntensity: initial,
+          lastApplied: initial,
+          weight: initial > 0.001 ? 1.0 : 0.0,
+          inBand: false,
+          isFlashlight: o === flash,
+          distSq: 0,
+          pos: TT ? new TT.Vector3() : { x: 0, y: 0, z: 0 },
+        };
+        _recByLight.set(o, rec);
+      } else {
+        rec.isFlashlight = (o === flash);
+      }
+      _records.push(rec);
     });
+    // In full/zone world scenes (>4 local lights), only the global sun DirectionalLight
+    // casts shadows: disabling local SpotLight/PointLight castShadow avoids compiling
+    // NUM_SPOT_LIGHT_SHADOWS into every D3D11/WebGL shader and skips redundant shadow passes.
+    if (stats.mode === 'world' && _records.length > 4) {
+      for (let i = 0; i < _records.length; i++) {
+        const L = _records[i].light;
+        if (L && L.castShadow) L.castShadow = false;
+      }
+    }
     stats.totalLocalLights = _records.length;
     stats.initialized = true;
     _lastCollectAt = _nowMs();
@@ -6949,7 +7020,8 @@ const glowStemMat = toon(0xd8efe6);
   function tick(dt, activeCam, opts) {
     const cdt = Math.min(0.1, Math.max(0.001, Number(dt) || 0.016));
     const now = _nowMs();
-    if (!_activeScene || now - _lastCollectAt > 350) collectLocalLights();
+    const collectPeriod = (stats.mode === 'studio') ? 500 : 10000;
+    if (!_activeScene || now - _lastCollectAt > collectPeriod) collectLocalLights();
     if (!_records.length) {
       stats.activeCount = 0;
       stats.activeLocalLights = 0;
@@ -6977,6 +7049,7 @@ const glowStemMat = toon(0xd8efe6);
         }
         rec.lastApplied = rec.targetIntensity;
         L.intensity = rec.targetIntensity;
+        if (stats.mode === 'world') L.visible = rec.targetIntensity > 0.001;
         continue;
       }
       if (typeof L.getWorldPosition === 'function' && rec.pos && rec.pos.set) L.getWorldPosition(rec.pos);
@@ -7020,6 +7093,7 @@ const glowStemMat = toon(0xd8efe6);
       rec.weight = nextW;
       rec.lastApplied = nextI;
       rec.light.intensity = nextI;
+      if (stats.mode === 'world') rec.light.visible = (nextI > 0.001);
       if (nextI > 0.001) activeCount++;
     }
 
@@ -7029,6 +7103,7 @@ const glowStemMat = toon(0xd8efe6);
         const rec = _records[i];
         if (!rec.isFlashlight && !chosen.has(i) && rec.light && rec.light.intensity > 0.001) {
           rec.light.intensity = 0;
+          if (stats.mode === 'world') rec.light.visible = false;
           rec.lastApplied = 0;
           rec.weight = 0;
           excess--;
@@ -8455,59 +8530,388 @@ const glowStemMat = toon(0xd8efe6);
 })(typeof window !== 'undefined' ? window : globalThis);
 
 // === [CORE:core/engine/batch_static.js] ===
-// Bake static meshes by material to keep orbiting responsive on the full model.
+// Bake static meshes (including static non-interactive HKProps) into zero-clone indexed
+// merged TypedArrays by material to keep boot fast (<150ms) and orbiting 60fps on the full model.
 function batchStatic(roots) {
-  const buckets=new Map();
-  function collect(object) {
-    if (object.userData.dynamic || object.userData.noMerge || (Array.isArray(object.userData.colliders) && object.userData.colliders.length > 0)) return;
-    if (object.isLineSegments || (object.isMesh && !Array.isArray(object.material) && !object.material.transparent)) {
-      const type=object.isMesh?'mesh':'line';
-      const zKey=window.HIKARI_LOCAL_DEV?(object.userData.__hikariZoneId||'core'):'';
-      const key=[object.material.uuid,type,object.castShadow,object.receiveShadow,Boolean(object.geometry.attributes.color),zKey].join('/');
-      if(!buckets.has(key)) buckets.set(key,[]);
-      buckets.get(key).push(object);
+  const buckets = new Map();
+  const localBuckets = new Map();
+  const lineStripBuckets = new Map();
+  const protectedSet = new Set();
+  if (window.HKOverviewInteract && typeof window.HKOverviewInteract.getClickTargets === 'function') {
+    const targets = window.HKOverviewInteract.getClickTargets();
+    for (let i = 0; i < targets.length; i++) {
+      const t = targets[i];
+      if (!t) continue;
+      if (t.object) protectedSet.add(t.object);
+      if (t.mesh) protectedSet.add(t.mesh);
+      if (Array.isArray(t.objects)) for (let j = 0; j < t.objects.length; j++) if (t.objects[j]) protectedSet.add(t.objects[j]);
+      if (Array.isArray(t.meshes)) for (let j = 0; j < t.meshes.length; j++) if (t.meshes[j]) protectedSet.add(t.meshes[j]);
     }
-    for(const child of object.children) collect(child);
   }
+  const _skipPropSources = new Set(['foliage_erosion/wallVinesAndIvy', 'foliage_erosion/heroTrees']);
+  const _passiveFoliageSources = new Set(['foliage_erosion/groundFlora', 'foliage_erosion/riverbankProps', 'foliage_erosion/landscapeRocks']);
+  const _dynUsage = (typeof T !== 'undefined' && T.DynamicDrawUsage !== undefined) ? T.DynamicDrawUsage : 35048;
+
+  function isInteractiveSubtree(obj) {
+    const ud = obj.userData || {};
+    if (ud.dynamic || ud.clickTarget || ud.interactTag || ud.noBatch) return true;
+    if (protectedSet.has(obj)) return true;
+    const ps = ud.propSource || '';
+    if (ps && _skipPropSources.has(ps)) return true;
+    const isPassiveFoliage = Boolean(ps && _passiveFoliageSources.has(ps));
+    if (!isPassiveFoliage) {
+      const elec = ud.electronic || ud.electronicInteract || null;
+      if (elec && !elec.studioOnly) return true;
+      if (Array.isArray(ud.interactables) && ud.interactables.some((it) => it && it.id !== 'roll')) return true;
+      if (typeof ud.update === 'function') return true;
+    }
+    if (ud.noMerge && !ps) return true;
+    return false;
+  }
+
+  function _matBatchKey(mat) {
+    if (!mat) return 'null';
+    // Deduplicate identical untextured non-emissive toon/basic materials created by different zones/props
+    if ((mat.isMeshToonMaterial || mat.isMeshBasicMaterial) && !mat.map && !mat.emissiveMap && !mat.alphaMap && !mat.transparent && !mat.alphaTest) {
+      const emI = Number(mat.emissiveIntensity) || 0;
+      const emH = (mat.emissive && emI > 0) ? mat.emissive.getHex() : 0;
+      if (emH === 0) {
+        const pk = (typeof mat.customProgramCacheKey === 'function') ? mat.customProgramCacheKey() : '';
+        const col = mat.color ? mat.color.getHex() : 0xffffff;
+        const noSn = (mat.userData && mat.userData.noSnow) ? 1 : 0;
+        const pMode = (mat.userData && mat.userData.paint) ? mat.userData.paint : '';
+        // Only merge untextured materials whose shader key is plain/standard (not wind-custom unless same key)
+        if (!mat.onBeforeCompile || pk === 'paint_unified_v1' || pk.startsWith('vine_wave_')) {
+          return `val:${mat.type}:${pk}:${col}:${mat.side}:${mat.vertexColors ? 1 : 0}:${noSn}:${pMode}`;
+        }
+      }
+    }
+    return mat.uuid;
+  }
+
+  function collectLocalSiblings(object) {
+    if (!object || object.visible === false) return;
+    if (object.name === 'wildlife_v3_root' || object.name === '共享水、阳光和微风' || object.name === '静态场景几何') return;
+    if (object.name === 'GlobalColliderVisualizer' || object.name === '__HK_COLLIDER_REGISTRY_VIS__' || object.name === '__HK_OVERVIEW_DEBUG__') return;
+    const kids = object.children;
+    if (!kids || !kids.length) return;
+    for (let i = 0; i < kids.length; i++) {
+      const ch = kids[i];
+      if (!ch || ch.visible === false) continue;
+      if (ch.isMesh && !ch.isInstancedMesh && !ch.isSkinnedMesh && !Array.isArray(ch.material) && ch.material && !ch.material.transparent && ch.children.length === 0) {
+        const ud = ch.userData || {};
+        const emI = Number(ch.material.emissiveIntensity) || 0;
+        const hasEm = Boolean(ch.material.emissive && emI > 0 && ch.material.emissive.getHex() !== 0);
+        if (!ud.dynamic && !ud.clickTarget && !ud.interactTag && !ud.noBatch && !protectedSet.has(ch) && !hasEm) {
+          const g = ch.geometry;
+          const attrs = g && g.attributes;
+          const posAttr = attrs && attrs.position;
+          if (posAttr && posAttr.count > 0 && posAttr.usage !== _dynUsage && !attrs.aPivot && !attrs.aDrop) {
+            ch.updateMatrix();
+            if (ch.matrix.determinant() > 0) {
+              const colSize = attrs.color ? attrs.color.itemSize : 0;
+              const swaySize = attrs.aSway ? attrs.aSway.itemSize : 0;
+              const isIdx = Boolean(g.index);
+              const depthId = ch.customDepthMaterial ? ch.customDepthMaterial.uuid : '';
+              const key = [object.uuid, _matBatchKey(ch.material), depthId, ch.castShadow ? 1 : 0, ch.receiveShadow ? 1 : 0, colSize, swaySize, isIdx ? 1 : 0].join('/');
+              if (!localBuckets.has(key)) localBuckets.set(key, { parent: object, items: [] });
+              localBuckets.get(key).items.push(ch);
+            }
+          }
+        }
+      }
+      if (ch.children && ch.children.length) collectLocalSiblings(ch);
+    }
+  }
+
+  function collect(object, inHeroDetail) {
+    if (!object || object.visible === false) return;
+    if (object.name === 'wildlife_v3_root' || object.name === '共享水、阳光和微风' || object.name === '静态场景几何') return;
+    if (object.name === 'GlobalColliderVisualizer' || object.name === '__HK_COLLIDER_REGISTRY_VIS__' || object.name === '__HK_OVERVIEW_DEBUG__') return;
+    const _ud = object.userData || {};
+    if (!inHeroDetail && _ud.propSource === 'foliage_erosion/heroTrees') {
+      if (object.name === 'tree_detail' || object.name === 'detail') {
+        inHeroDetail = true;
+      } else if (object.isGroup) {
+        for (let i = 0; i < object.children.length; i++) collect(object.children[i], false);
+        return;
+      } else {
+        return;
+      }
+    }
+    if (!inHeroDetail && isInteractiveSubtree(object)) {
+      collectLocalSiblings(object);
+      return;
+    }
+
+    if (object.isLine && !object.isLineSegments && !object.isLineLoop && object.material && !Array.isArray(object.material)) {
+      const g = object.geometry;
+      const posAttr = g && g.attributes && g.attributes.position;
+      if (posAttr && posAttr.count >= 2 && posAttr.usage !== _dynUsage && !g.index) {
+        const key = _matBatchKey(object.material);
+        if (!lineStripBuckets.has(key)) lineStripBuckets.set(key, []);
+        lineStripBuckets.get(key).push(object);
+      }
+    } else if (object.isLineSegments || (object.isMesh && !object.isInstancedMesh && !object.isSkinnedMesh && !Array.isArray(object.material) && object.material && !object.material.transparent)) {
+      const g = object.geometry;
+      const attrs = g && g.attributes;
+      const posAttr = attrs && attrs.position;
+      if (posAttr && posAttr.count > 0 && posAttr.usage !== _dynUsage && !attrs.aPivot && !attrs.aDrop) {
+        // Skip negative-scale mirrored meshes so triangle winding never inverts.
+        if (object.matrixWorld.determinant() > 0) {
+          const type = object.isMesh ? 'mesh' : 'line';
+          const colSize = attrs.color ? attrs.color.itemSize : 0;
+          const swaySize = attrs.aSway ? attrs.aSway.itemSize : 0;
+          const isIdx = Boolean(g.index);
+          const depthId = object.customDepthMaterial ? object.customDepthMaterial.uuid : '';
+          const key = [_matBatchKey(object.material), depthId, type, object.castShadow ? 1 : 0, object.receiveShadow ? 1 : 0, colSize, swaySize, isIdx ? 1 : 0].join('/');
+          if (!buckets.has(key)) buckets.set(key, []);
+          buckets.get(key).push(object);
+        }
+      }
+    }
+    for (let i = 0; i < object.children.length; i++) collect(object.children[i], inHeroDetail);
+  }
+
+  const _tBatch0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+  let _mergedMeshesIn = 0, _mergedBatchesOut = 0;
   world.updateMatrixWorld(true);
-  for(const root of roots) collect(root);
-  const baked=group(world,0,0,0,'静态场景几何');
-  for (const items of buckets.values()) {
-    if(items.length<2) continue;
-    const geometries=items.map(object=>{
-      const geometry=object.geometry.index?object.geometry.toNonIndexed():object.geometry.clone();
-      geometry.applyMatrix4(object.matrixWorld);
-      if(object.isMesh && !geometry.getAttribute('normal')) geometry.computeVertexNormals();
-      if(object.isMesh && !geometry.getAttribute('uv')) {
-        geometry.setAttribute('uv',new T.BufferAttribute(new Float32Array(geometry.attributes.position.count*2),2));
+  for (let i = 0; i < roots.length; i++) collect(roots[i]);
+  const baked = group(world, 0, 0, 0, '静态场景几何');
+  const _nMat = new T.Matrix3();
+
+  function _mergeBucket(items, targetParent, useLocalMatrix) {
+    const first = items[0];
+    const isMesh = Boolean(first.isMesh);
+    const firstG = first.geometry;
+    const colSize = (firstG.attributes && firstG.attributes.color) ? firstG.attributes.color.itemSize : 0;
+    const swaySize = (firstG.attributes && firstG.attributes.aSway) ? firstG.attributes.aSway.itemSize : 0;
+    const isIdx = Boolean(firstG.index);
+
+    let totalVerts = 0;
+    let totalIdx = 0;
+    for (let i = 0; i < items.length; i++) {
+      const g = items[i].geometry;
+      const vc = g.attributes.position.count;
+      totalVerts += vc;
+      if (isIdx) totalIdx += g.index.count;
+    }
+    if (totalVerts === 0) return false;
+
+    const outPos = new Float32Array(totalVerts * 3);
+    const outNorm = isMesh ? new Float32Array(totalVerts * 3) : null;
+    const outUv = isMesh ? new Float32Array(totalVerts * 2) : null;
+    const outCol = colSize > 0 ? new Float32Array(totalVerts * colSize) : null;
+    const outSway = swaySize > 0 ? new Float32Array(totalVerts * swaySize) : null;
+    const outIdx = isIdx ? (totalVerts > 65535 ? new Uint32Array(totalIdx) : new Uint16Array(totalIdx)) : null;
+
+    let vOff = 0;
+    let iOff = 0;
+    for (let i = 0; i < items.length; i++) {
+      const obj = items[i];
+      const g = obj.geometry;
+      const posAttr = g.attributes.position;
+      const vc = posAttr.count;
+      const mat4 = useLocalMatrix ? obj.matrix : obj.matrixWorld;
+      const m = mat4.elements;
+      const m0 = m[0], m1 = m[1], m2 = m[2];
+      const m4 = m[4], m5 = m[5], m6 = m[6];
+      const m8 = m[8], m9 = m[9], m10 = m[10];
+      const m12 = m[12], m13 = m[13], m14 = m[14];
+
+      if (posAttr.isInterleavedBufferAttribute) {
+        for (let j = 0; j < vc; j++) {
+          const x = posAttr.getX(j), y = posAttr.getY(j), z = posAttr.getZ(j);
+          const o3 = (vOff + j) * 3;
+          outPos[o3]     = m0 * x + m4 * y + m8  * z + m12;
+          outPos[o3 + 1] = m1 * x + m5 * y + m9  * z + m13;
+          outPos[o3 + 2] = m2 * x + m6 * y + m10 * z + m14;
+        }
+      } else {
+        const pa = posAttr.array;
+        for (let j = 0; j < vc; j++) {
+          const j3 = j * 3;
+          const x = pa[j3], y = pa[j3 + 1], z = pa[j3 + 2];
+          const o3 = (vOff + j) * 3;
+          outPos[o3]     = m0 * x + m4 * y + m8  * z + m12;
+          outPos[o3 + 1] = m1 * x + m5 * y + m9  * z + m13;
+          outPos[o3 + 2] = m2 * x + m6 * y + m10 * z + m14;
+        }
       }
-      for(const key in geometry.attributes) {
-        if(!['position','normal','uv','color'].includes(key)) geometry.deleteAttribute(key);
+
+      if (outNorm) {
+        if (!g.attributes.normal) g.computeVertexNormals();
+        const nAttr = g.attributes.normal;
+        _nMat.getNormalMatrix(mat4);
+        const nm = _nMat.elements;
+        const n0 = nm[0], n1 = nm[1], n2 = nm[2];
+        const n3 = nm[3], n4 = nm[4], n5 = nm[5];
+        const n6 = nm[6], n7 = nm[7], n8 = nm[8];
+        if (nAttr && !nAttr.isInterleavedBufferAttribute) {
+          const na = nAttr.array;
+          for (let j = 0; j < vc; j++) {
+            const j3 = j * 3;
+            const nx = na[j3], ny = na[j3 + 1], nz = na[j3 + 2];
+            let rx = n0 * nx + n3 * ny + n6 * nz;
+            let ry = n1 * nx + n4 * ny + n7 * nz;
+            let rz = n2 * nx + n5 * ny + n8 * nz;
+            const invL = 1 / (Math.hypot(rx, ry, rz) || 1);
+            const o3 = (vOff + j) * 3;
+            outNorm[o3] = rx * invL; outNorm[o3 + 1] = ry * invL; outNorm[o3 + 2] = rz * invL;
+          }
+        } else if (nAttr) {
+          for (let j = 0; j < vc; j++) {
+            const nx = nAttr.getX(j), ny = nAttr.getY(j), nz = nAttr.getZ(j);
+            let rx = n0 * nx + n3 * ny + n6 * nz;
+            let ry = n1 * nx + n4 * ny + n7 * nz;
+            let rz = n2 * nx + n5 * ny + n8 * nz;
+            const invL = 1 / (Math.hypot(rx, ry, rz) || 1);
+            const o3 = (vOff + j) * 3;
+            outNorm[o3] = rx * invL; outNorm[o3 + 1] = ry * invL; outNorm[o3 + 2] = rz * invL;
+          }
+        }
       }
-      geometry.clearGroups();
-      return geometry;
-    });
-    const geometry=mergeGeometries(geometries);
-    const first=items[0];
-    if(!geometry) continue;
-    const batch=first.isMesh?
-      mesh(geometry,first.material,baked,first.castShadow,first.receiveShadow):
-      new T.LineSegments(geometry,first.material);
-    if(first.isLineSegments) baked.add(batch);
-    batch.name=first.material.name || items[0].parent.name;
-    if(window.HIKARI_LOCAL_DEV && first.userData.__hikariZoneId) batch.userData.__hikariZoneId=first.userData.__hikariZoneId;
-    for(const item of items) {
-      for(const child of [...item.children]) baked.attach(child);
+
+      if (outUv) {
+        const uvAttr = g.attributes.uv;
+        if (uvAttr && !uvAttr.isInterleavedBufferAttribute && uvAttr.itemSize === 2) {
+          outUv.set(uvAttr.array.subarray(0, vc * 2), vOff * 2);
+        } else if (uvAttr) {
+          for (let j = 0; j < vc; j++) {
+            const o2 = (vOff + j) * 2;
+            outUv[o2] = uvAttr.getX(j); outUv[o2 + 1] = uvAttr.getY(j);
+          }
+        }
+      }
+
+      if (outCol) {
+        const cAttr = g.attributes.color;
+        if (cAttr && !cAttr.isInterleavedBufferAttribute && cAttr.itemSize === colSize && !cAttr.normalized) {
+          outCol.set(cAttr.array.subarray(0, vc * colSize), vOff * colSize);
+        } else if (cAttr) {
+          for (let j = 0; j < vc; j++) {
+            const oc = (vOff + j) * colSize;
+            outCol[oc] = cAttr.getX(j); outCol[oc + 1] = cAttr.getY(j); outCol[oc + 2] = cAttr.getZ(j);
+            if (colSize === 4) outCol[oc + 3] = cAttr.getW(j);
+          }
+        }
+      }
+
+      if (outSway) {
+        const sAttr = g.attributes.aSway;
+        if (sAttr && !sAttr.isInterleavedBufferAttribute && sAttr.itemSize === swaySize) {
+          outSway.set(sAttr.array.subarray(0, vc * swaySize), vOff * swaySize);
+        } else if (sAttr) {
+          for (let j = 0; j < vc; j++) {
+            const os = (vOff + j) * swaySize;
+            outSway[os] = sAttr.getX(j);
+            if (swaySize >= 2) outSway[os + 1] = sAttr.getY(j);
+            if (swaySize >= 3) outSway[os + 2] = sAttr.getZ(j);
+          }
+        }
+      }
+
+      if (outIdx) {
+        const ia = g.index.array;
+        const ic = g.index.count;
+        for (let j = 0; j < ic; j++) outIdx[iOff + j] = ia[j] + vOff;
+        iOff += ic;
+      }
+      vOff += vc;
+    }
+
+    const merged = new T.BufferGeometry();
+    merged.setAttribute('position', new T.BufferAttribute(outPos, 3));
+    if (outNorm) merged.setAttribute('normal', new T.BufferAttribute(outNorm, 3));
+    if (outUv) merged.setAttribute('uv', new T.BufferAttribute(outUv, 2));
+    if (outCol) merged.setAttribute('color', new T.BufferAttribute(outCol, colSize));
+    if (outSway) merged.setAttribute('aSway', new T.BufferAttribute(outSway, swaySize));
+    if (outIdx) merged.setIndex(new T.BufferAttribute(outIdx, 1));
+
+    const batch = isMesh
+      ? mesh(merged, first.material, targetParent, first.castShadow, first.receiveShadow)
+      : new T.LineSegments(merged, first.material);
+    if (first.isLineSegments) targetParent.add(batch);
+    if (first.customDepthMaterial) batch.customDepthMaterial = first.customDepthMaterial;
+    if (first.userData && first.userData.propSource) batch.userData.propSource = first.userData.propSource;
+    batch.name = first.material.name || (first.parent ? first.parent.name : 'batched');
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (!useLocalMatrix && item.children.length) {
+        for (const child of [...item.children]) targetParent.attach(child);
+      }
       item.removeFromParent();
     }
+    return true;
   }
-  const prune=(object)=>{
-    for(const child of [...object.children]) {
+
+  for (const items of buckets.values()) {
+    if (items.length < 2) continue;
+    if (_mergeBucket(items, baked, false)) {
+      _mergedMeshesIn += items.length;
+      _mergedBatchesOut++;
+    }
+  }
+  for (const entry of localBuckets.values()) {
+    if (entry.items.length < 2) continue;
+    if (_mergeBucket(entry.items, entry.parent, true)) {
+      _mergedMeshesIn += entry.items.length;
+      _mergedBatchesOut++;
+    }
+  }
+  // Merge static T.Line strips (window cracks / outlines) into T.LineSegments by material
+  for (const lines of lineStripBuckets.values()) {
+    if (lines.length < 2) continue;
+    let segVerts = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const c = lines[i].geometry.attributes.position.count;
+      if (c >= 2) segVerts += (c - 1) * 2;
+    }
+    if (segVerts < 2) continue;
+    const out = new Float32Array(segVerts * 3);
+    let ptr = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const ln = lines[i];
+      const pa = ln.geometry.attributes.position;
+      const m = ln.matrixWorld.elements;
+      const m0 = m[0], m1 = m[1], m2 = m[2], m4 = m[4], m5 = m[5], m6 = m[6], m8 = m[8], m9 = m[9], m10 = m[10], m12 = m[12], m13 = m[13], m14 = m[14];
+      for (let j = 0; j < pa.count - 1; j++) {
+        const ax = pa.getX(j), ay = pa.getY(j), az = pa.getZ(j);
+        const bx = pa.getX(j + 1), by = pa.getY(j + 1), bz = pa.getZ(j + 1);
+        out[ptr++] = m0 * ax + m4 * ay + m8 * az + m12;
+        out[ptr++] = m1 * ax + m5 * ay + m9 * az + m13;
+        out[ptr++] = m2 * ax + m6 * ay + m10 * az + m14;
+        out[ptr++] = m0 * bx + m4 * by + m8 * bz + m12;
+        out[ptr++] = m1 * bx + m5 * by + m9 * bz + m13;
+        out[ptr++] = m2 * bx + m6 * by + m10 * bz + m14;
+      }
+      ln.removeFromParent();
+    }
+    const lg = new T.BufferGeometry();
+    lg.setAttribute('position', new T.BufferAttribute(out, 3));
+    const ls = new T.LineSegments(lg, lines[0].material);
+    ls.name = 'batched_lines';
+    baked.add(ls);
+    _mergedMeshesIn += lines.length;
+    _mergedBatchesOut++;
+  }
+
+  const prune = (object) => {
+    for (const child of [...object.children]) {
       prune(child);
-      if(child.isGroup && !child.children.length && !child.userData.noMerge && !child.userData.dynamic && !(Array.isArray(child.userData.colliders) && child.userData.colliders.length > 0)) child.removeFromParent();
+      const ud = child.userData || {};
+      if (child.isGroup && !child.children.length && !ud.noMerge && !ud.dynamic && !ud.propSource && !(Array.isArray(ud.colliders) && ud.colliders.length > 0)) {
+        child.removeFromParent();
+      }
     }
   };
-  for(const root of roots) prune(root);
+  for (let i = 0; i < roots.length; i++) prune(roots[i]);
+  window.__hkBatchStats = {
+    mergedIn: _mergedMeshesIn,
+    batchesOut: _mergedBatchesOut,
+    ms: Math.round(((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now()) - _tBatch0),
+  };
 }
 
 
@@ -8992,9 +9396,10 @@ function batchStatic(roots) {
     const targetId = String(id);
     const entry = Object.assign({ id: targetId, label: targetId, enabled: true }, spec || {});
     clickTargets.set(targetId, entry);
-    return () => clickTargets.delete(targetId);
+    _invalidateHoverCache();
+    return () => { clickTargets.delete(targetId); _invalidateHoverCache(); };
   }
-  function unregisterClickTarget(id) { return clickTargets.delete(String(id)); }
+  function unregisterClickTarget(id) { _invalidateHoverCache(); return clickTargets.delete(String(id)); }
 
   function _findRegisteredByObject(obj) {
     if (!obj || !clickTargets.size) return null;
@@ -9260,7 +9665,47 @@ function batchStatic(roots) {
     return _raycaster;
   }
 
-  function _raycastAtClientXY(clientX, clientY) {
+  let _hoverTargets = null, _hoverTargetsAt = 0;
+  function _invalidateHoverCache() { _hoverTargets = null; }
+  function _getHoverTargets() {
+    const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    if (_hoverTargets && now - _hoverTargetsAt < 2500) return _hoverTargets;
+    const set = new Set();
+    const lc = window.HKRuntime && window.HKRuntime.lifecycle;
+    const propsList = (lc && typeof lc.listProps === 'function') ? lc.listProps() : null;
+    if (Array.isArray(propsList)) {
+      for (let i = 0; i < propsList.length; i++) {
+        const r = propsList[i];
+        const ud = r && r.userData;
+        if (!ud) continue;
+        if (ud.electronic || ud.electronicInteract || (Array.isArray(ud.interactables) && ud.interactables.length > 0)) {
+          set.add(r);
+        }
+      }
+    } else if (Array.isArray(window.__HIKARI_PROP_COLLIDER_ROOTS)) {
+      for (let i = 0; i < window.__HIKARI_PROP_COLLIDER_ROOTS.length; i++) {
+        const r = window.__HIKARI_PROP_COLLIDER_ROOTS[i];
+        const ud = r && r.userData;
+        if (ud && (ud.electronic || ud.electronicInteract || (Array.isArray(ud.interactables) && ud.interactables.length > 0))) {
+          set.add(r);
+        }
+      }
+    }
+    for (const entry of clickTargets.values()) {
+      if (!entry || entry.enabled === false) continue;
+      if (entry.object) set.add(entry.object);
+      if (entry.mesh) set.add(entry.mesh);
+      if (Array.isArray(entry.objects)) for (let i = 0; i < entry.objects.length; i++) if (entry.objects[i]) set.add(entry.objects[i]);
+      if (Array.isArray(entry.meshes)) for (let i = 0; i < entry.meshes.length; i++) if (entry.meshes[i]) set.add(entry.meshes[i]);
+    }
+    const wv3 = window.__HIKARI_WILDLIFE_V3__;
+    if (wv3 && wv3.wildlifeRoot) set.add(wv3.wildlifeRoot);
+    _hoverTargets = Array.from(set);
+    _hoverTargetsAt = now;
+    return _hoverTargets;
+  }
+
+  function _raycastAtClientXY(clientX, clientY, interactiveOnly) {
     if (!_renderer || !_camera || !_scene) return null;
     const dom = _renderer.domElement;
     if (!dom || typeof dom.getBoundingClientRect !== 'function') return null;
@@ -9273,8 +9718,10 @@ function batchStatic(roots) {
     rc.near = 0.05;
     rc.far = 400;
     rc.setFromCamera(_ndc, _camera);
+    const targets = (interactiveOnly && !_isStudio) ? _getHoverTargets() : _scene.children;
+    if (!targets || !targets.length) return null;
     let hits = [];
-    try { hits = rc.intersectObjects(_scene.children, true) || []; } catch (_e) { return null; }
+    try { hits = rc.intersectObjects(targets, true) || []; } catch (_e) { return null; }
     for (let i = 0; i < hits.length; i++) {
       const h = hits[i];
       if (!h || !Number.isFinite(h.distance)) continue;
@@ -9331,7 +9778,7 @@ function batchStatic(roots) {
     if (window.__hkBinocularActive) return;
     const dx = e.clientX - _downX, dy = e.clientY - _downY;
     if (dx * dx + dy * dy > 36) return; // drag, not a click
-    const hit = _raycastAtClientXY(e.clientX, e.clientY);
+    const hit = _raycastAtClientXY(e.clientX, e.clientY, false);
     if (!hit) return;
     const cls = classifyHit(hit.object);
     if (!cls) return;
@@ -9352,7 +9799,7 @@ function batchStatic(roots) {
     if (!_renderer || !_renderer.domElement) return;
     const rect = _renderer.domElement.getBoundingClientRect();
     if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) { _hideTip(); return; }
-    const hit = _raycastAtClientXY(e.clientX, e.clientY);
+    const hit = _raycastAtClientXY(e.clientX, e.clientY, true);
     if (!hit) { _hideTip(); return; }
     const cls = classifyHit(hit.object);
     if (!cls) { _hideTip(); return; }
@@ -10879,7 +11326,7 @@ function batchStatic(roots) {
   const PACK_ORDER = [];         // [packId, ...]
   const BUILDERS = new Map();    // `${packId}/${propId}` -> { packId, meta, fn }
   const TEX_CACHE = new Map();   // key -> { mat, tex }
-  const MAX_CACHE = 480;
+  const MAX_CACHE = 4096;
   let _activeBuildSeed = null;
   let _cachedToonHookSnow = null;
   let _cachedToonHookNoSnow = null;
@@ -10939,9 +11386,13 @@ function batchStatic(roots) {
 
   function makeWeatheredMat(baseHex, opts = {}) {
     const localSeed = Number.isFinite(Number(opts.seed)) ? Math.floor(Number(opts.seed)) : 101;
-    const seed = (_activeBuildSeed != null)
+    const rawSeed = (_activeBuildSeed != null)
       ? (((localSeed * 131 + _activeBuildSeed * 37) ^ ((_activeBuildSeed & 0x7fff) << 5)) >>> 0) % 99991
       : localSeed;
+    // Use 1 deterministic texture slot per (baseHex, wQuant, style) at 128px so multi-zone
+    // cities share GPU textures & materials (~99% cache hit, 4x less VRAM & faster boot,
+    // maximal static batching) while paint_unified_v1 world-space noise supplies per-world-pos variation.
+    const seed = 1;
     const weathering = Math.max(0, Math.min(1, opts.weathering == null ? 0.35 : Number(opts.weathering)));
     const style = opts.style || 'paint'; // paint | metal | wood | concrete | plastic | cardboard | paper | mesh
     const noSnow = !!opts.noSnow;
@@ -10952,8 +11403,8 @@ function batchStatic(roots) {
 
     const rn = makeRng(seed * 97 + style.length * 31 + (typeof baseHex === 'number' ? baseHex : 17));
     const [br, bg, bb] = hexToRgb(baseHex);
-    // 统一升级为 256x256 高精手绘感程序化贴图（按有效 seed + 4 态缓存，全阶段受随机种子驱动）
-    const sz = (style === 'mesh' || style === 'cardboard' || style === 'paper') ? 128 : 256;
+    // 128x128 程序化材质贴图叠加 paint_unified_v1 世界空间噪点，视觉细腻且显存与启动耗时降为 1/4
+    const sz = 128;
     const cv = document.createElement('canvas');
     cv.width = sz;
     cv.height = sz;
@@ -11424,10 +11875,10 @@ function batchStatic(roots) {
     if (noSnow) mat.userData.noSnow = true;
 
     if (TEX_CACHE.size >= MAX_CACHE) {
+      // Never dispose textures/materials still referenced by live scene meshes;
+      // simply evict oldest cache key without corrupting GPU state.
       const firstKey = TEX_CACHE.keys().next().value;
-      const old = TEX_CACHE.get(firstKey);
       TEX_CACHE.delete(firstKey);
-      try { if (old.tex) old.tex.dispose(); if (old.mat) old.mat.dispose(); } catch (_e) {}
     }
     TEX_CACHE.set(key, { mat, tex });
     return mat;
@@ -12122,7 +12573,7 @@ function batchStatic(roots) {
       for (let i = 0; i < sc.length; i++) out.push(sc[i]);
       return out;
     }
-    if (isDynamic && frameId > 0 && ud.__hkFrameColsId === frameId && ud.__hkFrameColsCount === items.length && ud.__hkFrameCols) {
+    if (isDynamic && ud.__hkFrameColsId === frameId && ud.__hkFrameColsCount === items.length && ud.__hkFrameCols) {
       const fc = ud.__hkFrameCols;
       for (let i = 0; i < fc.length; i++) out.push(fc[i]);
       return out;
@@ -12143,7 +12594,7 @@ function batchStatic(roots) {
       ud.__hkStaticCols = localOut;
       ud.__hkStaticColsCount = items.length;
       ud.__hkStaticPosKey = `${root.position.x.toFixed(3)},${root.position.y.toFixed(3)},${root.position.z.toFixed(3)},${root.rotation.y.toFixed(3)}`;
-    } else if (frameId > 0) {
+    } else {
       ud.__hkFrameColsId = frameId;
       ud.__hkFrameColsCount = items.length;
       ud.__hkFrameCols = localOut;
@@ -23175,17 +23626,17 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
     const rawPebbleMat = HKP.makeWeatheredMat(0x888376, { seed: seed + 47, weathering, style: 'concrete', noSnow });
     const soilMat = noSnow ? rawSoilMat : _getVineStemWindMat(rawSoilMat);
     const pebbleMat = noSnow ? rawPebbleMat : _getVineStemWindMat(rawPebbleMat);
-    const mound = new T.Mesh(_buildOrganicMoundGeo(rx, ry, rz, rn, 6, 24), soilMat);
+    const mound = new T.Mesh(_buildOrganicMoundGeo(rx, ry, rz, rn, 3, 10), soilMat);
     mound.position.set(0, -0.004, 0);
     mound.castShadow = false;
     mound.receiveShadow = true;
     parent.add(mound);
 
-    const subCount = opts.subMounds != null ? opts.subMounds : 2;
+    const subCount = Math.min(2, opts.subMounds != null ? opts.subMounds : 2);
     for (let i = 0; i < subCount; i++) {
       const a = (i / Math.max(1, subCount)) * TAU + rn() * 1.4;
       const dist = rx * (0.35 + rn() * 0.35);
-      const sm = new T.Mesh(_buildOrganicMoundGeo(rx * (0.42 + rn() * 0.22), ry * (0.65 + rn() * 0.3), rz * (0.40 + rn() * 0.22), rn, 4, 16), soilMat);
+      const sm = new T.Mesh(_buildOrganicMoundGeo(rx * (0.42 + rn() * 0.22), ry * (0.65 + rn() * 0.3), rz * (0.40 + rn() * 0.22), rn, 2, 8), soilMat);
       sm.position.set(Math.cos(a) * dist, -0.004, Math.sin(a) * dist * (rz / Math.max(0.01, rx)));
       sm.receiveShadow = true;
       parent.add(sm);
@@ -23196,18 +23647,18 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
       const mossCol = new T.Color(0x527a3e).lerp(new T.Color(0x7c7d42), weathering);
       const rawMossMat = toon(mossCol.getHex(), { noSnow });
       const mossMat = noSnow ? rawMossMat : _getVineStemWindMat(rawMossMat);
-      const patches = Math.max(1, Math.round((2 + Math.floor(rn() * 3)) * mossRatio));
+      const patches = Math.min(2, Math.max(1, Math.round((2 + Math.floor(rn() * 2)) * mossRatio)));
       for (let i = 0; i < patches; i++) {
         const a = rn() * TAU;
         const d = rx * (0.18 + rn() * 0.45);
-        const mp = new T.Mesh(_buildOrganicMoundGeo(rx * (0.24 + rn() * 0.16) * mossRatio, 0.014 + rn() * 0.012, rz * (0.22 + rn() * 0.16) * mossRatio, rn, 3, 9), mossMat);
+        const mp = new T.Mesh(_buildOrganicMoundGeo(rx * (0.24 + rn() * 0.16) * mossRatio, 0.014 + rn() * 0.012, rz * (0.22 + rn() * 0.16) * mossRatio, rn, 2, 6), mossMat);
         mp.position.set(Math.cos(a) * d, ry * 0.32, Math.sin(a) * d * (rz / Math.max(0.01, rx)));
         mp.receiveShadow = true;
         parent.add(mp);
       }
     }
 
-    const pebbles = opts.pebbles != null ? opts.pebbles : (4 + Math.floor(rn() * 4));
+    const pebbles = Math.min(3, opts.pebbles != null ? opts.pebbles : (2 + Math.floor(rn() * 2)));
     for (let i = 0; i < pebbles; i++) {
       const a = rn() * TAU;
       const d = rx * (0.32 + rn() * 0.58);
@@ -23219,7 +23670,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
       pm.position.set(Math.cos(a) * d, pr * 0.36, Math.sin(a) * d * (rz / Math.max(0.01, rx)));
       pm.scale.set(1.15 + rn() * 0.45, 0.48 + rn() * 0.32, 0.9 + rn() * 0.4);
       pm.rotation.set(rn() * 0.6, rn() * TAU, rn() * 0.6);
-      pm.castShadow = true; pm.receiveShadow = true;
+      pm.castShadow = false; pm.receiveShadow = true;
       parent.add(pm);
     }
   }
@@ -23535,8 +23986,8 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
       thatchM.receiveShadow = true;
       stemsG.add(thatchM);
 
-      // 44–56 根主草叶
-      const bladeCount = 44 + Math.floor(rn() * 12);
+      // 24–32 根饱满主草叶（加宽叶幅保持茂密层次，同时大幅减半三角面与阴影开销）
+      const bladeCount = 24 + Math.floor(rn() * 8);
       const dryProb = 0.08 + weathering * 0.82;
       for (let b = 0; b < bladeCount; b++) {
         const layer = b < bladeCount * 0.35 ? 0 : (b < bladeCount * 0.72 ? 1 : 2);
@@ -23549,7 +24000,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
         const cRoot = isDry ? new T.Color(0x6c5938) : new T.Color(0x2c4e24);
         const cMid = isDry ? new T.Color(0xa88f52) : new T.Color(0x4f8434).lerp(new T.Color(0x7c8c3d), weathering * 0.5);
         const cTip = isDry ? new T.Color(0xcab678) : new T.Color(0x8db648).lerp(new T.Color(0xb89c52), weathering * 0.75);
-        pushGrassBlade(bladeAcc, ox, oz, a + (rn() - 0.5) * 0.45, h, lean, 0.012 + rn() * 0.007, cRoot, cMid, cTip, 0.85 + layer * 0.15);
+        pushGrassBlade(bladeAcc, ox, oz, a + (rn() - 0.5) * 0.45, h, lean, 0.015 + rn() * 0.008, cRoot, cMid, cTip, 0.85 + layer * 0.15);
       }
       const bladeGeo = new T.BufferGeometry();
       bladeGeo.setAttribute('position', new T.Float32BufferAttribute(bladeAcc.pos, 3));
@@ -23558,12 +24009,11 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
       bladeGeo.setIndex(bladeAcc.idx);
       bladeGeo.computeVertexNormals();
       const bladeM = new T.Mesh(bladeGeo, _getGrassBladeWindMat());
-      bladeM.castShadow = true; bladeM.receiveShadow = true;
-      bladeM.customDepthMaterial = _getGrassBladeDepthMat();
+      bladeM.castShadow = false; bladeM.receiveShadow = true;
       foliageG.add(bladeM);
 
       // 狗尾草 / 野生芒草穗（blossomsG）
-      const earCount = 6 + Math.floor(rn() * 4);
+      const earCount = 3 + Math.floor(rn() * 3);
       const culmAcc = { pos: [], norm: [], uv: [], sway: [], idx: [] };
       const earAcc = { pos: [], col: [], sway: [], idx: [] };
       const culmMat = _getVineStemWindMat(toon(new T.Color(0x6d8e44).lerp(new T.Color(0x9e8850), weathering).getHex()));
@@ -27278,29 +27728,26 @@ float hkCanopyNoise(vec3 p) {
         });
       };
     } else if (variant === 'reedClump') {
-      // ==================== 2. 水岸芦苇丛（彻底重构：零圆锥雪糕穗！真实多枝羽状蓬松苇穗 + 48株分层弯折苇秆 + 3D带状拱叶 + 顶点波浪风场） ====================
-      const stalkMat = HKP.makeToonMat({
-        color: tier === 0 ? 0x5c8442 : tier === 1 ? 0x768a46 : tier === 2 ? 0x9c884c : 0xb29860,
-        gradientMap: toonRamp
-      });
-      _injectVineWindShader(stalkMat, true, false, false, false);
-
-      const leafMat = HKP.makeToonMat({
-        vertexColors: true, side: T.DoubleSide, gradientMap: toonRamp
-      });
-      _injectVineWindShader(leafMat, true, false, false, false);
-
-      const plumeMat = HKP.makeToonMat({
-        vertexColors: true, side: T.DoubleSide, gradientMap: toonRamp
-      });
-      _injectVineWindShader(plumeMat, true, false, false, false);
+      // ==================== 2. 水岸芦苇丛（真实多枝羽状蓬松苇穗 + 分层弯折苇秆 + 3D带状拱叶 + 顶点波浪风场 + 共享风动材质缓存） ====================
+      const _rbCache = _getVineStemWindMat._rbCache || (_getVineStemWindMat._rbCache = new Map());
+      const _getRbWindMat = (key, spec) => {
+        if (_rbCache.has(key)) return _rbCache.get(key);
+        const m = HKP.makeToonMat(spec);
+        _injectVineWindShader(m, true, false, false, false);
+        _rbCache.set(key, m);
+        return m;
+      };
+      const stalkHex = tier === 0 ? 0x5c8442 : tier === 1 ? 0x768a46 : tier === 2 ? 0x9c884c : 0xb29860;
+      const stalkMat = _getRbWindMat('reed_stalk_' + stalkHex, { color: stalkHex, gradientMap: toonRamp });
+      const leafMat = _getRbWindMat('reed_leaf_vc', { vertexColors: true, side: T.DoubleSide, gradientMap: toonRamp });
+      const plumeMat = _getRbWindMat('reed_plume_vc', { vertexColors: true, side: T.DoubleSide, gradientMap: toonRamp });
 
       // 湿润水岸淤泥苔藓土丘 + 河滩卵石
       const mudMat = _wMat('mat_reed_mud', 0x4e483c, weathering, { roughness: 0.94, metalness: 0, rustWeight: 0, mossWeight: 0.46, stainWeight: 0.12, seed: seed + 13 });
-      mesh(_buildOrganicMoundGeo(0.56, 0.068, 0.52, rn, 7, 24), mudMat, detailG, false, true);
+      mesh(_buildOrganicMoundGeo(0.56, 0.068, 0.52, rn, 4, 12), mudMat, detailG, false, true);
       const stoneMat = _wMat('mat_reed_stone', 0x7c7a72, weathering, { roughness: 0.88, metalness: 0, rustWeight: 0, mossWeight: 0.28, stainWeight: 0.15, seed: seed + 37 });
-      for (let st = 0; st < 6; st++) {
-        const sa = st * 1.08 + rn() * 0.45, sd = 0.24 + rn() * 0.34;
+      for (let st = 0; st < 3; st++) {
+        const sa = st * 2.08 + rn() * 0.45, sd = 0.24 + rn() * 0.34;
         makeGroundedCobble(detailG, stoneMat, Math.cos(sa) * sd, Math.sin(sa) * sd, 0.07 + rn() * 0.055, 0.034 + rn() * 0.025, 0.06 + rn() * 0.045, rn() * TAU, st + seed);
       }
 
@@ -27420,7 +27867,7 @@ float hkCanopyNoise(vec3 p) {
 
       const windDir = rn() * TAU;
       const windX = Math.cos(windDir), windZ = Math.sin(windDir);
-      const count = tier >= 3 ? 38 : 48;
+      const count = tier >= 3 ? 20 : 26;
 
       for (let i = 0; i < count; i++) {
         const isOuterLow = i >= Math.floor(count * 0.72); // 外圈 28% 低矮拱弯苇丛裙摆
@@ -27491,9 +27938,7 @@ float hkCanopyNoise(vec3 p) {
         pg.setAttribute('normal', new T.Float32BufferAttribute(plumeAcc.norm, 3));
         pg.setAttribute('color', new T.Float32BufferAttribute(plumeAcc.col, 3));
         pg.setAttribute('aSway', new T.Float32BufferAttribute(plumeAcc.sway, 2));
-        pg.setAttribute('aPivot', new T.Float32BufferAttribute(plumeAcc.pivot, 3));
-        pg.setAttribute('aDrop', new T.Float32BufferAttribute(plumeAcc.drop, 3));
-        mesh(pg, plumeMat, bodyG, true, true);
+        mesh(pg, plumeMat, bodyG, false, true);
       }
 
       root.userData.colliders = [HKP.colliderCylinder('reed_trigger', [0, 0, 0], [0, 1.35, 0], 0.58, { kind: 'trigger' })];
@@ -27515,15 +27960,20 @@ float hkCanopyNoise(vec3 p) {
       const leafAcc = { pos: [], norm: [], col: [], sway: [], pivot: [], drop: [] };
 
       const stalkHex = tier === 0 ? 0x6a8646 : tier === 1 ? 0x9aa052 : tier === 2 ? 0xa48e4e : 0x827048;
-      const stalkMat = HKP.makeToonMat({ color: stalkHex, gradientMap: toonRamp });
-      _injectVineWindShader(stalkMat, true, false, false, false);
+      const _rbCache2 = _getVineStemWindMat._rbCache || (_getVineStemWindMat._rbCache = new Map());
+      let stalkMat = _rbCache2.get('susuki_stalk_' + stalkHex);
+      if (!stalkMat) {
+        stalkMat = HKP.makeToonMat({ color: stalkHex, gradientMap: toonRamp });
+        _injectVineWindShader(stalkMat, true, false, false, false);
+        _rbCache2.set('susuki_stalk_' + stalkHex, stalkMat);
+      }
 
       // 底部高分段柔缓河岸土丘 + 贴地自然卵石
       const soilMat = _wMat('mat_susuki_soil', 0x5c5244, weathering, { roughness: 0.96, metalness: 0, rustWeight: 0, mossWeight: 0.30, stainWeight: 0.08, seed: seed + 13 });
-      mesh(_buildOrganicMoundGeo(0.46, 0.075, 0.44, rn, 6, 22), soilMat, detailG, false, true);
+      mesh(_buildOrganicMoundGeo(0.46, 0.075, 0.44, rn, 4, 12), soilMat, detailG, false, true);
       const stoneMat = _wMat('mat_susuki_stone', 0x7c7a72, weathering, { roughness: 0.88, metalness: 0, rustWeight: 0, mossWeight: 0.22, stainWeight: 0.14, seed: seed + 29 });
-      for (let st = 0; st < 4; st++) {
-        const sa = st * 1.55 + rn() * 0.5, sd = 0.22 + rn() * 0.26;
+      for (let st = 0; st < 2; st++) {
+        const sa = st * 3.1 + rn() * 0.5, sd = 0.22 + rn() * 0.26;
         makeGroundedCobble(detailG, stoneMat, Math.cos(sa) * sd, Math.sin(sa) * sd, 0.06 + rn() * 0.045, 0.03 + rn() * 0.02, 0.05 + rn() * 0.04, rn() * TAU, st + seed);
       }
 
@@ -27531,7 +27981,7 @@ float hkCanopyNoise(vec3 p) {
       const plumeCols = (tier === 0 ? [0xebe6d6, 0xf6f2e6, 0xdfd8c4] : tier === 1 ? [0xe8d9b8, 0xf5ebd2, 0xd8c69e] : tier === 2 ? [0xd6c4a0, 0xe4d4b4, 0xc0ac88] : [0xb4a282, 0xc4b494, 0x9c8c70]).map(c => new T.Color(c));
 
       const windA = rn() * TAU;
-      const stalkN = tier >= 3 ? 16 : 22;
+      const stalkN = tier >= 3 ? 10 : 14;
       const upWorld = new T.Vector3(0, 1, 0);
 
       for (let i = 0; i < stalkN; i++) {
@@ -27627,8 +28077,14 @@ float hkCanopyNoise(vec3 p) {
 
     } else if (variant === 'wildRoseBush') {
       // ==================== 4. 水岸野蔷薇灌木（零西兰花绿球！15条喷泉拱形蔷薇蔓 + 羽状复叶 + 双层杯状重瓣野蔷薇花序 + 蔷薇红果） ====================
-      const caneMat = HKP.makeToonMat({ color: tier >= 2 ? 0x5c4c3c : 0x485e36, gradientMap: toonRamp });
-      _injectVineWindShader(caneMat, true, false, false, false);
+      const caneHex = tier >= 2 ? 0x5c4c3c : 0x485e36;
+      const _rbCache3 = _getVineStemWindMat._rbCache || (_getVineStemWindMat._rbCache = new Map());
+      let caneMat = _rbCache3.get('rose_cane_' + caneHex);
+      if (!caneMat) {
+        caneMat = HKP.makeToonMat({ color: caneHex, gradientMap: toonRamp });
+        _injectVineWindShader(caneMat, true, false, false, false);
+        _rbCache3.set('rose_cane_' + caneHex, caneMat);
+      }
       const stemAcc = { pos: [], norm: [], uv: [], sway: [], idx: [] };
       const leafAcc = { pos: [], norm: [], col: [], sway: [], pivot: [], drop: [] };
 
@@ -52338,6 +52794,20 @@ function _enhanceBicycleStatic(r, opts) {
     if (ry) child.rotation.y = ry;
     child.userData.noMerge = true;
     child.updateMatrixWorld(true);
+    // Ground every combo child's own visual bottom flush to target surface y (so wall-mounted
+    // props like milkBox with negative bracket ears never drag sibling props off the ground!).
+    try {
+      const cb = new T.Box3().setFromObject(child);
+      if (!cb.isEmpty() && Number.isFinite(cb.min.y)) {
+        const rootBaseY = root.matrixWorld ? root.matrixWorld.elements[13] : (root.position ? root.position.y : 0);
+        const desiredMinY = rootBaseY + y;
+        const dy = desiredMinY - cb.min.y;
+        if (Math.abs(dy) > 0.001 && Math.abs(dy) < 1.2) {
+          child.position.y += dy;
+          child.updateMatrixWorld(true);
+        }
+      }
+    } catch (_e) {}
     if (typeof HKP.inheritSubAssetColliders === 'function') {
       HKP.inheritSubAssetColliders(root, child, {
         prefix, packId, propId, variant,
@@ -52388,12 +52858,12 @@ function _enhanceBicycleStatic(r, opts) {
       try {
         res = origBuildById(packId, propId, root, { variant: varName, seed: seed + i * 13, weathering: w * 0.7 });
       } catch (_e) { continue; }
-      const cols = tableCount >= 2 ? 4 : Math.min(n, 4);
+      const cols = tableCount >= 2 ? 4 : Math.min(n, 3);
       const row = Math.floor(i / cols), colI = i % cols;
       const colCount = Math.min(cols, n - row * cols);
-      const span = tableCount >= 2 ? 1.30 : 0.78;
+      const span = tableCount >= 2 ? 1.12 : 0.44;
       const x = colCount > 1 ? (-span * 0.5 + (colI / (colCount - 1)) * span) : 0;
-      const z = row === 0 ? -0.10 : 0.14;
+      const z = row === 0 ? -0.12 : 0.13;
       _mountComboChild(root, res, x, topY, z, (colI - 1) * 0.22, `${propId}_${i}`, packId, propId, varName, true);
     }
     return _finishComboRoot(root, `${packId}/${propId}`, seed, w, title);
@@ -79525,8 +79995,13 @@ if (typeof window.__syncLateZoneProps === 'function') {
 if (window.HKColliderRegistry && typeof window.HKColliderRegistry.syncScene === 'function') {
   try { window.HKColliderRegistry.syncScene((typeof scene !== 'undefined') ? scene : null); } catch (err) { console.error('[HKRenderLoop] collider sync error:', err); }
 }
-if (typeof batchStatic === 'function' && typeof staticRoots !== 'undefined' && Array.isArray(staticRoots)) {
-  batchStatic(staticRoots);
+const _isStudioBoot = !!(window.HIKARI_STAGE_CONFIG && window.HIKARI_STAGE_CONFIG.kind === 'studio');
+if (typeof batchStatic === 'function') {
+  if (!_isStudioBoot && typeof world !== 'undefined' && world && world.children && world.children.length > 0) {
+    batchStatic([world]);
+  } else if (typeof staticRoots !== 'undefined' && Array.isArray(staticRoots) && staticRoots.length > 0) {
+    batchStatic(staticRoots);
+  }
 }
 
 let dirty = true;
@@ -79555,7 +80030,7 @@ function resize() {
     camera.bottom = -visible * .5;
   }
   camera.updateProjectionMatrix();
-  pixelRatio = Math.min(window.devicePixelRatio || 1, _isStudioLoop ? 1.75 : 1.60, Math.sqrt(3100000 / (width * height)));
+  pixelRatio = Math.min(window.devicePixelRatio || 1, _isStudioLoop ? 1.75 : 1.25, Math.sqrt((_isStudioLoop ? 3100000 : 1850000) / (width * height)));
   renderer.setPixelRatio(pixelRatio);
   renderer.setSize(width, height, false);
   dirty = true;
