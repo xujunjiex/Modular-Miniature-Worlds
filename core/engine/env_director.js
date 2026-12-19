@@ -325,6 +325,7 @@
   };
 
   const _registered = new Set();
+  const _recByLight = new WeakMap();
   let _records = [];
   let _activeScene = null;
   let _lastCollectAt = -Infinity;
@@ -366,17 +367,33 @@
       if (!o.isPointLight && !o.isSpotLight) return;
       if (o.decay != null && o.decay < 1.5) stats.lowDecayLights++;
       const initial = Number(o.intensity) || 0;
-      _records.push({
-        light: o,
-        targetIntensity: initial,
-        lastApplied: initial,
-        weight: initial > 0.001 ? 1.0 : 0.0,
-        inBand: false,
-        isFlashlight: o === flash,
-        distSq: 0,
-        pos: TT ? new TT.Vector3() : { x: 0, y: 0, z: 0 },
-      });
+      let rec = _recByLight.get(o);
+      if (!rec) {
+        rec = {
+          light: o,
+          targetIntensity: initial,
+          lastApplied: initial,
+          weight: initial > 0.001 ? 1.0 : 0.0,
+          inBand: false,
+          isFlashlight: o === flash,
+          distSq: 0,
+          pos: TT ? new TT.Vector3() : { x: 0, y: 0, z: 0 },
+        };
+        _recByLight.set(o, rec);
+      } else {
+        rec.isFlashlight = (o === flash);
+      }
+      _records.push(rec);
     });
+    // In full/zone world scenes (>4 local lights), only the global sun DirectionalLight
+    // casts shadows: disabling local SpotLight/PointLight castShadow avoids compiling
+    // NUM_SPOT_LIGHT_SHADOWS into every D3D11/WebGL shader and skips redundant shadow passes.
+    if (stats.mode === 'world' && _records.length > 4) {
+      for (let i = 0; i < _records.length; i++) {
+        const L = _records[i].light;
+        if (L && L.castShadow) L.castShadow = false;
+      }
+    }
     stats.totalLocalLights = _records.length;
     stats.initialized = true;
     _lastCollectAt = _nowMs();
@@ -415,7 +432,8 @@
   function tick(dt, activeCam, opts) {
     const cdt = Math.min(0.1, Math.max(0.001, Number(dt) || 0.016));
     const now = _nowMs();
-    if (!_activeScene || now - _lastCollectAt > 350) collectLocalLights();
+    const collectPeriod = (stats.mode === 'studio') ? 500 : 10000;
+    if (!_activeScene || now - _lastCollectAt > collectPeriod) collectLocalLights();
     if (!_records.length) {
       stats.activeCount = 0;
       stats.activeLocalLights = 0;
@@ -443,6 +461,7 @@
         }
         rec.lastApplied = rec.targetIntensity;
         L.intensity = rec.targetIntensity;
+        if (stats.mode === 'world') L.visible = rec.targetIntensity > 0.001;
         continue;
       }
       if (typeof L.getWorldPosition === 'function' && rec.pos && rec.pos.set) L.getWorldPosition(rec.pos);
@@ -486,6 +505,7 @@
       rec.weight = nextW;
       rec.lastApplied = nextI;
       rec.light.intensity = nextI;
+      if (stats.mode === 'world') rec.light.visible = (nextI > 0.001);
       if (nextI > 0.001) activeCount++;
     }
 
@@ -495,6 +515,7 @@
         const rec = _records[i];
         if (!rec.isFlashlight && !chosen.has(i) && rec.light && rec.light.intensity > 0.001) {
           rec.light.intensity = 0;
+          if (stats.mode === 'world') rec.light.visible = false;
           rec.lastApplied = 0;
           rec.weight = 0;
           excess--;

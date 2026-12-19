@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light">
-  <title>被自然收回的ひかり坂街区 · 北侧水岸与跨河铁桥（白模审查版）</title>
+  <title>光坂町 Hikarizaka · 模块化微缩世界</title>
   <style>
     html, body, main { margin: 0; width: 100%; height: 100%; overflow: hidden; }
     body {
@@ -220,9 +220,23 @@
     main { position: relative; isolation: isolate; }
     canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
     canvas:active { cursor: grabbing; }
+    #hkBootVeil {
+      position: fixed; inset: 0; z-index: 90;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+      background: radial-gradient(ellipse at 44% 35%, rgba(255,252,240,0.96) 0%, rgba(235,240,224,0.95) 60%, rgba(203,222,208,0.94) 100%);
+      color: #263c35; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      transition: opacity 0.35s ease; pointer-events: none;
+    }
+    #hkBootVeil.done { opacity: 0; visibility: hidden; }
+    #hkBootVeil .bv-title { font-size: 16px; font-weight: 800; letter-spacing: 0.04em; }
+    #hkBootVeil .bv-sub { font-size: 12.5px; opacity: 0.78; }
   </style>
 </head>
 <body>
+  <div id="hkBootVeil" aria-live="polite">
+    <div class="bv-title">🌿 正在构建光坂町微缩世界…</div>
+    <div class="bv-sub" id="hkBootSub">首次加载正在初始化 3D 场景与着色器，请稍候</div>
+  </div>
   <main id="street" aria-label="被自然收回的ひかり坂街区。拖动旋转，滚轮缩放，右键拖动平移。"></main>
   <aside class="hud" id="mainHudAside" aria-label="街区视角与时段控制">
     <div id="hudRestoreWrap" class="hud-topbar">
@@ -230,10 +244,50 @@
     </div>
     <div class="hud-topbar">
       <div class="clock-readout" id="clockReadout" style="font-size:11.5px;white-space:nowrap;">Day 1 · 13:30 ☀️ 白昼</div>
+      <a class="hud-btn" id="studioNavBtn" href="/studio" style="text-decoration:none;white-space:nowrap;" title="打开公共资产库独立 3D 工坊">📦 资产库</a>
+      <select class="hud-btn" id="zoneSwitchSelect" style="display:none;white-space:nowrap;max-width:148px;" title="实时切换全城或单区预览"></select>
       <button class="hud-btn" id="colliderVisBtn" style="white-space:nowrap;" title="可视化全部物体碰撞盒 (快捷键 B)">🔲 碰撞盒(B)</button>
       <button class="hud-btn" id="hudDrawerToggle" style="white-space:nowrap;" aria-expanded="false">⚙️ 场景控制 ▾</button>
       <button class="hud-btn" id="hudHideBtn" title="隐藏全部 UI (H)" style="padding:4px 7px;">👁</button>
     </div>
+    <script>
+      (function () {
+        var btn = document.getElementById('studioNavBtn');
+        if (btn && location.protocol === 'file:') btn.setAttribute('href', 'prop_studio_all.html');
+        window.addEventListener('DOMContentLoaded', function () {
+          var sel = document.getElementById('zoneSwitchSelect');
+          var ctx = window.WORLD_CONTEXT;
+          if (!sel || !window.HIKARI_LOCAL_DEV || !ctx || !Array.isArray(ctx.zones)) return;
+          var q = new URLSearchParams(location.search).get('zones') || '';
+          sel.innerHTML = '';
+          var optAll = document.createElement('option');
+          optAll.value = '';
+          optAll.textContent = '🗺️ 全城 8 区';
+          if (!q) optAll.selected = true;
+          sel.appendChild(optAll);
+          ctx.zones.forEach(function (z) {
+            if (!z || !z.id) return;
+            var o = document.createElement('option');
+            o.value = z.id;
+            o.textContent = (z.num ? z.num + ' · ' : '') + (z.name || z.id);
+            if (q === z.id) o.selected = true;
+            sel.appendChild(o);
+          });
+          sel.style.display = 'inline-block';
+          sel.addEventListener('change', function () {
+            location.href = sel.value ? ('/?zones=' + encodeURIComponent(sel.value)) : '/';
+          });
+        });
+        function _hideVeil() {
+          var v = document.getElementById('hkBootVeil');
+          if (v && !v.classList.contains('done')) v.classList.add('done');
+        }
+        window.addEventListener('DOMContentLoaded', function () {
+          requestAnimationFrame(function () { requestAnimationFrame(_hideVeil); });
+        });
+        setTimeout(_hideVeil, 25000);
+      })();
+    </script>
     <div class="hud-drawer" id="hudDrawerBody">
       <div class="hud-sec-title">⏱️ 时间 &amp; 天气</div>
       <div class="hud-panel time-panel" id="timeClockPanel">

@@ -21,8 +21,13 @@ if (typeof window.__syncLateZoneProps === 'function') {
 if (window.HKColliderRegistry && typeof window.HKColliderRegistry.syncScene === 'function') {
   try { window.HKColliderRegistry.syncScene((typeof scene !== 'undefined') ? scene : null); } catch (err) { console.error('[HKRenderLoop] collider sync error:', err); }
 }
-if (typeof batchStatic === 'function' && typeof staticRoots !== 'undefined' && Array.isArray(staticRoots)) {
-  batchStatic(staticRoots);
+const _isStudioBoot = !!(window.HIKARI_STAGE_CONFIG && window.HIKARI_STAGE_CONFIG.kind === 'studio');
+if (typeof batchStatic === 'function') {
+  if (!_isStudioBoot && typeof world !== 'undefined' && world && world.children && world.children.length > 0) {
+    batchStatic([world]);
+  } else if (typeof staticRoots !== 'undefined' && Array.isArray(staticRoots) && staticRoots.length > 0) {
+    batchStatic(staticRoots);
+  }
 }
 
 let dirty = true;
@@ -51,7 +56,7 @@ function resize() {
     camera.bottom = -visible * .5;
   }
   camera.updateProjectionMatrix();
-  pixelRatio = Math.min(window.devicePixelRatio || 1, _isStudioLoop ? 1.75 : 1.60, Math.sqrt(3100000 / (width * height)));
+  pixelRatio = Math.min(window.devicePixelRatio || 1, _isStudioLoop ? 1.75 : 1.25, Math.sqrt((_isStudioLoop ? 3100000 : 1850000) / (width * height)));
   renderer.setPixelRatio(pixelRatio);
   renderer.setSize(width, height, false);
   dirty = true;

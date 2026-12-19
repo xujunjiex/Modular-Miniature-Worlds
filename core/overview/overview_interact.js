@@ -140,9 +140,10 @@
     const targetId = String(id);
     const entry = Object.assign({ id: targetId, label: targetId, enabled: true }, spec || {});
     clickTargets.set(targetId, entry);
-    return () => clickTargets.delete(targetId);
+    _invalidateHoverCache();
+    return () => { clickTargets.delete(targetId); _invalidateHoverCache(); };
   }
-  function unregisterClickTarget(id) { return clickTargets.delete(String(id)); }
+  function unregisterClickTarget(id) { _invalidateHoverCache(); return clickTargets.delete(String(id)); }
 
   function _findRegisteredByObject(obj) {
     if (!obj || !clickTargets.size) return null;
@@ -408,7 +409,47 @@
     return _raycaster;
   }
 
-  function _raycastAtClientXY(clientX, clientY) {
+  let _hoverTargets = null, _hoverTargetsAt = 0;
+  function _invalidateHoverCache() { _hoverTargets = null; }
+  function _getHoverTargets() {
+    const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    if (_hoverTargets && now - _hoverTargetsAt < 2500) return _hoverTargets;
+    const set = new Set();
+    const lc = window.HKRuntime && window.HKRuntime.lifecycle;
+    const propsList = (lc && typeof lc.listProps === 'function') ? lc.listProps() : null;
+    if (Array.isArray(propsList)) {
+      for (let i = 0; i < propsList.length; i++) {
+        const r = propsList[i];
+        const ud = r && r.userData;
+        if (!ud) continue;
+        if (ud.electronic || ud.electronicInteract || (Array.isArray(ud.interactables) && ud.interactables.length > 0)) {
+          set.add(r);
+        }
+      }
+    } else if (Array.isArray(window.__HIKARI_PROP_COLLIDER_ROOTS)) {
+      for (let i = 0; i < window.__HIKARI_PROP_COLLIDER_ROOTS.length; i++) {
+        const r = window.__HIKARI_PROP_COLLIDER_ROOTS[i];
+        const ud = r && r.userData;
+        if (ud && (ud.electronic || ud.electronicInteract || (Array.isArray(ud.interactables) && ud.interactables.length > 0))) {
+          set.add(r);
+        }
+      }
+    }
+    for (const entry of clickTargets.values()) {
+      if (!entry || entry.enabled === false) continue;
+      if (entry.object) set.add(entry.object);
+      if (entry.mesh) set.add(entry.mesh);
+      if (Array.isArray(entry.objects)) for (let i = 0; i < entry.objects.length; i++) if (entry.objects[i]) set.add(entry.objects[i]);
+      if (Array.isArray(entry.meshes)) for (let i = 0; i < entry.meshes.length; i++) if (entry.meshes[i]) set.add(entry.meshes[i]);
+    }
+    const wv3 = window.__HIKARI_WILDLIFE_V3__;
+    if (wv3 && wv3.wildlifeRoot) set.add(wv3.wildlifeRoot);
+    _hoverTargets = Array.from(set);
+    _hoverTargetsAt = now;
+    return _hoverTargets;
+  }
+
+  function _raycastAtClientXY(clientX, clientY, interactiveOnly) {
     if (!_renderer || !_camera || !_scene) return null;
     const dom = _renderer.domElement;
     if (!dom || typeof dom.getBoundingClientRect !== 'function') return null;
@@ -421,8 +462,10 @@
     rc.near = 0.05;
     rc.far = 400;
     rc.setFromCamera(_ndc, _camera);
+    const targets = (interactiveOnly && !_isStudio) ? _getHoverTargets() : _scene.children;
+    if (!targets || !targets.length) return null;
     let hits = [];
-    try { hits = rc.intersectObjects(_scene.children, true) || []; } catch (_e) { return null; }
+    try { hits = rc.intersectObjects(targets, true) || []; } catch (_e) { return null; }
     for (let i = 0; i < hits.length; i++) {
       const h = hits[i];
       if (!h || !Number.isFinite(h.distance)) continue;
@@ -479,7 +522,7 @@
     if (window.__hkBinocularActive) return;
     const dx = e.clientX - _downX, dy = e.clientY - _downY;
     if (dx * dx + dy * dy > 36) return; // drag, not a click
-    const hit = _raycastAtClientXY(e.clientX, e.clientY);
+    const hit = _raycastAtClientXY(e.clientX, e.clientY, false);
     if (!hit) return;
     const cls = classifyHit(hit.object);
     if (!cls) return;
@@ -500,7 +543,7 @@
     if (!_renderer || !_renderer.domElement) return;
     const rect = _renderer.domElement.getBoundingClientRect();
     if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) { _hideTip(); return; }
-    const hit = _raycastAtClientXY(e.clientX, e.clientY);
+    const hit = _raycastAtClientXY(e.clientX, e.clientY, true);
     if (!hit) { _hideTip(); return; }
     const cls = classifyHit(hit.object);
     if (!cls) { _hideTip(); return; }

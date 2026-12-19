@@ -323,14 +323,17 @@ STUDIO_UI_JS = r"""
     lastMsg: null,
   };
 
-  if (isLocalServer) {
+  {
     const backBtn = document.createElement('a');
     backBtn.className = 'btn';
-    backBtn.href = '/';
+    backBtn.id = 'backToWorldBtn';
+    backBtn.href = isLocalServer ? '/' : 'hikarizaka_world_merged.html';
     backBtn.textContent = '🗺️ 返回主场景';
     backBtn.style.textDecoration = 'none';
     document.getElementById('envBar').prepend(backBtn);
-    document.getElementById('hint').textContent = '本地独立公共资产库展厅（60fps 独立页面 · 与主世界 100% 同源）：←/→ 快速切换资产 · 拖拽旋转滚轮缩放 · 右上角实时试昼夜与积雪';
+    if (isLocalServer) {
+      document.getElementById('hint').textContent = '本地独立公共资产库展厅（60fps 独立页面 · 与主世界 100% 同源）：←/→ 快速切换资产 · 拖拽旋转滚轮缩放 · 右上角实时试昼夜与积雪';
+    }
   }
 
   function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c])); }

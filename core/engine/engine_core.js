@@ -12,7 +12,7 @@ if (window.HIKARI_LOCAL_DEV && !T.Object3D.prototype.__hikariZoneTagged) {
     if (zid) {
       for (let i = 0; i < objs.length; i++) {
         const o = objs[i];
-        if (o && o.isObject3D) {
+        if (o && o.isObject3D && !(o.userData && o.userData.__hikariZoneId === zid)) {
           o.traverse((node) => {
             if (node.userData && !node.userData.__hikariZoneId) node.userData.__hikariZoneId = zid;
           });

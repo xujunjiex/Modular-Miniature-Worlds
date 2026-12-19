@@ -1964,17 +1964,17 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
     const rawPebbleMat = HKP.makeWeatheredMat(0x888376, { seed: seed + 47, weathering, style: 'concrete', noSnow });
     const soilMat = noSnow ? rawSoilMat : _getVineStemWindMat(rawSoilMat);
     const pebbleMat = noSnow ? rawPebbleMat : _getVineStemWindMat(rawPebbleMat);
-    const mound = new T.Mesh(_buildOrganicMoundGeo(rx, ry, rz, rn, 6, 24), soilMat);
+    const mound = new T.Mesh(_buildOrganicMoundGeo(rx, ry, rz, rn, 3, 10), soilMat);
     mound.position.set(0, -0.004, 0);
     mound.castShadow = false;
     mound.receiveShadow = true;
     parent.add(mound);
 
-    const subCount = opts.subMounds != null ? opts.subMounds : 2;
+    const subCount = Math.min(2, opts.subMounds != null ? opts.subMounds : 2);
     for (let i = 0; i < subCount; i++) {
       const a = (i / Math.max(1, subCount)) * TAU + rn() * 1.4;
       const dist = rx * (0.35 + rn() * 0.35);
-      const sm = new T.Mesh(_buildOrganicMoundGeo(rx * (0.42 + rn() * 0.22), ry * (0.65 + rn() * 0.3), rz * (0.40 + rn() * 0.22), rn, 4, 16), soilMat);
+      const sm = new T.Mesh(_buildOrganicMoundGeo(rx * (0.42 + rn() * 0.22), ry * (0.65 + rn() * 0.3), rz * (0.40 + rn() * 0.22), rn, 2, 8), soilMat);
       sm.position.set(Math.cos(a) * dist, -0.004, Math.sin(a) * dist * (rz / Math.max(0.01, rx)));
       sm.receiveShadow = true;
       parent.add(sm);
@@ -1985,18 +1985,18 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
       const mossCol = new T.Color(0x527a3e).lerp(new T.Color(0x7c7d42), weathering);
       const rawMossMat = toon(mossCol.getHex(), { noSnow });
       const mossMat = noSnow ? rawMossMat : _getVineStemWindMat(rawMossMat);
-      const patches = Math.max(1, Math.round((2 + Math.floor(rn() * 3)) * mossRatio));
+      const patches = Math.min(2, Math.max(1, Math.round((2 + Math.floor(rn() * 2)) * mossRatio)));
       for (let i = 0; i < patches; i++) {
         const a = rn() * TAU;
         const d = rx * (0.18 + rn() * 0.45);
-        const mp = new T.Mesh(_buildOrganicMoundGeo(rx * (0.24 + rn() * 0.16) * mossRatio, 0.014 + rn() * 0.012, rz * (0.22 + rn() * 0.16) * mossRatio, rn, 3, 9), mossMat);
+        const mp = new T.Mesh(_buildOrganicMoundGeo(rx * (0.24 + rn() * 0.16) * mossRatio, 0.014 + rn() * 0.012, rz * (0.22 + rn() * 0.16) * mossRatio, rn, 2, 6), mossMat);
         mp.position.set(Math.cos(a) * d, ry * 0.32, Math.sin(a) * d * (rz / Math.max(0.01, rx)));
         mp.receiveShadow = true;
         parent.add(mp);
       }
     }
 
-    const pebbles = opts.pebbles != null ? opts.pebbles : (4 + Math.floor(rn() * 4));
+    const pebbles = Math.min(3, opts.pebbles != null ? opts.pebbles : (2 + Math.floor(rn() * 2)));
     for (let i = 0; i < pebbles; i++) {
       const a = rn() * TAU;
       const d = rx * (0.32 + rn() * 0.58);
@@ -2008,7 +2008,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
       pm.position.set(Math.cos(a) * d, pr * 0.36, Math.sin(a) * d * (rz / Math.max(0.01, rx)));
       pm.scale.set(1.15 + rn() * 0.45, 0.48 + rn() * 0.32, 0.9 + rn() * 0.4);
       pm.rotation.set(rn() * 0.6, rn() * TAU, rn() * 0.6);
-      pm.castShadow = true; pm.receiveShadow = true;
+      pm.castShadow = false; pm.receiveShadow = true;
       parent.add(pm);
     }
   }
@@ -2324,8 +2324,8 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
       thatchM.receiveShadow = true;
       stemsG.add(thatchM);
 
-      // 44–56 根主草叶
-      const bladeCount = 44 + Math.floor(rn() * 12);
+      // 24–32 根饱满主草叶（加宽叶幅保持茂密层次，同时大幅减半三角面与阴影开销）
+      const bladeCount = 24 + Math.floor(rn() * 8);
       const dryProb = 0.08 + weathering * 0.82;
       for (let b = 0; b < bladeCount; b++) {
         const layer = b < bladeCount * 0.35 ? 0 : (b < bladeCount * 0.72 ? 1 : 2);
@@ -2338,7 +2338,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
         const cRoot = isDry ? new T.Color(0x6c5938) : new T.Color(0x2c4e24);
         const cMid = isDry ? new T.Color(0xa88f52) : new T.Color(0x4f8434).lerp(new T.Color(0x7c8c3d), weathering * 0.5);
         const cTip = isDry ? new T.Color(0xcab678) : new T.Color(0x8db648).lerp(new T.Color(0xb89c52), weathering * 0.75);
-        pushGrassBlade(bladeAcc, ox, oz, a + (rn() - 0.5) * 0.45, h, lean, 0.012 + rn() * 0.007, cRoot, cMid, cTip, 0.85 + layer * 0.15);
+        pushGrassBlade(bladeAcc, ox, oz, a + (rn() - 0.5) * 0.45, h, lean, 0.015 + rn() * 0.008, cRoot, cMid, cTip, 0.85 + layer * 0.15);
       }
       const bladeGeo = new T.BufferGeometry();
       bladeGeo.setAttribute('position', new T.Float32BufferAttribute(bladeAcc.pos, 3));
@@ -2347,12 +2347,11 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
       bladeGeo.setIndex(bladeAcc.idx);
       bladeGeo.computeVertexNormals();
       const bladeM = new T.Mesh(bladeGeo, _getGrassBladeWindMat());
-      bladeM.castShadow = true; bladeM.receiveShadow = true;
-      bladeM.customDepthMaterial = _getGrassBladeDepthMat();
+      bladeM.castShadow = false; bladeM.receiveShadow = true;
       foliageG.add(bladeM);
 
       // 狗尾草 / 野生芒草穗（blossomsG）
-      const earCount = 6 + Math.floor(rn() * 4);
+      const earCount = 3 + Math.floor(rn() * 3);
       const culmAcc = { pos: [], norm: [], uv: [], sway: [], idx: [] };
       const earAcc = { pos: [], col: [], sway: [], idx: [] };
       const culmMat = _getVineStemWindMat(toon(new T.Color(0x6d8e44).lerp(new T.Color(0x9e8850), weathering).getHex()));
@@ -6067,29 +6066,26 @@ float hkCanopyNoise(vec3 p) {
         });
       };
     } else if (variant === 'reedClump') {
-      // ==================== 2. 水岸芦苇丛（彻底重构：零圆锥雪糕穗！真实多枝羽状蓬松苇穗 + 48株分层弯折苇秆 + 3D带状拱叶 + 顶点波浪风场） ====================
-      const stalkMat = HKP.makeToonMat({
-        color: tier === 0 ? 0x5c8442 : tier === 1 ? 0x768a46 : tier === 2 ? 0x9c884c : 0xb29860,
-        gradientMap: toonRamp
-      });
-      _injectVineWindShader(stalkMat, true, false, false, false);
-
-      const leafMat = HKP.makeToonMat({
-        vertexColors: true, side: T.DoubleSide, gradientMap: toonRamp
-      });
-      _injectVineWindShader(leafMat, true, false, false, false);
-
-      const plumeMat = HKP.makeToonMat({
-        vertexColors: true, side: T.DoubleSide, gradientMap: toonRamp
-      });
-      _injectVineWindShader(plumeMat, true, false, false, false);
+      // ==================== 2. 水岸芦苇丛（真实多枝羽状蓬松苇穗 + 分层弯折苇秆 + 3D带状拱叶 + 顶点波浪风场 + 共享风动材质缓存） ====================
+      const _rbCache = _getVineStemWindMat._rbCache || (_getVineStemWindMat._rbCache = new Map());
+      const _getRbWindMat = (key, spec) => {
+        if (_rbCache.has(key)) return _rbCache.get(key);
+        const m = HKP.makeToonMat(spec);
+        _injectVineWindShader(m, true, false, false, false);
+        _rbCache.set(key, m);
+        return m;
+      };
+      const stalkHex = tier === 0 ? 0x5c8442 : tier === 1 ? 0x768a46 : tier === 2 ? 0x9c884c : 0xb29860;
+      const stalkMat = _getRbWindMat('reed_stalk_' + stalkHex, { color: stalkHex, gradientMap: toonRamp });
+      const leafMat = _getRbWindMat('reed_leaf_vc', { vertexColors: true, side: T.DoubleSide, gradientMap: toonRamp });
+      const plumeMat = _getRbWindMat('reed_plume_vc', { vertexColors: true, side: T.DoubleSide, gradientMap: toonRamp });
 
       // 湿润水岸淤泥苔藓土丘 + 河滩卵石
       const mudMat = _wMat('mat_reed_mud', 0x4e483c, weathering, { roughness: 0.94, metalness: 0, rustWeight: 0, mossWeight: 0.46, stainWeight: 0.12, seed: seed + 13 });
-      mesh(_buildOrganicMoundGeo(0.56, 0.068, 0.52, rn, 7, 24), mudMat, detailG, false, true);
+      mesh(_buildOrganicMoundGeo(0.56, 0.068, 0.52, rn, 4, 12), mudMat, detailG, false, true);
       const stoneMat = _wMat('mat_reed_stone', 0x7c7a72, weathering, { roughness: 0.88, metalness: 0, rustWeight: 0, mossWeight: 0.28, stainWeight: 0.15, seed: seed + 37 });
-      for (let st = 0; st < 6; st++) {
-        const sa = st * 1.08 + rn() * 0.45, sd = 0.24 + rn() * 0.34;
+      for (let st = 0; st < 3; st++) {
+        const sa = st * 2.08 + rn() * 0.45, sd = 0.24 + rn() * 0.34;
         makeGroundedCobble(detailG, stoneMat, Math.cos(sa) * sd, Math.sin(sa) * sd, 0.07 + rn() * 0.055, 0.034 + rn() * 0.025, 0.06 + rn() * 0.045, rn() * TAU, st + seed);
       }
 
@@ -6209,7 +6205,7 @@ float hkCanopyNoise(vec3 p) {
 
       const windDir = rn() * TAU;
       const windX = Math.cos(windDir), windZ = Math.sin(windDir);
-      const count = tier >= 3 ? 38 : 48;
+      const count = tier >= 3 ? 20 : 26;
 
       for (let i = 0; i < count; i++) {
         const isOuterLow = i >= Math.floor(count * 0.72); // 外圈 28% 低矮拱弯苇丛裙摆
@@ -6280,9 +6276,7 @@ float hkCanopyNoise(vec3 p) {
         pg.setAttribute('normal', new T.Float32BufferAttribute(plumeAcc.norm, 3));
         pg.setAttribute('color', new T.Float32BufferAttribute(plumeAcc.col, 3));
         pg.setAttribute('aSway', new T.Float32BufferAttribute(plumeAcc.sway, 2));
-        pg.setAttribute('aPivot', new T.Float32BufferAttribute(plumeAcc.pivot, 3));
-        pg.setAttribute('aDrop', new T.Float32BufferAttribute(plumeAcc.drop, 3));
-        mesh(pg, plumeMat, bodyG, true, true);
+        mesh(pg, plumeMat, bodyG, false, true);
       }
 
       root.userData.colliders = [HKP.colliderCylinder('reed_trigger', [0, 0, 0], [0, 1.35, 0], 0.58, { kind: 'trigger' })];
@@ -6304,15 +6298,20 @@ float hkCanopyNoise(vec3 p) {
       const leafAcc = { pos: [], norm: [], col: [], sway: [], pivot: [], drop: [] };
 
       const stalkHex = tier === 0 ? 0x6a8646 : tier === 1 ? 0x9aa052 : tier === 2 ? 0xa48e4e : 0x827048;
-      const stalkMat = HKP.makeToonMat({ color: stalkHex, gradientMap: toonRamp });
-      _injectVineWindShader(stalkMat, true, false, false, false);
+      const _rbCache2 = _getVineStemWindMat._rbCache || (_getVineStemWindMat._rbCache = new Map());
+      let stalkMat = _rbCache2.get('susuki_stalk_' + stalkHex);
+      if (!stalkMat) {
+        stalkMat = HKP.makeToonMat({ color: stalkHex, gradientMap: toonRamp });
+        _injectVineWindShader(stalkMat, true, false, false, false);
+        _rbCache2.set('susuki_stalk_' + stalkHex, stalkMat);
+      }
 
       // 底部高分段柔缓河岸土丘 + 贴地自然卵石
       const soilMat = _wMat('mat_susuki_soil', 0x5c5244, weathering, { roughness: 0.96, metalness: 0, rustWeight: 0, mossWeight: 0.30, stainWeight: 0.08, seed: seed + 13 });
-      mesh(_buildOrganicMoundGeo(0.46, 0.075, 0.44, rn, 6, 22), soilMat, detailG, false, true);
+      mesh(_buildOrganicMoundGeo(0.46, 0.075, 0.44, rn, 4, 12), soilMat, detailG, false, true);
       const stoneMat = _wMat('mat_susuki_stone', 0x7c7a72, weathering, { roughness: 0.88, metalness: 0, rustWeight: 0, mossWeight: 0.22, stainWeight: 0.14, seed: seed + 29 });
-      for (let st = 0; st < 4; st++) {
-        const sa = st * 1.55 + rn() * 0.5, sd = 0.22 + rn() * 0.26;
+      for (let st = 0; st < 2; st++) {
+        const sa = st * 3.1 + rn() * 0.5, sd = 0.22 + rn() * 0.26;
         makeGroundedCobble(detailG, stoneMat, Math.cos(sa) * sd, Math.sin(sa) * sd, 0.06 + rn() * 0.045, 0.03 + rn() * 0.02, 0.05 + rn() * 0.04, rn() * TAU, st + seed);
       }
 
@@ -6320,7 +6319,7 @@ float hkCanopyNoise(vec3 p) {
       const plumeCols = (tier === 0 ? [0xebe6d6, 0xf6f2e6, 0xdfd8c4] : tier === 1 ? [0xe8d9b8, 0xf5ebd2, 0xd8c69e] : tier === 2 ? [0xd6c4a0, 0xe4d4b4, 0xc0ac88] : [0xb4a282, 0xc4b494, 0x9c8c70]).map(c => new T.Color(c));
 
       const windA = rn() * TAU;
-      const stalkN = tier >= 3 ? 16 : 22;
+      const stalkN = tier >= 3 ? 10 : 14;
       const upWorld = new T.Vector3(0, 1, 0);
 
       for (let i = 0; i < stalkN; i++) {
@@ -6416,8 +6415,14 @@ float hkCanopyNoise(vec3 p) {
 
     } else if (variant === 'wildRoseBush') {
       // ==================== 4. 水岸野蔷薇灌木（零西兰花绿球！15条喷泉拱形蔷薇蔓 + 羽状复叶 + 双层杯状重瓣野蔷薇花序 + 蔷薇红果） ====================
-      const caneMat = HKP.makeToonMat({ color: tier >= 2 ? 0x5c4c3c : 0x485e36, gradientMap: toonRamp });
-      _injectVineWindShader(caneMat, true, false, false, false);
+      const caneHex = tier >= 2 ? 0x5c4c3c : 0x485e36;
+      const _rbCache3 = _getVineStemWindMat._rbCache || (_getVineStemWindMat._rbCache = new Map());
+      let caneMat = _rbCache3.get('rose_cane_' + caneHex);
+      if (!caneMat) {
+        caneMat = HKP.makeToonMat({ color: caneHex, gradientMap: toonRamp });
+        _injectVineWindShader(caneMat, true, false, false, false);
+        _rbCache3.set('rose_cane_' + caneHex, caneMat);
+      }
       const stemAcc = { pos: [], norm: [], uv: [], sway: [], idx: [] };
       const leafAcc = { pos: [], norm: [], col: [], sway: [], pivot: [], drop: [] };
 

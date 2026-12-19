@@ -1,55 +1,384 @@
-// Bake static meshes by material to keep orbiting responsive on the full model.
+// Bake static meshes (including static non-interactive HKProps) into zero-clone indexed
+// merged TypedArrays by material to keep boot fast (<150ms) and orbiting 60fps on the full model.
 function batchStatic(roots) {
-  const buckets=new Map();
-  function collect(object) {
-    if (object.userData.dynamic || object.userData.noMerge || (Array.isArray(object.userData.colliders) && object.userData.colliders.length > 0)) return;
-    if (object.isLineSegments || (object.isMesh && !Array.isArray(object.material) && !object.material.transparent)) {
-      const type=object.isMesh?'mesh':'line';
-      const zKey=window.HIKARI_LOCAL_DEV?(object.userData.__hikariZoneId||'core'):'';
-      const key=[object.material.uuid,type,object.castShadow,object.receiveShadow,Boolean(object.geometry.attributes.color),zKey].join('/');
-      if(!buckets.has(key)) buckets.set(key,[]);
-      buckets.get(key).push(object);
+  const buckets = new Map();
+  const localBuckets = new Map();
+  const lineStripBuckets = new Map();
+  const protectedSet = new Set();
+  if (window.HKOverviewInteract && typeof window.HKOverviewInteract.getClickTargets === 'function') {
+    const targets = window.HKOverviewInteract.getClickTargets();
+    for (let i = 0; i < targets.length; i++) {
+      const t = targets[i];
+      if (!t) continue;
+      if (t.object) protectedSet.add(t.object);
+      if (t.mesh) protectedSet.add(t.mesh);
+      if (Array.isArray(t.objects)) for (let j = 0; j < t.objects.length; j++) if (t.objects[j]) protectedSet.add(t.objects[j]);
+      if (Array.isArray(t.meshes)) for (let j = 0; j < t.meshes.length; j++) if (t.meshes[j]) protectedSet.add(t.meshes[j]);
     }
-    for(const child of object.children) collect(child);
   }
+  const _skipPropSources = new Set(['foliage_erosion/wallVinesAndIvy', 'foliage_erosion/heroTrees']);
+  const _passiveFoliageSources = new Set(['foliage_erosion/groundFlora', 'foliage_erosion/riverbankProps', 'foliage_erosion/landscapeRocks']);
+  const _dynUsage = (typeof T !== 'undefined' && T.DynamicDrawUsage !== undefined) ? T.DynamicDrawUsage : 35048;
+
+  function isInteractiveSubtree(obj) {
+    const ud = obj.userData || {};
+    if (ud.dynamic || ud.clickTarget || ud.interactTag || ud.noBatch) return true;
+    if (protectedSet.has(obj)) return true;
+    const ps = ud.propSource || '';
+    if (ps && _skipPropSources.has(ps)) return true;
+    const isPassiveFoliage = Boolean(ps && _passiveFoliageSources.has(ps));
+    if (!isPassiveFoliage) {
+      const elec = ud.electronic || ud.electronicInteract || null;
+      if (elec && !elec.studioOnly) return true;
+      if (Array.isArray(ud.interactables) && ud.interactables.some((it) => it && it.id !== 'roll')) return true;
+      if (typeof ud.update === 'function') return true;
+    }
+    if (ud.noMerge && !ps) return true;
+    return false;
+  }
+
+  function _matBatchKey(mat) {
+    if (!mat) return 'null';
+    // Deduplicate identical untextured non-emissive toon/basic materials created by different zones/props
+    if ((mat.isMeshToonMaterial || mat.isMeshBasicMaterial) && !mat.map && !mat.emissiveMap && !mat.alphaMap && !mat.transparent && !mat.alphaTest) {
+      const emI = Number(mat.emissiveIntensity) || 0;
+      const emH = (mat.emissive && emI > 0) ? mat.emissive.getHex() : 0;
+      if (emH === 0) {
+        const pk = (typeof mat.customProgramCacheKey === 'function') ? mat.customProgramCacheKey() : '';
+        const col = mat.color ? mat.color.getHex() : 0xffffff;
+        const noSn = (mat.userData && mat.userData.noSnow) ? 1 : 0;
+        const pMode = (mat.userData && mat.userData.paint) ? mat.userData.paint : '';
+        // Only merge untextured materials whose shader key is plain/standard (not wind-custom unless same key)
+        if (!mat.onBeforeCompile || pk === 'paint_unified_v1' || pk.startsWith('vine_wave_')) {
+          return `val:${mat.type}:${pk}:${col}:${mat.side}:${mat.vertexColors ? 1 : 0}:${noSn}:${pMode}`;
+        }
+      }
+    }
+    return mat.uuid;
+  }
+
+  function collectLocalSiblings(object) {
+    if (!object || object.visible === false) return;
+    if (object.name === 'wildlife_v3_root' || object.name === '共享水、阳光和微风' || object.name === '静态场景几何') return;
+    if (object.name === 'GlobalColliderVisualizer' || object.name === '__HK_COLLIDER_REGISTRY_VIS__' || object.name === '__HK_OVERVIEW_DEBUG__') return;
+    const kids = object.children;
+    if (!kids || !kids.length) return;
+    for (let i = 0; i < kids.length; i++) {
+      const ch = kids[i];
+      if (!ch || ch.visible === false) continue;
+      if (ch.isMesh && !ch.isInstancedMesh && !ch.isSkinnedMesh && !Array.isArray(ch.material) && ch.material && !ch.material.transparent && ch.children.length === 0) {
+        const ud = ch.userData || {};
+        const emI = Number(ch.material.emissiveIntensity) || 0;
+        const hasEm = Boolean(ch.material.emissive && emI > 0 && ch.material.emissive.getHex() !== 0);
+        if (!ud.dynamic && !ud.clickTarget && !ud.interactTag && !ud.noBatch && !protectedSet.has(ch) && !hasEm) {
+          const g = ch.geometry;
+          const attrs = g && g.attributes;
+          const posAttr = attrs && attrs.position;
+          if (posAttr && posAttr.count > 0 && posAttr.usage !== _dynUsage && !attrs.aPivot && !attrs.aDrop) {
+            ch.updateMatrix();
+            if (ch.matrix.determinant() > 0) {
+              const colSize = attrs.color ? attrs.color.itemSize : 0;
+              const swaySize = attrs.aSway ? attrs.aSway.itemSize : 0;
+              const isIdx = Boolean(g.index);
+              const depthId = ch.customDepthMaterial ? ch.customDepthMaterial.uuid : '';
+              const key = [object.uuid, _matBatchKey(ch.material), depthId, ch.castShadow ? 1 : 0, ch.receiveShadow ? 1 : 0, colSize, swaySize, isIdx ? 1 : 0].join('/');
+              if (!localBuckets.has(key)) localBuckets.set(key, { parent: object, items: [] });
+              localBuckets.get(key).items.push(ch);
+            }
+          }
+        }
+      }
+      if (ch.children && ch.children.length) collectLocalSiblings(ch);
+    }
+  }
+
+  function collect(object, inHeroDetail) {
+    if (!object || object.visible === false) return;
+    if (object.name === 'wildlife_v3_root' || object.name === '共享水、阳光和微风' || object.name === '静态场景几何') return;
+    if (object.name === 'GlobalColliderVisualizer' || object.name === '__HK_COLLIDER_REGISTRY_VIS__' || object.name === '__HK_OVERVIEW_DEBUG__') return;
+    const _ud = object.userData || {};
+    if (!inHeroDetail && _ud.propSource === 'foliage_erosion/heroTrees') {
+      if (object.name === 'tree_detail' || object.name === 'detail') {
+        inHeroDetail = true;
+      } else if (object.isGroup) {
+        for (let i = 0; i < object.children.length; i++) collect(object.children[i], false);
+        return;
+      } else {
+        return;
+      }
+    }
+    if (!inHeroDetail && isInteractiveSubtree(object)) {
+      collectLocalSiblings(object);
+      return;
+    }
+
+    if (object.isLine && !object.isLineSegments && !object.isLineLoop && object.material && !Array.isArray(object.material)) {
+      const g = object.geometry;
+      const posAttr = g && g.attributes && g.attributes.position;
+      if (posAttr && posAttr.count >= 2 && posAttr.usage !== _dynUsage && !g.index) {
+        const key = _matBatchKey(object.material);
+        if (!lineStripBuckets.has(key)) lineStripBuckets.set(key, []);
+        lineStripBuckets.get(key).push(object);
+      }
+    } else if (object.isLineSegments || (object.isMesh && !object.isInstancedMesh && !object.isSkinnedMesh && !Array.isArray(object.material) && object.material && !object.material.transparent)) {
+      const g = object.geometry;
+      const attrs = g && g.attributes;
+      const posAttr = attrs && attrs.position;
+      if (posAttr && posAttr.count > 0 && posAttr.usage !== _dynUsage && !attrs.aPivot && !attrs.aDrop) {
+        // Skip negative-scale mirrored meshes so triangle winding never inverts.
+        if (object.matrixWorld.determinant() > 0) {
+          const type = object.isMesh ? 'mesh' : 'line';
+          const colSize = attrs.color ? attrs.color.itemSize : 0;
+          const swaySize = attrs.aSway ? attrs.aSway.itemSize : 0;
+          const isIdx = Boolean(g.index);
+          const depthId = object.customDepthMaterial ? object.customDepthMaterial.uuid : '';
+          const key = [_matBatchKey(object.material), depthId, type, object.castShadow ? 1 : 0, object.receiveShadow ? 1 : 0, colSize, swaySize, isIdx ? 1 : 0].join('/');
+          if (!buckets.has(key)) buckets.set(key, []);
+          buckets.get(key).push(object);
+        }
+      }
+    }
+    for (let i = 0; i < object.children.length; i++) collect(object.children[i], inHeroDetail);
+  }
+
+  const _tBatch0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+  let _mergedMeshesIn = 0, _mergedBatchesOut = 0;
   world.updateMatrixWorld(true);
-  for(const root of roots) collect(root);
-  const baked=group(world,0,0,0,'静态场景几何');
-  for (const items of buckets.values()) {
-    if(items.length<2) continue;
-    const geometries=items.map(object=>{
-      const geometry=object.geometry.index?object.geometry.toNonIndexed():object.geometry.clone();
-      geometry.applyMatrix4(object.matrixWorld);
-      if(object.isMesh && !geometry.getAttribute('normal')) geometry.computeVertexNormals();
-      if(object.isMesh && !geometry.getAttribute('uv')) {
-        geometry.setAttribute('uv',new T.BufferAttribute(new Float32Array(geometry.attributes.position.count*2),2));
+  for (let i = 0; i < roots.length; i++) collect(roots[i]);
+  const baked = group(world, 0, 0, 0, '静态场景几何');
+  const _nMat = new T.Matrix3();
+
+  function _mergeBucket(items, targetParent, useLocalMatrix) {
+    const first = items[0];
+    const isMesh = Boolean(first.isMesh);
+    const firstG = first.geometry;
+    const colSize = (firstG.attributes && firstG.attributes.color) ? firstG.attributes.color.itemSize : 0;
+    const swaySize = (firstG.attributes && firstG.attributes.aSway) ? firstG.attributes.aSway.itemSize : 0;
+    const isIdx = Boolean(firstG.index);
+
+    let totalVerts = 0;
+    let totalIdx = 0;
+    for (let i = 0; i < items.length; i++) {
+      const g = items[i].geometry;
+      const vc = g.attributes.position.count;
+      totalVerts += vc;
+      if (isIdx) totalIdx += g.index.count;
+    }
+    if (totalVerts === 0) return false;
+
+    const outPos = new Float32Array(totalVerts * 3);
+    const outNorm = isMesh ? new Float32Array(totalVerts * 3) : null;
+    const outUv = isMesh ? new Float32Array(totalVerts * 2) : null;
+    const outCol = colSize > 0 ? new Float32Array(totalVerts * colSize) : null;
+    const outSway = swaySize > 0 ? new Float32Array(totalVerts * swaySize) : null;
+    const outIdx = isIdx ? (totalVerts > 65535 ? new Uint32Array(totalIdx) : new Uint16Array(totalIdx)) : null;
+
+    let vOff = 0;
+    let iOff = 0;
+    for (let i = 0; i < items.length; i++) {
+      const obj = items[i];
+      const g = obj.geometry;
+      const posAttr = g.attributes.position;
+      const vc = posAttr.count;
+      const mat4 = useLocalMatrix ? obj.matrix : obj.matrixWorld;
+      const m = mat4.elements;
+      const m0 = m[0], m1 = m[1], m2 = m[2];
+      const m4 = m[4], m5 = m[5], m6 = m[6];
+      const m8 = m[8], m9 = m[9], m10 = m[10];
+      const m12 = m[12], m13 = m[13], m14 = m[14];
+
+      if (posAttr.isInterleavedBufferAttribute) {
+        for (let j = 0; j < vc; j++) {
+          const x = posAttr.getX(j), y = posAttr.getY(j), z = posAttr.getZ(j);
+          const o3 = (vOff + j) * 3;
+          outPos[o3]     = m0 * x + m4 * y + m8  * z + m12;
+          outPos[o3 + 1] = m1 * x + m5 * y + m9  * z + m13;
+          outPos[o3 + 2] = m2 * x + m6 * y + m10 * z + m14;
+        }
+      } else {
+        const pa = posAttr.array;
+        for (let j = 0; j < vc; j++) {
+          const j3 = j * 3;
+          const x = pa[j3], y = pa[j3 + 1], z = pa[j3 + 2];
+          const o3 = (vOff + j) * 3;
+          outPos[o3]     = m0 * x + m4 * y + m8  * z + m12;
+          outPos[o3 + 1] = m1 * x + m5 * y + m9  * z + m13;
+          outPos[o3 + 2] = m2 * x + m6 * y + m10 * z + m14;
+        }
       }
-      for(const key in geometry.attributes) {
-        if(!['position','normal','uv','color'].includes(key)) geometry.deleteAttribute(key);
+
+      if (outNorm) {
+        if (!g.attributes.normal) g.computeVertexNormals();
+        const nAttr = g.attributes.normal;
+        _nMat.getNormalMatrix(mat4);
+        const nm = _nMat.elements;
+        const n0 = nm[0], n1 = nm[1], n2 = nm[2];
+        const n3 = nm[3], n4 = nm[4], n5 = nm[5];
+        const n6 = nm[6], n7 = nm[7], n8 = nm[8];
+        if (nAttr && !nAttr.isInterleavedBufferAttribute) {
+          const na = nAttr.array;
+          for (let j = 0; j < vc; j++) {
+            const j3 = j * 3;
+            const nx = na[j3], ny = na[j3 + 1], nz = na[j3 + 2];
+            let rx = n0 * nx + n3 * ny + n6 * nz;
+            let ry = n1 * nx + n4 * ny + n7 * nz;
+            let rz = n2 * nx + n5 * ny + n8 * nz;
+            const invL = 1 / (Math.hypot(rx, ry, rz) || 1);
+            const o3 = (vOff + j) * 3;
+            outNorm[o3] = rx * invL; outNorm[o3 + 1] = ry * invL; outNorm[o3 + 2] = rz * invL;
+          }
+        } else if (nAttr) {
+          for (let j = 0; j < vc; j++) {
+            const nx = nAttr.getX(j), ny = nAttr.getY(j), nz = nAttr.getZ(j);
+            let rx = n0 * nx + n3 * ny + n6 * nz;
+            let ry = n1 * nx + n4 * ny + n7 * nz;
+            let rz = n2 * nx + n5 * ny + n8 * nz;
+            const invL = 1 / (Math.hypot(rx, ry, rz) || 1);
+            const o3 = (vOff + j) * 3;
+            outNorm[o3] = rx * invL; outNorm[o3 + 1] = ry * invL; outNorm[o3 + 2] = rz * invL;
+          }
+        }
       }
-      geometry.clearGroups();
-      return geometry;
-    });
-    const geometry=mergeGeometries(geometries);
-    const first=items[0];
-    if(!geometry) continue;
-    const batch=first.isMesh?
-      mesh(geometry,first.material,baked,first.castShadow,first.receiveShadow):
-      new T.LineSegments(geometry,first.material);
-    if(first.isLineSegments) baked.add(batch);
-    batch.name=first.material.name || items[0].parent.name;
-    if(window.HIKARI_LOCAL_DEV && first.userData.__hikariZoneId) batch.userData.__hikariZoneId=first.userData.__hikariZoneId;
-    for(const item of items) {
-      for(const child of [...item.children]) baked.attach(child);
+
+      if (outUv) {
+        const uvAttr = g.attributes.uv;
+        if (uvAttr && !uvAttr.isInterleavedBufferAttribute && uvAttr.itemSize === 2) {
+          outUv.set(uvAttr.array.subarray(0, vc * 2), vOff * 2);
+        } else if (uvAttr) {
+          for (let j = 0; j < vc; j++) {
+            const o2 = (vOff + j) * 2;
+            outUv[o2] = uvAttr.getX(j); outUv[o2 + 1] = uvAttr.getY(j);
+          }
+        }
+      }
+
+      if (outCol) {
+        const cAttr = g.attributes.color;
+        if (cAttr && !cAttr.isInterleavedBufferAttribute && cAttr.itemSize === colSize && !cAttr.normalized) {
+          outCol.set(cAttr.array.subarray(0, vc * colSize), vOff * colSize);
+        } else if (cAttr) {
+          for (let j = 0; j < vc; j++) {
+            const oc = (vOff + j) * colSize;
+            outCol[oc] = cAttr.getX(j); outCol[oc + 1] = cAttr.getY(j); outCol[oc + 2] = cAttr.getZ(j);
+            if (colSize === 4) outCol[oc + 3] = cAttr.getW(j);
+          }
+        }
+      }
+
+      if (outSway) {
+        const sAttr = g.attributes.aSway;
+        if (sAttr && !sAttr.isInterleavedBufferAttribute && sAttr.itemSize === swaySize) {
+          outSway.set(sAttr.array.subarray(0, vc * swaySize), vOff * swaySize);
+        } else if (sAttr) {
+          for (let j = 0; j < vc; j++) {
+            const os = (vOff + j) * swaySize;
+            outSway[os] = sAttr.getX(j);
+            if (swaySize >= 2) outSway[os + 1] = sAttr.getY(j);
+            if (swaySize >= 3) outSway[os + 2] = sAttr.getZ(j);
+          }
+        }
+      }
+
+      if (outIdx) {
+        const ia = g.index.array;
+        const ic = g.index.count;
+        for (let j = 0; j < ic; j++) outIdx[iOff + j] = ia[j] + vOff;
+        iOff += ic;
+      }
+      vOff += vc;
+    }
+
+    const merged = new T.BufferGeometry();
+    merged.setAttribute('position', new T.BufferAttribute(outPos, 3));
+    if (outNorm) merged.setAttribute('normal', new T.BufferAttribute(outNorm, 3));
+    if (outUv) merged.setAttribute('uv', new T.BufferAttribute(outUv, 2));
+    if (outCol) merged.setAttribute('color', new T.BufferAttribute(outCol, colSize));
+    if (outSway) merged.setAttribute('aSway', new T.BufferAttribute(outSway, swaySize));
+    if (outIdx) merged.setIndex(new T.BufferAttribute(outIdx, 1));
+
+    const batch = isMesh
+      ? mesh(merged, first.material, targetParent, first.castShadow, first.receiveShadow)
+      : new T.LineSegments(merged, first.material);
+    if (first.isLineSegments) targetParent.add(batch);
+    if (first.customDepthMaterial) batch.customDepthMaterial = first.customDepthMaterial;
+    if (first.userData && first.userData.propSource) batch.userData.propSource = first.userData.propSource;
+    batch.name = first.material.name || (first.parent ? first.parent.name : 'batched');
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (!useLocalMatrix && item.children.length) {
+        for (const child of [...item.children]) targetParent.attach(child);
+      }
       item.removeFromParent();
     }
+    return true;
   }
-  const prune=(object)=>{
-    for(const child of [...object.children]) {
+
+  for (const items of buckets.values()) {
+    if (items.length < 2) continue;
+    if (_mergeBucket(items, baked, false)) {
+      _mergedMeshesIn += items.length;
+      _mergedBatchesOut++;
+    }
+  }
+  for (const entry of localBuckets.values()) {
+    if (entry.items.length < 2) continue;
+    if (_mergeBucket(entry.items, entry.parent, true)) {
+      _mergedMeshesIn += entry.items.length;
+      _mergedBatchesOut++;
+    }
+  }
+  // Merge static T.Line strips (window cracks / outlines) into T.LineSegments by material
+  for (const lines of lineStripBuckets.values()) {
+    if (lines.length < 2) continue;
+    let segVerts = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const c = lines[i].geometry.attributes.position.count;
+      if (c >= 2) segVerts += (c - 1) * 2;
+    }
+    if (segVerts < 2) continue;
+    const out = new Float32Array(segVerts * 3);
+    let ptr = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const ln = lines[i];
+      const pa = ln.geometry.attributes.position;
+      const m = ln.matrixWorld.elements;
+      const m0 = m[0], m1 = m[1], m2 = m[2], m4 = m[4], m5 = m[5], m6 = m[6], m8 = m[8], m9 = m[9], m10 = m[10], m12 = m[12], m13 = m[13], m14 = m[14];
+      for (let j = 0; j < pa.count - 1; j++) {
+        const ax = pa.getX(j), ay = pa.getY(j), az = pa.getZ(j);
+        const bx = pa.getX(j + 1), by = pa.getY(j + 1), bz = pa.getZ(j + 1);
+        out[ptr++] = m0 * ax + m4 * ay + m8 * az + m12;
+        out[ptr++] = m1 * ax + m5 * ay + m9 * az + m13;
+        out[ptr++] = m2 * ax + m6 * ay + m10 * az + m14;
+        out[ptr++] = m0 * bx + m4 * by + m8 * bz + m12;
+        out[ptr++] = m1 * bx + m5 * by + m9 * bz + m13;
+        out[ptr++] = m2 * bx + m6 * by + m10 * bz + m14;
+      }
+      ln.removeFromParent();
+    }
+    const lg = new T.BufferGeometry();
+    lg.setAttribute('position', new T.BufferAttribute(out, 3));
+    const ls = new T.LineSegments(lg, lines[0].material);
+    ls.name = 'batched_lines';
+    baked.add(ls);
+    _mergedMeshesIn += lines.length;
+    _mergedBatchesOut++;
+  }
+
+  const prune = (object) => {
+    for (const child of [...object.children]) {
       prune(child);
-      if(child.isGroup && !child.children.length && !child.userData.noMerge && !child.userData.dynamic && !(Array.isArray(child.userData.colliders) && child.userData.colliders.length > 0)) child.removeFromParent();
+      const ud = child.userData || {};
+      if (child.isGroup && !child.children.length && !ud.noMerge && !ud.dynamic && !ud.propSource && !(Array.isArray(ud.colliders) && ud.colliders.length > 0)) {
+        child.removeFromParent();
+      }
     }
   };
-  for(const root of roots) prune(root);
+  for (let i = 0; i < roots.length; i++) prune(roots[i]);
+  window.__hkBatchStats = {
+    mergedIn: _mergedMeshesIn,
+    batchesOut: _mergedBatchesOut,
+    ms: Math.round(((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now()) - _tBatch0),
+  };
 }
 
