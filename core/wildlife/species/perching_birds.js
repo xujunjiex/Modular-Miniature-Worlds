@@ -455,7 +455,11 @@ var __kingfisher_exports = (function (ctx, scene, EnvState, animators, StudioVFX
           wFold = u < 0.22 ? 0.0 : 0.80;
           if (u < 0.22) wFlap = -0.75 * Math.sin((u / 0.22) * Math.PI);
           bRx = mix(0.44, 1.12, smooth01(u));
-          if (!st.diveSplashed && u > 0.78) { st.diveSplashed = true; StudioVFX.spawnSplash(SPLASH_AT.x, ctx.poolY, SPLASH_AT.z, 16); }
+          if (!st.diveSplashed && u > 0.78) {
+            st.diveSplashed = true;
+            StudioVFX.spawnSplash(SPLASH_AT.x, ctx.poolY, SPLASH_AT.z, 16);
+            if (ctx.water && typeof ctx.water.spawnSwimRipple === 'function') ctx.water.spawnSwimRipple(SPLASH_AT.x, SPLASH_AT.z, 1.35);
+          }
           avMode = { suppressSaccade: true };
         } else if (ct < 1.55) {
           // 水下潜捕追击 0.65s（可见水面持续溅起细碎水花，绝不碰到水面就弹回！）

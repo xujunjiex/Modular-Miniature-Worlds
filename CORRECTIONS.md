@@ -101,7 +101,18 @@
   - `core/wildlife/wildlife_base.js` + `world_adapter.js`：补齐 `sky.swallowB` 锚点；`poolY` 与 `lowWaterMode` 改为实时 getter，直接绑定全局 `HKProps.Water.getWaterLevel()`（`0.02..0.42m`），拖动 `🌊 河道水位` 实时触发鱼类 `stranded_flop` 搁浅、鸭群 `waddle_walk` 上岸、蝾螈爬石与白鹭浅滩涉水。
   - `tools/props_studio.py`：引入统一工坊光学水体系统（100% 复用主世界 `HKProps.Water.createSurfaceMaterial` + `createSideMaterial`）：Tab 1 水体资产（`woodenRowboat`/`cellarBarrelStack`/`cellarOakBarrel` + 手动 `🌊 水池` 开关）实时随水位升降；Tab 2 水生/水禽/涉禽隐藏实心转盘、启用真凹陷剖面河床水池 + 翠鸟系泊木桩 + 蜻蜓芦苇秆；电线场景加可点击碰撞管与 `⚡ 电击电线` 按钮。
   - `zones/01_core_street/layout.js`：通过 `HKOverviewInteract.registerClickTarget('street_overhead_wire', ...)` 恢复老旧电线点击触发 `SFX.electricZap` + `WildlifeSystem.stunSparrows`（22 粒火花 + 麻雀触电坠落/主角麻雀躲电）。
-- L3 强制门禁：`tools/test_wildlife_studio_e2e.py` 新增 6 项硬断言（家燕 `minY >= 0.35` / 翠鸟木桩+光学水 / 白鹭凹陷池隐藏转盘 / 锦鲤 `0.02m↔0.42m` 实时水位与 `isLowWater` 切换 / 电线点击电击 / Tab 1 `woodenRowboat` 光学水位同步）。
+- L3 强制门禁：`tools/test_wildlife_studio_e2e.py` 新增 9 项硬断言（家燕 `minY >= 0.50` / 翠鸟木桩+光学水 / 白鹭凹陷池隐藏转盘 / 锦鲤 `0.02m↔0.42m` 实时水位与 `isLowWater` 切换 / 溪鱼+锦鲤+暗河鱼枯水搁浅永不消失且留池内向深水蹦跶 / 鸭群连续斜坡河床+`HK.Collide` 河石碰撞+实时同心水纹 / 电线点击电击 / Tab 1 `woodenRowboat` 光学水位同步）。
+
+### Class I — 河床统一高度场 + 河石碰撞 + 水体同心波纹底层 + 鱼群搁浅向水蹦跶（2026-12-20）
+- 根因：
+  1. 工坊岸台使用独立圆柱体 `shoreMesh` 且与 `studioBedAt(x,z)` 高度不一致，河石也未注册到 `HK.Collide`，导致鸭子/小鸭/蝾螈直接穿模；
+  2. `aquatic.js` `createRiverFish()` 硬编码 `(-0.60, -23.40)` 导致工坊北岸溪鱼群出生在 23 米外不可见；`isStranded` 搁浅时硬编码 `clamp(z, -33.2, -17.2)` 导致工坊鱼搁浅瞬间瞬移消失；
+  3. `wildlife_base.js` 与 `world_adapter.js` 的 `water.spawnSwimRipple` 均为空函数，导致游泳/涉水/跃水/扎水/蜻蜓点水全无水体波纹；
+  4. `underground_fish` 在工坊未联动实时水位，且 `depthRatio` 分母硬编码 `-2.15`。
+- 架构级修复：
+  - `wildlife_base.js` + `world_adapter.js`：内置统一 `createWaterRipplePool()`（同时驱动 3D 扩散同心白沫环 + `HKProps.Water` GPU 折射波纹），主世界与工坊共享；工坊补齐连续斜坡河床 `studioBedAt(x,z)` 与 `registerStudioObstacles()`（河石全量入 `HK.Collide` + `STATIC_OBSTACLES`）。
+  - `tools/props_studio.py`：彻底移除独立 `shoreMesh` 圆柱体，改由 `host.studioBedAt(x,z)` 逐顶点直出连续河床高度场网格（视觉 === 物理 0mm 误差）并直连水纹 Shader。
+  - `core/wildlife/species/aquatic.js` / `waterfowl.js` / `perching_birds.js` / `insects_cave.js`：`createRiverFish()` 改读 `pond.riverFish` 锚点；所有鱼类搁浅移除硬编码坐标钳位，升级为 8 方向水深探测向深水区积极蹦跶自救（全干时原地向四周蹦跶永不消失）；鸭/小鸭/白鹭/鱼/蝾螈/翠鸟/蜻蜓全部接入统一 `water.spawnSwimRipple`。
 
 ## 4. 门禁层级架构
 

@@ -542,6 +542,7 @@ var __dragonfly_exports = (function (ctx, scene, EnvState, animators, StudioVFX,
           if (u > 0.46 && !d.splashed) {
             d.splashed = true;
             StudioVFX.spawnSplash(d.px, _dfSurf, d.pz, 6);
+            if (ctx.water && typeof ctx.water.spawnSwimRipple === 'function') ctx.water.spawnSwimRipple(d.px, d.pz, 0.55);
           }
           if (u >= 1) { d.skimT = -1; if (auto || i > 0) d.action = 'hover_patrol'; }
         } else if (act === 'reed_rest' && REED_PERCHES.length) {

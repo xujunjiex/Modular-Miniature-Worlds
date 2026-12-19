@@ -1108,6 +1108,11 @@ HKAnimalCtx.reg(__duck_exports);             // 让后续模块能通过 ctx 拿
         // 水陆高度自适应：水中肚皮自然吃水浮于水面，上岸后脚蹼稳稳贴合 PondBank 真实坡面
         const inWater = water.isWater(st.x, st.z);
         st.isLand = !inWater;
+        st.ripCD = (st.ripCD || 0) - dt;
+        if (inWater && st.speed > 0.08 && st.ripCD <= 0 && typeof water.spawnSwimRipple === 'function') {
+          water.spawnSwimRipple(st.x, st.z, 0.34);
+          st.ripCD = 0.42;
+        }
         const targetY = inWater
           ? (water.floatY(st.x, st.z) + 0.012 + Math.sin(t * 3.2 + cfg.ph) * 0.004)
           : (water.landY(st.x, st.z) + 0.014 * cfg.scale);
@@ -1942,6 +1947,15 @@ if (auto) {
         : (typeof groundYAt === 'function' ? groundYAt(st.x, st.z) : ctx.poolY);
       st.gndY = mix(st.gndY === undefined ? _egGnd : st.gndY, _egGnd, Math.min(1, dt * 14));
       bodyRoot.position.y = p.bY - minY + st.gndY + 0.002;
+      // 白鹭浅水涉足与闪电啄鱼均激起同心水纹
+      st.ripCD = (st.ripCD || 0) - dt;
+      if (ctx.water && typeof ctx.water.spawnSwimRipple === 'function' && st.flyT < 0 && st.ripCD <= 0) {
+        const wDepth = ctx.water.surfaceY() - _egGnd;
+        if (wDepth > 0.03 && (act === 'stalk_walk' || act === 'strike_peck')) {
+          ctx.water.spawnSwimRipple(st.x, st.z, act === 'strike_peck' ? 0.78 : 0.42);
+          st.ripCD = act === 'strike_peck' ? 0.45 : 0.72;
+        }
+      }
       // 记下「站立基准高度」（含当前岸坡高程），起飞/降落都从这儿衔接
       st.baseY = bodyRoot.position.y;
       snapPose();

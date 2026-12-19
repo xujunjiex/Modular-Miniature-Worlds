@@ -250,11 +250,18 @@
     spawn: (i) => i === 0 ? [1.8, -23.4] : [0.9, -24.1],
     shore: (i) => i === 0 ? [-1.25, -28.55] : [-0.62, -28.52],
     home: V(POND_CX, 0, POND_CZ),
+    normalDepth: () => 1.35,
     pickTarget: (rng) => water.pickWaterTarget(rng),
-    spawnSwimRipple: () => {},
+    spawnSwimRipple: (x, z, scale) => {
+      if (_worldRipples) _worldRipples.spawn(x, z, scale);
+    },
     // [v63] 夜晚休息点迁至西岸石阶码头右侧、两块大河石之间的缓坡草岸（图2 红圈1）
     sleep: (i) => i === 0 ? [-15.10, -21.58] : [-14.32, -21.62],
   };
+  const _worldRipples = (W.kit && typeof W.kit.createWaterRipplePool === 'function')
+    ? W.kit.createWaterRipplePool(wildlifeRoot, () => getNorthWaterY(), null)
+    : null;
+  if (_worldRipples) animators.push((t) => _worldRipples.update(t));
 
   // 主场景全图真实生态坐标清单（完整覆写 HKSceneMap.MAP 的全部标准锚点）
   const baseMap = HKSceneMap.MAP;
@@ -264,6 +271,7 @@
   const mainAnchors = Object.assign({}, baseMap.anchors || {}, {
     'pond.splash':     { x: -3.45, y: getNorthWaterY(), z: -25.10 },
     'pond.fishSchool': { x: 5.20,  y: getNorthWaterY() - 0.45, z: -23.20 },
+    'pond.riverFish':  { x: -0.60, y: getNorthWaterY() - 0.25, z: -23.40 },
     'pond.dragonfly':  { x: -0.45, y: getNorthWaterY() + 0.40, z: -27.20 },
     'pond.perch':      (window.__kfPostTopWorld ? { x: window.__kfPostTopWorld.x, y: window.__kfPostTopWorld.y, z: window.__kfPostTopWorld.z } : { x: -5.35, y: -3.65 + 2.45, z: -25.80 }),
     'pond.egretBank':  { x: 0.75,  y: egretY, z: -29.15, yaw: -2.4 },

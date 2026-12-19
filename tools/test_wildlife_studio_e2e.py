@@ -247,6 +247,83 @@ def main() -> int:
         ):
             l3_failures.append(f"L3-4 koi live waterLevel sync failed: {koi_info}")
 
+        # L3-4b: River Fish + Underground Fish visibility inside basin + Stranded fish NEVER vanishes when waterLevel=0.02m
+        rf_info = evaluate(cdp, """
+        (() => {
+          const st = window.__hkStudio;
+          const W = window.HKProps && window.HKProps.Water;
+          const out = {};
+          for (const key of ['river_fish', 'koi', 'underground_fish']) {
+            W.setWaterLevel(0.24);
+            st.selectWildlife(key);
+            window.__hkStudioTick(performance.now() + 20);
+            const ents = st.getWildlifeEntities() || [];
+            const p0 = ents[0] && ents[0].root ? ents[0].root.position.clone() : null;
+            // Drop to dry low water -> verify fish stays inside basin (NOT teleported to z=-17.2!) and actively flops
+            W.setWaterLevel(0.02);
+            let nowT = performance.now() + 40;
+            for (let k = 0; k < 28; k++) { nowT += 45; window.__hkStudioTick(nowT); }
+            const pLow = ents[0] && ents[0].root ? ents[0].root.position.clone() : null;
+            out[key] = {
+              p0: p0 ? [p0.x, p0.y, p0.z] : null,
+              pLow: pLow ? [pLow.x, pLow.y, pLow.z] : null,
+              inBasinNormal: !!(p0 && Math.hypot(p0.x, p0.z) < 2.0),
+              inBasinStranded: !!(pLow && Math.hypot(pLow.x, pLow.z) < 2.0),
+            };
+          }
+          W.setWaterLevel(0.24);
+          st.selectWildlife('river_fish');
+          window.__hkStudioTick(performance.now() + 1400);
+          return out;
+        })()
+        """)
+        wait_frames(cdp, 4)
+        capture_shot(cdp, shots_dir / "14_studio_river_fish.png")
+        for key in ("river_fish", "koi", "underground_fish"):
+            rec = (rf_info or {}).get(key) or {}
+            if not rec.get("inBasinNormal") or not rec.get("inBasinStranded"):
+                l3_failures.append(f"L3-4b {key} vanished/out-of-basin: {rec}")
+
+        # Capture koi stranded flopping on exposed riverbed shot
+        evaluate(cdp, """
+        (() => {
+          const st = window.__hkStudio;
+          const W = window.HKProps && window.HKProps.Water;
+          st.selectWildlife('koi');
+          W.setWaterLevel(0.02);
+          let t0 = performance.now() + 20;
+          for (let k = 0; k < 18; k++) { t0 += 40; window.__hkStudioTick(t0); }
+        })()
+        """)
+        wait_frames(cdp, 3)
+        capture_shot(cdp, shots_dir / "16_studio_koi_stranded.png")
+
+        # L3-4c: Duck + Duckling heightfield riverbed + registered HK.Collide pebbles + live concentric water ripples
+        duck_info = evaluate(cdp, """
+        (() => {
+          const st = window.__hkStudio;
+          const W = window.HKProps && window.HKProps.Water;
+          W.setWaterLevel(0.26);
+          st.selectWildlife('duck');
+          let t0 = performance.now() + 20;
+          for (let k = 0; k < 25; k++) { t0 += 45; window.__hkStudioTick(t0); }
+          let hasHeightfield = false, visibleRipples = 0;
+          st.wildlifeHolder.traverse(o => {
+            if (o.name === 'StudioRiverbedHeightfield') hasHeightfield = true;
+            if (o.parent && o.parent.name === 'HKWaterRipplePool' && o.visible) visibleRipples++;
+          });
+          return {
+            hasHeightfield,
+            collideBuilt: !!(window.HK && window.HK.Collide && window.HK.Collide.built),
+            visibleRipples,
+          };
+        })()
+        """)
+        wait_frames(cdp, 4)
+        capture_shot(cdp, shots_dir / "15_studio_duck_ripples.png")
+        if not duck_info or not duck_info.get("hasHeightfield") or not duck_info.get("collideBuilt") or duck_info.get("visibleRipples", 0) < 1:
+            l3_failures.append(f"L3-4c duck heightfield/collide/ripples failed: {duck_info}")
+
         # L3-5: Wire electric zap gate (sparrow_flock + sparrow_hero clickable wire + sparks)
         wire_info = evaluate(cdp, """
         (() => {

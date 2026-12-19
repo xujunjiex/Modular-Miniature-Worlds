@@ -1352,47 +1352,99 @@ STUDIO_UI_JS = r"""
     if (isWaterHab) {
       const bedY = host.bedY;
       const basinR = 2.08;
-      // 1) 河床底板 + 剖面石岸外圈
-      const bedFloor = new T.Mesh(new T.CylinderGeometry(basinR, basinR + 0.12, 0.14, 48), toon(0x7c745e));
-      bedFloor.position.set(0, bedY - 0.07, 0);
-      bedFloor.receiveShadow = true;
-      habGroup.add(bedFloor);
-
-      // 剖面低矮外环护岸（留出清晰水体侧切剖面视野）
-      const rimRing = new T.Mesh(new T.TorusGeometry(basinR + 0.04, 0.075, 10, 48), toon(0x9ea59d));
-      rimRing.rotation.x = Math.PI * 0.5;
-      rimRing.position.y = bedY + 0.04;
-      rimRing.receiveShadow = true;
-      habGroup.add(rimRing);
-
-      // 左侧缓坡鹅卵石浅滩（仅对水陆两栖的鸭群/小鸭/蝾螈展示岸台，鱼群与翠鸟保持全景清澈水池）
-      if (spawnKey === 'duck' || spawnKey === 'duckling' || spawnKey === 'salamander') {
-        const shoreMesh = new T.Mesh(new T.CylinderGeometry(0.72, 0.96, 0.06 - bedY, 24), toon(0xa9a28c));
-        shoreMesh.position.set(-1.42, (0.06 + bedY) * 0.5, 0.0);
-        shoreMesh.scale.set(0.85, 1, 1.35);
-        shoreMesh.receiveShadow = true;
-        habGroup.add(shoreMesh);
+      // 1) 由 host.studioBedAt(x, z) 逐顶点直接生成的连续高低斜坡河床（视觉地形 === 物理高度 0.000mm 误差，绝不穿模！）
+      const radialSegs = 22, angularSegs = 48;
+      const bedPositions = [];
+      const bedColors = [];
+      const bedIndices = [];
+      const cDeep = new T.Color(0x5e6e65);
+      const cMid  = new T.Color(0x88816a);
+      const cDry  = new T.Color(0xb4aa8e);
+      const cTmp  = new T.Color();
+      const pushVert = (vx, vz) => {
+        const vy = host.studioBedAt(vx, vz);
+        bedPositions.push(vx, vy, vz);
+        const hU = clamp((vy - (-0.52)) / 0.56, 0, 1);
+        if (hU < 0.5) cTmp.copy(cDeep).lerp(cMid, hU * 2);
+        else cTmp.copy(cMid).lerp(cDry, (hU - 0.5) * 2);
+        bedColors.push(cTmp.r, cTmp.g, cTmp.b);
+      };
+      pushVert(0, 0);
+      for (let ri = 1; ri <= radialSegs; ri++) {
+        const rad = (ri / radialSegs) * basinR;
+        for (let ai = 0; ai < angularSegs; ai++) {
+          const ang = (ai / angularSegs) * TAU;
+          pushVert(Math.cos(ang) * rad, Math.sin(ang) * rad);
+        }
       }
+      for (let ai = 0; ai < angularSegs; ai++) {
+        const nextAi = (ai + 1) % angularSegs;
+        bedIndices.push(0, 1 + nextAi, 1 + ai);
+      }
+      for (let ri = 1; ri < radialSegs; ri++) {
+        const ringA = 1 + (ri - 1) * angularSegs;
+        const ringB = 1 + ri * angularSegs;
+        for (let ai = 0; ai < angularSegs; ai++) {
+          const nextAi = (ai + 1) % angularSegs;
+          const a = ringA + ai, b = ringA + nextAi;
+          const c = ringB + ai, d = ringB + nextAi;
+          bedIndices.push(a, b, d, a, d, c);
+        }
+      }
+      const bedGeo = new T.BufferGeometry();
+      bedGeo.setAttribute('position', new T.Float32BufferAttribute(bedPositions, 3));
+      bedGeo.setAttribute('color', new T.Float32BufferAttribute(bedColors, 3));
+      bedGeo.setIndex(bedIndices);
+      bedGeo.computeVertexNormals();
+      const bedMesh = new T.Mesh(bedGeo, new T.MeshToonMaterial({ color: 0xffffff, vertexColors: true }));
+      bedMesh.name = 'StudioRiverbedHeightfield';
+      bedMesh.receiveShadow = true;
+      habGroup.add(bedMesh);
 
-      // 河底鹅卵石点缀（枯水露底与清澈水下清晰可见）
+      // 外圈剖面底裙（openEnded=true 仅做侧面外裙，绝不与河床顶面产生 Z-fighting 闪烁！）
+      const skirtH = 0.68;
+      const skirtGeo = new T.CylinderGeometry(basinR, basinR + 0.10, skirtH, 48, 1, true);
+      const skirtPos = skirtGeo.attributes.position;
+      for (let vi = 0; vi < skirtPos.count; vi++) {
+        const vy = skirtPos.getY(vi);
+        if (vy > 0) {
+          skirtPos.setY(vi, host.studioBedAt(skirtPos.getX(vi), skirtPos.getZ(vi)));
+        } else {
+          skirtPos.setY(vi, bedY - 0.14);
+        }
+      }
+      skirtGeo.computeVertexNormals();
+      const skirtMesh = new T.Mesh(skirtGeo, toon(0x7d7664));
+      skirtMesh.receiveShadow = true;
+      habGroup.add(skirtMesh);
+      const bottomCap = new T.Mesh(new T.CircleGeometry(basinR + 0.10, 48), toon(0x6d6656));
+      bottomCap.rotation.x = Math.PI * 0.5;
+      bottomCap.position.y = bedY - 0.14;
+      habGroup.add(bottomCap);
+
+      // 河底鹅卵石（全部同步注册至 HK.Collide + STATIC_OBSTACLES，鸭/小鸭/白鹭/鱼/蝾螈真实绕行零穿模！）
       const pebbleMatA = toon(0x6d746e);
       const pebbleMatB = toon(0x8e8674);
       const pebCoords = [
-        [-0.75, 0.45, 0.16], [0.55, -0.55, 0.19], [0.85, 0.48, 0.14],
-        [-0.25, -0.82, 0.18], [0.22, 0.78, 0.13], [-0.95, -0.35, 0.15],
+        [ 0.92,  0.62, 0.16], [ 0.78, -0.78, 0.18],
+        [-0.55,  0.98, 0.15], [-0.52, -0.95, 0.15],
       ];
+      const regObs = [];
       pebCoords.forEach(([px, pz, pr], idx) => {
         const py = host.studioBedAt(px, pz);
         const stMesh = new T.Mesh(new T.SphereGeometry(pr, 10, 8), idx % 2 ? pebbleMatA : pebbleMatB);
-        stMesh.scale.set(1.25, 0.45, 1.0);
-        stMesh.position.set(px, py + pr * 0.25, pz);
+        stMesh.scale.set(1.22, 0.48, 1.0);
+        stMesh.position.set(px, py + pr * 0.24, pz);
         stMesh.receiveShadow = true;
+        stMesh.castShadow = true;
         habGroup.add(stMesh);
+        regObs.push({ x: px, z: pz, r: pr * 1.28, y0: py - 0.05, y1: py + pr * 1.35, label: 'studio_pebble_' + idx });
       });
+      if (typeof host.registerStudioObstacles === 'function') host.registerStudioObstacles(regObs);
 
-      // 2) 主世界同源 HKProps.Water 三渲二物理光学水体（焦散/波光/昼夜天光反射 + 透明剖面水柱）
+      // 2) 主世界同源 HKProps.Water 三渲二物理光学水体（焦散/波光/昼夜天光反射 + 透明剖面水柱 + 动物游动波纹直连！）
       const W = window.HKProps && window.HKProps.Water;
-      const waterR = basinR - 0.04;
+      const waterR = basinR - 0.03;
       const surfMat = (W && typeof W.createSurfaceMaterial === 'function')
         ? W.createSurfaceMaterial('open', { shape: 1, width: waterR * 2, depth: waterR * 2, dirty: 0.12, opacity: 0.80, waveAmp: 0.006 })
         : new T.MeshToonMaterial({ color: 0x52a8bc, transparent: true, opacity: 0.62, depthWrite: false });
@@ -1401,6 +1453,7 @@ STUDIO_UI_JS = r"""
       surfMesh.rotation.x = -Math.PI * 0.5;
       surfMesh.renderOrder = 4;
       habGroup.add(surfMesh);
+      if (typeof host.bindWaterShaderMat === 'function') host.bindWaterShaderMat(surfMat, 0, 0);
 
       const sideMat = (W && typeof W.createSideMaterial === 'function')
         ? W.createSideMaterial({ dirty: 0.16, opacity: 0.46 })

@@ -287,14 +287,15 @@ var __fish_exports = (function (ctx, scene, EnvState, WorldState, animators, Stu
         }
         st.clipT += dt;
 
-        const isUG = !!opts.isUnderground;
+        const isStudioMode = (typeof window !== 'undefined' && !!window.HIKARI_PROP_STUDIO_MODE);
+        const isUG = !!opts.isUnderground && !isStudioMode;
         const surfY = isUG ? (baseY + 0.40) : ((ctx.water && typeof ctx.water.surfaceY === 'function') ? ctx.water.surfaceY() : ((typeof ctx.poolY === 'number') ? ctx.poolY : -2.15));
         const POND_BED_Y = isUG ? (baseY - 0.30) : ((ctx.water && typeof ctx.water.bedY === 'function') ? ctx.water.bedY() : -3.65);
         const bedY = isUG ? POND_BED_Y : ((typeof pondDepthAt === 'function') ? pondDepthAt(st.x, st.z) : POND_BED_Y);
         const localDepth = surfY - bedY;
-        // [v3.5 精准搁浅规则] 仅当鱼身处于无水干岸(localDepth <= 0.03)或工坊手动锁定 stranded_flop 时搁浅；
-        // 只要处于有水区域(localDepth > 0.04)，即使最低水位也能自由游荡！
-        const isStranded = (!isUG) && ((act === 'stranded_flop') || (localDepth <= 0.03));
+        // [统一水位搁浅规则] 只要处于无水/极浅干滩 (localDepth <= 0.045) 或工坊手动锁定 stranded_flop 即进入搁浅蹦跶；
+        // 绝不消失或瞬移离场，优先向四周探测更深水域方向持续蹦跶自救，直到跳回水中恢复游动！
+        const isStranded = (!isUG) && ((act === 'stranded_flop') || (localDepth <= 0.045));
         const isRetreating = (!isUG) && (!isStranded) && (localDepth < 0.14);
         const isFrozen = (!isStranded) && (WorldState.iceThickness > 0.35);
         if ((isFrozen || isStranded || isRetreating) && st.jumpT >= 0) st.jumpT = -1;
@@ -303,38 +304,65 @@ var __fish_exports = (function (ctx, scene, EnvState, WorldState, animators, Stu
         let jy = 0, wantPitch = 0, wantRoll = 0;
 
         if (isStranded) {
-          // 岸上搁浅：贴合岸坡侧躺，随机方向拍打弹跳移动，一旦拍打进入水中下一帧立即恢复自由游动！
+          // 岸上/浅滩搁浅：绝不消失！8 方向采样地形水深，优先向更深有水方向用力拍尾蹦跶自救；全池干涸时原地向四周翻腾蹦跶
           st.speed = mix(st.speed, 0, Math.min(1, dt * 10.0));
           if (st.flopT < 0) {
             st.flopCd -= dt;
             if (st.flopCd <= 0) {
               st.flopT = 0; st.flopSplash = false;
-              st.flopCd = 0.55 + Math.random() * 0.65;
-              st.flopDir = Math.random() * TAU;
+              st.flopCd = 0.32 + Math.random() * 0.48;
+              let bestAngle = Math.random() * TAU;
+              let bestDepth = localDepth;
+              if (typeof pondDepthAt === 'function') {
+                for (let di = 0; di < 8; di++) {
+                  const ang = (di / 8) * TAU + (Math.random() - 0.5) * 0.22;
+                  for (const distProbe of [0.42, 0.90]) {
+                    const px = st.x + Math.sin(ang) * distProbe;
+                    const pz = st.z + Math.cos(ang) * distProbe;
+                    const dAt = surfY - pondDepthAt(px, pz);
+                    if (dAt > bestDepth + 0.015) {
+                      bestDepth = dAt;
+                      bestAngle = ang;
+                    }
+                  }
+                }
+              }
+              st.flopDir = bestDepth > localDepth + 0.02 ? (bestAngle + (Math.random() - 0.5) * 0.55) : (Math.random() * TAU);
               st.flopSide = Math.random() < 0.5 ? 1 : -1;
             }
           }
           let flopHop = 0, flopBurst = 0;
           if (st.flopT >= 0) {
-            st.flopT += dt / 0.46;
+            st.flopT += dt / 0.42;
             if (st.flopT >= 1) {
               st.flopT = -1;
             } else {
               const fu = st.flopT;
               flopBurst = Math.sin(fu * Math.PI);
-              flopHop = Math.pow(flopBurst, 1.12) * (0.060 + (m.idx % 2) * 0.020);
-              const flopMoveSpd = 0.56 * flopBurst;
-              st.x = clamp(st.x + Math.sin(st.flopDir) * flopMoveSpd * dt, -11.5, 13.8);
-              st.z = clamp(st.z + Math.cos(st.flopDir) * flopMoveSpd * dt, -33.2, -17.2);
-              st.yaw = st.flopDir + st.flopSide * Math.sin(fu * TAU) * 0.48;
-              if (fu > 0.70 && !st.flopSplash) {
+              flopHop = Math.pow(flopBurst, 1.05) * (0.078 + (m.idx % 2) * 0.028);
+              const flopMoveSpd = 0.68 * flopBurst;
+              let nx = st.x + Math.sin(st.flopDir) * flopMoveSpd * dt;
+              let nz = st.z + Math.cos(st.flopDir) * flopMoveSpd * dt;
+              if (ctx.water && typeof ctx.water.clampLand === 'function') {
+                const cl = ctx.water.clampLand(nx, nz);
+                nx = cl[0]; nz = cl[1];
+              } else {
+                nx = clamp(nx, centerX - rx * 1.25, centerX + rx * 1.25);
+                nz = clamp(nz, centerZ - rz * 1.25, centerZ + rz * 1.25);
+              }
+              st.x = nx; st.z = nz;
+              st.yaw = st.flopDir + st.flopSide * Math.sin(fu * TAU) * 0.55;
+              if (fu > 0.65 && !st.flopSplash) {
                 st.flopSplash = true;
-                StudioVFX.spawnSplash(st.x, Math.max(bedY + 0.02, surfY), st.z, 4, 0.48);
+                StudioVFX.spawnSplash(st.x, Math.max(bedY + 0.02, surfY), st.z, 5, 0.52);
+                if (ctx.water && typeof ctx.water.spawnSwimRipple === 'function') {
+                  ctx.water.spawnSwimRipple(st.x, st.z, 0.45);
+                }
               }
             }
           }
           const curBedY = (typeof pondDepthAt === 'function') ? pondDepthAt(st.x, st.z) : POND_BED_Y;
-          st.y = mix(st.y, curBedY + 0.036, Math.min(1, dt * 12.0));
+          st.y = mix(st.y, curBedY + 0.038, Math.min(1, dt * 14.0));
           jy = flopHop;
           wantRoll = st.flopSide * (1.36 - flopBurst * 0.42) + Math.sin(t * 28 + m.idx) * 0.24 * flopBurst;
           wantPitch = Math.sin(t * 22 + m.idx * 1.7) * 0.28 * flopBurst;
@@ -342,8 +370,8 @@ var __fish_exports = (function (ctx, scene, EnvState, WorldState, animators, Stu
           st.roll = mix(st.roll, wantRoll, Math.min(1, dt * 12.0));
           m.holder.position.set(st.x, st.y + jy, st.z);
           m.holder.rotation.set(st.pitch, st.yaw, st.roll);
-          waveFreq = flopBurst > 0.05 ? 26.0 : 5.5;
-          waveAmp = flopBurst > 0.05 ? 1.68 : 0.42;
+          waveFreq = flopBurst > 0.05 ? 28.0 : 6.5;
+          waveAmp = flopBurst > 0.05 ? 1.78 : 0.48;
         } else {
           st.flopT = -1;
           const isBurst = (!isFrozen) && (act === 'burst_dart' || act === 'panic_dart' || isRetreating);
@@ -351,8 +379,16 @@ var __fish_exports = (function (ctx, scene, EnvState, WorldState, animators, Stu
           const targetSpd = isFrozen ? 0.07 : (isHover ? 0.03 : isBurst ? (isRetreating ? 0.62 : 0.88) : (0.30 + (m.idx % 2) * 0.06));
           st.speed = mix(st.speed, targetSpd, Math.min(1, dt * 6.0));
 
-          const depthRatio = isUG ? 1.0 : clamp((surfY - (POND_BED_Y + 0.20)) / ((-2.15) - (POND_BED_Y + 0.20)), 0.30, 1.0);
+          const refDepth = (ctx.water && typeof ctx.water.normalDepth === 'function') ? Math.max(0.25, ctx.water.normalDepth()) : 1.30;
+          const depthRatio = isUG ? 1.0 : clamp((surfY - (POND_BED_Y + 0.08)) / refDepth, 0.35, 1.0);
           const effRx = rx * depthRatio, effRz = rz * depthRatio;
+
+          // 鱼群游动/疾驰/跃水持续在水面激起同心涟漪
+          st.ripCd = (st.ripCd || 0) - dt;
+          if (!isUG && ctx.water && typeof ctx.water.spawnSwimRipple === 'function' && st.ripCd <= 0 && (isBurst || st.jumpT >= 0 || localDepth < 0.38)) {
+            ctx.water.spawnSwimRipple(st.x, st.z, (st.jumpT >= 0 || isBurst) ? 0.68 : 0.34);
+            st.ripCd = isBurst ? 0.24 : 0.62;
+          }
 
           if (st.sepCd > 0) st.sepCd = Math.max(0, st.sepCd - dt);
           // 仅在浅水(<0.14m)时平滑引导回深水区，鱼绝不主动游向岸上搁浅！
@@ -631,9 +667,13 @@ var __fish_exports = (function (ctx, scene, EnvState, WorldState, animators, Stu
 
   // H. v2.7 高精清溪河鱼群（3 条独立流线银青溪鱼 + 5 骨行波 + 100% 正向游动）
   function createRiverFish() {
-    // 鱼群中心来自场景清单：以前写死旧池心 2.35/0.05，池塘东移 4.25m 之后整群鱼在草地上「游」
+    // 鱼群中心改读场景清单锚点 pond.riverFish（主世界为北岸河道 -0.60/-23.40，工坊为剖面水池深水区）
     const _P = HKSceneMap.MAP.pond;
-    return createFishSchool('fish_surface_schools', '清溪河鱼群(3条行波精模)', -0.60, -23.40, 3.10, 1.95, (_P.levelY - 0.10), [
+    const isSt = (typeof window !== 'undefined' && !!window.HIKARI_PROP_STUDIO_MODE);
+    const FS = ctx.anchor('pond.riverFish', 'fish.js');
+    const rx = isSt ? 0.95 : 3.10;
+    const rz = isSt ? 0.88 : 1.95;
+    return createFishSchool('fish_surface_schools', '清溪河鱼群(3条行波精模)', FS.x, FS.z, rx, rz, (_P.levelY - 0.10), [
       { scale: 1.00, plump: 0.90, backHex: '#4a7a6e', midHex: '#7da698', bellyHex: '#eef2ec', finInt: 0xd8e6dc, tailLen: 1.00, pecLen: 0.95, yOff:  0.00 },
       { scale: 0.88, plump: 0.88, backHex: '#568074', midHex: '#88afa2', bellyHex: '#f0f4ee', finInt: 0xdceae0, tailLen: 0.96, pecLen: 0.90, yOff: -0.03 },
       { scale: 0.94, plump: 0.92, backHex: '#426e64', midHex: '#729a8c', bellyHex: '#eaece6', finInt: 0xd2e2d8, tailLen: 1.02, pecLen: 0.95, yOff:  0.02 }
@@ -666,9 +706,10 @@ HKAnimalCtx.require(["createFishSchool","sceneMap"], 'koi.js');
 // CTX BODY BEGIN —— 正文来自源文件；仅下方列出的可变标量以 ctx.* 读取，其余逐字节不变
 var __koi_exports = (function (ctx, createFishSchool) {
   function createKoi() {
-    // 鱼群中心来自场景清单：以前写死旧池心 2.30/-0.05，池塘东移后锦鲤全在草地上「游」
+    // 鱼群中心来自场景清单：工坊与主世界自动匹配对应水池半轴，杜绝穿出剖面水池外圈
     const FS = ctx.anchor('pond.fishSchool', 'koi.js');
-    return createFishSchool('fish_pond_koi', '弹坑锦鲤群(3变体行波精模)', FS.x, FS.z, 2.65, 1.75, FS.y, [
+    const isSt = (typeof window !== 'undefined' && !!window.HIKARI_PROP_STUDIO_MODE);
+    return createFishSchool('fish_pond_koi', '弹坑锦鲤群(3变体行波精模)', FS.x, FS.z, isSt ? 0.95 : 2.65, isSt ? 0.88 : 1.75, FS.y, [
       // 1. 红白锦鲤 (Kohaku)
       {
         scale: 1.12, plump: 1.14, backHex: '#faf6ee', midHex: '#faf6ee', bellyHex: '#ffffff',
@@ -957,6 +998,11 @@ const SALA_SHALLOW = POND.bedY + 0.20;
         const _sCap = Math.max(_sBed + 0.008, Math.min(SALA_SHALLOW, ctx.poolY - 0.04));
         const _sTargetY = ctx.lowWaterMode ? (_sBed + 0.004) : mix(_sBed + 0.004, _sCap, env);
         salaSt.py = mix(salaSt.py, _sTargetY, Math.min(1, dt * 8.0));
+        salaSt.ripCd = (salaSt.ripCd || 0) - dt;
+        if (!ctx.lowWaterMode && env > 0.25 && salaSt.ripCd <= 0 && ctx.water && typeof ctx.water.spawnSwimRipple === 'function') {
+          ctx.water.spawnSwimRipple(salaSt.px, salaSt.pz, 0.36);
+          salaSt.ripCd = 0.55;
+        }
         waveFreq = 4.0; bodyAmp = 0.04; tailAmp = 0.14; legsTucked = false; crawlAmp = 1.0;
         if (u >= 1) { salaSt.swimT = -1; if (auto) salaSt.action = 'gill_flutter'; }
       } else if (act === 'laze_crawl') {
