@@ -290,8 +290,8 @@ def main():
     meta_ids = [m["id"] for m in metas]
     assert manifest_ids == meta_ids, f"[FAIL] world.manifest.json zones {manifest_ids} != zones/*/zone.meta.json {meta_ids}"
 
-    we_txt = (ROOT / "core/wildlife_engine.js").read_text(encoding="utf-8")
-    valid_spawns = set(re.findall(r"safeBuild\s*\(\s*'([^']+)'", we_txt))
+    wl_manifest = json.loads((ROOT / "core/wildlife/manifest.json").read_text(encoding="utf-8"))
+    valid_spawns = {it["spawnKey"] for p in wl_manifest.get("packs", []) for it in p.get("items", []) if it.get("spawnKey")}
 
     print(f"=== Validating {manifest['worldName']} ({len(metas)} zones) ===")
     for m in metas:

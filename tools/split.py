@@ -19,7 +19,15 @@ import json
 import re
 import sys
 from pathlib import Path
-from runtime_manifest import compute_transitive_prop_packs, get_core_pre_zone_files, get_prop_bundle_files, get_world_post_zone_files, get_optional_spec_files
+from runtime_manifest import (
+    compute_transitive_prop_packs,
+    get_core_pre_zone_files,
+    get_prop_bundle_files,
+    get_world_post_zone_files,
+    get_optional_spec_files,
+    get_wildlife_bundle_files,
+    load_wildlife_manifest,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 PRE_SYS_IDS = ["01_core_street", "02_east_shops", "03_viaduct_rail", "04_south_park_subway"]
@@ -472,11 +480,20 @@ def export_split_html(
     parts.append("\n</script>\n")
 
     if need_wildlife_engine:
-        parts.append("\n<script>\n")
-        parts.append(f"window.HIKARI_ACTIVE_WILDLIFE = new Set({json.dumps(active_wildlife, ensure_ascii=False)});\n")
-        parts.append("// === [CORE:wildlife_engine] ===\n")
-        parts.append(read_rel("core/wildlife/wildlife_engine.js"))
-        parts.append("\n</script>\n")
+        _wm = load_wildlife_manifest()
+        wl_files = get_wildlife_bundle_files(
+            _wm,
+            spawn_keys=active_wildlife if (active_wildlife and not include_wildlife and "wildlife_engine" not in uses) else None,
+            include_world_adapter=True,
+        )
+        if wl_files:
+            parts.append("\n<script>\n")
+            if active_wildlife:
+                parts.append(f"window.HIKARI_ACTIVE_WILDLIFE = new Set({json.dumps(active_wildlife, ensure_ascii=False)});\n")
+            for rf in wl_files:
+                parts.append(f"\n// === [WILDLIFE:{rf}] ===\n")
+                parts.append(read_rel(rf))
+            parts.append("\n</script>\n")
 
     # Render loop LAST (auto-starts the unified static overview render loop)
     parts.append("\n<script>\n")

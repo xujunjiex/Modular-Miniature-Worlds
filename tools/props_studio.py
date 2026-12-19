@@ -26,7 +26,13 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
-from runtime_manifest import CORE_PHYSICS_FILES, CORE_RUNTIME_FILES, get_studio_script_groups, load_prop_manifest
+from runtime_manifest import (
+    CORE_PHYSICS_FILES,
+    CORE_RUNTIME_FILES,
+    get_studio_script_groups,
+    load_prop_manifest,
+    load_wildlife_manifest,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 PROPS_DIR = ROOT / "core" / "props"
@@ -201,6 +207,10 @@ STUDIO_HTML_HEAD = r"""<!DOCTYPE html>
     <h1>🎨 光坂町公共资产工坊</h1>
     <span class="badge" id="studioCount">0 包</span>
   </div>
+  <div id="studioTabBar" style="display:flex;gap:5px;padding:6px 10px;border-bottom:1px solid rgba(52,72,66,0.14);">
+    <button class="btn on" id="tabPropsBtn" style="flex:1;justify-content:center;">📦 静态资产库</button>
+    <button class="btn" id="tabWildlifeBtn" style="flex:1;justify-content:center;">🐾 动物动作库</button>
+  </div>
   <div class="nav-bar">
     <div class="row">
       <button class="btn" id="btnPrev" title="快捷键 ← / ↑">◀ 上一个</button>
@@ -213,6 +223,7 @@ STUDIO_HTML_HEAD = r"""<!DOCTYPE html>
     </div>
   </div>
   <div class="packlist" id="packList"></div>
+  <div class="packlist" id="wildlifeList" style="display:none;"></div>
   <div class="foot" id="localFooter" style="display:none;"></div>
 </aside>
 <aside id="inspector" class="panel">
@@ -284,6 +295,10 @@ STUDIO_UI_JS = r"""
 
   const holder = new T.Group();
   scene.add(holder);
+  const wildlifeHolder = new T.Group();
+  wildlifeHolder.name = 'StudioWildlifeHolder';
+  wildlifeHolder.visible = false;
+  scene.add(wildlifeHolder);
 
   const packs = HKProps.listPacks();
   const flatItems = [];
@@ -878,6 +893,10 @@ STUDIO_UI_JS = r"""
   }
 
   function stepItem(delta) {
+    if (st.activeTab === 'wildlife') {
+      stepWildlife(delta);
+      return;
+    }
     if (!flatItems.length) return;
     const idx = (curFlatIdx() + delta + flatItems.length) % flatItems.length;
     const next = flatItems[idx];
@@ -892,7 +911,10 @@ STUDIO_UI_JS = r"""
     e.currentTarget.classList.toggle('on', st.autoSpin);
     e.currentTarget.textContent = st.autoSpin ? '⏸' : '🔄';
   });
-  document.getElementById('btnFit').addEventListener('click', () => rebuild(true));
+  document.getElementById('btnFit').addEventListener('click', () => {
+    if (st.activeTab === 'wildlife') frameCurrentWildlife();
+    else rebuild(true);
+  });
   document.getElementById('insHeader').addEventListener('click', () => {
     const col = document.getElementById('inspector').classList.toggle('collapsed');
     document.getElementById('insArrow').textContent = col ? '▸' : '▾';
@@ -1131,8 +1153,339 @@ STUDIO_UI_JS = r"""
   }
   new ResizeObserver(resize).observe(viewport);
   resize();
+  // ============================================================================
+  // 🐾 Tab 2: 动物动作资产库（与主世界 100% 同源 core/wildlife/species/*.js）
+  // ============================================================================
+  st.activeTab = 'props';
+  const wlManifest = window.HIKARI_WILDLIFE_MANIFEST || { packs: [], actionLabels: {}, movementModes: {} };
+  const wlPacks = Array.isArray(wlManifest.packs) ? wlManifest.packs : [];
+  const wlActionLabels = wlManifest.actionLabels || {};
+  const wlFlatItems = [];
+  for (const p of wlPacks) {
+    for (const it of (p.items || [])) {
+      wlFlatItems.push({ packId: p.id, pack: p, item: it, spawnKey: it.spawnKey });
+    }
+  }
+  const wlState = {
+    spawnKey: wlFlatItems[0] ? wlFlatItems[0].spawnKey : '',
+    animators: [],
+    envState: {
+      mode: 'auto', activeId: null, lockedAction: null, actionSeq: 0,
+      weather: 'clear', time: 'day', hour: 13.5, needShelter: false, debugBounds: false
+    },
+    currentEntities: [],
+    hitTargets: [],
+    toastText: '',
+  };
+  const wlListEl = document.getElementById('wildlifeList');
+  const wlItemEls = new Map();
+
+  function buildWildlifeCatalogOnce() {
+    if (!wlListEl) return;
+    if (!wlPacks.length) {
+      wlListEl.innerHTML = '<div style="padding:12px;font-size:12px;opacity:.7;">当前未加载动物动作包。</div>';
+      return;
+    }
+    const modeTag = { ground_waypoints: '地面路点', water_zone: '水域游动', air_perch: '空中栖息' };
+    wlListEl.innerHTML = wlPacks.map(p => `
+      <div class="pack" data-wl-pack="${esc(p.id)}">
+        <div class="pack-h" data-wl-toggle="${esc(p.id)}">
+          <span><span class="p-arrow">▾</span> 🐾 ${esc(p.label)} <span style="opacity:.65;font-weight:600;">(${(p.items || []).length}组)</span></span>
+        </div>
+        <div class="pack-l">
+          ${(p.items || []).map(it => `<div class="item" data-spawn="${esc(it.spawnKey)}">
+            <span class="item-name">${esc(it.label)}</span>
+            <span class="item-tag">${esc(modeTag[it.movementMode] || it.movementMode || '动物')}</span>
+          </div>`).join('')}
+        </div>
+      </div>`).join('');
+
+    wlListEl.querySelectorAll('.pack').forEach(box => {
+      const hd = box.querySelector('.pack-h');
+      const arrow = box.querySelector('.p-arrow');
+      const list = box.querySelector('.pack-l');
+      hd.addEventListener('click', () => {
+        const col = list.classList.toggle('collapsed');
+        arrow.textContent = col ? '▸' : '▾';
+      });
+    });
+    wlListEl.querySelectorAll('.item').forEach(el => {
+      const sk = el.dataset.spawn;
+      wlItemEls.set(sk, el);
+      el.addEventListener('click', () => selectWildlife(sk, false));
+    });
+  }
+
+  function clearWildlifeStage() {
+    wlState.animators.length = 0;
+    wlState.currentEntities = [];
+    wlState.hitTargets = [];
+    while (wildlifeHolder.children.length) {
+      const ch = wildlifeHolder.children[0];
+      wildlifeHolder.remove(ch);
+      ch.traverse(o => {
+        if (o.geometry && o.geometry.dispose && o.geometry !== (window.HKWildlife && window.HKWildlife.kit && window.HKWildlife.kit.sphere)) {
+          try { o.geometry.dispose(); } catch (_) {}
+        }
+      });
+    }
+    wildlifeHolder.rotation.set(0, 0, 0);
+  }
+
+  function addStudioHabitatStage(habitat, studioWire) {
+    const habGroup = new T.Group();
+    habGroup.name = 'StudioHabitatRef';
+    if (habitat === 'water' || habitat === 'waterfowl' || habitat === 'amphibian') {
+      const rim = new T.Mesh(new T.CylinderGeometry(1.72, 1.82, 0.08, 40), toon(0x9ea59d));
+      rim.position.set(0, -0.02, 0); rim.receiveShadow = true; habGroup.add(rim);
+      const bed = new T.Mesh(new T.CylinderGeometry(1.62, 1.50, 0.04, 36), toon(0x5d7a78));
+      bed.position.set(0, -0.35, 0); habGroup.add(bed);
+      const waterMat = new T.MeshToonMaterial({ color: 0x66b8c4, transparent: true, opacity: 0.48, depthWrite: false });
+      const surf = new T.Mesh(new T.CircleGeometry(1.62, 36), waterMat);
+      surf.rotation.x = -Math.PI * 0.5; surf.position.y = 0.005; habGroup.add(surf);
+    } else if (habitat === 'wire' && studioWire) {
+      const poleMat = toon(0x5b4636);
+      for (const sx of [-1.75, 1.75]) {
+        const pole = new T.Mesh(new T.CylinderGeometry(0.035, 0.045, 1.65, 10), poleMat);
+        pole.position.set(sx, 0.825, 0); pole.castShadow = true; habGroup.add(pole);
+      }
+      const wireGeo = new T.TubeGeometry(studioWire, 24, 0.011, 6, false);
+      const wireMesh = new T.Mesh(wireGeo, toon(0x282624));
+      habGroup.add(wireMesh);
+    } else if (habitat === 'cave') {
+      const rockMat = toon(0x4a494d);
+      const arch = new T.Mesh(new T.BoxGeometry(1.8, 0.22, 1.2), rockMat);
+      arch.position.set(0, 1.66, 0); arch.castShadow = true; habGroup.add(arch);
+      for (const sx of [-0.78, 0.78]) {
+        const pil = new T.Mesh(new T.CylinderGeometry(0.11, 0.15, 1.66, 10), rockMat);
+        pil.position.set(sx, 0.83, -0.35); habGroup.add(pil);
+      }
+    }
+    wildlifeHolder.add(habGroup);
+  }
+
+  function curWildlifeEntry() {
+    return wlFlatItems.find(x => x.spawnKey === wlState.spawnKey) || wlFlatItems[0] || null;
+  }
+
+  function frameCurrentWildlife() {
+    const entry = curWildlifeEntry();
+    if (!entry) return;
+    const it = entry.item;
+    const targetY = (typeof it.studioTargetY === 'number') ? it.studioTargetY : 0.30;
+    const camDist = (typeof it.studioCamDist === 'number') ? it.studioCamDist : 2.0;
+    controls.target.set(0, targetY, 0);
+    camera.position.set(16, 11.5, 18);
+    camera.zoom = clamp(14.5 / Math.max(0.85, camDist), 2.2, 24.0);
+    camera.updateProjectionMatrix();
+    controls.update();
+  }
+
+  function triggerWildlifeAction(actionId, isInteract) {
+    const ent = wlState.currentEntities[0];
+    if (!ent) return;
+    if (!actionId || actionId === '__auto__') {
+      wlState.envState.mode = 'auto';
+      wlState.envState.activeId = null;
+      wlState.envState.lockedAction = null;
+    } else {
+      wlState.envState.mode = 'manual';
+      wlState.envState.activeId = ent.id;
+      wlState.envState.lockedAction = actionId;
+      wlState.envState.actionSeq = (wlState.envState.actionSeq || 0) + 1;
+      if (isInteract && typeof ent.interact === 'function') {
+        try { ent.interact(); } catch (_) {}
+      }
+    }
+    renderWildlifeInspector();
+  }
+
+  function renderWildlifeInspector() {
+    const entry = curWildlifeEntry();
+    if (!entry) return;
+    const it = entry.item;
+    const ent = wlState.currentEntities[0];
+    const modeDesc = (wlManifest.movementModes && wlManifest.movementModes[it.movementMode]) || it.movementMode;
+    const loopActs = (ent && Array.isArray(ent.loopActions) && ent.loopActions.length) ? ent.loopActions : (it.loopActions || []);
+    const intActs = (ent && Array.isArray(ent.interactActions) && ent.interactActions.length) ? ent.interactActions : (it.interactActions || []);
+    const isAuto = wlState.envState.mode === 'auto';
+    const curLocked = wlState.envState.lockedAction;
+    document.getElementById('insTitle').textContent = '🐾 ' + it.label;
+    document.getElementById('insSize').textContent = entry.pack.label;
+    const insBody = document.getElementById('insBody');
+    insBody.innerHTML = `
+      <div>
+        <div class="lbl"><span>生态运动合同</span><span>${esc(it.movementMode)}</span></div>
+        <div style="font-size:11px;line-height:1.45;opacity:.85;padding:6px 8px;border-radius:8px;background:rgba(47,108,90,0.08);">${esc(modeDesc)}</div>
+      </div>
+      <div>
+        <div class="lbl"><span>动作播放模式</span><span id="wlLiveState">${isAuto ? '自动随机生态' : ('锁定：' + esc(wlActionLabels[curLocked] || curLocked || ''))}</span></div>
+        <div class="row">
+          <button class="btn ${isAuto ? 'on primary' : ''}" id="wlBtnAuto" style="flex:1;justify-content:center;">🤖 自动随机生态</button>
+          <button class="btn" id="wlBtnInteract" style="flex:1;justify-content:center;">⚡ 点击互动测试</button>
+        </div>
+      </div>
+      <div>
+        <div class="lbl"><span>循环随机动作 (loopActions)</span><span>${loopActs.length} 种</span></div>
+        <div class="chips" id="wlLoopBar">${loopActs.map(a => `<button class="chip ${!isAuto && curLocked === a ? 'active' : ''}" data-act="${esc(a)}">${esc(wlActionLabels[a] || a)}</button>`).join('')}</div>
+      </div>
+      <div>
+        <div class="lbl"><span>交互触发动作 (interactActions)</span><span>${intActs.length} 种</span></div>
+        <div class="chips" id="wlInteractBar">${intActs.map(a => `<button class="chip ${!isAuto && curLocked === a ? 'active' : ''}" data-act="${esc(a)}">${esc(wlActionLabels[a] || a)}</button>`).join('')}</div>
+      </div>
+      ${wlState.toastText ? `<div class="log ok" id="wlToastBox">${esc(wlState.toastText)}</div>` : '<div id="wlToastBox" style="display:none;"></div>'}
+      <div>
+        <div class="lbl"><span>区块声明片段 (zone.meta.json)</span><button class="btn" id="wlCopyBtn" style="padding:2px 7px;font-size:10.5px;">📋 复制</button></div>
+        <pre style="margin:0;padding:7px 8px;border-radius:8px;font-size:10.5px;background:rgba(30,45,42,0.08);overflow:auto;white-space:pre-wrap;">"wildlifeSpawns": ["${esc(it.spawnKey)}"]\n// 所属物种包：${esc(entry.pack.file)}</pre>
+      </div>
+    `;
+    document.getElementById('wlBtnAuto').onclick = () => triggerWildlifeAction('__auto__', false);
+    document.getElementById('wlBtnInteract').onclick = () => {
+      if (ent && typeof ent.interact === 'function') {
+        try { ent.interact(); } catch (_) {}
+      } else if (intActs.length) {
+        triggerWildlifeAction(intActs[0], true);
+      }
+    };
+    insBody.querySelectorAll('#wlLoopBar .chip').forEach(btn => {
+      btn.onclick = () => triggerWildlifeAction(btn.dataset.act, false);
+    });
+    insBody.querySelectorAll('#wlInteractBar .chip').forEach(btn => {
+      btn.onclick = () => triggerWildlifeAction(btn.dataset.act, true);
+    });
+    document.getElementById('wlCopyBtn').onclick = () => {
+      try { navigator.clipboard.writeText(`"${it.spawnKey}"`); } catch (_) {}
+    };
+  }
+
+  let _activeWlEl = null;
+  function selectWildlife(spawnKey, scrollIntoView) {
+    if (!window.HKWildlife || !wlFlatItems.length) return;
+    const entry = wlFlatItems.find(x => x.spawnKey === spawnKey) || wlFlatItems[0];
+    wlState.spawnKey = entry.spawnKey;
+    wlState.toastText = '';
+    wlState.envState.mode = 'auto';
+    wlState.envState.activeId = null;
+    wlState.envState.lockedAction = null;
+
+    clearWildlifeStage();
+    const host = window.HKWildlife.createStudioHost({
+      scene,
+      stageRoot: wildlifeHolder,
+      EnvState: wlState.envState,
+      animators: wlState.animators,
+      habitat: entry.item.habitat || 'ground',
+      showToast: (msg) => {
+        wlState.toastText = String(msg || '');
+        const box = document.getElementById('wlToastBox');
+        if (box) { box.style.display = 'block'; box.className = 'log ok'; box.textContent = wlState.toastText; }
+      },
+    });
+    addStudioHabitatStage(entry.item.habitat || 'ground', host.studioWire);
+
+    try {
+      const built = window.HKWildlife.spawnActor(entry.spawnKey);
+      const list = Array.isArray(built) ? built : (built ? [built] : []);
+      wlState.currentEntities = list;
+      const addHS = window.HKWildlife.kit && window.HKWildlife.kit.addHitSphere;
+      for (const ent of list) {
+        if (Array.isArray(ent.hitMembers) && ent.hitMembers.length) {
+          for (const hm of ent.hitMembers) if (hm && hm.obj) wlState.hitTargets.push({ obj: hm.obj, onHit: hm.onHit });
+        } else if (ent.root && typeof ent.interact === 'function' && addHS) {
+          const hs = addHS(ent.root, 0.36, 0, ent.targetOffsetY || 0.16, 0);
+          wlState.hitTargets.push({ obj: hs, onHit: () => ent.interact() });
+        }
+      }
+      // Run one initial tick so rigged meshes settle onto exact ground/water/wire posture immediately
+      for (let i = 0; i < wlState.animators.length; i++) {
+        try { wlState.animators[i](wxClock + 0.016); } catch (_) {}
+      }
+    } catch (err) {
+      console.error('[StudioWildlife] spawn failed:', entry.spawnKey, err);
+    }
+
+    const el = wlItemEls.get(entry.spawnKey) || null;
+    if (_activeWlEl && _activeWlEl !== el) _activeWlEl.classList.remove('active');
+    if (el) {
+      el.classList.add('active');
+      if (scrollIntoView) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+    _activeWlEl = el;
+    const idx = wlFlatItems.findIndex(x => x.spawnKey === entry.spawnKey);
+    document.getElementById('navIdx').textContent = `${idx + 1} / ${wlFlatItems.length}`;
+    frameCurrentWildlife();
+    renderWildlifeInspector();
+  }
+
+  function stepWildlife(delta) {
+    if (!wlFlatItems.length) return;
+    const cur = Math.max(0, wlFlatItems.findIndex(x => x.spawnKey === wlState.spawnKey));
+    const next = wlFlatItems[(cur + delta + wlFlatItems.length) % wlFlatItems.length];
+    selectWildlife(next.spawnKey, true);
+  }
+
+  function switchStudioTab(tab) {
+    const nextTab = (tab === 'wildlife') ? 'wildlife' : 'props';
+    st.activeTab = nextTab;
+    const isWl = (nextTab === 'wildlife');
+    document.getElementById('tabPropsBtn').classList.toggle('on', !isWl);
+    document.getElementById('tabWildlifeBtn').classList.toggle('on', isWl);
+    packListEl.style.display = isWl ? 'none' : '';
+    if (wlListEl) wlListEl.style.display = isWl ? '' : 'none';
+    holder.visible = !isWl;
+    wildlifeHolder.visible = isWl;
+    const refBtn = document.getElementById('refWallToggle');
+    const colBtn = document.getElementById('colliderToggle');
+    if (refBtn) refBtn.style.display = isWl ? 'none' : '';
+    if (colBtn) colBtn.style.display = isWl ? 'none' : '';
+    if (localFooterEl && isLocalServer) localFooterEl.style.display = isWl ? 'none' : 'flex';
+    if (isWl) {
+      document.getElementById('studioCount').textContent = `${wlPacks.length} 物种包 · ${wlFlatItems.length} 组`;
+      selectWildlife(wlState.spawnKey || (wlFlatItems[0] && wlFlatItems[0].spawnKey), false);
+    } else {
+      clearWildlifeStage();
+      document.getElementById('studioCount').textContent = `${packs.length} 包 · ${flatItems.length} 族`;
+      const idx = curFlatIdx();
+      document.getElementById('navIdx').textContent = `${idx + 1} / ${flatItems.length}`;
+      rebuild(true);
+      renderInspector();
+    }
+  }
+
+  document.getElementById('tabPropsBtn').addEventListener('click', () => switchStudioTab('props'));
+  document.getElementById('tabWildlifeBtn').addEventListener('click', () => switchStudioTab('wildlife'));
+
+  // Direct click interaction on 3D animal in Wildlife Studio tab
+  const _wlRay = new T.Raycaster();
+  const _wlPtr = new T.Vector2();
+  let _wlDownX = 0, _wlDownY = 0;
+  viewport.addEventListener('pointerdown', (e) => { _wlDownX = e.clientX; _wlDownY = e.clientY; }, { passive: true });
+  viewport.addEventListener('pointerup', (e) => {
+    if (st.activeTab !== 'wildlife' || e.button !== 0) return;
+    if (Math.hypot(e.clientX - _wlDownX, e.clientY - _wlDownY) > 6) return;
+    if (!wlState.hitTargets.length) return;
+    const rect = renderer.domElement.getBoundingClientRect();
+    _wlPtr.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    _wlPtr.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    _wlRay.setFromCamera(_wlPtr, camera);
+    const hits = _wlRay.intersectObjects(wlState.hitTargets.map(h => h.obj), false);
+    if (hits.length) {
+      const target = wlState.hitTargets.find(h => h.obj === hits[0].object);
+      if (target && typeof target.onHit === 'function') target.onHit();
+    }
+  });
+
   buildCatalogOnce();
+  buildWildlifeCatalogOnce();
   if (flatItems.length) selectItem(flatItems[0].packId, flatItems[0].propId, false);
+  try {
+    const _usp = new URLSearchParams(window.location.search || '');
+    if (_usp.get('tab') === 'wildlife') {
+      const _sp = _usp.get('spawn');
+      if (_sp) wlState.spawnKey = _sp;
+      switchStudioTab('wildlife');
+    }
+  } catch (_) {}
 
   window.__hkStudioResize = resize;
   let wxClock = 0;
@@ -1240,16 +1593,32 @@ STUDIO_UI_JS = r"""
       m.rotation.set(wxClock * 4.2 + d.ph, wxClock * 3.1 + d.ph, wxClock * 2.5);
     }
 
-    // 4) 展台自转（Orbit camera / controls damping handled by overviewCamera.tick in render_loop）
-    if (st.autoSpin) holder.rotation.y += dt * 0.55;
+    // 4) 动物动作库实时帧更新（同步顶部天气/昼夜/避雨状态）
+    if (st.activeTab === 'wildlife' && wlState.animators.length) {
+      wlState.envState.weather = weatherMode;
+      wlState.envState.time = curEnvMode;
+      wlState.envState.hour = curEnvMode === 'night' ? 22.0 : (curEnvMode === 'dusk' ? 17.5 : 13.5);
+      wlState.envState.needShelter = (weatherMode === 'rain' || weatherMode === 'storm' || weatherMode === 'snow');
+      for (let i = 0; i < wlState.animators.length; i++) {
+        try { wlState.animators[i](wxClock); } catch (_) {}
+      }
+      if (st.autoSpin) wildlifeHolder.rotation.y += dt * 0.55;
+    } else if (st.autoSpin) {
+      holder.rotation.y += dt * 0.55;
+    }
     return true;
   }
   window.__hkStudioTick = studioTick;
   window.scene = scene;
   window.__hkStudio = {
-    THREE: T, scene, camera, controls, renderer, holder,
+    THREE: T, scene, camera, controls, renderer, holder, wildlifeHolder,
     getRoot: () => st.currentRoot,
     getElectronic: () => st.currentElectronic,
+    getActiveTab: () => st.activeTab,
+    switchTab: switchStudioTab,
+    selectWildlife,
+    triggerWildlifeAction,
+    getWildlifeEntities: () => wlState.currentEntities,
     refreshColliders: () => {
       refreshColliderOverlay();
       if (window.HKColliderRegistry && typeof window.HKColliderRegistry.refresh === 'function' && isColliderOn()) window.HKColliderRegistry.refresh();
@@ -1260,13 +1629,15 @@ STUDIO_UI_JS = r"""
 
 
 def render_local_props_studio_html() -> str:
-    """供本地 dev_server 提供的独立 60fps 公共资产库展厅页面 (/props)，直接加载磁盘 12 独立包 + 统一纯静态概览运行时。"""
+    """供本地 dev_server 提供的统一 60fps 公共资产工坊页面 (/studio)：静态资产库(12包) + 动物动作库(7物种包)。"""
     manifest = load_manifest()
-    groups = get_studio_script_groups(manifest)
+    wl_manifest = load_wildlife_manifest()
+    groups = get_studio_script_groups(manifest, include_wildlife=True)
     core_pre_tags = "".join(f'<script src="/{rf}"></script>\n' for rf in groups["core_pre"])
     pre_tags = "\n".join(f'<script src="/{rf}"></script>' for rf in groups["runtime_pre"])
     pack_tags = "\n".join(f'<script src="/{rf}"></script>' for rf in groups["packs"])
     post_tags = "\n".join(f'<script src="/{rf}"></script>' for rf in groups["runtime_post"])
+    wildlife_tags = "\n".join(f'<script src="/{rf}"></script>' for rf in groups.get("wildlife", []))
     post_world_tags = "\n".join(f'<script src="/{rf}"></script>' for rf in groups["post_world"])
     studio_tags = "\n".join(f'<script src="/{rf}"></script>' for rf in groups["studio_only"])
     return (
@@ -1275,11 +1646,13 @@ def render_local_props_studio_html() -> str:
         + "<script>\nwindow.HIKARI_PROP_STUDIO_LOCAL = true;\n"
         + "window.HIKARI_PROP_STUDIO_MODE = true;\n"
         + "window.HIKARI_STAGE_CONFIG = { kind: 'studio', viewportId: 'viewport' };\n"
+        + f"window.HIKARI_WILDLIFE_MANIFEST = {json.dumps(wl_manifest, ensure_ascii=False)};\n"
         + "</script>\n"
         + core_pre_tags
         + pre_tags + "\n"
         + pack_tags + "\n"
         + post_tags + "\n"
+        + wildlife_tags + "\n"
         + post_world_tags + "\n"
         + "<script>\n"
         + STUDIO_UI_JS
@@ -1289,8 +1662,9 @@ def render_local_props_studio_html() -> str:
     )
 
 
-def export_prop_studio_html(pack_ids: list, out_path: Path) -> dict:
+def export_prop_studio_html(pack_ids: list, out_path: Path, include_wildlife: bool = False, wildlife_pack_ids: list = None) -> dict:
     manifest = load_manifest()
+    wl_manifest = load_wildlife_manifest()
     all_packs = manifest.get("packs", [])
     if not pack_ids or pack_ids == ["all"]:
         selected = list(all_packs)
@@ -1301,7 +1675,17 @@ def export_prop_studio_html(pack_ids: list, out_path: Path) -> dict:
         if not selected:
             raise SystemExit(f"[ERROR] 未匹配到任何资产包: {pack_ids}")
         selected_ids = [p["id"] for p in selected]
-    groups = get_studio_script_groups(manifest, selected_ids=selected_ids)
+    groups = get_studio_script_groups(
+        manifest,
+        selected_ids=selected_ids,
+        include_wildlife=include_wildlife,
+        wildlife_pack_ids=wildlife_pack_ids,
+    )
+    if include_wildlife and wildlife_pack_ids:
+        wl_set = set(wildlife_pack_ids)
+        wl_manifest = dict(wl_manifest, packs=[p for p in wl_manifest.get("packs", []) if p["id"] in wl_set])
+    elif not include_wildlife:
+        wl_manifest = {"packs": [], "actionLabels": {}, "movementModes": {}}
     file_to_pack = {p["file"]: p for p in all_packs}
     selected = [file_to_pack[rf] for rf in groups["packs"] if rf in file_to_pack]
 
@@ -1332,7 +1716,9 @@ def export_prop_studio_html(pack_ids: list, out_path: Path) -> dict:
         "<script>\n",
         read_rel("core/engine/three_bundle.js"),
         "\n</script>\n",
-        "<script>window.HIKARI_PROP_STUDIO_MODE = true; window.HIKARI_STAGE_CONFIG = { kind: 'studio', viewportId: 'viewport' };</script>\n",
+        "<script>window.HIKARI_PROP_STUDIO_MODE = true; window.HIKARI_STAGE_CONFIG = { kind: 'studio', viewportId: 'viewport' };\n"
+        + f"window.HIKARI_WILDLIFE_MANIFEST = {json.dumps(wl_manifest, ensure_ascii=False)};\n"
+        + "</script>\n",
         "<script>\n// === [STUDIO_READONLY_ENGINE] ===\n",
     ]
     for rf in groups["core_pre"]:
@@ -1370,6 +1756,9 @@ def export_prop_studio_html(pack_ids: list, out_path: Path) -> dict:
 
     for rf in groups["runtime_post"]:
         parts.append(f"\n<script>\n// === [PROP_RUNTIME_POST:{rf}] ===\n" + read_rel(rf).rstrip() + "\n</script>\n")
+
+    for rf in groups.get("wildlife", []):
+        parts.append(f"\n<script>\n// === [WILDLIFE:{rf}] ===\n" + read_rel(rf).rstrip() + "\n</script>\n")
 
     for rf in groups["post_world"]:
         parts.append(f"\n<script>\n// === [CORE_POST_WORLD:{rf}] ===\n" + read_rel(rf).rstrip() + "\n</script>\n")
@@ -1636,6 +2025,7 @@ def ingest_prop_studio(text: str, source_name: str, verify_readonly: bool = True
 def main():
     ap = argparse.ArgumentParser(description="光坂町独立公共资产库工坊导出与门禁合入工具 (v1.0)")
     ap.add_argument("--export", nargs="?", const="__ALL__", default=None, help="导出独立公共资产库工坊单 HTML（可选 all 或包 ID 逗号列表）")
+    ap.add_argument("--export-wildlife", nargs="?", const="__ALL__", default=None, help="导出含动物动作库的工坊单 HTML（可选 all 或物种包 ID 逗号列表）")
     ap.add_argument("--packs", type=str, default="all", help="导出的资产包 ID，逗号分隔或 all")
     ap.add_argument("--out", type=Path, help="输出单 HTML 路径")
     ap.add_argument("--ingest", type=Path, help="交回的完整资产库工坊 HTML（带 SHA-256 验签）")
@@ -1643,7 +2033,13 @@ def main():
     ap.add_argument("--allow-core-diff", action="store_true", help="忽略只读区 SHA-256 报警（慎用）")
     args = ap.parse_args()
 
-    if args.export is not None:
+    if args.export_wildlife is not None:
+        wspec = args.export_wildlife.strip()
+        wpids = None if wspec in ("__ALL__", "", "all") else [s.strip() for s in wspec.split(",") if s.strip()]
+        tag = "all" if wpids is None else "_".join(wpids[:2])
+        out_path = args.out or (ROOT / "dist" / f"wildlife_studio_{tag}.html")
+        export_prop_studio_html(["all"], out_path, include_wildlife=True, wildlife_pack_ids=wpids)
+    elif args.export is not None:
         export_spec = args.packs if args.export in ("__ALL__", "", "all") else args.export
         spec = export_spec.strip()
         pids = ["all"] if spec in ("", "all") else [s.strip() for s in spec.split(",") if s.strip()]

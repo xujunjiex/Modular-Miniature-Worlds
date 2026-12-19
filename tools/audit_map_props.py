@@ -491,7 +491,7 @@ def main():
         sys.exit(2)
 
     # Syntax check core runtime files
-    for rel in ("core/shared_props.js", "core/systems_core.js", "core/render_loop.js", "core/wildlife_engine.js"):
+    for rel in ("core/props/shared_props.js", "core/engine/engine_core.js", "core/overview/render_loop.js", "core/wildlife/wildlife_base.js", "core/wildlife/world_adapter.js"):
         r = subprocess.run(["node", "--check", str(ROOT / rel)], capture_output=True, text=True)
         if r.returncode != 0:
             print(f"[SYNTAX ERROR] {rel}:\n{r.stderr}")

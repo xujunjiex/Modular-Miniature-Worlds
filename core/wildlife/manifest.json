@@ -1,0 +1,548 @@
+{
+  "schemaVersion": "1.0",
+  "libraryName": "光坂町公共动物动作资产库（HKWildlife v1.0 · 7 生态包 / 20 刷点组）",
+  "updatedAt": "2026-12-20",
+  "baseFiles": [
+    "core/wildlife/wildlife_base.js"
+  ],
+  "worldAdapterFile": "core/wildlife/world_adapter.js",
+  "movementModes": {
+    "ground_waypoints": "地面安全路点网 + 点间随机抽选 + 原地随机动作 + 轻量静态碰撞盒避让 & 卡死自救",
+    "water_zone": "水域安全多边形/椭圆内平滑随机游动 + 岸边歇息",
+    "air_perch": "栖息锚点（电线/木桩/洞口）+ 平滑闭合椭圆航线 + 轻微随机高度扰动"
+  },
+  "actionLabels": {
+    "crouch_hop": "蹲跳巡游",
+    "stand_alert": "后腿直立警戒",
+    "groom_face": "前爪洗脸",
+    "forage_nibble": "低头觅食",
+    "loaf_nap": "团身打盹",
+    "flee_dash": "受惊冲刺",
+    "cat_prowl_walk": "轻步巡游",
+    "cat_sit_watch": "端坐张望",
+    "cat_groom_paw": "舔爪理毛",
+    "cat_stretch_bow": "弓背伸懒腰",
+    "cat_loaf_nap": "揣手打盹",
+    "cat_pet_purr": "轻抚呼噜",
+    "cat_startle_arch": "炸毛弓背",
+    "cat_belly_roll": "翻肚皮撒娇",
+    "fox_trot_patrol": "轻快巡山",
+    "fox_sit_listen": "端坐倾听",
+    "fox_groom_tail": "梳理蓬尾",
+    "fox_snow_pounce": "高跃扑雪",
+    "fox_tail_sleep": "蜷尾小憩",
+    "fox_shrine_bow": "稻荷行礼",
+    "fox_happy_spin": "欢快转圈",
+    "fox_startle_leap": "惊跃转身",
+    "swim_glide": "水面悠游",
+    "dabble_dive": "扎头觅食",
+    "waddle_walk": "摇摆上岸",
+    "shore_sleep": "岸边小憩",
+    "wing_flap_shake": "拍翅抖水",
+    "duckling_follow": "列队跟随",
+    "duckling_peep": "啾啾鸣叫",
+    "duckling_bob_dive": "小鸡啄水",
+    "duckling_huddle": "挤团贴贴",
+    "duckling_chirp_hop": "欢快跳水",
+    "stalk_walk": "浅滩漫步",
+    "one_leg_rest": "单足静立",
+    "strike_peck": "闪电啄鱼",
+    "soar_circle": "展翅盘旋起降",
+    "perch_bob": "栖枝轻晃",
+    "tail_flick": "翘尾点动",
+    "hover_scan": "悬停扫视",
+    "arrow_dive": "箭冲扎水",
+    "head_tilt": "歪头张望",
+    "wire_hop": "电线横跳",
+    "fluff_shake": "蓬羽抖毛",
+    "scatter_fly": "惊飞散开",
+    "zapped_fall": "触电坠落",
+    "hero_lookout": "枝头瞭望",
+    "hero_chest_sing": "挺胸高歌",
+    "electric_dodge": "敏捷躲电",
+    "flutter_loop": "振翅滑翔巡飞",
+    "dusk_flyover": "黄昏加速掠过",
+    "cruise_swim": "水流悠游",
+    "hover_pause": "悬停摆尾",
+    "burst_dart": "疾速冲刺",
+    "surface_breach": "跃水冒泡",
+    "panic_dart": "受惊疾逃",
+    "stranded_flop": "搁浅扑腾",
+    "gill_flutter": "外鳃轻颤",
+    "laze_crawl": "湿石慢爬",
+    "water_swim": "潜游摆尾",
+    "bubble_yawn": "吐泡打哈欠",
+    "dive_hide": "潜底躲避",
+    "spiral_dance": "螺旋双舞",
+    "land_rest": "落花合翅",
+    "scatter_flutter": "惊飞四散",
+    "hover_patrol": "悬停巡水",
+    "skim_water": "蜻蜓点水",
+    "reed_rest": "停落芦苇",
+    "dart_evade": "闪身疾避",
+    "hang_sway": "倒挂轻晃",
+    "ear_twitch_peek": "动耳窥探",
+    "wing_stretch": "舒展膜翼",
+    "panic_flap": "惊起扑翼",
+    "bat_fly_away": "出洞盘旋"
+  },
+  "packs": [
+    {
+      "id": "mammals_pets",
+      "label": "宠物猫兔包",
+      "file": "core/wildlife/species/mammals_pets.js",
+      "description": "街道/商店三花猫与书店大橘猫 + 校园草坪三只骨骼小兔（大福/栗子/芝麻）",
+      "items": [
+        {
+          "spawnKey": "cat_calico",
+          "entityId": "cat_calico",
+          "label": "三花猫（全身骨骼精模）",
+          "species": "cat",
+          "variant": "calico",
+          "movementMode": "ground_waypoints",
+          "habitat": "ground",
+          "loopActions": [
+            "cat_prowl_walk",
+            "cat_sit_watch",
+            "cat_groom_paw",
+            "cat_stretch_bow",
+            "cat_loaf_nap"
+          ],
+          "interactActions": [
+            "cat_pet_purr",
+            "cat_startle_arch",
+            "cat_belly_roll"
+          ],
+          "studioCamDist": 1.65,
+          "studioTargetY": 0.24
+        },
+        {
+          "spawnKey": "cat_ginger",
+          "entityId": "cat_ginger",
+          "label": "书店大橘猫（全身骨骼精模）",
+          "species": "cat",
+          "variant": "ginger",
+          "movementMode": "ground_waypoints",
+          "habitat": "ground",
+          "loopActions": [
+            "cat_prowl_walk",
+            "cat_sit_watch",
+            "cat_groom_paw",
+            "cat_stretch_bow",
+            "cat_loaf_nap"
+          ],
+          "interactActions": [
+            "cat_pet_purr",
+            "cat_startle_arch",
+            "cat_belly_roll"
+          ],
+          "studioCamDist": 1.65,
+          "studioTargetY": 0.24
+        },
+        {
+          "spawnKey": "rabbit_daifuku",
+          "entityId": "rabbit_daifuku",
+          "label": "大福（奶油白·立耳兔）",
+          "species": "rabbit",
+          "variant": "daifuku_upright",
+          "movementMode": "ground_waypoints",
+          "habitat": "ground",
+          "loopActions": [
+            "crouch_hop",
+            "stand_alert",
+            "groom_face",
+            "forage_nibble",
+            "loaf_nap"
+          ],
+          "interactActions": [
+            "flee_dash"
+          ],
+          "studioCamDist": 1.35,
+          "studioTargetY": 0.18
+        },
+        {
+          "spawnKey": "rabbit_kuri",
+          "entityId": "rabbit_kuri",
+          "label": "栗子（浅棕·垂耳兔）",
+          "species": "rabbit",
+          "variant": "kuri_lop",
+          "movementMode": "ground_waypoints",
+          "habitat": "ground",
+          "loopActions": [
+            "crouch_hop",
+            "stand_alert",
+            "groom_face",
+            "forage_nibble",
+            "loaf_nap"
+          ],
+          "interactActions": [
+            "flee_dash"
+          ],
+          "studioCamDist": 1.35,
+          "studioTargetY": 0.18
+        },
+        {
+          "spawnKey": "rabbit_goma",
+          "entityId": "rabbit_goma",
+          "label": "芝麻（灰白花斑·立耳兔）",
+          "species": "rabbit",
+          "variant": "goma_spotted",
+          "movementMode": "ground_waypoints",
+          "habitat": "ground",
+          "loopActions": [
+            "crouch_hop",
+            "stand_alert",
+            "groom_face",
+            "forage_nibble",
+            "loaf_nap"
+          ],
+          "interactActions": [
+            "flee_dash"
+          ],
+          "studioCamDist": 1.35,
+          "studioTargetY": 0.18
+        }
+      ]
+    },
+    {
+      "id": "mammals_wild",
+      "label": "神社野兽包",
+      "file": "core/wildlife/species/mammals_wild.js",
+      "description": "西山稻荷神社红狐（多骨蓬松大尾 + 稻荷行礼/扑雪/巡山状态机）",
+      "items": [
+        {
+          "spawnKey": "fox",
+          "entityId": "fox_shrine",
+          "label": "神社小狐狸（稻荷红狐）",
+          "species": "fox",
+          "variant": "shrine_red",
+          "movementMode": "ground_waypoints",
+          "habitat": "ground",
+          "loopActions": [
+            "fox_trot_patrol",
+            "fox_sit_listen",
+            "fox_groom_tail",
+            "fox_snow_pounce",
+            "fox_tail_sleep"
+          ],
+          "interactActions": [
+            "fox_shrine_bow",
+            "fox_happy_spin",
+            "fox_startle_leap"
+          ],
+          "studioCamDist": 2.15,
+          "studioTargetY": 0.34
+        }
+      ]
+    },
+    {
+      "id": "waterfowl",
+      "label": "河岸水禽包",
+      "file": "core/wildlife/species/waterfowl.js",
+      "description": "北岸湿地绿头鸭群、幼年小黄鸭群与河畔白鹭（水陆两栖+盘旋起降）",
+      "items": [
+        {
+          "spawnKey": "duck",
+          "entityId": "duck_flock",
+          "label": "绿头鸭群（双只水陆两栖）",
+          "species": "duck",
+          "variant": "mallard_pair",
+          "movementMode": "water_zone",
+          "habitat": "waterfowl",
+          "loopActions": [
+            "swim_glide",
+            "dabble_dive",
+            "waddle_walk",
+            "shore_sleep"
+          ],
+          "interactActions": [
+            "wing_flap_shake"
+          ],
+          "studioCamDist": 2.35,
+          "studioTargetY": 0.22
+        },
+        {
+          "spawnKey": "duckling",
+          "entityId": "duckling_yellow",
+          "label": "幼年小黄鸭群（3 只萌雏）",
+          "species": "duckling",
+          "variant": "yellow_trio",
+          "movementMode": "water_zone",
+          "habitat": "waterfowl",
+          "loopActions": [
+            "duckling_follow",
+            "duckling_peep",
+            "duckling_bob_dive",
+            "duckling_huddle"
+          ],
+          "interactActions": [
+            "duckling_chirp_hop"
+          ],
+          "studioCamDist": 1.85,
+          "studioTargetY": 0.14
+        },
+        {
+          "spawnKey": "egret",
+          "entityId": "egret_bird",
+          "label": "河畔白鹭（涉水觅食+盘旋起飞）",
+          "species": "egret",
+          "variant": "white_egret",
+          "movementMode": "air_perch",
+          "habitat": "waterfowl",
+          "loopActions": [
+            "stalk_walk",
+            "one_leg_rest",
+            "strike_peck"
+          ],
+          "interactActions": [
+            "soar_circle"
+          ],
+          "studioCamDist": 2.6,
+          "studioTargetY": 0.55
+        }
+      ]
+    },
+    {
+      "id": "perching_birds",
+      "label": "栖枝飞鸟包",
+      "file": "core/wildlife/species/perching_birds.js",
+      "description": "电线小麻雀群、主角大麻雀与北岸木桩翡翠翠鸟（双态叠羽飞翼）",
+      "items": [
+        {
+          "spawnKey": "kingfisher",
+          "entityId": "kingfisher_bird",
+          "label": "翡翠翠鸟（栖木+箭冲扎水）",
+          "species": "kingfisher",
+          "variant": "azure",
+          "movementMode": "air_perch",
+          "habitat": "water",
+          "loopActions": [
+            "perch_bob",
+            "tail_flick",
+            "hover_scan"
+          ],
+          "interactActions": [
+            "arrow_dive"
+          ],
+          "studioCamDist": 1.75,
+          "studioTargetY": 0.85
+        },
+        {
+          "spawnKey": "sparrow_flock",
+          "entityId": "sparrow_wire_flock",
+          "label": "电线小麻雀群",
+          "species": "sparrow",
+          "variant": "wire_flock",
+          "movementMode": "air_perch",
+          "habitat": "wire",
+          "loopActions": [
+            "perch_bob",
+            "head_tilt",
+            "wire_hop",
+            "fluff_shake"
+          ],
+          "interactActions": [
+            "scatter_fly",
+            "zapped_fall"
+          ],
+          "studioCamDist": 2.2,
+          "studioTargetY": 1.32
+        },
+        {
+          "spawnKey": "sparrow_hero",
+          "entityId": "sparrow_hero",
+          "label": "主角大麻雀（放声歌唱）",
+          "species": "sparrow",
+          "variant": "hero_singer",
+          "movementMode": "air_perch",
+          "habitat": "wire",
+          "loopActions": [
+            "hero_lookout",
+            "hero_chest_sing"
+          ],
+          "interactActions": [
+            "scatter_fly",
+            "electric_dodge"
+          ],
+          "studioCamDist": 1.45,
+          "studioTargetY": 1.32
+        }
+      ]
+    },
+    {
+      "id": "sky_birds",
+      "label": "天空群鸟包",
+      "file": "core/wildlife/species/sky_birds.js",
+      "description": "黄昏归巢家燕群（5 只高展弦比镰刀弯月翼 + 闭合椭圆滑翔航线）",
+      "items": [
+        {
+          "spawnKey": "swallow",
+          "entityId": "dusk_bird_silhouette",
+          "label": "黄昏归巢家燕群（5 只家燕）",
+          "species": "swallow",
+          "variant": "dusk_flock",
+          "movementMode": "air_perch",
+          "habitat": "air",
+          "loopActions": [
+            "flutter_loop"
+          ],
+          "interactActions": [
+            "dusk_flyover"
+          ],
+          "studioCamDist": 3.8,
+          "studioTargetY": 1.35
+        }
+      ]
+    },
+    {
+      "id": "aquatic",
+      "label": "水生鱼螈包",
+      "file": "core/wildlife/species/aquatic.js",
+      "description": "北岸溪鱼群、光坂锦鲤、地下溶洞蓝斑水蝾螈与暗河鱼群",
+      "items": [
+        {
+          "spawnKey": "river_fish",
+          "entityId": "pond_fish_school",
+          "label": "北岸溪鱼群",
+          "species": "fish",
+          "variant": "river_school",
+          "movementMode": "water_zone",
+          "habitat": "water",
+          "loopActions": [
+            "cruise_swim",
+            "hover_pause"
+          ],
+          "interactActions": [
+            "burst_dart",
+            "surface_breach"
+          ],
+          "studioCamDist": 2.1,
+          "studioTargetY": -0.15
+        },
+        {
+          "spawnKey": "koi",
+          "entityId": "koi_fish_school",
+          "label": "光坂锦鲤（红白/昭和三色）",
+          "species": "koi",
+          "variant": "classic_koi",
+          "movementMode": "water_zone",
+          "habitat": "water",
+          "loopActions": [
+            "cruise_swim",
+            "hover_pause"
+          ],
+          "interactActions": [
+            "burst_dart",
+            "surface_breach"
+          ],
+          "studioCamDist": 2.1,
+          "studioTargetY": -0.15
+        },
+        {
+          "spawnKey": "salamander",
+          "entityId": "cave_salamander_bats",
+          "label": "溶洞蓝斑水蝾螈（6 骨精模）",
+          "species": "salamander",
+          "variant": "blue_spotted",
+          "movementMode": "water_zone",
+          "habitat": "amphibian",
+          "loopActions": [
+            "gill_flutter",
+            "laze_crawl",
+            "water_swim"
+          ],
+          "interactActions": [
+            "bubble_yawn",
+            "dive_hide"
+          ],
+          "studioCamDist": 1.35,
+          "studioTargetY": 0.08
+        },
+        {
+          "spawnKey": "underground_fish",
+          "entityId": "underground_fish",
+          "label": "地下溶洞暗河鱼",
+          "species": "fish",
+          "variant": "cave_translucent",
+          "movementMode": "water_zone",
+          "habitat": "water",
+          "loopActions": [
+            "cruise_swim",
+            "hover_pause"
+          ],
+          "interactActions": [
+            "panic_dart"
+          ],
+          "studioCamDist": 1.9,
+          "studioTargetY": -0.2
+        }
+      ]
+    },
+    {
+      "id": "insects_cave",
+      "label": "昆虫与溶洞包",
+      "file": "core/wildlife/species/insects_cave.js",
+      "description": "口袋公园三渲二彩蝶群、河畔蜻蜓群与地下溶洞真膜翼蝙蝠群",
+      "items": [
+        {
+          "spawnKey": "butterflies",
+          "entityId": "insects_and_dusk_flock",
+          "label": "三渲二彩蝶群（4 变体）",
+          "species": "butterfly",
+          "variant": "garden_quartet",
+          "movementMode": "air_perch",
+          "habitat": "ground",
+          "loopActions": [
+            "flutter_loop",
+            "spiral_dance",
+            "land_rest"
+          ],
+          "interactActions": [
+            "scatter_flutter"
+          ],
+          "studioCamDist": 2.1,
+          "studioTargetY": 0.55
+        },
+        {
+          "spawnKey": "dragonfly",
+          "entityId": "dragonfly_pond",
+          "label": "三渲二蜻蜓群（3 变体）",
+          "species": "dragonfly",
+          "variant": "pond_trio",
+          "movementMode": "air_perch",
+          "habitat": "water",
+          "loopActions": [
+            "hover_patrol",
+            "skim_water",
+            "reed_rest"
+          ],
+          "interactActions": [
+            "dart_evade"
+          ],
+          "studioCamDist": 2.1,
+          "studioTargetY": 0.45
+        },
+        {
+          "spawnKey": "bat",
+          "entityId": "cave_bat",
+          "label": "溶洞蝙蝠群（3 只真膜翼精模）",
+          "species": "bat",
+          "variant": "cave_roost",
+          "movementMode": "air_perch",
+          "habitat": "cave",
+          "loopActions": [
+            "hang_sway",
+            "ear_twitch_peek",
+            "wing_stretch"
+          ],
+          "interactActions": [
+            "panic_flap",
+            "bat_fly_away"
+          ],
+          "studioCamDist": 2.25,
+          "studioTargetY": 1.3
+        }
+      ]
+    }
+  ]
+}

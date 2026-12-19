@@ -18,7 +18,15 @@ import re
 import subprocess
 import tempfile
 from pathlib import Path
-from runtime_manifest import get_core_pre_zone_files, get_prop_bundle_files, get_optional_spec_files, get_world_post_zone_files, load_prop_manifest
+from runtime_manifest import (
+    get_core_pre_zone_files,
+    get_prop_bundle_files,
+    get_optional_spec_files,
+    get_wildlife_bundle_files,
+    get_world_post_zone_files,
+    load_prop_manifest,
+    load_wildlife_manifest,
+)
 
 from split import PRE_SYS_IDS, compute_readonly_sha256, load_all_zone_metas
 
@@ -254,11 +262,11 @@ def build_merged_world(out_path: Path):
     # all enabled zones (sorted by manifest num; every zone layout is a self-contained strict IIFE)
     for z in sorted(manifest["zones"], key=lambda zz: int(zz.get("num", 99))):
         parts.append(read_zone_wrapped(z["id"]))
-    # wildlife engine, then unified render loop LAST
-    parts.extend([
-        "\n// === [CORE:wildlife_engine] ===\n",
-        read_rel("core/wildlife/wildlife_engine.js"),
-    ])
+    # modular wildlife asset library (base + all 7 species packs + world_adapter), then unified render loop LAST
+    _wm = load_wildlife_manifest()
+    for rf in get_wildlife_bundle_files(_wm, include_world_adapter=True):
+        parts.append(f"\n// === [WILDLIFE:{rf}] ===\n")
+        parts.append(read_rel(rf))
     for rf in get_world_post_zone_files():
         parts.append(f"\n// === [CORE:{rf}] ===\n")
         parts.append(read_rel(rf))

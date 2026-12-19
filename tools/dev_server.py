@@ -29,7 +29,16 @@ from pathlib import Path
 
 from merge import build_merged_world, ingest_content, sync_world_manifest
 from props_studio import export_prop_studio_html, ingest_prop_studio, render_local_props_studio_html
-from runtime_manifest import get_core_pre_zone_files, get_prop_bundle_files, get_optional_spec_files, get_world_post_zone_files, SHELL_HEAD_FILE, THREE_BUNDLE_FILE
+from runtime_manifest import (
+    get_core_pre_zone_files,
+    get_prop_bundle_files,
+    get_optional_spec_files,
+    get_wildlife_bundle_files,
+    get_world_post_zone_files,
+    load_wildlife_manifest,
+    SHELL_HEAD_FILE,
+    THREE_BUNDLE_FILE,
+)
 from split import PRE_SYS_IDS, export_split_html, load_all_zone_metas, load_prop_packs_manifest, scaffold_new_zone
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -159,7 +168,8 @@ def render_modular_index_html(zones_param: str = "") -> str:
         )
         scripts.append('<script src="/core/zones/split_runtime_shim.js"></script>')
 
-    # wildlife engine (all animals in full world; active zone spawns filtered for subset composition)
+    # modular wildlife asset library (on-demand species packs per active zone; full 7 packs in full world)
+    _wm = load_wildlife_manifest()
     if is_subset:
         active_wildlife = []
         for zid in active_ids:
@@ -169,8 +179,13 @@ def render_modular_index_html(zones_param: str = "") -> str:
                     active_wildlife.extend(json.loads(mp.read_text(encoding="utf-8")).get("wildlifeSpawns", []))
                 except Exception:
                     pass
-        scripts.append(f"<script>window.HIKARI_ACTIVE_WILDLIFE = new Set({json.dumps(active_wildlife, ensure_ascii=False)});</script>")
-    scripts.append('<script src="/core/wildlife/wildlife_engine.js"></script>')
+        if active_wildlife:
+            scripts.append(f"<script>window.HIKARI_ACTIVE_WILDLIFE = new Set({json.dumps(active_wildlife, ensure_ascii=False)});</script>")
+            for rf in get_wildlife_bundle_files(_wm, spawn_keys=active_wildlife, include_world_adapter=True):
+                scripts.append(f'<script src="/{rf}"></script>')
+    else:
+        for rf in get_wildlife_bundle_files(_wm, include_world_adapter=True):
+            scripts.append(f'<script src="/{rf}"></script>')
 
     # unified overview render loop LAST (auto-starts)
     for rf in get_world_post_zone_files():
