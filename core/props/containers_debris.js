@@ -793,6 +793,8 @@
         ...HKP.colliderHollowCylinder('trash_bin', 0, 0, 0.205, 0.248, 0, 0.62, { segments: 10, wallT: 0.022, node: bodyG }),
         HKP.colliderCylinder('bin_lid', [0, 0, 0], [0, 0.056, 0], 0.262, { node: lidG }),
         HKP.colliderCapsule('bin_lid_handle', [-0.06, 0.095, 0], [0.06, 0.095, 0], 0.015, { node: lidG }),
+        ...HKP.colliderFromCurve([[-0.232, 0.444, -0.05], [-0.275, 0.444, 0], [-0.232, 0.444, 0.05]], 0.010, { id: 'trash_bin_ear_l', segments: 2, node: detailG }),
+        ...HKP.colliderFromCurve([[ 0.232, 0.444, -0.05], [ 0.275, 0.444, 0], [ 0.232, 0.444, 0.05]], 0.010, { id: 'trash_bin_ear_r', segments: 2, node: detailG }),
       ];
 
     } else if (variant === 'trafficCone') {
@@ -1329,9 +1331,21 @@
       curve(ug, whiteHandle, [[0, -0.42, 0], [0, -0.52, 0], [0.05, -0.56, 0], [0.10, -0.51, 0]], 0.012, 8, 6);
       // 同步让伞骨跟随 ug（挂到 ug 内）
       detailG.children.slice().forEach(c => ug.add(c));
+      // 伞面按 4 段等比例收分圆台贴合（避免单根最大径长圆柱在倾斜态过胖 16cm）
+      const _umbConeYs = [0.15, 0.205, 0.26, 0.315, 0.37];
+      const _umbConeRs = [0.46, 0.3525, 0.245, 0.1375, 0.030];
+      const _umbCanopyCols = [];
+      for (let _ci = 0; _ci < 4; _ci++) {
+        _umbCanopyCols.push(HKP.colliderCylinder(
+          `umbrella_canopy_${_ci}`,
+          [0, _umbConeYs[_ci], 0], [0, _umbConeYs[_ci + 1], 0], _umbConeRs[_ci],
+          { radiusBottom: _umbConeRs[_ci], radiusTop: _umbConeRs[_ci + 1], node: ug }
+        ));
+      }
       root.userData.colliders = [
         HKP.colliderCapsule('umbrella_shaft', [0, -0.54, 0], [0, 0.42, 0], 0.018, { node: ug }),
-        HKP.colliderCylinder('umbrella_canopy', [0, 0.15, 0], [0, 0.37, 0], 0.46, { radiusTop: 0.03, radiusBottom: 0.46, node: ug }),
+        ..._umbCanopyCols,
+        ...HKP.colliderFromCurve([[0, -0.42, 0], [0, -0.52, 0], [0.05, -0.56, 0], [0.10, -0.51, 0]], 0.014, { id: 'umbrella_handle', segments: 3, node: ug }),
       ];
 
     } else {
@@ -1810,6 +1824,8 @@
           ]);
       detailG.add(new T.Mesh(new T.TubeGeometry(loopCurve, 20, 0.0026, 8, false), clipMat));
       cols.push(HKP.colliderSphere('soap_body', [0, 0.042, 0], 0.052));
+      const _soapHanger = HKP.colliderFromNode(detailG, { id: 'soap_net_hanger', kind: 'solid', pad: 0.002 });
+      if (_soapHanger) cols.push(_soapHanger);
     }
 
     // ------------------------------------------------------------------------
@@ -1836,6 +1852,7 @@
         g.fillStyle = grd; g.fillRect(0, 0, w, h);
       });
 
+      let brokenG = null;
       if (!isWaste) {
         const handle = new T.Mesh(new T.CylinderGeometry(0.013, 0.014, 1.12, 16), woodMat);
         handle.position.set(0, 0.68, 0); handle.castShadow = true; mainG.add(handle);
@@ -1845,7 +1862,7 @@
         topSphere.position.set(0, 1.282, 0); detailG.add(topSphere);
       } else {
         // 废土态：下半截断柄与棉头整体平躺倒伏于 y=0 地面（绝不直立悬空！），旁落折断上半截木柄（带红握套）
-        const brokenG = new T.Group();
+        brokenG = new T.Group();
         brokenG.position.set(0.24, 0.015, 0.16);
         brokenG.rotation.set(0, 0.52, Math.PI * 0.5);
         const upperH = new T.Mesh(new T.CylinderGeometry(0.013, 0.0135, 0.52, 14), woodMat);
@@ -1902,10 +1919,18 @@
       }
       mainG.add(mopHeadG);
 
-      cols.push(
-        HKP.colliderCapsule('mop_handle', [0, 0.12, 0], [0, isWaste ? 0.68 : 1.29, 0], 0.022),
-        { id: 'mop_head', shape: 'obb', kind: 'solid', box: [-0.14, isWaste ? 0.48 : 0.14, 0, 0.11, -0.11, 0.14] }
-      );
+      if (isWaste) {
+        // 废土翻倒态：棉头+下半截断柄与旁落上半截断柄各自按真实几何自动求贴合 OBB（零垂直幽灵框/零偏心大盒）
+        const headCol = HKP.colliderFromNode(mopHeadG, { id: 'mop_head', kind: 'solid', pad: 0.008 });
+        if (headCol) cols.push(headCol);
+        const brokenCol = brokenG ? HKP.colliderFromNode(brokenG, { id: 'mop_broken_handle', kind: 'solid', pad: 0.006 }) : null;
+        if (brokenCol) cols.push(brokenCol);
+      } else {
+        cols.push(
+          HKP.colliderCapsule('mop_handle', [0, 0.12, 0], [0, 1.29, 0], 0.022),
+          HKP.colliderFromNode(mopHeadG, { id: 'mop_head', kind: 'solid', pad: 0.008 })
+        );
+      }
     }
 
     // ------------------------------------------------------------------------

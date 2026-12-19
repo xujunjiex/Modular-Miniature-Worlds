@@ -1981,7 +1981,8 @@
       colliders.push(
         HKP.colliderCylinder('pendant_canopy', [0, -0.044, 0], [0, 0, 0], 0.068, { radiusBottom: 0.024 }),
         HKP.colliderCylinder('pendant_neck', [0, -0.555, 0], [0, -0.475, 0], 0.032, { node: hangPivot }),
-        HKP.colliderCylinder('pendant_shade', [0, -0.642, 0], [0, -0.545, 0], 0.046, { radiusBottom: 0.234, node: hangPivot })
+        HKP.colliderCylinder('pendant_shade', [0, -0.642, 0], [0, -0.545, 0], 0.046, { radiusBottom: 0.234, node: hangPivot }),
+        HKP.colliderSphere('pendant_bulb', [0, -0.632, 0], 0.045, { node: hangPivot })
       );
       if (!opts.noWallSwitch) {
         colliders.push({ id: 'wall_switch_box', shape: 'obb', kind: 'solid', node: swBoxG, center: [0, 0, 0.010], size: [0.082, 0.122, 0.048] });
@@ -3442,6 +3443,7 @@
     for (let i = 0; i < 12; i++) {
       const m = new T.Mesh(mistGeo, mistMat);
       m.visible = false;
+      m.position.set(0, 0.68, 0); // 预置冷气初始高度，避免隐藏雾气球把整柜 snapToGround 抬离地面 5.5cm
       fxG.add(m);
       m.raycast = () => {};
       mists.push({ mesh: m, life: 0, maxLife: 1.4, vx: 0, vy: 0, vz: 0 });
@@ -3457,16 +3459,10 @@
       'HKProps.buildBottlesAndCans (波子汽水 / 易拉罐汽水 / 冰镇罐装咖啡)',
     ];
     const cfCols = [
-      { type: 'box', tag: 'trunk', center: [0, 0.10, 0], size: [1.22, 0.14, 0.64] },
-      { type: 'box', tag: 'trunk', center: [-0.59, 0.44, 0], size: [0.06, 0.64, 0.66] },
-      { type: 'box', tag: 'trunk', center: [ 0.59, 0.44, 0], size: [0.06, 0.64, 0.66] },
-      { type: 'box', tag: 'trunk', center: [0, 0.44, -0.30], size: [1.24, 0.64, 0.06] },
-      { type: 'box', tag: 'trunk', center: [0, 0.44,  0.30], size: [1.24, 0.64, 0.06] },
-      { type: 'box', tag: 'bough', center: [-0.265, 0.45, 0], size: [0.48, 0.018, 0.48] },
-      { type: 'box', tag: 'bough', center: [ tier >= 3 ? 0.25 : 0.265, tier >= 3 ? 0.22 : 0.45, tier >= 3 ? 0.01 : 0], size: [0.48, 0.018, 0.48] },
-      { type: 'box', tag: 'branch', center: [0, 0, 0], size: [0.58, 0.042, 0.56], bindTo: lidLG },
-      { type: 'box', tag: 'branch', center: [0, 0, 0], size: [0.58, 0.042, 0.56], bindTo: lidRG },
-    ];
+      ...HKP.colliderHollowBox('freezer_body', -0.62, 0.62, 0.0, 0.772, -0.365, 0.365, { wallT: 0.055, bottomT: 0.14 }),
+      HKP.colliderFromNode(lidLG, { id: 'freezer_lid_l', kind: 'door' }),
+      HKP.colliderFromNode(lidRG, { id: 'freezer_lid_r', kind: 'door' }),
+    ].filter(Boolean);
     // 彻底移除旧版 13 个静态 ghost 碰撞盒，改为由真实提篮底板导出的 placementSlots（0 幽灵碰撞盒 / 0 下沉！）
     root.userData.pickupables = [];
     _ifBindColliders(root, cfCols);
@@ -3600,7 +3596,7 @@
 
     if (!Array.isArray(root.userData.colliders)) {
       root.userData.colliders = [
-        ...HKP.colliderHollowBox('freezer_body', -0.62, 0.62, 0.0, 0.76, -0.34, 0.34, { wallT: 0.055, bottomT: 0.12 }),
+        ...HKP.colliderHollowBox('freezer_body', -0.62, 0.62, 0.0, 0.772, -0.365, 0.365, { wallT: 0.055, bottomT: 0.14 }),
         HKP.colliderFromNode(lidLG, { id: 'freezer_lid_l', kind: 'door' }),
         HKP.colliderFromNode(lidRG, { id: 'freezer_lid_r', kind: 'door' }),
       ].filter(Boolean);
@@ -3919,12 +3915,21 @@
     const rightPlane = mesh(new T.PlaneGeometry(0.41, H - 0.02), clearGlass, glassG, false, false);
     rightPlane.rotation.y = Math.PI / 2; rightPlane.position.set(0.39, BASE_TOP + H * 0.5, 0);
 
-    // 后侧推拉门（单面玻璃 + 纤细黄铜门梃与贴边拉手，无悬浮错觉）
-    const backLeft = mesh(new T.PlaneGeometry(0.39, H - 0.03), clearGlass, glassG, false, false);
-    backLeft.position.set(-0.19, BASE_TOP + H * 0.5, -0.205);
-    const slideDoor = group(glassG, 0.19, BASE_TOP + H * 0.5, -0.215);
+    // 后侧固定左玻璃（带完整细黄铜固定框，与右侧单片推拉门清晰区分）
+    const BACK_Y = BASE_TOP + H * 0.5;
+    const backLeftG = group(glassG, -0.19, BACK_Y, -0.205, 'cs_back_left');
+    mesh(new T.PlaneGeometry(0.39, H - 0.03), clearGlass, backLeftG, false, false);
+    box(backLeftG, brassMat, -0.195, 0, 0, 0.012, H - 0.026, 0.016); // 固定左边框
+    box(backLeftG, brassMat,  0.195, 0, 0, 0.012, H - 0.026, 0.016); // 固定中梃（固定玻璃右框）
+    box(backLeftG, brassMat, 0, -(H - 0.03) * 0.5, 0, 0.402, 0.012, 0.016); // 固定下框
+    box(backLeftG, brassMat, 0,  (H - 0.03) * 0.5, 0, 0.402, 0.012, 0.016); // 固定上框
+    // 后侧单扇推拉门（位于固定框后侧独立导轨，仅此单片玻璃沿 X 滑动）
+    const slideDoor = group(glassG, 0.19, BACK_Y, -0.223, 'cs_slide_door');
     mesh(new T.PlaneGeometry(0.39, H - 0.03), clearGlass, slideDoor, false, false);
-    box(slideDoor, brassMat, 0.19, 0, 0, 0.012, H - 0.028, 0.012); // 门边细铜梃
+    box(slideDoor, brassMat, -0.195, 0, 0, 0.012, H - 0.026, 0.016); // 推拉门左铜梃
+    box(slideDoor, brassMat,  0.195, 0, 0, 0.012, H - 0.026, 0.016); // 推拉门右铜梃
+    box(slideDoor, brassMat, 0, -(H - 0.03) * 0.5, 0, 0.402, 0.012, 0.016); // 推拉门下框
+    box(slideDoor, brassMat, 0,  (H - 0.03) * 0.5, 0, 0.402, 0.012, 0.016); // 推拉门上框
     box(slideDoor, brassMat, 0.172, 0, -0.010, 0.016, 0.068, 0.008); // 贴边黄铜拉手
 
     const { sprite: caseGlow, mat: caseGlowMat } = _slGlowSprite(0xffd68c, 0.95);
@@ -3939,6 +3944,7 @@
     colliders.push({ id: 'cs_mid_shelf', kind: 'hollow_wall', shape: 'obb', center: [0, SHELF_Y, -0.09], size: [0.72, 0.024, 0.18] });
     colliders.push({ id: 'cs_front_glass', kind: 'hollow_wall', shape: 'obb', center: [0, BASE_TOP + H * 0.5, 0.21], size: [0.78, H - 0.02, 0.022] });
     colliders.push(
+      { id: 'cs_back_left', kind: 'hollow_wall', shape: 'obb', node: backLeftG, box: [-0.201, 0.201, -(H - 0.03) * 0.5 - 0.006, (H - 0.03) * 0.5 + 0.006, -0.010, 0.010] },
       { id: 'cs_slide_door', kind: 'door', shape: 'obb', center: [0, 0, 0], size: [0.40, H - 0.02, 0.028], node: slideDoor, linkedInteractable: 'slideDoor' },
       { type: 'cylinder', tag: 'pickup', a: [0, 0, 0], b: [0, 0.16, 0], radius: 0.072, radialSegs: 12, bindTo: pudG },
       { type: 'box',      tag: 'pickup', center: [0, 0.06, 0], size: [0.16, 0.12, 0.16], bindTo: cakeG },
@@ -3954,9 +3960,10 @@
     ];
     _slTag(slideDoor, 'door'); // ONLY rear sliding door is tagged 'door'; front/side/top glass & frame NEVER trigger rear door or light!
 
-    let doorOpen = tier >= 3;
+    let doorValue = tier >= 3 ? 1 : 0;
     let lightOn = tier <= 2;
     let localT = 0;
+    const _applySlideDoorX = (cl) => { slideDoor.position.x = 0.19 - cl * 0.33; };
     const itSlideDoor = {
       id: 'slideDoor',
       label: '后侧推拉玻璃门',
@@ -3964,14 +3971,15 @@
       axis: 'x',
       range: [0, -0.33],
       node: slideDoor,
-      value: doorOpen ? 1 : 0,
+      value: doorValue,
       setValue(v) {
-        const cl = Math.max(0, Math.min(1, v));
+        const cl = Math.max(0, Math.min(1, Number(v) || 0));
         this.value = cl;
-        doorOpen = cl > 0.35;
-        slideDoor.position.x = 0.19 - cl * 0.33;
+        doorValue = cl;
+        _applySlideDoorX(cl);
       },
     };
+    _applySlideDoorX(doorValue);
     root.userData.interactables = [itSlideDoor];
     root.userData.setOpen = (t = 0) => itSlideDoor.setValue(t);
     root.userData.slideDoorNode = slideDoor;
@@ -3996,17 +4004,18 @@
           api.statusText = lightOn ? '展示柜暖黄展示灯已点亮' : '展示柜暖灯已关闭';
           return;
         }
-        doorOpen = !doorOpen;
-        itSlideDoor.value = doorOpen ? 1 : 0;
-        api.statusText = doorOpen ? '后侧推拉玻璃门已滑开，可取放昭和甜品' : '后侧推拉玻璃门已合拢';
+        const nextDoor = doorValue > 0.5 ? 0 : 1;
+        itSlideDoor.setValue(nextDoor);
+        api.statusText = nextDoor > 0.5 ? '后侧推拉玻璃门已滑开，可取放昭和甜品' : '后侧推拉玻璃门已合拢';
       },
-      onReset(api) { doorOpen = tier >= 3; itSlideDoor.setValue(doorOpen ? 1 : 0); lightOn = tier <= 2; api.lightOn = lightOn; api.statusText = '已复位'; },
+      onReset(api) { itSlideDoor.setValue(tier >= 3 ? 1 : 0); lightOn = tier <= 2; api.lightOn = lightOn; api.statusText = '已复位'; },
       onUpdate(dt, api) {
         if (api) api.lightOn = (lightOn && tier < 3);
         const cdt = Math.min(0.05, Math.max(0.001, dt || 0.016));
         localT += cdt;
-        const targetX = doorOpen ? -0.14 : 0.19;
+        const targetX = 0.19 - doorValue * 0.33;
         slideDoor.position.x += (targetX - slideDoor.position.x) * Math.min(1, cdt * 7.5);
+        if (Math.abs(targetX - slideDoor.position.x) < 0.0001) slideDoor.position.x = targetX;
         if (lightOn && tier < 3) {
           const flick = tier === 2 ? (Math.sin(localT * 19) > -0.6 ? 0.34 : 0.08) : 0.46;
           caseGlowMat.opacity = flick;

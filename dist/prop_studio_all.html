@@ -10051,18 +10051,41 @@ function batchStatic(roots) {
   let _uiBound = false;
   let _tickAcc = 0;
 
+  function _propNodeActive(node) {
+    const ud = node && node.userData;
+    if (!ud) return false;
+    if (typeof ud.update === 'function' || typeof ud.__streetTick === 'function' || typeof ud.__tabletopExtraTick === 'function') return true;
+    if (ud.electronic || ud.electronicInteract || ud.electronicFX) return true;
+    if (Array.isArray(ud.interactables) && ud.interactables.length > 0) return true;
+    if (ud.__hkDynamicBody || ud.__hkPhysBody || ud.hkPortable) return true;
+    return false;
+  }
+
+  function _propHasAncestorActivity(pr) {
+    let cur = pr;
+    while (cur) {
+      if (_propNodeActive(cur)) return true;
+      cur = cur.parent;
+    }
+    return false;
+  }
+
+  function _syncPropMatrices(pr) {
+    if (!pr) return;
+    if (typeof pr.updateWorldMatrix === 'function') pr.updateWorldMatrix(true, true);
+    else if (typeof pr.updateMatrixWorld === 'function') pr.updateMatrixWorld(true);
+  }
+
   function _calcPropColSig(pr) {
     if (!pr) return '';
     const ud = pr.userData || {};
     if (!pr.parent || !pr.visible || ud.__hkHeld || ud.__hkSkipCollide) return 'HELD';
-    if (typeof pr.updateMatrixWorld === 'function') pr.updateMatrixWorld(true);
+    _syncPropMatrices(pr);
     const pe = pr.matrixWorld ? pr.matrixWorld.elements : null;
     const cols = Array.isArray(ud.colliders) ? ud.colliders : [];
     let sig = String(cols.length);
     if (pe) {
-      sig += '@' + Math.round(pe[0]*500) + ',' + Math.round(pe[1]*500) + ',' + Math.round(pe[4]*500)
-        + ',' + Math.round(pe[5]*500) + ',' + Math.round(pe[8]*500) + ',' + Math.round(pe[10]*500)
-        + ',' + Math.round(pe[12]*500) + ',' + Math.round(pe[13]*500) + ',' + Math.round(pe[14]*500);
+      for (let i = 0; i < 16; i++) sig += (i === 0 ? '@' : ',') + Math.round(pe[i] * 500);
     }
     const attached = (node, root) => {
       let cur = node;
@@ -10078,10 +10101,12 @@ function batchStatic(roots) {
         if (nd.matrixWorld) {
           const e = nd.matrixWorld.elements;
           sig += '|' + Math.round(e[0]*500) + ',' + Math.round(e[1]*500) + ',' + Math.round(e[2]*500)
-            + ',' + Math.round(e[5]*500) + ',' + Math.round(e[6]*500) + ',' + Math.round(e[10]*500)
+            + ',' + Math.round(e[4]*500) + ',' + Math.round(e[5]*500) + ',' + Math.round(e[6]*500)
+            + ',' + Math.round(e[8]*500) + ',' + Math.round(e[9]*500) + ',' + Math.round(e[10]*500)
             + ',' + Math.round(e[12]*500) + ',' + Math.round(e[13]*500) + ',' + Math.round(e[14]*500);
         }
       }
+      if (c.disabled) sig += 'D';
     }
     return sig;
   }
@@ -10093,7 +10118,8 @@ function batchStatic(roots) {
     const ud = (pr && pr.userData) || {};
     const cols = Array.isArray(ud.colliders) ? ud.colliders : [];
     const hasDyn = cols.some((c) => c && (c.node || c.bindTo || c.linkedInteractable)) || !!ud.hkPortable ||
-      !!ud.__hkDynamicBody || !!ud.__hkPhysBody || (Array.isArray(ud.detachables) && ud.detachables.length > 0);
+      !!ud.__hkDynamicBody || !!ud.__hkPhysBody || (Array.isArray(ud.detachables) && ud.detachables.length > 0) ||
+      _propHasAncestorActivity(pr);
     return { dbg, sig: hasDyn ? _calcPropColSig(pr) : '', hasDyn };
   }
 
@@ -12338,10 +12364,67 @@ function batchStatic(roots) {
     root.userData.__hkStaticCols = null;
     root.userData.__hkStaticColsCount = 0;
     root.userData.__hkStaticPosKey = '';
+    root.userData.__hkStaticColsSig = '';
+    root.userData.__hkDynamicCols = null;
+    root.userData.__hkDynamicColsCount = 0;
+    root.userData.__hkDynamicColsSig = '';
+    root.userData.__hkStaticColsRef = null;
+    root.userData.__hkDynamicColsRef = null;
     root.userData.__hkFrameColsId = -1;
     root.userData.__hkFrameCols = null;
     root.userData.__hkStaticTrigs = null;
     root.userData.__hkWorldColSpan = null;
+  }
+
+  // 祖先链动态判定：父复合资产动画移动子资产/悬挂子件时，子碰撞体也必须逐帧跟随（不得被静态缓存冻死）
+  function _nodeHasPropActivity(node) {
+    const ud = node && node.userData;
+    if (!ud) return false;
+    if (typeof ud.update === 'function' || typeof ud.__streetTick === 'function' || typeof ud.__tabletopExtraTick === 'function') return true;
+    if (ud.electronic || ud.electronicInteract || ud.electronicFX) return true;
+    if (Array.isArray(ud.interactables) && ud.interactables.length > 0) return true;
+    if (ud.__hkDynamicBody || ud.__hkPhysBody || ud.hkPortable) return true;
+    return false;
+  }
+
+  function _hasAncestorPropActivity(root, includeSelf) {
+    let cur = includeSelf ? root : (root && root.parent);
+    while (cur) {
+      if (_nodeHasPropActivity(cur)) return true;
+      cur = cur.parent;
+    }
+    return false;
+  }
+
+  function _syncWorldMatrices(root) {
+    if (!root) return;
+    if (typeof root.updateWorldMatrix === 'function') {
+      root.updateWorldMatrix(true, true);
+    } else {
+      root.updateMatrixWorld(true);
+    }
+  }
+
+  function _colliderWorldSig(root, items) {
+    const rootE = root.matrixWorld && root.matrixWorld.elements ? root.matrixWorld.elements : null;
+    let sig = String(items.length);
+    if (rootE) {
+      for (let i = 0; i < 16; i++) sig += ',' + Math.round(rootE[i] * 1000);
+    }
+    for (let i = 0; i < items.length; i++) {
+      const c = items[i];
+      if (!c) continue;
+      const nd = _colliderNode(c);
+      if (nd && nd.matrixWorld) {
+        const e = nd.matrixWorld.elements;
+        sig += '|' + Math.round(e[0] * 1000) + ',' + Math.round(e[1] * 1000) + ',' + Math.round(e[2] * 1000)
+          + ',' + Math.round(e[4] * 1000) + ',' + Math.round(e[5] * 1000) + ',' + Math.round(e[6] * 1000)
+          + ',' + Math.round(e[8] * 1000) + ',' + Math.round(e[9] * 1000) + ',' + Math.round(e[10] * 1000)
+          + ',' + Math.round(e[12] * 1000) + ',' + Math.round(e[13] * 1000) + ',' + Math.round(e[14] * 1000);
+      }
+      if (c.disabled) sig += 'D';
+    }
+    return sig;
   }
 
   function getWorldColliders(root, out = []) {
@@ -12349,20 +12432,20 @@ function batchStatic(roots) {
     const { items } = computePropColliders(root);
     if (!items.length) return out;
     const ud = root.userData || (root.userData = {});
-    const isDynamic = _propHasDynamicCollider(items) || !!ud.electronic || !!ud.electronicInteract || !!ud.__hkDynamicBody || !!ud.detachables;
-    const frameId = window.__HIKARI_FRAME_ID || 0;
-    // 静态资产一次求值永久复用；动态资产每渲染帧最多求值一次（避免 20 只动物 + 玩家同帧重复 updateMatrixWorld）
-    if (!isDynamic && ud.__hkStaticCols && ud.__hkStaticColsCount === items.length && ud.__hkStaticPosKey === `${root.position.x.toFixed(3)},${root.position.y.toFixed(3)},${root.position.z.toFixed(3)},${root.rotation.y.toFixed(3)}`) {
+    const isDynamic = _propHasDynamicCollider(items) || _nodeHasPropActivity(root) || _hasAncestorPropActivity(root, false) ||
+      !!ud.electronic || !!ud.electronicInteract || !!ud.__hkDynamicBody || !!ud.detachables;
+    _syncWorldMatrices(root);
+    const sig = _colliderWorldSig(root, items);
+    if (!isDynamic && ud.__hkStaticCols && ud.__hkStaticColsCount === items.length && ud.__hkStaticColsRef === items && ud.__hkStaticColsSig === sig) {
       const sc = ud.__hkStaticCols;
       for (let i = 0; i < sc.length; i++) out.push(sc[i]);
       return out;
     }
-    if (isDynamic && ud.__hkFrameColsId === frameId && ud.__hkFrameColsCount === items.length && ud.__hkFrameCols) {
-      const fc = ud.__hkFrameCols;
+    if (isDynamic && ud.__hkDynamicCols && ud.__hkDynamicColsCount === items.length && ud.__hkDynamicColsRef === items && ud.__hkDynamicColsSig === sig) {
+      const fc = ud.__hkDynamicCols;
       for (let i = 0; i < fc.length; i++) out.push(fc[i]);
       return out;
     }
-    root.updateMatrixWorld(true);
     const alignNode = root.children.find((c) => c && c.name === '__hk_align') || root;
     const baseMat = alignNode.matrixWorld;
     const localOut = [];
@@ -12377,9 +12460,15 @@ function batchStatic(roots) {
     if (!isDynamic) {
       ud.__hkStaticCols = localOut;
       ud.__hkStaticColsCount = items.length;
+      ud.__hkStaticColsRef = items;
+      ud.__hkStaticColsSig = sig;
       ud.__hkStaticPosKey = `${root.position.x.toFixed(3)},${root.position.y.toFixed(3)},${root.position.z.toFixed(3)},${root.rotation.y.toFixed(3)}`;
     } else {
-      ud.__hkFrameColsId = frameId;
+      ud.__hkDynamicCols = localOut;
+      ud.__hkDynamicColsCount = items.length;
+      ud.__hkDynamicColsRef = items;
+      ud.__hkDynamicColsSig = sig;
+      ud.__hkFrameColsId = window.__HIKARI_FRAME_ID || 0;
       ud.__hkFrameColsCount = items.length;
       ud.__hkFrameCols = localOut;
     }
@@ -12679,6 +12768,10 @@ function batchStatic(roots) {
     const prefix = opts.prefix || childRoot.name || 'sub';
     parentRoot.userData = parentRoot.userData || {};
     if (!Array.isArray(parentRoot.userData.colliders)) parentRoot.userData.colliders = [];
+    // 同一子资产已由该父根接管时避免重复克隆重叠线框
+    if (childRoot.userData && childRoot.userData.__hkInheritedColliderParent === parentRoot) {
+      return [];
+    }
     const added = [];
     for (let i = 0; i < srcCols.length; i++) {
       const oc = srcCols[i];
@@ -12686,7 +12779,7 @@ function batchStatic(roots) {
       if (opts.skipTrigger && oc.kind === 'trigger') continue;
       const cloned = Object.assign({}, oc, {
         id: `${prefix}_${oc.id || i}`,
-        node: oc.node || childRoot,
+        node: oc.node || oc.bindTo || childRoot,
       });
       if (opts.isDynamicBody) {
         cloned.isDynamicBody = true;
@@ -12695,6 +12788,20 @@ function batchStatic(roots) {
       parentRoot.userData.colliders.push(cloned);
       added.push(cloned);
     }
+    // 已被父根继承的子资产不再作为独立碰撞根重复绘制/静态缓存冻结
+    childRoot.userData = childRoot.userData || {};
+    childRoot.userData.__hkInheritedColliderParent = parentRoot;
+    const globalRoots = (typeof window !== 'undefined' && Array.isArray(window.__HIKARI_PROP_COLLIDER_ROOTS))
+      ? window.__HIKARI_PROP_COLLIDER_ROOTS
+      : null;
+    if (globalRoots) {
+      let idx = globalRoots.indexOf(childRoot);
+      while (idx !== -1) {
+        globalRoots.splice(idx, 1);
+        idx = globalRoots.indexOf(childRoot);
+      }
+    }
+    invalidateColliderCache(parentRoot);
     // 同步透传子资产可交互部件（如 toolBox 铰链翻盖），确保在任何载具/组合场景中保持原生开合能力
     if (opts.inheritInteractables !== false && childRoot.userData && Array.isArray(childRoot.userData.interactables)) {
       for (const it of childRoot.userData.interactables) {
@@ -12735,7 +12842,7 @@ function batchStatic(roots) {
       dbg.userData.shapeStats = shapeStats;
       return dbg;
     }
-    root.updateMatrixWorld(true);
+    _syncWorldMatrices(root);
     const alignNode = root.children.find((c) => c && c.name === '__hk_align') || root;
 
     for (const c of items) {
@@ -19570,7 +19677,11 @@ const EM = {
       lever.rotation.z = 0.22;
       foodG.add(lever);
 
-      root.userData.colliders = [HKP.colliderCylinder('cafe_thermos', [0, 0, 0], [0, 0.222, 0], 0.064)];
+      root.userData.colliders = [
+        HKP.colliderCylinder('cafe_thermos', [0, 0, 0], [0, 0.222, 0], 0.064),
+        ...HKP.colliderFromCurve(handleCurve, 0.013, { id: 'cafe_thermos_handle', segments: 3, kind: 'solid' }),
+        { id: 'cafe_thermos_spout', kind: 'solid', shape: 'obb', box: [0.044, 0.078, 0.172, 0.206, -0.016, 0.016] },
+      ];
     }
 
     HKP.snapToGround(root, 0);
@@ -20159,7 +20270,9 @@ const EM = {
       const stalk = new T.Mesh(new T.CylinderGeometry(0.020, 0.016, 0.014, 16), ribMat);
       stalk.position.y = 0.007;
       stemG.add(stalk);
-      root.userData.colliders = [HKP.colliderSphere('cabbage', [0, rBase * sy, 0], rBase * 1.15)];
+      const _cabbCol = HKP.colliderSphere('cabbage', [0, rBase * sy, 0], rBase * 1.56);
+      const _cabbStalk = HKP.colliderFromNode(stemG, { id: 'cabbage_stalk', kind: 'solid', pad: 0.002 });
+      root.userData.colliders = _cabbStalk ? [_cabbCol, _cabbStalk] : [_cabbCol];
     } else if (variant === 'apple') {
       // 3) 青森富士苹果（32x24 五棱果脐 + 深果窝 + 水彩红晕条纹 + 3D 拱弯锯齿叶）
       const variety = (opts.cultivar !== undefined && opts.cultivar !== null) ? (((opts.cultivar % 3) + 3) % 3) : Math.floor(rn() * 3);
@@ -20287,7 +20400,16 @@ const EM = {
         grp.add(lf);
         stemG.add(grp);
       }
-      root.userData.colliders = [HKP.colliderCylinder('daikon', [0, 0, 0], [0, H + 0.085, 0], 0.042 * radK)];
+      const _dkX = (t) => bendX * Math.sin(t * Math.PI);
+      const _dkZ = (t) => bendZ * Math.sin(t * Math.PI);
+      const _dkCols = [
+        HKP.colliderCylinder('daikon_body_0', [_dkX(0.00), 0, _dkZ(0.00)], [_dkX(0.30), 0.30 * H, _dkZ(0.30)], 0.026 * radK),
+        HKP.colliderCylinder('daikon_body_1', [_dkX(0.24), 0.24 * H, _dkZ(0.24)], [_dkX(0.66), 0.66 * H, _dkZ(0.66)], 0.038 * radK),
+        HKP.colliderCylinder('daikon_body_2', [_dkX(0.60), 0.60 * H, _dkZ(0.60)], [_dkX(0.94), 0.94 * H, _dkZ(0.94)], 0.029 * radK),
+      ];
+      const _dkLeaves = HKP.colliderFromNode(stemG, { id: 'daikon_leaves', kind: 'solid', pad: 0.002 });
+      if (_dkLeaves) _dkCols.push(_dkLeaves);
+      root.userData.colliders = _dkCols;
     } else if (variant === 'watermelon') {
       // 5) 昭和条纹大西瓜（32x24 椭圆饱满瓜体 + 锯齿深绿虎纹贴图 + 贴地淡黄斑 + T形瓜蒂与螺旋卷须）
       const R = 0.118 + rn() * 0.022;
@@ -20345,7 +20467,10 @@ const EM = {
         curlPts.push(new T.Vector3(0.016 + t * 0.026 + Math.cos(ang) * cr, topY + 0.026 + Math.sin(ang) * cr, 0.006 + t * 0.016));
       }
       stemG.add(new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(curlPts), 20, 0.0016, 6, false), vineMat));
-      root.userData.colliders = [HKP.colliderSphere('watermelon', [0, R * elong, 0], R * elong)];
+      const _melonCols = [HKP.colliderSphere('watermelon', [0, R * elong, 0], R * elong)];
+      const _melonStem = HKP.colliderFromNode(stemG, { id: 'watermelon_stem', kind: 'solid', pad: 0.002 });
+      if (_melonStem) _melonCols.push(_melonStem);
+      root.userData.colliders = _melonCols;
     } else if (variant === 'carrot') {
       // 6) 泥土胡萝卜（28x18 自然微弯带横纹橘红根体 + 羽状分层 3D 胡萝卜缨叶）
       const lenK = 0.85 + rn() * 0.30, radK = 0.88 + rn() * 0.24;
@@ -20408,7 +20533,15 @@ const EM = {
         grp.add(lf);
         stemG.add(grp);
       }
-      root.userData.colliders = [HKP.colliderCylinder('carrot', [0, 0, 0], [0, H + 0.065, 0], 0.028 * radK)];
+      const _crX = (t) => bendX * Math.sin(t * Math.PI);
+      const _crCols = [
+        HKP.colliderCylinder('carrot_body_0', [_crX(0.00), 0, 0], [_crX(0.34), 0.34 * H, 0], 0.017 * radK),
+        HKP.colliderCylinder('carrot_body_1', [_crX(0.28), 0.28 * H, 0], [_crX(0.68), 0.68 * H, 0], 0.023 * radK),
+        HKP.colliderCylinder('carrot_body_2', [_crX(0.62), 0.62 * H, 0], [_crX(0.95), 0.95 * H, 0], 0.027 * radK),
+      ];
+      const _crLeaves = HKP.colliderFromNode(stemG, { id: 'carrot_greens', kind: 'solid', pad: 0.002 });
+      if (_crLeaves) _crCols.push(_crLeaves);
+      root.userData.colliders = _crCols;
     } else if (variant === 'eggplant') {
       // 7) 昭和紫黑长茄子（优雅弧弯深紫光泽果身 + 贴合 5 裂紫绿萼片ガク + 弯木柄）
       const isRound = rn() < 0.25;
@@ -20457,7 +20590,16 @@ const EM = {
         new T.Vector3(-0.016, H + 0.036, 0.004),
       ]);
       stemG.add(new T.Mesh(new T.TubeGeometry(stemCurve, 10, 0.0046, 8, false), calyxMat));
-      root.userData.colliders = [HKP.colliderCylinder('eggplant', [0, 0, 0], [0, H + 0.036, 0], 0.035 * radK)];
+      // 沿弯曲中轴 3 段贴合圆柱 + 顶部萼片/茄柄节点自动贴合 OBB（随废土态旋转缩放同步）
+      const _eggX = (t) => bend * Math.sin(t * Math.PI);
+      const _eggCols = [
+        HKP.colliderCylinder('eggplant_body_0', [_eggX(0.00), 0, 0], [_eggX(0.24), 0.24 * H, 0], 0.028 * radK),
+        HKP.colliderCylinder('eggplant_body_1', [_eggX(0.18), 0.18 * H, 0], [_eggX(0.58), 0.58 * H, 0], 0.031 * radK),
+        HKP.colliderCylinder('eggplant_body_2', [_eggX(0.52), 0.52 * H, 0], [_eggX(0.94), 0.94 * H, 0], 0.021 * radK),
+      ];
+      const _eggCrown = HKP.colliderFromNode(stemG, { id: 'eggplant_crown', kind: 'solid', pad: 0.003 });
+      if (_eggCrown) _eggCols.push(_eggCrown);
+      root.userData.colliders = _eggCols;
     } else {
       // 8) 日本栗南瓜（kabocha：10~13 道深棱瓜瓣 + 墨绿浅斑纹贴图 + 粗壮五棱木质弯曲南瓜蒂）
       const R = 0.092 + rn() * 0.018;
@@ -20557,9 +20699,15 @@ const EM = {
         mGeo.scale(1.2, 0.45, 1.1);
         const mMesh = new T.Mesh(mGeo, moldMat);
         const off = dentDir.clone().multiplyScalar(bRad * 0.68);
-        mMesh.position.set(bCtr.x + off.x + (m - 0.5) * mR, bCtr.y + off.y + (m * 0.5) * mR, bCtr.z + off.z);
+        const mpx = bCtr.x + off.x + (m - 0.5) * mR;
+        const mpy = bCtr.y + off.y + (m * 0.5) * mR;
+        const mpz = bCtr.z + off.z;
+        mMesh.position.set(mpx, mpy, mpz);
         mMesh.lookAt(bCtr.x + dentDir.x * 2, bCtr.y + dentDir.y * 2, bCtr.z + dentDir.z * 2);
         bodyG.add(mMesh);
+        if (variant === 'eggplant' && Array.isArray(root.userData.colliders)) {
+          root.userData.colliders.push(HKP.colliderSphere(`eggplant_mold_${m}`, [mpx, mpy, mpz], mR * 1.28));
+        }
       }
       // 茎叶枯萎耷拉
       stemG.scale.set(0.85, 0.68, 0.85);
@@ -21373,6 +21521,8 @@ const EM = {
         ...HKP.colliderHollowCylinder('trash_bin', 0, 0, 0.205, 0.248, 0, 0.62, { segments: 10, wallT: 0.022, node: bodyG }),
         HKP.colliderCylinder('bin_lid', [0, 0, 0], [0, 0.056, 0], 0.262, { node: lidG }),
         HKP.colliderCapsule('bin_lid_handle', [-0.06, 0.095, 0], [0.06, 0.095, 0], 0.015, { node: lidG }),
+        ...HKP.colliderFromCurve([[-0.232, 0.444, -0.05], [-0.275, 0.444, 0], [-0.232, 0.444, 0.05]], 0.010, { id: 'trash_bin_ear_l', segments: 2, node: detailG }),
+        ...HKP.colliderFromCurve([[ 0.232, 0.444, -0.05], [ 0.275, 0.444, 0], [ 0.232, 0.444, 0.05]], 0.010, { id: 'trash_bin_ear_r', segments: 2, node: detailG }),
       ];
 
     } else if (variant === 'trafficCone') {
@@ -21909,9 +22059,21 @@ const EM = {
       curve(ug, whiteHandle, [[0, -0.42, 0], [0, -0.52, 0], [0.05, -0.56, 0], [0.10, -0.51, 0]], 0.012, 8, 6);
       // 同步让伞骨跟随 ug（挂到 ug 内）
       detailG.children.slice().forEach(c => ug.add(c));
+      // 伞面按 4 段等比例收分圆台贴合（避免单根最大径长圆柱在倾斜态过胖 16cm）
+      const _umbConeYs = [0.15, 0.205, 0.26, 0.315, 0.37];
+      const _umbConeRs = [0.46, 0.3525, 0.245, 0.1375, 0.030];
+      const _umbCanopyCols = [];
+      for (let _ci = 0; _ci < 4; _ci++) {
+        _umbCanopyCols.push(HKP.colliderCylinder(
+          `umbrella_canopy_${_ci}`,
+          [0, _umbConeYs[_ci], 0], [0, _umbConeYs[_ci + 1], 0], _umbConeRs[_ci],
+          { radiusBottom: _umbConeRs[_ci], radiusTop: _umbConeRs[_ci + 1], node: ug }
+        ));
+      }
       root.userData.colliders = [
         HKP.colliderCapsule('umbrella_shaft', [0, -0.54, 0], [0, 0.42, 0], 0.018, { node: ug }),
-        HKP.colliderCylinder('umbrella_canopy', [0, 0.15, 0], [0, 0.37, 0], 0.46, { radiusTop: 0.03, radiusBottom: 0.46, node: ug }),
+        ..._umbCanopyCols,
+        ...HKP.colliderFromCurve([[0, -0.42, 0], [0, -0.52, 0], [0.05, -0.56, 0], [0.10, -0.51, 0]], 0.014, { id: 'umbrella_handle', segments: 3, node: ug }),
       ];
 
     } else {
@@ -22390,6 +22552,8 @@ const EM = {
           ]);
       detailG.add(new T.Mesh(new T.TubeGeometry(loopCurve, 20, 0.0026, 8, false), clipMat));
       cols.push(HKP.colliderSphere('soap_body', [0, 0.042, 0], 0.052));
+      const _soapHanger = HKP.colliderFromNode(detailG, { id: 'soap_net_hanger', kind: 'solid', pad: 0.002 });
+      if (_soapHanger) cols.push(_soapHanger);
     }
 
     // ------------------------------------------------------------------------
@@ -22416,6 +22580,7 @@ const EM = {
         g.fillStyle = grd; g.fillRect(0, 0, w, h);
       });
 
+      let brokenG = null;
       if (!isWaste) {
         const handle = new T.Mesh(new T.CylinderGeometry(0.013, 0.014, 1.12, 16), woodMat);
         handle.position.set(0, 0.68, 0); handle.castShadow = true; mainG.add(handle);
@@ -22425,7 +22590,7 @@ const EM = {
         topSphere.position.set(0, 1.282, 0); detailG.add(topSphere);
       } else {
         // 废土态：下半截断柄与棉头整体平躺倒伏于 y=0 地面（绝不直立悬空！），旁落折断上半截木柄（带红握套）
-        const brokenG = new T.Group();
+        brokenG = new T.Group();
         brokenG.position.set(0.24, 0.015, 0.16);
         brokenG.rotation.set(0, 0.52, Math.PI * 0.5);
         const upperH = new T.Mesh(new T.CylinderGeometry(0.013, 0.0135, 0.52, 14), woodMat);
@@ -22482,10 +22647,18 @@ const EM = {
       }
       mainG.add(mopHeadG);
 
-      cols.push(
-        HKP.colliderCapsule('mop_handle', [0, 0.12, 0], [0, isWaste ? 0.68 : 1.29, 0], 0.022),
-        { id: 'mop_head', shape: 'obb', kind: 'solid', box: [-0.14, isWaste ? 0.48 : 0.14, 0, 0.11, -0.11, 0.14] }
-      );
+      if (isWaste) {
+        // 废土翻倒态：棉头+下半截断柄与旁落上半截断柄各自按真实几何自动求贴合 OBB（零垂直幽灵框/零偏心大盒）
+        const headCol = HKP.colliderFromNode(mopHeadG, { id: 'mop_head', kind: 'solid', pad: 0.008 });
+        if (headCol) cols.push(headCol);
+        const brokenCol = brokenG ? HKP.colliderFromNode(brokenG, { id: 'mop_broken_handle', kind: 'solid', pad: 0.006 }) : null;
+        if (brokenCol) cols.push(brokenCol);
+      } else {
+        cols.push(
+          HKP.colliderCapsule('mop_handle', [0, 0.12, 0], [0, 1.29, 0], 0.022),
+          HKP.colliderFromNode(mopHeadG, { id: 'mop_head', kind: 'solid', pad: 0.008 })
+        );
+      }
     }
 
     // ------------------------------------------------------------------------
@@ -29863,16 +30036,16 @@ float hkCanopyNoise(vec3 p) {
     // 管内暗孔（略微内缩 1.5mm）
     const bore = mesh(new T.CylinderGeometry(r * 0.78, r * 0.78, 0.006, 8), darkMat, capG, false, false);
     bore.position.y = -0.002;
-    // 断口金属撕裂翻边齿片（3~4 片不规则微翘金属缘）
-    const teeth = 4;
+    // 断口金属撕裂翻边（收敛为 3 片低矮圆润翻缘，杜绝怪异尖角/夸张碎铁片）
+    const teeth = 3;
     for (let i = 0; i < teeth; i++) {
-      const ang = (i / teeth) * TAU + rn() * 0.45;
-      const th = 0.012 + rn() * 0.016;
-      const tg = new T.BoxGeometry(r * 0.62, th, 0.005);
+      const ang = (i / teeth) * TAU + rn() * 0.35;
+      const th = 0.006 + rn() * 0.006;
+      const tg = new T.BoxGeometry(r * 0.52, th, 0.004);
       const tm = mesh(tg, mat, capG, false, true);
-      tm.position.set(Math.cos(ang) * r * 0.88, th * 0.35, Math.sin(ang) * r * 0.88);
+      tm.position.set(Math.cos(ang) * r * 0.84, th * 0.35, Math.sin(ang) * r * 0.84);
       tm.rotation.y = -ang + Math.PI * 0.5;
-      tm.rotation.x = (rn() - 0.35) * 0.45;
+      tm.rotation.x = (rn() - 0.5) * 0.20;
     }
   }
 
@@ -30331,21 +30504,21 @@ float hkCanopyNoise(vec3 p) {
       const extDirR = pR.clone().sub(pL).normalize();
 
       if (cantileverRemnant) {
-        // 单柱悬臂半截扭曲波形板（向地面大幅垂落）+ 缺失侧地面平躺断裂立柱与残片（存入 fallenDebris 供 AI 自由摆放）
+        // 单柱悬臂半截波形板自然垂落至地面（末端接地、无悬空碎板）；缺失侧立柱残件平躺于地面
         const survRig = rigL.isMissing ? rigR : rigL;
         const missRig = rigL.isMissing ? rigL : rigR;
         const pStart = survRig.beamBracket.clone();
         const dirToMiss = new T.Vector3(-survRig.side, 0, 0);
         const stubLen = halfW * (1.05 + rn() * 0.25);
         const pOut = pStart.clone().addScaledVector(dirToMiss, -0.14);
-        const pMid = pStart.clone().addScaledVector(dirToMiss, stubLen * 0.52).add(new T.Vector3(0, -0.10, -0.06));
-        const pEnd = pStart.clone().addScaledVector(dirToMiss, stubLen).add(new T.Vector3(0, -0.34, -0.12));
-        pEnd.y = Math.max(0.18, pEnd.y);
+        const pMid = pStart.clone().addScaledVector(dirToMiss, stubLen * 0.52).add(new T.Vector3(0, -0.18, -0.05));
+        const pEnd = pStart.clone().addScaledVector(dirToMiss, stubLen).add(new T.Vector3(0, 0, -0.10));
+        pEnd.y = 0.148; // 波形板截面半高 0.142 => 末端底面贴地，绝无悬空纸片
         const cPts = survRig.side < 0 ? [pOut, pStart, pMid, pEnd] : [pEnd, pMid, pStart, pOut];
         const c3 = new T.CatmullRomCurve3(cPts);
         const geo = _buildWaveBeamAlongCurve(c3, 14,
-          u => (survRig.side < 0 ? u : (1 - u)) * 0.36 * survRig.side,
-          u => (survRig.side < 0 ? u : (1 - u)) * 0.45
+          u => (survRig.side < 0 ? u : (1 - u)) * 0.18 * survRig.side,
+          u => (survRig.side < 0 ? u : (1 - u)) * 0.26
         );
         mesh(geo, railMat, railsG, true, true);
         // 完好端头卷耳帽
@@ -30358,30 +30531,23 @@ float hkCanopyNoise(vec3 p) {
         const fpDir = fpB.clone().sub(fpA).normalize();
         _addBrokenPipeCap(fallenDebrisG, baseRust, M.dark, fpA, fpDir.clone().negate(), postR, rn);
         ellipsoid(fallenDebrisG, baseSteel, fpB.x, fpB.y, fpB.z, postR * 1.06, 0.022, postR * 1.06, smoothStone);
-        // 地面平躺一小截撕落的波形板残片（精确贴地 y=0）
-        const remG = group(fallenDebrisG, missRig.sx - missRig.side * 0.12, 0, 0.24);
-        const rCurve = new T.CatmullRomCurve3([new T.Vector3(-0.24, 0, 0), new T.Vector3(0, 0, 0.03), new T.Vector3(0.24, 0, -0.02)]);
-        const rMesh = mesh(_buildWaveBeamAlongCurve(rCurve, 8, () => Math.PI * 0.5, () => 0.35), railMatAlt, remG, true, true);
-        rMesh.rotation.y = (rn() - 0.5) * 0.5;
-        HKP.snapToGround(remG, 0);
-        // 悬臂波形板（朝向切线的薄板 OBB）+ 地面脱落立柱胶囊体 + 地面撕落残片 OBB（掉落件 100% 必包！）
+        // 悬臂波形板（朝向切线的薄板 OBB）+ 地面脱落立柱胶囊体（零悬空碎片）
         _pushCurveRibbonObbs(gCols, 'beam_cantilever', c3, 0, 1, 0.145, 0.048, 'solid', 4);
         gCols.push(HKP.colliderCapsule('fallen_post_debris', fpA, fpB, postR + 0.008));
-        const remCol = HKP.colliderFromNode(remG, { id: 'fallen_wave_remnant', kind: 'solid' });
-        if (remCol) gCols.push(remCol);
       } else if (brokenMid) {
-        // 中段撞断成左右两截向后撕裂波纹板
+        // 中段撞断成左右两截自然下垂接地波纹板（断口留可穿行豁口，末端触地无悬空）
         const splitU = 0.42 + rn() * 0.16;
         const pSplit = pL.clone().lerp(pR, splitU);
         const pLOut = pL.clone().addScaledVector(extDirL, 0.14);
         const pROut = pR.clone().addScaledVector(extDirR, 0.14);
-        const pLEnd = pSplit.clone().add(new T.Vector3(-0.10, -0.19, -0.26));
-        const pREnd = pSplit.clone().add(new T.Vector3( 0.11, -0.13, -0.17));
+        const pLEnd = pSplit.clone().add(new T.Vector3(-0.10, 0, -0.20));
+        const pREnd = pSplit.clone().add(new T.Vector3( 0.11, 0, -0.15));
+        pLEnd.y = 0.148; pREnd.y = 0.148;
 
-        const cL = new T.CatmullRomCurve3([pLOut, pL, pL.clone().lerp(pLEnd, 0.52).add(new T.Vector3(0, -0.02, -0.05)), pLEnd]);
-        const cR = new T.CatmullRomCurve3([pREnd, pR.clone().lerp(pREnd, 0.52).add(new T.Vector3(0, -0.01, -0.03)), pR, pROut]);
-        mesh(_buildWaveBeamAlongCurve(cL, 12, u => -u * u * 0.58, u => u * u * 0.65), railMat, railsG, true, true);
-        mesh(_buildWaveBeamAlongCurve(cR, 12, u => (1 - u) * (1 - u) * 0.48, u => (1 - u) * (1 - u) * 0.60), railMatAlt, railsG, true, true);
+        const cL = new T.CatmullRomCurve3([pLOut, pL, pL.clone().lerp(pLEnd, 0.52).add(new T.Vector3(0, -0.05, -0.04)), pLEnd]);
+        const cR = new T.CatmullRomCurve3([pREnd, pR.clone().lerp(pREnd, 0.52).add(new T.Vector3(0, -0.05, -0.03)), pR, pROut]);
+        mesh(_buildWaveBeamAlongCurve(cL, 12, u => -u * u * 0.20, u => u * u * 0.32), railMat, railsG, true, true);
+        mesh(_buildWaveBeamAlongCurve(cR, 12, u => (1 - u) * (1 - u) * 0.18, u => (1 - u) * (1 - u) * 0.30), railMatAlt, railsG, true, true);
         for (const ep of [pLOut, pROut]) {
           cylinder(railsG, baseSteel, [ep.x, ep.y - 0.14, ep.z], [ep.x, ep.y + 0.14, ep.z], 0.036, 10);
         }
@@ -30408,11 +30574,11 @@ float hkCanopyNoise(vec3 p) {
         const geo = _buildWaveBeamAlongCurve(c3, 20,
           u => {
             const d = Math.exp(-Math.pow((u - hitU) * 5.2, 2));
-            return d * (tier >= 2 ? 0.32 : 0.05);
+            return d * (tier >= 2 ? 0.16 : 0.035);
           },
           u => {
             const d = Math.exp(-Math.pow((u - hitU) * 5.5, 2));
-            return d * (t2Mode === 0 ? 0.55 : (tier >= 3 ? 0.45 : 0.0));
+            return d * (t2Mode === 0 ? 0.34 : (tier >= 3 ? 0.26 : 0.0));
           }
         );
         mesh(geo, railMat, railsG, true, true);
@@ -30445,6 +30611,8 @@ float hkCanopyNoise(vec3 p) {
         cylinder(delG, baseSteel, [0, -0.02, 0], [0, 0.06, 0], 0.010, 6);
         const disc = cylinder(delG, refAmberMat, [0, 0.06, 0.010], [0, 0.06, 0.026], 0.032, 12);
         disc.rotation.x = Math.PI * 0.5;
+        const delCol = HKP.colliderFromNode(delG, { id: 'post_reflector', kind: 'solid', pad: 0.003 });
+        if (delCol) gCols.push(delCol);
       }
 
     } else {
@@ -30493,11 +30661,11 @@ float hkCanopyNoise(vec3 p) {
         const stubLen = halfW * (1.28 + rn() * 0.28);
         const bendZ = (rn() < 0.5 ? 1 : -1) * (0.08 + rn() * 0.12);
 
-        // 下横管弯垂触地 (y = 0.026)，上横管同步大角度弯垂下沉，形成真实重力落地感
-        const mEnd = new T.Vector3(sMid.x + dirX * stubLen, 0.026, bendZ);
-        const tEnd = new T.Vector3(sTop.x + dirX * (stubLen * 0.96), Math.max(0.24, sTop.y - 0.42), bendZ * 1.15);
-        const cTop = new T.CatmullRomCurve3([sTop, sTop.clone().lerp(tEnd, 0.48).add(new T.Vector3(0, 0.06, bendZ * 0.25)), tEnd]);
-        const cMid = new T.CatmullRomCurve3([sMid, sMid.clone().lerp(mEnd, 0.48).add(new T.Vector3(0, 0.05, bendZ * 0.20)), mEnd]);
+        // 上下横管随缺失立柱侧自然弯垂并末端触地（钢管半径 0.027/0.021 -> 中心 y≈0.032/0.024）
+        const mEnd = new T.Vector3(sMid.x + dirX * stubLen, 0.024, bendZ);
+        const tEnd = new T.Vector3(sTop.x + dirX * (stubLen * 0.96), 0.034, bendZ * 1.15);
+        const cTop = new T.CatmullRomCurve3([sTop, sTop.clone().lerp(tEnd, 0.48).add(new T.Vector3(0, -0.04, bendZ * 0.25)), tEnd]);
+        const cMid = new T.CatmullRomCurve3([sMid, sMid.clone().lerp(mEnd, 0.48).add(new T.Vector3(0, -0.02, bendZ * 0.20)), mEnd]);
 
         mesh(new T.TubeGeometry(cTop, 14, 0.027, 8, false), railMat, railsG, true, true);
         mesh(new T.TubeGeometry(cMid, 14, 0.021, 8, false), railMat, railsG, true, true);
@@ -30527,15 +30695,17 @@ float hkCanopyNoise(vec3 p) {
         const midMidBase = midL.clone().lerp(midR, splitU);
         const hitDirZ = rn() < 0.5 ? -1 : 1;
 
-        const tLEnd = midTopBase.clone().add(new T.Vector3(-0.06, -0.15 - rn() * 0.07, hitDirZ * (0.14 + rn() * 0.06)));
-        const tREnd = midTopBase.clone().add(new T.Vector3( 0.07, -0.11 - rn() * 0.06, hitDirZ * (0.11 + rn() * 0.06)));
-        const mLEnd = midMidBase.clone().add(new T.Vector3(-0.07, -0.09 - rn() * 0.05, hitDirZ * (0.10 + rn() * 0.05)));
-        const mREnd = midMidBase.clone().add(new T.Vector3( 0.08, -0.07 - rn() * 0.04, hitDirZ * (0.08 + rn() * 0.04)));
+        // 断口中段落向地面形成自然下垂断口（端头触地，绝不悬空乱翘）
+        const tLEnd = midTopBase.clone().add(new T.Vector3(-0.06, 0, hitDirZ * (0.10 + rn() * 0.04)));
+        const tREnd = midTopBase.clone().add(new T.Vector3( 0.07, 0, hitDirZ * (0.08 + rn() * 0.04)));
+        const mLEnd = midMidBase.clone().add(new T.Vector3(-0.07, 0, hitDirZ * (0.08 + rn() * 0.04)));
+        const mREnd = midMidBase.clone().add(new T.Vector3( 0.08, 0, hitDirZ * (0.06 + rn() * 0.03)));
+        tLEnd.y = 0.034; tREnd.y = 0.034; mLEnd.y = 0.024; mREnd.y = 0.024;
 
-        const cTopL = new T.CatmullRomCurve3([topL, topL.clone().lerp(tLEnd, 0.52).add(new T.Vector3(0, 0.025, hitDirZ * 0.02)), tLEnd]);
-        const cTopR = new T.CatmullRomCurve3([topR, topR.clone().lerp(tREnd, 0.52).add(new T.Vector3(0, 0.02,  hitDirZ * 0.02)), tREnd]);
-        const cMidL = new T.CatmullRomCurve3([midL, midL.clone().lerp(mLEnd, 0.52).add(new T.Vector3(0, 0.015, hitDirZ * 0.015)), mLEnd]);
-        const cMidR = new T.CatmullRomCurve3([midR, midR.clone().lerp(mREnd, 0.52).add(new T.Vector3(0, 0.01,  hitDirZ * 0.015)), mREnd]);
+        const cTopL = new T.CatmullRomCurve3([topL, topL.clone().lerp(tLEnd, 0.52).add(new T.Vector3(0, -0.05, hitDirZ * 0.02)), tLEnd]);
+        const cTopR = new T.CatmullRomCurve3([topR, topR.clone().lerp(tREnd, 0.52).add(new T.Vector3(0, -0.05, hitDirZ * 0.02)), tREnd]);
+        const cMidL = new T.CatmullRomCurve3([midL, midL.clone().lerp(mLEnd, 0.52).add(new T.Vector3(0, -0.025, hitDirZ * 0.015)), mLEnd]);
+        const cMidR = new T.CatmullRomCurve3([midR, midR.clone().lerp(mREnd, 0.52).add(new T.Vector3(0, -0.025, hitDirZ * 0.015)), mREnd]);
 
         mesh(new T.TubeGeometry(cTopL, 12, 0.027, 8, false), railMat, railsG, true, true);
         mesh(new T.TubeGeometry(cTopR, 12, 0.027, 8, false), railMatAlt, railsG, true, true);
@@ -31450,6 +31620,10 @@ float hkCanopyNoise(vec3 p) {
         cfCols.push(HKP.colliderCapsule('post_end_collapsed', postBases[i], postTops[i], postR + 0.010));
       } else {
         cfCols.push(HKP.colliderCylinder(`post_${i}`, postBases[i], postTops[i], postR + 0.008));
+      }
+      if (!(dMode === 'sideCollapse' && i === spans)) {
+        const tp = postTops[i];
+        cfCols.push(HKP.colliderSphere(`post_cap_${i}`, [tp.x, tp.y + 0.015, tp.z], postR * 1.12 + 0.008));
       }
     }
     // 顶部横杆胶囊（精确跟随完好/折弯/斜塌骨架）
@@ -32518,7 +32692,7 @@ float hkCanopyNoise(vec3 p) {
 
     // 显式精雕碰撞体（v3.2）：机身 OBB + 每次震落到地面的饮料罐实时追加圆柱碰撞体
     root.userData.colliders = [
-      { id: 'cabinet', kind: 'solid', shape: 'obb', box: [-W * 0.5, W * 0.5, 0.0, H + footH, -D * 0.5, D * 0.5] },
+      { id: 'cabinet', kind: 'solid', shape: 'obb', box: [-W * 0.5 - 0.016, W * 0.5 + 0.016, 0.0, H + footH, -D * 0.5 - 0.020, D * 0.5 + 0.020] },
     ];
     HKP.snapToGround(root, 0);
     return HKP.finalizeProp(root, { body: bodyG, displayWindow: winG, drinks: drinksG, panel: panelG, flap: flapG, feet: feetG, dispensedCan: dropCanG }, 'street_municipal/vendingMachine', seed, weathering);
@@ -32700,12 +32874,13 @@ float hkCanopyNoise(vec3 p) {
     // ==================== 显式精雕碰撞体（街角标志设施 v3.2 · 圆柱/胶囊/球体/OBB 精准贴合） ====================
     if (variant === 'convexMirror') {
       // 凸面镜：底座圆柱 + 完整立柱圆柱 + 高空横臂/斜撑胶囊 + 高空镜盘圆柱（y≈2.26 玩家可自由从镜下穿行）+ "注意"牌 OBB
+      const _mirrorCol = HKP.colliderFromNode(mirrorHeadG, { id: 'mirror_disc', kind: 'solid', pad: 0.002 });
       root.userData.colliders = [
         HKP.colliderCylinder('base', [0, 0, 0], [0, 0.225, 0], 0.164),
         HKP.colliderCylinder('post', [0, 0.20, 0], [0, 2.535, 0], 0.052),
         HKP.colliderCapsule('arm', [0, 2.26, 0], [0, 2.26, 0.215], 0.026),
         HKP.colliderCapsule('strut', [0, 2.105, 0], [0, 2.22, 0.195], 0.018),
-        HKP.colliderCylinder('mirror_disc', [0, 0, -0.032], [0, 0, 0.088], 0.330, { node: mirrorHeadG }),
+        ...(_mirrorCol ? [_mirrorCol] : [HKP.colliderCylinder('mirror_disc', [0, 0, -0.032], [0, 0, 0.088], 0.360, { node: mirrorHeadG })]),
         { id: 'note_sign', kind: 'solid', shape: 'obb', box: [-0.145, 0.145, 1.748, 1.892, 0.045, 0.072] },
       ];
     } else if (variant === 'postBoxRound') {
@@ -33241,43 +33416,49 @@ float hkCanopyNoise(vec3 p) {
     const darkMat = HKP.makeWeatheredMat(0x1f2226, { seed: 503, weathering, style: 'metal', noSnow: true });
 
     if (variant === 'manholeRound') {
-      // 光坂町可开启铸铁井盖：真中空井口井筒 + 内部钢爬梯踏步 + 可撬起移开铸铁井盖（0 穿模、0 悬空、0 Z-fighting！）
-      // 1) 真中空铸铁井座与内凹井筒（LatheGeometry 严格自底向上绕序 -> 外壁法线朝外、内井壁法线朝井腔内！）
+      // 光坂町可开启铸铁井盖：路面齐平井圈（仅微高 12mm）+ 下沉井筒与钢爬梯 + 可撬起平移落地铸铁井盖
+      const SHAFT_BOTTOM = -0.18;
+      const RIM_TOP = 0.012;
+      const COVER_H = 0.014;
+      const COVER_R = 0.324;
+      // 1) 真中空铸铁井座与下沉井筒（底端深入路面下 -0.18m，井沿与沥青路面仅差 12mm 齐平微凸）
       const collarPts = [
-        new T.Vector2(0.415, 0.000),
-        new T.Vector2(0.415, 0.118),
-        new T.Vector2(0.378, 0.136),
-        new T.Vector2(0.378, 0.162),
-        new T.Vector2(0.332, 0.162),
-        new T.Vector2(0.332, 0.136), // 井盖承口台阶
-        new T.Vector2(0.294, 0.136),
-        new T.Vector2(0.294, 0.012), // 真中空内井壁
+        new T.Vector2(0.415, SHAFT_BOTTOM),
+        new T.Vector2(0.415, 0.002),
+        new T.Vector2(0.422, 0.008),
+        new T.Vector2(0.408, RIM_TOP),
+        new T.Vector2(0.388, RIM_TOP),
+        new T.Vector2(0.350, 0.007), // 井盖承口微凹台阶
+        new T.Vector2(0.336, 0.000),
+        new T.Vector2(0.296, 0.000),
+        new T.Vector2(0.294, SHAFT_BOTTOM), // 真中空内井壁直达路面下 -0.18m
       ];
       const collarGeo = new T.LatheGeometry(collarPts, 32);
       mesh(collarGeo, ironRimMat, frameG, true, true);
 
-      // 井筒底部深邃漆黑底面（y=0.012，绝不穿出地面 y=0）
+      // 井筒底部深邃漆黑底面（y=-0.172 位于路面以下，打开井盖可见深暗井腔）
       const pitFloorMat = new T.MeshStandardMaterial({ color: 0x0b0e12, roughness: 0.96, metalness: 0.05 });
-      const pitFloor = mesh(new T.CircleGeometry(0.298, 28), pitFloorMat, frameG, false, true);
+      const pitFloor = mesh(new T.CircleGeometry(0.297, 28), pitFloorMat, frameG, false, true);
       pitFloor.rotation.x = -Math.PI * 0.5;
-      pitFloor.position.y = 0.012;
+      pitFloor.position.y = SHAFT_BOTTOM + 0.008;
 
-      // 井筒内壁 2 根镀锌钢爬梯踏步（打开井盖即可清晰看到真实井下结构）
+      // 井筒内壁镀锌钢爬梯（双立轨 + 3 级踏步，打开井盖即清晰可见真实井下结构）
       const rungMat = HKP.makeWeatheredMat(0x6e7680, { seed: 507, weathering, style: 'metal', noSnow: true });
-      for (const ry of [0.052, 0.104]) {
+      for (const sx of [-0.11, 0.11]) {
+        cylinder(frameG, rungMat, [sx, SHAFT_BOTTOM + 0.02, -0.250], [sx, 0.004, -0.250], 0.007, 8);
+      }
+      for (const ry of [-0.045, -0.105, -0.155]) {
         cylinder(frameG, rungMat, [-0.11, ry, -0.245], [0.11, ry, -0.245], 0.009, 8);
-        cylinder(frameG, rungMat, [-0.11, ry, -0.290], [-0.11, ry, -0.245], 0.008, 6);
-        cylinder(frameG, rungMat, [ 0.11, ry, -0.290], [ 0.11, ry, -0.245], 0.008, 6);
       }
 
-      // 8 个铸铁外缘防滑耳块
+      // 8 个铸铁外缘防滑耳块（顶面仅 13mm，与齐平井沿同步）
       for (let i = 0; i < 8; i++) {
         const a = (i / 8) * TAU;
-        const ear = box(frameG, ironMat, Math.cos(a) * 0.354, 0.156, Math.sin(a) * 0.354, 0.046, 0.014, 0.024, false);
+        const ear = box(frameG, ironMat, Math.cos(a) * 0.354, RIM_TOP - 0.004, Math.sin(a) * 0.354, 0.046, 0.010, 0.024, false);
         ear.rotation.y = -a;
       }
 
-      // 2) 可拆卸铸铁井盖本体（顶面星纹印刷 + 3D 外沿凸圈 + 双撬盖钥匙孔全部归属 coverG，随盖同步开启！）
+      // 2) 可拆卸铸铁井盖本体（顶面精确 y=0.014，底部 y=0.000 严密平齐路面；全件归属 coverG 随盖同步开启）
       const mhMat = HKP.makePrintMat(`manhole_${wQ}_${seed % 17}`, 256, 256, (g, w, h) => {
         const mr = HKP.makeRng(seed * 41 + wQ * 13);
         g.fillStyle = '#484c52'; g.fillRect(0, 0, w, h);
@@ -33294,7 +33475,6 @@ float hkCanopyNoise(vec3 p) {
         }
         g.fillStyle = '#848b94'; g.font = 'bold 22px sans-serif'; g.textAlign = 'center';
         g.fillText('光坂', cx, cy + 8);
-        // 随 seed 与做旧变化的铁锈/泥渍斑驳
         const spotN = 4 + Math.floor(weathering * 14);
         for (let k = 0; k < spotN; k++) {
           const sx = mr() * w, sy = mr() * h, sr = 10 + mr() * (14 + weathering * 24);
@@ -33302,35 +33482,32 @@ float hkCanopyNoise(vec3 p) {
           g.beginPath(); g.arc(sx, sy, sr, 0, TAU); g.fill();
         }
       });
-      const coverGeo = new T.CylinderGeometry(0.324, 0.328, 0.026, 28);
+      const coverGeo = new T.CylinderGeometry(COVER_R, COVER_R + 0.002, COVER_H, 28);
       const coverMesh = mesh(coverGeo, [ironMat, mhMat, ironMat], coverG, true, true);
-      coverMesh.position.y = 0.149; // 底面严密坐落在 y=0.136 承口台阶，顶面精确在 y=0.162 与井圈平齐！
-      const ring = torus(coverG, ironRimMat, 0, 0.161, 0, 0.314, 0.008, 28);
+      coverMesh.position.y = COVER_H * 0.5; // 底面 y=0，顶面 y=0.014，与 12mm 井沿齐平微显
+      const ring = torus(coverG, ironRimMat, 0, COVER_H - 0.0018, 0, COVER_R - 0.010, 0.0020, 28);
       ring.rotation.x = Math.PI * 0.5;
       for (const kx of [-0.265, 0.265]) {
-        box(coverG, darkMat, kx, 0.164, 0, 0.028, 0.006, 0.016, false);
+        box(coverG, darkMat, kx, COVER_H - 0.0005, 0, 0.028, 0.0025, 0.016, false);
       }
 
       // 井盖撬起与移开放置地面交互（3 段零穿模轨迹：先垂直抬出井口 -> 水平越过井沿至 x=+0.86 -> 平稳落地 y=0！）
       const setLidOpen = (t) => {
         const v = Math.max(0, Math.min(1, t));
         if (v <= 0.28) {
-          // 阶段 1：原位撬起并抬高至井口上方 +0.16m（彻底脱离承口台阶，0 擦碰）
           const k = v / 0.28;
           const ease = k * k * (3 - 2 * k);
           coverG.position.set(0, ease * 0.16, 0);
           coverG.rotation.set(0, 0, -0.14 * ease);
         } else if (v <= 0.72) {
-          // 阶段 2：在安全高空水平横移至井圈外侧 x = +0.86（0.86 - 0.328 = 0.532 > 井圈外径 0.415，留足 11.7cm 净空！）
           const k = (v - 0.28) / 0.44;
           const ease = k * k * (3 - 2 * k);
           coverG.position.set(ease * 0.86, 0.16 + Math.sin(k * Math.PI) * 0.04, 0);
           coverG.rotation.set(0, 0, -0.14 * (1 - ease));
         } else {
-          // 阶段 3：在井圈外侧垂直平稳落至地面 y = -0.136（井盖底面精确贴合 y = 0，0 穿模！）
           const k = (v - 0.72) / 0.28;
           const ease = k * k * (3 - 2 * k);
-          coverG.position.set(0.86, 0.16 * (1 - ease) - 0.136 * ease, 0);
+          coverG.position.set(0.86, 0.16 * (1 - ease), 0);
           coverG.rotation.set(0, 0, 0);
         }
       };
@@ -33341,9 +33518,9 @@ float hkCanopyNoise(vec3 p) {
         story: '沉重的「光坂」昭和铸铁井盖，拿开后可以望见井筒内部的镀锌钢爬梯（可按 G 扔掉，或对准井口按 E 盖回）。',
         node: coverG, parentNode: root,
         restPos: [0, 0, 0], restRot: [0, 0, 0],
-        returnNode: frameG, returnOffsetY: 0.14, returnRadius: 0.44,
+        returnNode: frameG, returnOffsetY: COVER_H * 0.5, returnRadius: 0.44,
         detached: false,
-        physOpts: { hx: 0.32, hy: 0.03, hz: 0.32, cy: 0.14, r: 0.33, mass: 2.0, matType: 'metal', buoyant: false, restEuler: [0, 0], restHy: 0.002, pivotOffsetY: -0.136 }
+        physOpts: { hx: COVER_R, hy: COVER_H * 0.5, hz: COVER_R, cy: COVER_H * 0.5, r: COVER_R + 0.006, mass: 2.0, matType: 'metal', buoyant: false, restEuler: [0, 0], restHy: 0.002, pivotOffsetY: 0 }
       }];
       root.userData.setOpen = (t = 0) => itLid.setValue(t);
       itLid.setValue(opts.openAmount ?? 0);
@@ -33374,28 +33551,30 @@ float hkCanopyNoise(vec3 p) {
 
     // ==================== 显式精雕碰撞体（路面井盖与排水件 v3.2 · 真中空井圈 + 可拆卸移动井盖圆柱！） ====================
     if (variant === 'manholeRound') {
-      // 真中空铸铁井圈：沿外环拆 10 段紧凑环形薄壁 OBB（紧贴实际铸铁环 r∈[0.30,0.415]，保留中央真中空井腔！），
-      // 井盖绑定 coverG 圆柱实时随 3 段零穿模轨迹移至井旁落地！
+      // 齐平井圈（顶面 y=0.012，底端井筒 -0.18）+ 随盖平移的井盖圆柱碰撞体（闭盖顶面 y=0.014）
       const rsCols = [];
-      const ringN = 10, rMid = 0.356, segW = 0.228, segT = 0.105;
+      const ringN = 10, rMid = 0.356, segW = 0.230, segT = 0.126;
+      const ringBottom = -0.18, ringTop = 0.012;
+      const ringCY = (ringTop + ringBottom) * 0.5;
       for (let i = 0; i < ringN; i++) {
         const a = (i / ringN) * TAU;
         rsCols.push({
           id: `collar_rim_${i}`, kind: 'hollow_wall', shape: 'obb',
-          center: [Math.cos(a) * rMid, 0.081, Math.sin(a) * rMid],
-          size: [segT, 0.162, segW],
+          center: [Math.cos(a) * rMid, ringCY, Math.sin(a) * rMid],
+          size: [segT, ringTop - ringBottom, segW],
           rot: [0, -a, 0],
         });
       }
-      rsCols.push(HKP.colliderCylinder('manhole_lid', [0, 0.136, 0], [0, 0.166, 0], 0.328, { kind: 'climbable', node: coverG }));
+      rsCols.push(HKP.colliderCylinder('manhole_lid', [0, 0, 0], [0, 0.014, 0], 0.328, { kind: 'climbable', node: coverG }));
       root.userData.colliders = rsCols;
+      root.userData.allowSubGround = true;
     } else {
       root.userData.colliders = [
         { id: 'drain_grate', kind: 'climbable', shape: 'obb', box: [-0.53, 0.53, 0.0, 0.064, -0.21, 0.21] },
       ];
+      HKP.snapToGround(root, 0);
     }
 
-    HKP.snapToGround(root, 0);
     return HKP.finalizeProp(root, { frame: frameG, cover: coverG, detail: detailG }, 'street_municipal/roadSurfaceProps', seed, weathering);
   }
 
@@ -33685,7 +33864,8 @@ float hkCanopyNoise(vec3 p) {
     outline(footing, lineInk, 30);
     cylinder(poleG, clampMat, [0, FOOTING_H - 0.01, 0], [0, FOOTING_H + 0.012, 0], 0.19, 12);
 
-    // T2/T3 基座周边风化细节：苔藓斑块、崩裂混凝土碎块（全部水平贴地 y=0！）
+    // T2/T3 基座周边风化细节：苔藓斑块、崩裂混凝土碎块（全部水平贴地 y=0，逐一按真实几何自动配碰撞体）
+    const poleRubbleCols = [];
     if (tier >= 2) {
       const rubbleCnt = tier >= 3 ? 6 : 3;
       for (let r = 0; r < rubbleCnt; r++) {
@@ -33694,6 +33874,8 @@ float hkCanopyNoise(vec3 p) {
         const rw = 0.045 + rnd() * 0.045, rh = 0.024 + rnd() * 0.025, rd = 0.04 + rnd() * 0.04;
         const chunk = box(poleG, r % 2 === 0 ? M.concrete : M.concrete, Math.cos(ang) * dist, rh * 0.5, Math.sin(ang) * dist, rw, rh, rd, true);
         chunk.rotation.y = rnd() * TAU;
+        const rcol = HKP.colliderFromNode(chunk, { id: `ts_rubble_${r}`, kind: 'solid', pad: 0.002 });
+        if (rcol) poleRubbleCols.push(rcol);
       }
     }
 
@@ -34231,15 +34413,8 @@ float hkCanopyNoise(vec3 p) {
       { type: 'box',      tag: 'branch', center: [0, 0, 0], size: [1.28, HEAD_H, 0.23], bindTo: mainHeadShell },
       ...visorHoods.map(h => ({ type: 'cylinder', tag: 'branch', a: [0, 0.02, 0], b: [0, 0.02, 0.21], radius: 0.148, radialSegs: 14, bindTo: h })),
     ];
-    // 悬垂断缆属于柔性软线，按规范不设碰撞体
-    if (tier >= 3) {
-      colliders.push(
-        { type: 'box', tag: 'trunk', center: [0.30, 0.024, 0.14], size: [0.09, 0.048, 0.09] },
-        { type: 'box', tag: 'trunk', center: [-0.26, 0.020, -0.18], size: [0.08, 0.040, 0.08] },
-        { type: 'box', tag: 'trunk', center: [0.07, 0.02, -0.39], size: [0.10, 0.05, 0.09] },
-        { type: 'box', tag: 'trunk', center: [0.41, 0.02, -0.13], size: [0.10, 0.05, 0.09] }
-      );
-    }
+    // 悬垂断缆属于柔性软线，按规范不设碰撞体；T2/T3 真实随机碎块按其自动节点 OBB 贴合
+    for (const rc of poleRubbleCols) colliders.push(rc);
     if (fallenVisor) {
       colliders.push({ type: 'cylinder', tag: 'pickup', a: [0, 0.02, 0], b: [0, 0.02, 0.21], radius: 0.148, radialSegs: 14, bindTo: fallenVisor });
     }
@@ -34996,12 +35171,15 @@ float hkCanopyNoise(vec3 p) {
 
       // 阶梯式深花岗岩底座（y = 0..0.14）
       makeRoundedPanel(frameG, darkGranite, 0, 0.07, 0, 0.72, 0.14, 0.44, 0.03, 0.008);
+      const _spRubbleCols = [];
       if (isWaste) {
         for (let i = 0; i < 3; i++) {
           const r = new T.Mesh(new T.DodecahedronGeometry(0.032 + rn() * 0.016, 0), darkGranite);
           r.scale.set(1.2, 0.55, 0.9);
           r.position.set(tiltDir * (0.34 + i * 0.08), 0.024, 0.18 + (i % 2) * 0.08);
           r.castShadow = true; frameG.add(r);
+          const rc = HKP.colliderFromNode(r, { id: `sp_rubble_${i}`, kind: 'solid', pad: 0.002 });
+          if (rc) _spRubbleCols.push(rc);
         }
       }
 
@@ -35090,10 +35268,14 @@ float hkCanopyNoise(vec3 p) {
       }
 
       // 精确碰撞体：pylonPiv 局部 y = 0..2.45（修正旧版世界坐标偏移 +0.14m 问题）
+      const _pylonCol = HKP.colliderFromNode(pylonPiv, { id: 'sp_monolith', kind: 'solid', pad: 0.003 });
       cols.push(
-        { id: 'sp_plinth', kind: 'solid', shape: 'obb', box: [-0.36, 0.36, 0, 0.14, -0.22, 0.22] },
-        { id: 'sp_monolith', kind: 'solid', shape: 'obb', box: [-0.32, 0.32, 0.0, 2.45, -0.14, 0.14], node: pylonPiv },
-        { id: 'sp_rail', kind: 'solid', shape: 'obb', box: [-0.36, 0.36, 0.02, 0.50, 0.15, 0.22], node: railMesh }
+        { id: 'sp_plinth', kind: 'solid', shape: 'obb', box: [-0.36, 0.36, 0, 0.14, -0.23, 0.23] },
+        ..._spRubbleCols,
+        ...(_pylonCol ? [_pylonCol] : [
+          { id: 'sp_monolith', kind: 'solid', shape: 'obb', box: [-0.32, 0.32, 0.0, 2.45, -0.14, 0.14], node: pylonPiv },
+          { id: 'sp_rail', kind: 'solid', shape: 'obb', box: [-0.36, 0.36, 0.02, 0.50, 0.15, 0.22], node: railMesh },
+        ])
       );
     }
 
@@ -35244,11 +35426,14 @@ float hkCanopyNoise(vec3 p) {
       polePiv.add(doorPiv);
 
       // 精确碰撞体：杆、扭盘（绑定 discG）、时刻表箱均精确同步
+      const _bsDoorCol = HKP.colliderFromNode(doorPiv, { id: 'bs_door', kind: 'solid', pad: 0.002 });
       cols.push(
         HKP.colliderCylinder('bs_base', [0, 0, 0], [0, 0.15, 0], 0.25),
         HKP.colliderCapsule('bs_pole', [0, 0, 0], [0, 1.60, 0], 0.036, { node: polePiv }),
         HKP.colliderCylinder('bs_disc', [0, 0, -0.024], [0, 0, 0.024], 0.262, { node: discG }),
-        { id: 'bs_case', kind: 'solid', shape: 'obb', box: [-0.20, 0.20, caseY - 0.24, caseY + 0.24, 0.035, 0.115], node: polePiv }
+        HKP.colliderSphere('bs_finial', [0, 0.298, 0], 0.035, { node: discG }),
+        { id: 'bs_case', kind: 'solid', shape: 'obb', box: [-0.20, 0.20, caseY - 0.24, caseY + 0.24, 0.035, 0.115], node: polePiv },
+        ...(_bsDoorCol ? [_bsDoorCol] : [])
       );
     }
 
@@ -35327,8 +35512,9 @@ float hkCanopyNoise(vec3 p) {
         }
       }
 
-      // 精确碰撞体：直接绑定 signPiv，使用 signPiv 局部坐标（废土下垂完全同步！）
-      cols.push({ id: 'cs_body', kind: 'solid', shape: 'obb', box: [cx - 1.16, cx + 1.16, -0.30, 0.35, 0.0, 0.22], node: signPiv });
+      // 精确碰撞体：直接绑定 signPiv，按真实几何自动贴合（含鹅颈笠灯，废土下垂完全同步！）
+      const _csCol = HKP.colliderFromNode(signPiv, { id: 'cs_body', kind: 'solid', pad: 0.003 });
+      cols.push(_csCol || { id: 'cs_body', kind: 'solid', shape: 'obb', box: [cx - 1.16, cx + 1.16, -0.30, 0.35, 0.0, 0.32], node: signPiv });
     }
 
     // ========================================================================
@@ -35420,10 +35606,12 @@ float hkCanopyNoise(vec3 p) {
         }
       }
 
-      // 精确碰撞体：看板本体绑 sfPiv + 防雨铁皮小庇绑 hood，双同步！
+      // 精确碰撞体：看板本体+鹅颈灯绑 sfPiv + 防雨铁皮小庇绑 hood，双同步！
+      const _sfBodyCol = HKP.colliderFromNode(sfPiv, { id: 'sf_body', kind: 'solid', pad: 0.003 });
+      const _sfHoodCol = HKP.colliderFromNode(hood, { id: 'sf_hood', kind: 'solid', pad: 0.003 });
       cols.push(
-        { id: 'sf_body', kind: 'solid', shape: 'obb', box: [cx - 1.20, cx + 1.20, -0.31, 0.31, 0.0, 0.16], node: sfPiv },
-        { id: 'sf_hood', kind: 'solid', shape: 'obb', box: [-1.25, 1.25, -0.03, 0.03, -0.18, 0.18], node: hood }
+        _sfBodyCol || { id: 'sf_body', kind: 'solid', shape: 'obb', box: [cx - 1.20, cx + 1.20, -0.31, 0.31, 0.0, 0.20], node: sfPiv },
+        _sfHoodCol || { id: 'sf_hood', kind: 'solid', shape: 'obb', box: [-1.25, 1.25, -0.03, 0.03, -0.20, 0.20], node: hood }
       );
     }
 
@@ -38429,7 +38617,8 @@ float hkCanopyNoise(vec3 p) {
       colliders.push(
         HKP.colliderCylinder('pendant_canopy', [0, -0.044, 0], [0, 0, 0], 0.068, { radiusBottom: 0.024 }),
         HKP.colliderCylinder('pendant_neck', [0, -0.555, 0], [0, -0.475, 0], 0.032, { node: hangPivot }),
-        HKP.colliderCylinder('pendant_shade', [0, -0.642, 0], [0, -0.545, 0], 0.046, { radiusBottom: 0.234, node: hangPivot })
+        HKP.colliderCylinder('pendant_shade', [0, -0.642, 0], [0, -0.545, 0], 0.046, { radiusBottom: 0.234, node: hangPivot }),
+        HKP.colliderSphere('pendant_bulb', [0, -0.632, 0], 0.045, { node: hangPivot })
       );
       if (!opts.noWallSwitch) {
         colliders.push({ id: 'wall_switch_box', shape: 'obb', kind: 'solid', node: swBoxG, center: [0, 0, 0.010], size: [0.082, 0.122, 0.048] });
@@ -39890,6 +40079,7 @@ float hkCanopyNoise(vec3 p) {
     for (let i = 0; i < 12; i++) {
       const m = new T.Mesh(mistGeo, mistMat);
       m.visible = false;
+      m.position.set(0, 0.68, 0); // 预置冷气初始高度，避免隐藏雾气球把整柜 snapToGround 抬离地面 5.5cm
       fxG.add(m);
       m.raycast = () => {};
       mists.push({ mesh: m, life: 0, maxLife: 1.4, vx: 0, vy: 0, vz: 0 });
@@ -39905,16 +40095,10 @@ float hkCanopyNoise(vec3 p) {
       'HKProps.buildBottlesAndCans (波子汽水 / 易拉罐汽水 / 冰镇罐装咖啡)',
     ];
     const cfCols = [
-      { type: 'box', tag: 'trunk', center: [0, 0.10, 0], size: [1.22, 0.14, 0.64] },
-      { type: 'box', tag: 'trunk', center: [-0.59, 0.44, 0], size: [0.06, 0.64, 0.66] },
-      { type: 'box', tag: 'trunk', center: [ 0.59, 0.44, 0], size: [0.06, 0.64, 0.66] },
-      { type: 'box', tag: 'trunk', center: [0, 0.44, -0.30], size: [1.24, 0.64, 0.06] },
-      { type: 'box', tag: 'trunk', center: [0, 0.44,  0.30], size: [1.24, 0.64, 0.06] },
-      { type: 'box', tag: 'bough', center: [-0.265, 0.45, 0], size: [0.48, 0.018, 0.48] },
-      { type: 'box', tag: 'bough', center: [ tier >= 3 ? 0.25 : 0.265, tier >= 3 ? 0.22 : 0.45, tier >= 3 ? 0.01 : 0], size: [0.48, 0.018, 0.48] },
-      { type: 'box', tag: 'branch', center: [0, 0, 0], size: [0.58, 0.042, 0.56], bindTo: lidLG },
-      { type: 'box', tag: 'branch', center: [0, 0, 0], size: [0.58, 0.042, 0.56], bindTo: lidRG },
-    ];
+      ...HKP.colliderHollowBox('freezer_body', -0.62, 0.62, 0.0, 0.772, -0.365, 0.365, { wallT: 0.055, bottomT: 0.14 }),
+      HKP.colliderFromNode(lidLG, { id: 'freezer_lid_l', kind: 'door' }),
+      HKP.colliderFromNode(lidRG, { id: 'freezer_lid_r', kind: 'door' }),
+    ].filter(Boolean);
     // 彻底移除旧版 13 个静态 ghost 碰撞盒，改为由真实提篮底板导出的 placementSlots（0 幽灵碰撞盒 / 0 下沉！）
     root.userData.pickupables = [];
     _ifBindColliders(root, cfCols);
@@ -40048,7 +40232,7 @@ float hkCanopyNoise(vec3 p) {
 
     if (!Array.isArray(root.userData.colliders)) {
       root.userData.colliders = [
-        ...HKP.colliderHollowBox('freezer_body', -0.62, 0.62, 0.0, 0.76, -0.34, 0.34, { wallT: 0.055, bottomT: 0.12 }),
+        ...HKP.colliderHollowBox('freezer_body', -0.62, 0.62, 0.0, 0.772, -0.365, 0.365, { wallT: 0.055, bottomT: 0.14 }),
         HKP.colliderFromNode(lidLG, { id: 'freezer_lid_l', kind: 'door' }),
         HKP.colliderFromNode(lidRG, { id: 'freezer_lid_r', kind: 'door' }),
       ].filter(Boolean);
@@ -40367,12 +40551,21 @@ float hkCanopyNoise(vec3 p) {
     const rightPlane = mesh(new T.PlaneGeometry(0.41, H - 0.02), clearGlass, glassG, false, false);
     rightPlane.rotation.y = Math.PI / 2; rightPlane.position.set(0.39, BASE_TOP + H * 0.5, 0);
 
-    // 后侧推拉门（单面玻璃 + 纤细黄铜门梃与贴边拉手，无悬浮错觉）
-    const backLeft = mesh(new T.PlaneGeometry(0.39, H - 0.03), clearGlass, glassG, false, false);
-    backLeft.position.set(-0.19, BASE_TOP + H * 0.5, -0.205);
-    const slideDoor = group(glassG, 0.19, BASE_TOP + H * 0.5, -0.215);
+    // 后侧固定左玻璃（带完整细黄铜固定框，与右侧单片推拉门清晰区分）
+    const BACK_Y = BASE_TOP + H * 0.5;
+    const backLeftG = group(glassG, -0.19, BACK_Y, -0.205, 'cs_back_left');
+    mesh(new T.PlaneGeometry(0.39, H - 0.03), clearGlass, backLeftG, false, false);
+    box(backLeftG, brassMat, -0.195, 0, 0, 0.012, H - 0.026, 0.016); // 固定左边框
+    box(backLeftG, brassMat,  0.195, 0, 0, 0.012, H - 0.026, 0.016); // 固定中梃（固定玻璃右框）
+    box(backLeftG, brassMat, 0, -(H - 0.03) * 0.5, 0, 0.402, 0.012, 0.016); // 固定下框
+    box(backLeftG, brassMat, 0,  (H - 0.03) * 0.5, 0, 0.402, 0.012, 0.016); // 固定上框
+    // 后侧单扇推拉门（位于固定框后侧独立导轨，仅此单片玻璃沿 X 滑动）
+    const slideDoor = group(glassG, 0.19, BACK_Y, -0.223, 'cs_slide_door');
     mesh(new T.PlaneGeometry(0.39, H - 0.03), clearGlass, slideDoor, false, false);
-    box(slideDoor, brassMat, 0.19, 0, 0, 0.012, H - 0.028, 0.012); // 门边细铜梃
+    box(slideDoor, brassMat, -0.195, 0, 0, 0.012, H - 0.026, 0.016); // 推拉门左铜梃
+    box(slideDoor, brassMat,  0.195, 0, 0, 0.012, H - 0.026, 0.016); // 推拉门右铜梃
+    box(slideDoor, brassMat, 0, -(H - 0.03) * 0.5, 0, 0.402, 0.012, 0.016); // 推拉门下框
+    box(slideDoor, brassMat, 0,  (H - 0.03) * 0.5, 0, 0.402, 0.012, 0.016); // 推拉门上框
     box(slideDoor, brassMat, 0.172, 0, -0.010, 0.016, 0.068, 0.008); // 贴边黄铜拉手
 
     const { sprite: caseGlow, mat: caseGlowMat } = _slGlowSprite(0xffd68c, 0.95);
@@ -40387,6 +40580,7 @@ float hkCanopyNoise(vec3 p) {
     colliders.push({ id: 'cs_mid_shelf', kind: 'hollow_wall', shape: 'obb', center: [0, SHELF_Y, -0.09], size: [0.72, 0.024, 0.18] });
     colliders.push({ id: 'cs_front_glass', kind: 'hollow_wall', shape: 'obb', center: [0, BASE_TOP + H * 0.5, 0.21], size: [0.78, H - 0.02, 0.022] });
     colliders.push(
+      { id: 'cs_back_left', kind: 'hollow_wall', shape: 'obb', node: backLeftG, box: [-0.201, 0.201, -(H - 0.03) * 0.5 - 0.006, (H - 0.03) * 0.5 + 0.006, -0.010, 0.010] },
       { id: 'cs_slide_door', kind: 'door', shape: 'obb', center: [0, 0, 0], size: [0.40, H - 0.02, 0.028], node: slideDoor, linkedInteractable: 'slideDoor' },
       { type: 'cylinder', tag: 'pickup', a: [0, 0, 0], b: [0, 0.16, 0], radius: 0.072, radialSegs: 12, bindTo: pudG },
       { type: 'box',      tag: 'pickup', center: [0, 0.06, 0], size: [0.16, 0.12, 0.16], bindTo: cakeG },
@@ -40402,9 +40596,10 @@ float hkCanopyNoise(vec3 p) {
     ];
     _slTag(slideDoor, 'door'); // ONLY rear sliding door is tagged 'door'; front/side/top glass & frame NEVER trigger rear door or light!
 
-    let doorOpen = tier >= 3;
+    let doorValue = tier >= 3 ? 1 : 0;
     let lightOn = tier <= 2;
     let localT = 0;
+    const _applySlideDoorX = (cl) => { slideDoor.position.x = 0.19 - cl * 0.33; };
     const itSlideDoor = {
       id: 'slideDoor',
       label: '后侧推拉玻璃门',
@@ -40412,14 +40607,15 @@ float hkCanopyNoise(vec3 p) {
       axis: 'x',
       range: [0, -0.33],
       node: slideDoor,
-      value: doorOpen ? 1 : 0,
+      value: doorValue,
       setValue(v) {
-        const cl = Math.max(0, Math.min(1, v));
+        const cl = Math.max(0, Math.min(1, Number(v) || 0));
         this.value = cl;
-        doorOpen = cl > 0.35;
-        slideDoor.position.x = 0.19 - cl * 0.33;
+        doorValue = cl;
+        _applySlideDoorX(cl);
       },
     };
+    _applySlideDoorX(doorValue);
     root.userData.interactables = [itSlideDoor];
     root.userData.setOpen = (t = 0) => itSlideDoor.setValue(t);
     root.userData.slideDoorNode = slideDoor;
@@ -40444,17 +40640,18 @@ float hkCanopyNoise(vec3 p) {
           api.statusText = lightOn ? '展示柜暖黄展示灯已点亮' : '展示柜暖灯已关闭';
           return;
         }
-        doorOpen = !doorOpen;
-        itSlideDoor.value = doorOpen ? 1 : 0;
-        api.statusText = doorOpen ? '后侧推拉玻璃门已滑开，可取放昭和甜品' : '后侧推拉玻璃门已合拢';
+        const nextDoor = doorValue > 0.5 ? 0 : 1;
+        itSlideDoor.setValue(nextDoor);
+        api.statusText = nextDoor > 0.5 ? '后侧推拉玻璃门已滑开，可取放昭和甜品' : '后侧推拉玻璃门已合拢';
       },
-      onReset(api) { doorOpen = tier >= 3; itSlideDoor.setValue(doorOpen ? 1 : 0); lightOn = tier <= 2; api.lightOn = lightOn; api.statusText = '已复位'; },
+      onReset(api) { itSlideDoor.setValue(tier >= 3 ? 1 : 0); lightOn = tier <= 2; api.lightOn = lightOn; api.statusText = '已复位'; },
       onUpdate(dt, api) {
         if (api) api.lightOn = (lightOn && tier < 3);
         const cdt = Math.min(0.05, Math.max(0.001, dt || 0.016));
         localT += cdt;
-        const targetX = doorOpen ? -0.14 : 0.19;
+        const targetX = 0.19 - doorValue * 0.33;
         slideDoor.position.x += (targetX - slideDoor.position.x) * Math.min(1, cdt * 7.5);
+        if (Math.abs(targetX - slideDoor.position.x) < 0.0001) slideDoor.position.x = targetX;
         if (lightOn && tier < 3) {
           const flick = tier === 2 ? (Math.sin(localT * 19) > -0.6 ? 0.34 : 0.08) : 0.46;
           caseGlowMat.opacity = flick;
@@ -47473,10 +47670,11 @@ float hkCanopyNoise(vec3 p) {
       buildOar(oarPiv, 0.22, 0.29, -0.10, -0.08, -0.04, false);
     }
 
-    // 4) mooringG: 扎根河床的高桩系泊木桩（适应枯水~高水位变化）+ 动态软质悬链麻绳
+    // 4) mooringG: 扎根河床的高桩系泊木桩（底端向下扎入河床，无方形河床底板）+ 动态软质悬链麻绳
     const bx = -0.84, bz = 1.12;
     const postTopY = 0.92;
-    cylinder(mooringG, postMat, [bx, 0, bz], [bx, postTopY, bz], 0.072, 12);
+    const postBottomY = -1.45;
+    cylinder(mooringG, postMat, [bx, postBottomY, bz], [bx, postTopY, bz], 0.072, 12);
     cylinder(mooringG, ironMat, [bx, postTopY - 0.08, bz], [bx, postTopY - 0.03, bz], 0.077, 12);
     const wrapBaseY = 0.68;
     for (let k = 0; k < 3; k++) {
@@ -47503,6 +47701,7 @@ float hkCanopyNoise(vec3 p) {
     const initEnd = ringAnchorLocal.clone().applyEuler(new T.Euler(0, 0, baseTiltZ)).add(new T.Vector3(0, baseLiftY, 0));
     const ropeMesh = new T.Mesh(buildRopeGeo(initEnd, 0.16), ropeMat);
     ropeMesh.castShadow = true;
+    ropeMesh.userData.noCollide = true; // 柔性悬链缆绳每帧重算几何，不作刚体碰撞盒
     mooringG.add(ropeMesh);
     let _lastRopeKey = '';
     const updateSoftRope = (slackAmt) => {
@@ -47515,56 +47714,9 @@ float hkCanopyNoise(vec3 p) {
       if (oldGeo) oldGeo.dispose();
     };
 
-    // 5) detailsG: 统一三渲二物理光学河道亲水舞台（河床鹅卵石 + 动态水位立体水断面 + 贴合船型接触泡沫）
-    const waterStageG = group(detailsG, 0, 0, 0, 'waterStage');
-    const stageW = 2.85, stageD = 3.30, stageCX = -0.18, stageCZ = 0.08;
-    const bedMat = HKP.makeToonMat({ color: tier >= 3 ? 0x8b7e62 : 0x7b755c });
-    box(waterStageG, bedMat, stageCX, 0.008, stageCZ, stageW - 0.02, 0.016, stageD - 0.02, false);
-    const pebbleMat1 = toon(0x7c7a6e), pebbleMat2 = toon(0x61645c);
-    for (let pi = 0; pi < 22; pi++) {
-      const px = stageCX + (rnd() - 0.5) * (stageW - 0.35);
-      const pz = stageCZ + (rnd() - 0.5) * (stageD - 0.35);
-      const pr = 0.04 + rnd() * 0.07;
-      ellipsoid(waterStageG, pi % 2 ? pebbleMat1 : pebbleMat2, px, 0.016 + pr * 0.18, pz, pr * 1.25, pr * 0.42, pr);
-    }
-    const openWaterMat = HKP.Water.createSurfaceMaterial('open', {
-      dirty: tier >= 3 ? 0.28 : 0.04,
-      depthScale: tier >= 3 ? 0.85 : 1.35,
-      waveAmp: tier >= 3 ? 0.0025 : 0.0065,
-      obsCenter: [-stageCX, -stageCZ],
-      obsRadii: [0.46, 1.20],
-      // T3 右舷撞裂破洞：取消船舱内河面挖空，让同一张连续河道水面无缝涌入倾斜船舱，并消除破洞处的假白沫条！
-      hullCutout: tier >= 3 ? 0.0 : 1.0,
-      breachBox: tier >= 3 ? [1.0, -0.26, 0.44, 1.0] : [0, 0, 0, 0],
-      postCenter: [bx - stageCX, bz - stageCZ],
-      postRadius: 0.095,
-    });
-    const openWaterMesh = mesh(new T.PlaneGeometry(stageW, stageD, 28, 32), openWaterMat, waterStageG, false, false);
-    openWaterMesh.rotation.x = -Math.PI / 2;
-    openWaterMesh.position.set(stageCX, curWaterY, stageCZ);
-    // 4 面可随水位实时伸缩的微缩河道立体水断面（unit height=1，scale.y = sideH）
-    const sideWaterMat = HKP.Water.createSideMaterial({ dirty: tier >= 3 ? 0.32 : 0.04 });
-    const sF = mesh(new T.PlaneGeometry(stageW, 1), sideWaterMat, waterStageG, false, false);
-    const sB = mesh(new T.PlaneGeometry(stageW, 1), sideWaterMat, waterStageG, false, false); sB.rotation.y = Math.PI;
-    const sL = mesh(new T.PlaneGeometry(stageD, 1), sideWaterMat, waterStageG, false, false); sL.rotation.y = -Math.PI / 2;
-    const sR = mesh(new T.PlaneGeometry(stageD, 1), sideWaterMat, waterStageG, false, false); sR.rotation.y = Math.PI / 2;
-    const syncWaterStageHeight = (wy) => {
-      openWaterMesh.position.y = wy;
-      const sh = Math.max(0.035, wy - 0.012);
-      const cy = 0.012 + sh * 0.5;
-      sF.scale.y = sh; sF.position.set(stageCX, cy, stageCZ + stageD * 0.5);
-      sB.scale.y = sh; sB.position.set(stageCX, cy, stageCZ - stageD * 0.5);
-      sL.scale.y = sh; sL.position.set(stageCX - stageW * 0.5, cy, stageCZ);
-      sR.scale.y = sh; sR.position.set(stageCX + stageW * 0.5, cy, stageCZ);
-      openWaterMat.uniforms.uDepthScale.value = Math.max(0.45, Math.min(1.65, wy * 5.2));
-      openWaterMat.uniforms.uWaveAmp.value = wy <= 0.12 ? 0.0018 : 0.0065;
-    };
-    syncWaterStageHeight(curWaterY);
-
-    // T2 完好船壳底部微量渗水（严密藏于垫脚木栅缝隙下 y=0.048）；T3 破洞态直接由同一张连续河道水面无缝涌入船舱，彻底消除断层与切边！
+    // 5) detailsG: 纯木舟内部细节（仅保留船壳渗水/落叶等船体附件，彻底删除方形河床/沙滩底板与外置水体舞台！）
     let bilgeWaterMat = null;
     let bilgeMesh = null;
-    const floatingLeaves = [];
     if (tier >= 2) {
       if (tier === 2) {
         bilgeWaterMat = HKP.Water.createSurfaceMaterial('basin', {
@@ -47610,7 +47762,7 @@ float hkCanopyNoise(vec3 p) {
       { type: 'box', tag: 'trunk', center: [0, 0.035, -0.10], size: [0.58, 0.06, 1.88], bindTo: boatPiv },
       { type: 'box', tag: 'trunk', center: [0, 0.21, -1.18], size: [halfBeam(-1.18) * 1.85, 0.38, 0.05], bindTo: boatPiv },
       { type: 'box', tag: 'trunk', center: [0, sheerY(0.98) - 0.015, 0.98], size: [halfBeam(0.92) * 1.65, 0.032, 0.32], bindTo: boatPiv },
-      { type: 'cylinder', tag: 'trunk', a: [bx, 0, bz], b: [bx, 0.74, bz], radius: 0.078, radialSegs: 10 },
+      { type: 'cylinder', tag: 'trunk', a: [bx, postBottomY, bz], b: [bx, postTopY, bz], radius: 0.092, radialSegs: 10 },
       { type: 'cylinder', tag: 'bough', a: [0, 0.02, 1.22], b: [0, sheerY(1.24) + 0.025, 1.25], radius: 0.032, radialSegs: 8, bindTo: boatPiv }
     );
     // 分段旋转薄板精确贴合左右弧形船舷（T3右舷破洞区间降低高度保留真实豁口）
@@ -47644,6 +47796,7 @@ float hkCanopyNoise(vec3 p) {
     }
     // 三道横坐板（T3 中段坐板折断为左半段 + 右侧斜落残板，精准跟随受损几何）
     colliders.push(
+      HKP.colliderSphere('bow_mooring_ring', [0, ringY, postZAtRing + 0.052], 0.040, { node: boatPiv }),
       { type: 'box', tag: 'bough', center: [0, 0.255, -0.74], size: [halfBeam(-0.74) * 1.72, 0.032, 0.20], bindTo: seatPiv },
       { type: 'box', tag: 'bough', center: [0, 0.255,  0.62], size: [halfBeam(0.62) * 1.72, 0.032, 0.20], bindTo: seatPiv }
     );
@@ -47697,10 +47850,9 @@ float hkCanopyNoise(vec3 p) {
         localT += cdt;
         if (rockTimer > 0) rockTimer = Math.max(0, rockTimer - cdt);
         if (!hasExplicitWater) targetWaterY = readGlobalWaterY();
-        // 平滑过渡全局河道水位并同步 4 面水断面高度
+        // 平滑过渡全局河道水位（仅驱动船体浮沉/吃水，不在资产内绘制方形河床舞台）
         if (Math.abs(curWaterY - targetWaterY) > 0.0004) {
           curWaterY += (targetWaterY - curWaterY) * Math.min(1, cdt * 6.5);
-          syncWaterStageHeight(curWaterY);
         }
         const grounded = curWaterY <= 0.13;
         const env = rockTimer > 0 ? Math.sin((rockTimer / 3.2) * Math.PI) : 0;
@@ -47753,14 +47905,10 @@ float hkCanopyNoise(vec3 p) {
             _floatPlank2.rotation.set(Math.cos(localT * 2.0) * 0.06 * waveK, 0.85 + Math.cos(localT * 0.52) * 0.09 * waveK, Math.sin(localT * 1.9) * 0.06 * waveK);
           }
         }
-        // 铁律 5：破损搁浅船体禁循环生成生硬同心圆波纹（仅正常漂浮或用户点击推船时柔和触发）
-        if (!grounded && tier < 3 && Math.floor(localT * 0.65) !== Math.floor((localT - cdt) * 0.65)) {
-          const ang = localT * 1.3;
-          openWaterMat.userData.spawnRipple(-stageCX + Math.cos(ang) * 0.62, Math.sin(ang) * 0.95, 0.26);
-        }
       },
     });
 
+    root.userData.allowSubGround = true; // 系泊桩底端向下入河床：主世界埋入河道，Studio 展厅以 y=0 路面/转盘基准齐平显示
     HKP.bindColliders(root, colliders);
     return HKP.finalizeProp(root, {
       hull: hullG, seats: seatsG, oars: oarsG, mooring: mooringG, details: detailsG,
@@ -51492,10 +51640,12 @@ float hkCanopyNoise(vec3 p) {
     });
 
     const cols = [
-      { id: 'rb3_wall', kind: 'solid', shape: 'obb', box: [-0.70, 0.34, 0, 1.52, -0.40, -0.28] },
+      HKP.colliderFromNode(eaveWallG, { id: 'rb3_wall', kind: 'solid', pad: 0.002 }),
       { id: 'rb3_stand', kind: 'solid', shape: 'obb', box: [-0.48, 0.00, 0, 0.28, -0.17, 0.21] },
       ...HKP.colliderHollowCylinder('rb3_barrel', bx, bz, 0.25, 0.256, 0.28, 1.06, { segs: 10, wallT: 0.028 }),
       HKP.colliderCapsule('rb3_tap', [0.00, 0.44, bz], [tapOutX, 0.41, bz], 0.026),
+      HKP.colliderCylinder('rb3_gauge', [gLocX, gBot - 0.016, gLocZ], [gLocX, gTop + 0.016, gLocZ], 0.016, { node: barrelTiltG }),
+      HKP.colliderCapsule('rb3_downspout', [-0.52, 1.385, gutterZ], [-0.52, 1.20, -0.22], 0.030),
     ];
     if (tier < 3) cols.push(HKP.colliderCylinder('rb3_bucket', [tapOutX, 0, bz], [tapOutX, 0.28, bz], 0.16));
     else {
@@ -51503,6 +51653,8 @@ float hkCanopyNoise(vec3 p) {
       const pBot = new T.Vector3(0, 0.01, 0).applyMatrix4(bSlot.matrix);
       const pRim = new T.Vector3(0, 0.27, 0).applyMatrix4(bSlot.matrix);
       cols.push(HKP.colliderCylinder('rb3_bucket_t3', [pBot.x, pBot.y, pBot.z], [pRim.x, pRim.y, pRim.z], 0.155));
+      cols.push(HKP.colliderCapsule('rb3_broken_pipe_t3', [-0.42, 0.025, 0.44], [-0.14, 0.025, 0.48], 0.026));
+      cols.push(HKP.colliderCylinder('rb3_lid_t3', [0, -0.008, 0], [0, 0.016, 0], 0.220, { node: lidG }));
     }
     HKP.bindColliders(root, cols);
     return HKP.finalizeProp(root, {
@@ -51611,11 +51763,13 @@ float hkCanopyNoise(vec3 p) {
     const crateHome = { x: 0.02, y: PAL_Y, z: -0.28, rx: 0, ry: (rnd() - 0.5) * 0.14, rz: 0 };
     const crateWrapG = group(cratesG, crateHome.x, crateHome.y, crateHome.z, 'reused_beerCrate');
     crateWrapG.rotation.y = crateHome.ry;
+    let reusedCrateRoot = null;
     if (typeof HKP.buildCratesAndBoxes === 'function') {
       const reusedShell = HKP.buildCratesAndBoxes(crateWrapG, { variant: 'beerCrate', seed: seed + 29, weathering, fillRate: 0.0 });
       if (reusedShell && reusedShell.root) {
         reusedShell.root.scale.setScalar(0.74);
         reusedShell.root.position.set(0, 0, 0);
+        reusedCrateRoot = reusedShell.root;
       }
     }
     // 按 seed 随机在 6 个格位内放入 4~6 支完整复用玻璃瓶装酒水（琥珀啤酒瓶 / 翠绿清酒瓶 / 波子汽水瓶），绝不塞入截断感小罐！
@@ -51631,15 +51785,20 @@ float hkCanopyNoise(vec3 p) {
       const localYaw = rnd() * 6.28;
       const dg = group(cratesG, ix, crateHome.y + 0.018, iz, `crate_drink_${ci}`);
       dg.rotation.y = crateHome.ry + localYaw;
+      let drinkRoot = null;
       if (typeof HKP.buildBottlesAndCans === 'function') {
         const db = HKP.buildBottlesAndCans(dg, { variant: dv, seed: seed * 19 + ci * 13, weathering });
-        if (db && db.root) db.root.scale.setScalar(dv === 'ramuneBottle' ? 0.96 : 0.80);
+        if (db && db.root) {
+          db.root.scale.setScalar(dv === 'ramuneBottle' ? 0.96 : 0.80);
+          drinkRoot = db.root;
+        }
       }
       // 倒出方向朝向红框外侧，且初始推离距箱心 >= 0.44m 绝不穿箱壁
       const spillAngle = -0.6 + ci * 1.15 + (rnd() - 0.5) * 0.45;
       const spillDist = 0.44 + rnd() * 0.24;
       looseDrinks.push({
         obj: dg,
+        root: drinkRoot,
         variant: dv,
         cellOffset: { x: cx, y: 0.018, z: cz },
         localYaw,
@@ -51693,6 +51852,7 @@ float hkCanopyNoise(vec3 p) {
 
     // 6) waterG: 地下室漫水联动水体（响应全局「🌊 河道水位」滑块；水位 <= 0.03m 时自动隐藏保持干燥地面）
     const stageW = 2.55, stageD = 2.25;
+    waterG.userData.noCollide = true; // 漫水水面/侧壁为纯液体视觉表现，不参与刚体网格 AABB 碰撞审计
     const cellarWaterMat = HKP.Water.createSurfaceMaterial('open', {
       dirty: tier >= 3 ? 0.34 : 0.14,
       depthScale: 0.95,
@@ -51701,6 +51861,7 @@ float hkCanopyNoise(vec3 p) {
     });
     const cellarWaterMesh = mesh(new T.PlaneGeometry(stageW, stageD, 22, 22), cellarWaterMat, waterG, false, false);
     cellarWaterMesh.rotation.x = -Math.PI / 2;
+    cellarWaterMesh.userData.noCollide = true;
     const cellarSideMat = HKP.Water.createSideMaterial({ dirty: tier >= 3 ? 0.34 : 0.14 });
     const cSides = [];
     for (const [sx, sz, sw, ry] of [
@@ -51711,6 +51872,7 @@ float hkCanopyNoise(vec3 p) {
     ]) {
       const sm = mesh(new T.PlaneGeometry(sw, 1.0, 1, 1), cellarSideMat, waterG, false, false);
       sm.position.set(sx, 0.05, sz); sm.rotation.y = ry;
+      sm.userData.noCollide = true;
       cSides.push(sm);
     }
     const readGlobalWaterY = () => (window.HKProps && window.HKProps.Water && typeof window.HKProps.Water.getWaterLevel === 'function')
@@ -51741,7 +51903,6 @@ float hkCanopyNoise(vec3 p) {
     colliders.push({ type: 'box', tag: 'bough', center: [0.32, PAL_Y + 0.082, -0.18], size: [0.48, 0.165, 0.34], rotation: [0, 0.10, 0] });
     colliders.push({ type: 'box', tag: 'bough', center: [0.32, PAL_Y + 0.082,  0.22], size: [0.48, 0.165, 0.34], rotation: [0, -0.12, 0] });
     colliders.push({ type: 'box', tag: 'bough', center: [tier >= 3 ? 0.36 : 0.31, PAL_Y + 0.232, 0.02], size: [0.48, 0.165, 0.34], rotation: [0, 0.22, tier >= 3 ? -0.16 : 0] });
-    colliders.push({ type: 'box', tag: 'pickup', center: [0, 0.11, 0], size: [0.33, 0.22, 0.24], bindTo: crateWrapG });
     colliders.push({ type: 'cylinder', tag: 'branch', a: [0, 0.155, 0.23], b: [0, 0.155, 0.33], radius: 0.026, radialSegs: 8, bindTo: b1 });
     colliders.push({ type: 'box', tag: 'branch', center: [-0.34, PAL_Y + 0.022, 0.378], size: [0.15, 0.044, 0.14] });
     colliders.push({ type: 'cylinder', tag: 'pickup', a: [0, 0, 0], b: [0, 0.077, 0], radius: 0.038, radialSegs: 14, bindTo: cupG });
@@ -52047,6 +52208,21 @@ float hkCanopyNoise(vec3 p) {
     });
 
     HKP.bindColliders(root, colliders);
+    // 复用子资产碰撞体统一继承进复合根并由父根单一驱动，避免子根重复注册与粗盒叠画
+    if (reusedCrateRoot && typeof HKP.inheritSubAssetColliders === 'function') {
+      HKP.inheritSubAssetColliders(root, reusedCrateRoot, {
+        prefix: 'cellar_crate', packId: 'containers_debris', propId: 'cratesAndBoxes', variant: 'beerCrate',
+      });
+    }
+    if (typeof HKP.inheritSubAssetColliders === 'function') {
+      looseDrinks.forEach((dr, di) => {
+        if (dr.root) {
+          HKP.inheritSubAssetColliders(root, dr.root, {
+            prefix: `cellar_drink_${di}`, packId: 'atomic_food_drink', propId: 'bottlesAndCans', variant: dr.variant,
+          });
+        }
+      });
+    }
     return HKP.finalizeProp(root, {
       pallet: palletG, barrels: barrelsG, sacks: sacksG, crates: cratesG, details: detailsG, water: waterG,
     }, 'scene_interiors_waterfront/cellarBarrelStack', seed, weathering);
@@ -54151,7 +54327,7 @@ function _enhanceBicycleStatic(r, opts) {
     }
     if (packId === 'containers_debris') {
       if (propId === 'cratesAndBoxes') return _composeOnGround(packId, propId, parent, opts, origBuildById, ['woodCrate', 'beerCrate', 'cardboardBox', 'produceCrate', 'jerryCan', 'milkBox'], 3, 0.52, '箱筐仓储展陈组');
-      if (propId === 'utilityBins') return _composeOnGround(packId, propId, parent, opts, origBuildById, ['trashBin', 'trafficCone', 'hollowBucket', 'streetBin', 'polyBin', 'oilDrum'], 3, 0.56, '街角垃圾桶与锥桶展陈组');
+      if (propId === 'utilityBins') return _composeOnGround(packId, propId, parent, opts, origBuildById, ['trafficCone', 'streetBin', 'trashBin', 'hollowBucket', 'oilDrum', 'polyBin'], 3, 0.88, '街角垃圾桶与锥桶展陈组');
       if (propId === 'cellarStorageItems') return _composeOnGround(packId, propId, parent, opts, origBuildById, ['standingBarrel', 'horizontalBarrel', 'burlapSack'], 3, 0.56, '酒窖木桶与麻袋展陈组');
       if (propId === 'cleaningAndPaper') return _composeOnGround(packId, propId, parent, opts, origBuildById, ['soapNet', 'woodenMop', 'scrubBrush', 'newspaper', 'paperWad', 'cardboardPile'], 3, 0.52, '清扫工具与废纸展陈组');
       if (propId === 'debrisScatter') return _composeOnGround(packId, propId, parent, opts, origBuildById, ['bookStack', 'umbrella', 'pottedPlant', 'tire', 'fireExtinguisher', 'mailLetter'], 3, 0.52, '街角生活散件展陈组');
@@ -54166,7 +54342,10 @@ function _enhanceBicycleStatic(r, opts) {
     const extG = buildFireExtinguisherMeshP2(w);
     root.add(extG);
     root.userData.colliders = root.userData.colliders || [];
-    root.userData.colliders.push({ id: 'ext_body', kind: 'solid', shape: 'cylinder', p0: [0, 0, 0], p1: [0, 0.435, 0], radius: 0.058 });
+    root.userData.colliders.push(
+      { id: 'ext_body', kind: 'solid', shape: 'cylinder', p0: [0, 0, 0], p1: [0, 0.435, 0], radius: 0.058 },
+      { id: 'ext_handle', kind: 'solid', shape: 'obb', node: extG, box: [-0.086, 0.102, 0.342, 0.412, -0.028, 0.028] }
+    );
     root.userData.hkPortable = true;
     return HKP.finalizeProp(root, { main: extG }, 'containers_debris/debrisScatter', seed, w);
   }
@@ -54186,7 +54365,7 @@ function _enhanceBicycleStatic(r, opts) {
   // PACKS 07–12 static grounding / lights / interactable polish helpers
   // ---------------------------------------------------------------------------
   function _groundVisibleFlush(root, skip) {
-    if (!root || skip) return;
+    if (!root || skip || (root.userData && root.userData.allowSubGround)) return;
     const prevU = root.userData.update;
     let done = false;
     root.userData.update = function (dt, t, ctx) {
@@ -54242,10 +54421,13 @@ function _enhanceBicycleStatic(r, opts) {
     return sl;
   }
 
-  function _shiftCollidersY(colliders, dy) {
+  function _shiftCollidersY(colliders, dy, root) {
     if (!Array.isArray(colliders) || Math.abs(dy) < 1e-6) return;
     for (const c of colliders) {
       if (!c) continue;
+      // 绑定到子节点的碰撞体局部坐标以节点自身矩阵为准，节点随子组已整体平移，严禁二次偏移
+      const nd = c.node || c.bindTo;
+      if (nd && nd !== root) continue;
       if (Array.isArray(c.center) && c.center.length >= 2) c.center[1] += dy;
       if (Array.isArray(c.p0) && c.p0.length >= 2) c.p0[1] += dy;
       if (Array.isArray(c.p1) && c.p1.length >= 2) c.p1[1] += dy;
@@ -54253,6 +54435,7 @@ function _enhanceBicycleStatic(r, opts) {
       if (Array.isArray(c.top) && c.top.length >= 2) c.top[1] += dy;
       if (Array.isArray(c.min) && c.min.length >= 2) c.min[1] += dy;
       if (Array.isArray(c.max) && c.max.length >= 2) c.max[1] += dy;
+      if (Array.isArray(c.box) && c.box.length === 6) { c.box[2] += dy; c.box[3] += dy; }
     }
   }
 
@@ -54280,7 +54463,7 @@ function _enhanceBicycleStatic(r, opts) {
       const dy = -box.min.y;
       if (Math.abs(dy) > 0.0005) {
         for (const ch of root.children) ch.position.y += dy;
-        _shiftCollidersY(root.userData && root.userData.colliders, dy);
+        _shiftCollidersY(root.userData && root.userData.colliders, dy, root);
       }
     }
     root.position.set(savedX, targetY, savedZ);
@@ -54969,9 +55152,9 @@ function _enhanceBicycleStatic(r, opts) {
     holder.updateMatrixWorld(true);
     const b3 = new T.Box3().setFromObject(res.root);
     const sz = new T.Vector3(), ctr = new T.Vector3();
+    let exactMinY = Infinity, exactMaxY = -Infinity;
     if (!b3.isEmpty()) {
       b3.getSize(sz); b3.getCenter(ctr);
-      let exactMinY = Infinity;
       res.root.traverse(ch => {
         if (ch.isMesh && ch.geometry && ch.geometry.attributes.position) {
           const p = ch.geometry.attributes.position;
@@ -54979,13 +55162,20 @@ function _enhanceBicycleStatic(r, opts) {
           for (let i = 0; i < p.count; i++) {
             const wy = e[1] * p.getX(i) + e[5] * p.getY(i) + e[9] * p.getZ(i) + e[13];
             if (wy < exactMinY) exactMinY = wy;
+            if (wy > exactMaxY) exactMaxY = wy;
           }
         }
       });
       res.root.position.x -= ctr.x;
       res.root.position.z -= ctr.z;
-      const baseLift = (st.variant === 'pendantLamp' || (res.meta && res.meta.mountType === 'ceiling')) ? 1.18 : 0.0;
-      res.root.position.y -= (isFinite(exactMinY) ? exactMinY : b3.min.y) - baseLift;
+      const allowSubGround = !!(res.root.userData && res.root.userData.allowSubGround) || !!(res.meta && res.meta.allowSubGround);
+      if (allowSubGround) {
+        // 路表/河床向下延伸的资产（井筒 / 系泊桩）保持 y=0 基准面，不按最低地下顶点抬升成凸墩/悬空桩
+        res.root.position.y = 0;
+      } else {
+        const baseLift = (st.variant === 'pendantLamp' || (res.meta && res.meta.mountType === 'ceiling')) ? 1.18 : 0.0;
+        res.root.position.y -= (isFinite(exactMinY) ? exactMinY : b3.min.y) - baseLift;
+      }
       // CRITICAL: sync matrixWorld AFTER centering/grounding so collider debug wireframes match meshes 1:1!
       holder.updateMatrixWorld(true);
     }
@@ -55009,8 +55199,10 @@ function _enhanceBicycleStatic(r, opts) {
     if (window.HKColliderRegistry && typeof window.HKColliderRegistry.refresh === 'function' && isColliderOn()) window.HKColliderRegistry.refresh();
     if (reframe) {
       const isCeil = (st.variant === 'pendantLamp' || (res.meta && res.meta.mountType === 'ceiling'));
-      const maxD = Math.max(sz.x, sz.y, sz.z, isCeil ? 1.85 : 0.48);
-      controls.target.set(0, isCeil ? 1.15 : Math.max(0.18, sz.y * 0.46), 0);
+      const allowSubGroundFrame = !!(res.root.userData && res.root.userData.allowSubGround) || !!(res.meta && res.meta.allowSubGround);
+      const frameTopY = allowSubGroundFrame ? Math.max(0.08, isFinite(exactMaxY) ? exactMaxY : 0.2) : sz.y;
+      const maxD = Math.max(sz.x, allowSubGroundFrame ? frameTopY : sz.y, sz.z, isCeil ? 1.85 : 0.48);
+      controls.target.set(0, isCeil ? 1.15 : (allowSubGroundFrame ? frameTopY * 0.46 : Math.max(0.18, sz.y * 0.46)), 0);
       camera.position.set(16, 11.5, 18);
       camera.zoom = clamp(14.5 / maxD, 2.0, 28.0);
       camera.updateProjectionMatrix();
@@ -55980,6 +56172,6 @@ function frame(now) {
 // Auto-start (all bundles: studio / world / split / sandbox). HKRenderLoop.start() remains idempotent.
 window.HKRenderLoop.start();
 </script>
-<!-- HIKARI_PROP_STUDIO_SHA256: 899e716c0111e74eda72108b70f7bd79ab1063e77e74533dd6b8dc62fe7ccd78 -->
+<!-- HIKARI_PROP_STUDIO_SHA256: 5ce5e56b0121ac8bff9a576049845e2ec089a4e0a98d4006532c173b9f68655f -->
 </body>
 </html>

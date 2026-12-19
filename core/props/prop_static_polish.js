@@ -1157,7 +1157,7 @@ function _enhanceBicycleStatic(r, opts) {
     }
     if (packId === 'containers_debris') {
       if (propId === 'cratesAndBoxes') return _composeOnGround(packId, propId, parent, opts, origBuildById, ['woodCrate', 'beerCrate', 'cardboardBox', 'produceCrate', 'jerryCan', 'milkBox'], 3, 0.52, '箱筐仓储展陈组');
-      if (propId === 'utilityBins') return _composeOnGround(packId, propId, parent, opts, origBuildById, ['trashBin', 'trafficCone', 'hollowBucket', 'streetBin', 'polyBin', 'oilDrum'], 3, 0.56, '街角垃圾桶与锥桶展陈组');
+      if (propId === 'utilityBins') return _composeOnGround(packId, propId, parent, opts, origBuildById, ['trafficCone', 'streetBin', 'trashBin', 'hollowBucket', 'oilDrum', 'polyBin'], 3, 0.88, '街角垃圾桶与锥桶展陈组');
       if (propId === 'cellarStorageItems') return _composeOnGround(packId, propId, parent, opts, origBuildById, ['standingBarrel', 'horizontalBarrel', 'burlapSack'], 3, 0.56, '酒窖木桶与麻袋展陈组');
       if (propId === 'cleaningAndPaper') return _composeOnGround(packId, propId, parent, opts, origBuildById, ['soapNet', 'woodenMop', 'scrubBrush', 'newspaper', 'paperWad', 'cardboardPile'], 3, 0.52, '清扫工具与废纸展陈组');
       if (propId === 'debrisScatter') return _composeOnGround(packId, propId, parent, opts, origBuildById, ['bookStack', 'umbrella', 'pottedPlant', 'tire', 'fireExtinguisher', 'mailLetter'], 3, 0.52, '街角生活散件展陈组');
@@ -1172,7 +1172,10 @@ function _enhanceBicycleStatic(r, opts) {
     const extG = buildFireExtinguisherMeshP2(w);
     root.add(extG);
     root.userData.colliders = root.userData.colliders || [];
-    root.userData.colliders.push({ id: 'ext_body', kind: 'solid', shape: 'cylinder', p0: [0, 0, 0], p1: [0, 0.435, 0], radius: 0.058 });
+    root.userData.colliders.push(
+      { id: 'ext_body', kind: 'solid', shape: 'cylinder', p0: [0, 0, 0], p1: [0, 0.435, 0], radius: 0.058 },
+      { id: 'ext_handle', kind: 'solid', shape: 'obb', node: extG, box: [-0.086, 0.102, 0.342, 0.412, -0.028, 0.028] }
+    );
     root.userData.hkPortable = true;
     return HKP.finalizeProp(root, { main: extG }, 'containers_debris/debrisScatter', seed, w);
   }
@@ -1192,7 +1195,7 @@ function _enhanceBicycleStatic(r, opts) {
   // PACKS 07–12 static grounding / lights / interactable polish helpers
   // ---------------------------------------------------------------------------
   function _groundVisibleFlush(root, skip) {
-    if (!root || skip) return;
+    if (!root || skip || (root.userData && root.userData.allowSubGround)) return;
     const prevU = root.userData.update;
     let done = false;
     root.userData.update = function (dt, t, ctx) {
@@ -1248,10 +1251,13 @@ function _enhanceBicycleStatic(r, opts) {
     return sl;
   }
 
-  function _shiftCollidersY(colliders, dy) {
+  function _shiftCollidersY(colliders, dy, root) {
     if (!Array.isArray(colliders) || Math.abs(dy) < 1e-6) return;
     for (const c of colliders) {
       if (!c) continue;
+      // 绑定到子节点的碰撞体局部坐标以节点自身矩阵为准，节点随子组已整体平移，严禁二次偏移
+      const nd = c.node || c.bindTo;
+      if (nd && nd !== root) continue;
       if (Array.isArray(c.center) && c.center.length >= 2) c.center[1] += dy;
       if (Array.isArray(c.p0) && c.p0.length >= 2) c.p0[1] += dy;
       if (Array.isArray(c.p1) && c.p1.length >= 2) c.p1[1] += dy;
@@ -1259,6 +1265,7 @@ function _enhanceBicycleStatic(r, opts) {
       if (Array.isArray(c.top) && c.top.length >= 2) c.top[1] += dy;
       if (Array.isArray(c.min) && c.min.length >= 2) c.min[1] += dy;
       if (Array.isArray(c.max) && c.max.length >= 2) c.max[1] += dy;
+      if (Array.isArray(c.box) && c.box.length === 6) { c.box[2] += dy; c.box[3] += dy; }
     }
   }
 
@@ -1286,7 +1293,7 @@ function _enhanceBicycleStatic(r, opts) {
       const dy = -box.min.y;
       if (Math.abs(dy) > 0.0005) {
         for (const ch of root.children) ch.position.y += dy;
-        _shiftCollidersY(root.userData && root.userData.colliders, dy);
+        _shiftCollidersY(root.userData && root.userData.colliders, dy, root);
       }
     }
     root.position.set(savedX, targetY, savedZ);

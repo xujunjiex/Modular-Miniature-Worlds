@@ -204,10 +204,11 @@
       buildOar(oarPiv, 0.22, 0.29, -0.10, -0.08, -0.04, false);
     }
 
-    // 4) mooringG: 扎根河床的高桩系泊木桩（适应枯水~高水位变化）+ 动态软质悬链麻绳
+    // 4) mooringG: 扎根河床的高桩系泊木桩（底端向下扎入河床，无方形河床底板）+ 动态软质悬链麻绳
     const bx = -0.84, bz = 1.12;
     const postTopY = 0.92;
-    cylinder(mooringG, postMat, [bx, 0, bz], [bx, postTopY, bz], 0.072, 12);
+    const postBottomY = -1.45;
+    cylinder(mooringG, postMat, [bx, postBottomY, bz], [bx, postTopY, bz], 0.072, 12);
     cylinder(mooringG, ironMat, [bx, postTopY - 0.08, bz], [bx, postTopY - 0.03, bz], 0.077, 12);
     const wrapBaseY = 0.68;
     for (let k = 0; k < 3; k++) {
@@ -234,6 +235,7 @@
     const initEnd = ringAnchorLocal.clone().applyEuler(new T.Euler(0, 0, baseTiltZ)).add(new T.Vector3(0, baseLiftY, 0));
     const ropeMesh = new T.Mesh(buildRopeGeo(initEnd, 0.16), ropeMat);
     ropeMesh.castShadow = true;
+    ropeMesh.userData.noCollide = true; // 柔性悬链缆绳每帧重算几何，不作刚体碰撞盒
     mooringG.add(ropeMesh);
     let _lastRopeKey = '';
     const updateSoftRope = (slackAmt) => {
@@ -246,56 +248,9 @@
       if (oldGeo) oldGeo.dispose();
     };
 
-    // 5) detailsG: 统一三渲二物理光学河道亲水舞台（河床鹅卵石 + 动态水位立体水断面 + 贴合船型接触泡沫）
-    const waterStageG = group(detailsG, 0, 0, 0, 'waterStage');
-    const stageW = 2.85, stageD = 3.30, stageCX = -0.18, stageCZ = 0.08;
-    const bedMat = HKP.makeToonMat({ color: tier >= 3 ? 0x8b7e62 : 0x7b755c });
-    box(waterStageG, bedMat, stageCX, 0.008, stageCZ, stageW - 0.02, 0.016, stageD - 0.02, false);
-    const pebbleMat1 = toon(0x7c7a6e), pebbleMat2 = toon(0x61645c);
-    for (let pi = 0; pi < 22; pi++) {
-      const px = stageCX + (rnd() - 0.5) * (stageW - 0.35);
-      const pz = stageCZ + (rnd() - 0.5) * (stageD - 0.35);
-      const pr = 0.04 + rnd() * 0.07;
-      ellipsoid(waterStageG, pi % 2 ? pebbleMat1 : pebbleMat2, px, 0.016 + pr * 0.18, pz, pr * 1.25, pr * 0.42, pr);
-    }
-    const openWaterMat = HKP.Water.createSurfaceMaterial('open', {
-      dirty: tier >= 3 ? 0.28 : 0.04,
-      depthScale: tier >= 3 ? 0.85 : 1.35,
-      waveAmp: tier >= 3 ? 0.0025 : 0.0065,
-      obsCenter: [-stageCX, -stageCZ],
-      obsRadii: [0.46, 1.20],
-      // T3 右舷撞裂破洞：取消船舱内河面挖空，让同一张连续河道水面无缝涌入倾斜船舱，并消除破洞处的假白沫条！
-      hullCutout: tier >= 3 ? 0.0 : 1.0,
-      breachBox: tier >= 3 ? [1.0, -0.26, 0.44, 1.0] : [0, 0, 0, 0],
-      postCenter: [bx - stageCX, bz - stageCZ],
-      postRadius: 0.095,
-    });
-    const openWaterMesh = mesh(new T.PlaneGeometry(stageW, stageD, 28, 32), openWaterMat, waterStageG, false, false);
-    openWaterMesh.rotation.x = -Math.PI / 2;
-    openWaterMesh.position.set(stageCX, curWaterY, stageCZ);
-    // 4 面可随水位实时伸缩的微缩河道立体水断面（unit height=1，scale.y = sideH）
-    const sideWaterMat = HKP.Water.createSideMaterial({ dirty: tier >= 3 ? 0.32 : 0.04 });
-    const sF = mesh(new T.PlaneGeometry(stageW, 1), sideWaterMat, waterStageG, false, false);
-    const sB = mesh(new T.PlaneGeometry(stageW, 1), sideWaterMat, waterStageG, false, false); sB.rotation.y = Math.PI;
-    const sL = mesh(new T.PlaneGeometry(stageD, 1), sideWaterMat, waterStageG, false, false); sL.rotation.y = -Math.PI / 2;
-    const sR = mesh(new T.PlaneGeometry(stageD, 1), sideWaterMat, waterStageG, false, false); sR.rotation.y = Math.PI / 2;
-    const syncWaterStageHeight = (wy) => {
-      openWaterMesh.position.y = wy;
-      const sh = Math.max(0.035, wy - 0.012);
-      const cy = 0.012 + sh * 0.5;
-      sF.scale.y = sh; sF.position.set(stageCX, cy, stageCZ + stageD * 0.5);
-      sB.scale.y = sh; sB.position.set(stageCX, cy, stageCZ - stageD * 0.5);
-      sL.scale.y = sh; sL.position.set(stageCX - stageW * 0.5, cy, stageCZ);
-      sR.scale.y = sh; sR.position.set(stageCX + stageW * 0.5, cy, stageCZ);
-      openWaterMat.uniforms.uDepthScale.value = Math.max(0.45, Math.min(1.65, wy * 5.2));
-      openWaterMat.uniforms.uWaveAmp.value = wy <= 0.12 ? 0.0018 : 0.0065;
-    };
-    syncWaterStageHeight(curWaterY);
-
-    // T2 完好船壳底部微量渗水（严密藏于垫脚木栅缝隙下 y=0.048）；T3 破洞态直接由同一张连续河道水面无缝涌入船舱，彻底消除断层与切边！
+    // 5) detailsG: 纯木舟内部细节（仅保留船壳渗水/落叶等船体附件，彻底删除方形河床/沙滩底板与外置水体舞台！）
     let bilgeWaterMat = null;
     let bilgeMesh = null;
-    const floatingLeaves = [];
     if (tier >= 2) {
       if (tier === 2) {
         bilgeWaterMat = HKP.Water.createSurfaceMaterial('basin', {
@@ -341,7 +296,7 @@
       { type: 'box', tag: 'trunk', center: [0, 0.035, -0.10], size: [0.58, 0.06, 1.88], bindTo: boatPiv },
       { type: 'box', tag: 'trunk', center: [0, 0.21, -1.18], size: [halfBeam(-1.18) * 1.85, 0.38, 0.05], bindTo: boatPiv },
       { type: 'box', tag: 'trunk', center: [0, sheerY(0.98) - 0.015, 0.98], size: [halfBeam(0.92) * 1.65, 0.032, 0.32], bindTo: boatPiv },
-      { type: 'cylinder', tag: 'trunk', a: [bx, 0, bz], b: [bx, 0.74, bz], radius: 0.078, radialSegs: 10 },
+      { type: 'cylinder', tag: 'trunk', a: [bx, postBottomY, bz], b: [bx, postTopY, bz], radius: 0.092, radialSegs: 10 },
       { type: 'cylinder', tag: 'bough', a: [0, 0.02, 1.22], b: [0, sheerY(1.24) + 0.025, 1.25], radius: 0.032, radialSegs: 8, bindTo: boatPiv }
     );
     // 分段旋转薄板精确贴合左右弧形船舷（T3右舷破洞区间降低高度保留真实豁口）
@@ -375,6 +330,7 @@
     }
     // 三道横坐板（T3 中段坐板折断为左半段 + 右侧斜落残板，精准跟随受损几何）
     colliders.push(
+      HKP.colliderSphere('bow_mooring_ring', [0, ringY, postZAtRing + 0.052], 0.040, { node: boatPiv }),
       { type: 'box', tag: 'bough', center: [0, 0.255, -0.74], size: [halfBeam(-0.74) * 1.72, 0.032, 0.20], bindTo: seatPiv },
       { type: 'box', tag: 'bough', center: [0, 0.255,  0.62], size: [halfBeam(0.62) * 1.72, 0.032, 0.20], bindTo: seatPiv }
     );
@@ -428,10 +384,9 @@
         localT += cdt;
         if (rockTimer > 0) rockTimer = Math.max(0, rockTimer - cdt);
         if (!hasExplicitWater) targetWaterY = readGlobalWaterY();
-        // 平滑过渡全局河道水位并同步 4 面水断面高度
+        // 平滑过渡全局河道水位（仅驱动船体浮沉/吃水，不在资产内绘制方形河床舞台）
         if (Math.abs(curWaterY - targetWaterY) > 0.0004) {
           curWaterY += (targetWaterY - curWaterY) * Math.min(1, cdt * 6.5);
-          syncWaterStageHeight(curWaterY);
         }
         const grounded = curWaterY <= 0.13;
         const env = rockTimer > 0 ? Math.sin((rockTimer / 3.2) * Math.PI) : 0;
@@ -484,14 +439,10 @@
             _floatPlank2.rotation.set(Math.cos(localT * 2.0) * 0.06 * waveK, 0.85 + Math.cos(localT * 0.52) * 0.09 * waveK, Math.sin(localT * 1.9) * 0.06 * waveK);
           }
         }
-        // 铁律 5：破损搁浅船体禁循环生成生硬同心圆波纹（仅正常漂浮或用户点击推船时柔和触发）
-        if (!grounded && tier < 3 && Math.floor(localT * 0.65) !== Math.floor((localT - cdt) * 0.65)) {
-          const ang = localT * 1.3;
-          openWaterMat.userData.spawnRipple(-stageCX + Math.cos(ang) * 0.62, Math.sin(ang) * 0.95, 0.26);
-        }
       },
     });
 
+    root.userData.allowSubGround = true; // 系泊桩底端向下入河床：主世界埋入河道，Studio 展厅以 y=0 路面/转盘基准齐平显示
     HKP.bindColliders(root, colliders);
     return HKP.finalizeProp(root, {
       hull: hullG, seats: seatsG, oars: oarsG, mooring: mooringG, details: detailsG,
@@ -4223,10 +4174,12 @@
     });
 
     const cols = [
-      { id: 'rb3_wall', kind: 'solid', shape: 'obb', box: [-0.70, 0.34, 0, 1.52, -0.40, -0.28] },
+      HKP.colliderFromNode(eaveWallG, { id: 'rb3_wall', kind: 'solid', pad: 0.002 }),
       { id: 'rb3_stand', kind: 'solid', shape: 'obb', box: [-0.48, 0.00, 0, 0.28, -0.17, 0.21] },
       ...HKP.colliderHollowCylinder('rb3_barrel', bx, bz, 0.25, 0.256, 0.28, 1.06, { segs: 10, wallT: 0.028 }),
       HKP.colliderCapsule('rb3_tap', [0.00, 0.44, bz], [tapOutX, 0.41, bz], 0.026),
+      HKP.colliderCylinder('rb3_gauge', [gLocX, gBot - 0.016, gLocZ], [gLocX, gTop + 0.016, gLocZ], 0.016, { node: barrelTiltG }),
+      HKP.colliderCapsule('rb3_downspout', [-0.52, 1.385, gutterZ], [-0.52, 1.20, -0.22], 0.030),
     ];
     if (tier < 3) cols.push(HKP.colliderCylinder('rb3_bucket', [tapOutX, 0, bz], [tapOutX, 0.28, bz], 0.16));
     else {
@@ -4234,6 +4187,8 @@
       const pBot = new T.Vector3(0, 0.01, 0).applyMatrix4(bSlot.matrix);
       const pRim = new T.Vector3(0, 0.27, 0).applyMatrix4(bSlot.matrix);
       cols.push(HKP.colliderCylinder('rb3_bucket_t3', [pBot.x, pBot.y, pBot.z], [pRim.x, pRim.y, pRim.z], 0.155));
+      cols.push(HKP.colliderCapsule('rb3_broken_pipe_t3', [-0.42, 0.025, 0.44], [-0.14, 0.025, 0.48], 0.026));
+      cols.push(HKP.colliderCylinder('rb3_lid_t3', [0, -0.008, 0], [0, 0.016, 0], 0.220, { node: lidG }));
     }
     HKP.bindColliders(root, cols);
     return HKP.finalizeProp(root, {

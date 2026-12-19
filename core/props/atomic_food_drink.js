@@ -1503,7 +1503,11 @@
       lever.rotation.z = 0.22;
       foodG.add(lever);
 
-      root.userData.colliders = [HKP.colliderCylinder('cafe_thermos', [0, 0, 0], [0, 0.222, 0], 0.064)];
+      root.userData.colliders = [
+        HKP.colliderCylinder('cafe_thermos', [0, 0, 0], [0, 0.222, 0], 0.064),
+        ...HKP.colliderFromCurve(handleCurve, 0.013, { id: 'cafe_thermos_handle', segments: 3, kind: 'solid' }),
+        { id: 'cafe_thermos_spout', kind: 'solid', shape: 'obb', box: [0.044, 0.078, 0.172, 0.206, -0.016, 0.016] },
+      ];
     }
 
     HKP.snapToGround(root, 0);
@@ -2092,7 +2096,9 @@
       const stalk = new T.Mesh(new T.CylinderGeometry(0.020, 0.016, 0.014, 16), ribMat);
       stalk.position.y = 0.007;
       stemG.add(stalk);
-      root.userData.colliders = [HKP.colliderSphere('cabbage', [0, rBase * sy, 0], rBase * 1.15)];
+      const _cabbCol = HKP.colliderSphere('cabbage', [0, rBase * sy, 0], rBase * 1.56);
+      const _cabbStalk = HKP.colliderFromNode(stemG, { id: 'cabbage_stalk', kind: 'solid', pad: 0.002 });
+      root.userData.colliders = _cabbStalk ? [_cabbCol, _cabbStalk] : [_cabbCol];
     } else if (variant === 'apple') {
       // 3) 青森富士苹果（32x24 五棱果脐 + 深果窝 + 水彩红晕条纹 + 3D 拱弯锯齿叶）
       const variety = (opts.cultivar !== undefined && opts.cultivar !== null) ? (((opts.cultivar % 3) + 3) % 3) : Math.floor(rn() * 3);
@@ -2220,7 +2226,16 @@
         grp.add(lf);
         stemG.add(grp);
       }
-      root.userData.colliders = [HKP.colliderCylinder('daikon', [0, 0, 0], [0, H + 0.085, 0], 0.042 * radK)];
+      const _dkX = (t) => bendX * Math.sin(t * Math.PI);
+      const _dkZ = (t) => bendZ * Math.sin(t * Math.PI);
+      const _dkCols = [
+        HKP.colliderCylinder('daikon_body_0', [_dkX(0.00), 0, _dkZ(0.00)], [_dkX(0.30), 0.30 * H, _dkZ(0.30)], 0.026 * radK),
+        HKP.colliderCylinder('daikon_body_1', [_dkX(0.24), 0.24 * H, _dkZ(0.24)], [_dkX(0.66), 0.66 * H, _dkZ(0.66)], 0.038 * radK),
+        HKP.colliderCylinder('daikon_body_2', [_dkX(0.60), 0.60 * H, _dkZ(0.60)], [_dkX(0.94), 0.94 * H, _dkZ(0.94)], 0.029 * radK),
+      ];
+      const _dkLeaves = HKP.colliderFromNode(stemG, { id: 'daikon_leaves', kind: 'solid', pad: 0.002 });
+      if (_dkLeaves) _dkCols.push(_dkLeaves);
+      root.userData.colliders = _dkCols;
     } else if (variant === 'watermelon') {
       // 5) 昭和条纹大西瓜（32x24 椭圆饱满瓜体 + 锯齿深绿虎纹贴图 + 贴地淡黄斑 + T形瓜蒂与螺旋卷须）
       const R = 0.118 + rn() * 0.022;
@@ -2278,7 +2293,10 @@
         curlPts.push(new T.Vector3(0.016 + t * 0.026 + Math.cos(ang) * cr, topY + 0.026 + Math.sin(ang) * cr, 0.006 + t * 0.016));
       }
       stemG.add(new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(curlPts), 20, 0.0016, 6, false), vineMat));
-      root.userData.colliders = [HKP.colliderSphere('watermelon', [0, R * elong, 0], R * elong)];
+      const _melonCols = [HKP.colliderSphere('watermelon', [0, R * elong, 0], R * elong)];
+      const _melonStem = HKP.colliderFromNode(stemG, { id: 'watermelon_stem', kind: 'solid', pad: 0.002 });
+      if (_melonStem) _melonCols.push(_melonStem);
+      root.userData.colliders = _melonCols;
     } else if (variant === 'carrot') {
       // 6) 泥土胡萝卜（28x18 自然微弯带横纹橘红根体 + 羽状分层 3D 胡萝卜缨叶）
       const lenK = 0.85 + rn() * 0.30, radK = 0.88 + rn() * 0.24;
@@ -2341,7 +2359,15 @@
         grp.add(lf);
         stemG.add(grp);
       }
-      root.userData.colliders = [HKP.colliderCylinder('carrot', [0, 0, 0], [0, H + 0.065, 0], 0.028 * radK)];
+      const _crX = (t) => bendX * Math.sin(t * Math.PI);
+      const _crCols = [
+        HKP.colliderCylinder('carrot_body_0', [_crX(0.00), 0, 0], [_crX(0.34), 0.34 * H, 0], 0.017 * radK),
+        HKP.colliderCylinder('carrot_body_1', [_crX(0.28), 0.28 * H, 0], [_crX(0.68), 0.68 * H, 0], 0.023 * radK),
+        HKP.colliderCylinder('carrot_body_2', [_crX(0.62), 0.62 * H, 0], [_crX(0.95), 0.95 * H, 0], 0.027 * radK),
+      ];
+      const _crLeaves = HKP.colliderFromNode(stemG, { id: 'carrot_greens', kind: 'solid', pad: 0.002 });
+      if (_crLeaves) _crCols.push(_crLeaves);
+      root.userData.colliders = _crCols;
     } else if (variant === 'eggplant') {
       // 7) 昭和紫黑长茄子（优雅弧弯深紫光泽果身 + 贴合 5 裂紫绿萼片ガク + 弯木柄）
       const isRound = rn() < 0.25;
@@ -2390,7 +2416,16 @@
         new T.Vector3(-0.016, H + 0.036, 0.004),
       ]);
       stemG.add(new T.Mesh(new T.TubeGeometry(stemCurve, 10, 0.0046, 8, false), calyxMat));
-      root.userData.colliders = [HKP.colliderCylinder('eggplant', [0, 0, 0], [0, H + 0.036, 0], 0.035 * radK)];
+      // 沿弯曲中轴 3 段贴合圆柱 + 顶部萼片/茄柄节点自动贴合 OBB（随废土态旋转缩放同步）
+      const _eggX = (t) => bend * Math.sin(t * Math.PI);
+      const _eggCols = [
+        HKP.colliderCylinder('eggplant_body_0', [_eggX(0.00), 0, 0], [_eggX(0.24), 0.24 * H, 0], 0.028 * radK),
+        HKP.colliderCylinder('eggplant_body_1', [_eggX(0.18), 0.18 * H, 0], [_eggX(0.58), 0.58 * H, 0], 0.031 * radK),
+        HKP.colliderCylinder('eggplant_body_2', [_eggX(0.52), 0.52 * H, 0], [_eggX(0.94), 0.94 * H, 0], 0.021 * radK),
+      ];
+      const _eggCrown = HKP.colliderFromNode(stemG, { id: 'eggplant_crown', kind: 'solid', pad: 0.003 });
+      if (_eggCrown) _eggCols.push(_eggCrown);
+      root.userData.colliders = _eggCols;
     } else {
       // 8) 日本栗南瓜（kabocha：10~13 道深棱瓜瓣 + 墨绿浅斑纹贴图 + 粗壮五棱木质弯曲南瓜蒂）
       const R = 0.092 + rn() * 0.018;
@@ -2490,9 +2525,15 @@
         mGeo.scale(1.2, 0.45, 1.1);
         const mMesh = new T.Mesh(mGeo, moldMat);
         const off = dentDir.clone().multiplyScalar(bRad * 0.68);
-        mMesh.position.set(bCtr.x + off.x + (m - 0.5) * mR, bCtr.y + off.y + (m * 0.5) * mR, bCtr.z + off.z);
+        const mpx = bCtr.x + off.x + (m - 0.5) * mR;
+        const mpy = bCtr.y + off.y + (m * 0.5) * mR;
+        const mpz = bCtr.z + off.z;
+        mMesh.position.set(mpx, mpy, mpz);
         mMesh.lookAt(bCtr.x + dentDir.x * 2, bCtr.y + dentDir.y * 2, bCtr.z + dentDir.z * 2);
         bodyG.add(mMesh);
+        if (variant === 'eggplant' && Array.isArray(root.userData.colliders)) {
+          root.userData.colliders.push(HKP.colliderSphere(`eggplant_mold_${m}`, [mpx, mpy, mpz], mR * 1.28));
+        }
       }
       // 茎叶枯萎耷拉
       stemG.scale.set(0.85, 0.68, 0.85);

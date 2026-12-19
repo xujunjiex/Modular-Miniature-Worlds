@@ -380,18 +380,41 @@
   let _uiBound = false;
   let _tickAcc = 0;
 
+  function _propNodeActive(node) {
+    const ud = node && node.userData;
+    if (!ud) return false;
+    if (typeof ud.update === 'function' || typeof ud.__streetTick === 'function' || typeof ud.__tabletopExtraTick === 'function') return true;
+    if (ud.electronic || ud.electronicInteract || ud.electronicFX) return true;
+    if (Array.isArray(ud.interactables) && ud.interactables.length > 0) return true;
+    if (ud.__hkDynamicBody || ud.__hkPhysBody || ud.hkPortable) return true;
+    return false;
+  }
+
+  function _propHasAncestorActivity(pr) {
+    let cur = pr;
+    while (cur) {
+      if (_propNodeActive(cur)) return true;
+      cur = cur.parent;
+    }
+    return false;
+  }
+
+  function _syncPropMatrices(pr) {
+    if (!pr) return;
+    if (typeof pr.updateWorldMatrix === 'function') pr.updateWorldMatrix(true, true);
+    else if (typeof pr.updateMatrixWorld === 'function') pr.updateMatrixWorld(true);
+  }
+
   function _calcPropColSig(pr) {
     if (!pr) return '';
     const ud = pr.userData || {};
     if (!pr.parent || !pr.visible || ud.__hkHeld || ud.__hkSkipCollide) return 'HELD';
-    if (typeof pr.updateMatrixWorld === 'function') pr.updateMatrixWorld(true);
+    _syncPropMatrices(pr);
     const pe = pr.matrixWorld ? pr.matrixWorld.elements : null;
     const cols = Array.isArray(ud.colliders) ? ud.colliders : [];
     let sig = String(cols.length);
     if (pe) {
-      sig += '@' + Math.round(pe[0]*500) + ',' + Math.round(pe[1]*500) + ',' + Math.round(pe[4]*500)
-        + ',' + Math.round(pe[5]*500) + ',' + Math.round(pe[8]*500) + ',' + Math.round(pe[10]*500)
-        + ',' + Math.round(pe[12]*500) + ',' + Math.round(pe[13]*500) + ',' + Math.round(pe[14]*500);
+      for (let i = 0; i < 16; i++) sig += (i === 0 ? '@' : ',') + Math.round(pe[i] * 500);
     }
     const attached = (node, root) => {
       let cur = node;
@@ -407,10 +430,12 @@
         if (nd.matrixWorld) {
           const e = nd.matrixWorld.elements;
           sig += '|' + Math.round(e[0]*500) + ',' + Math.round(e[1]*500) + ',' + Math.round(e[2]*500)
-            + ',' + Math.round(e[5]*500) + ',' + Math.round(e[6]*500) + ',' + Math.round(e[10]*500)
+            + ',' + Math.round(e[4]*500) + ',' + Math.round(e[5]*500) + ',' + Math.round(e[6]*500)
+            + ',' + Math.round(e[8]*500) + ',' + Math.round(e[9]*500) + ',' + Math.round(e[10]*500)
             + ',' + Math.round(e[12]*500) + ',' + Math.round(e[13]*500) + ',' + Math.round(e[14]*500);
         }
       }
+      if (c.disabled) sig += 'D';
     }
     return sig;
   }
@@ -422,7 +447,8 @@
     const ud = (pr && pr.userData) || {};
     const cols = Array.isArray(ud.colliders) ? ud.colliders : [];
     const hasDyn = cols.some((c) => c && (c.node || c.bindTo || c.linkedInteractable)) || !!ud.hkPortable ||
-      !!ud.__hkDynamicBody || !!ud.__hkPhysBody || (Array.isArray(ud.detachables) && ud.detachables.length > 0);
+      !!ud.__hkDynamicBody || !!ud.__hkPhysBody || (Array.isArray(ud.detachables) && ud.detachables.length > 0) ||
+      _propHasAncestorActivity(pr);
     return { dbg, sig: hasDyn ? _calcPropColSig(pr) : '', hasDyn };
   }
 

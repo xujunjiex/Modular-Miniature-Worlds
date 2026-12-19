@@ -72,11 +72,13 @@
     const crateHome = { x: 0.02, y: PAL_Y, z: -0.28, rx: 0, ry: (rnd() - 0.5) * 0.14, rz: 0 };
     const crateWrapG = group(cratesG, crateHome.x, crateHome.y, crateHome.z, 'reused_beerCrate');
     crateWrapG.rotation.y = crateHome.ry;
+    let reusedCrateRoot = null;
     if (typeof HKP.buildCratesAndBoxes === 'function') {
       const reusedShell = HKP.buildCratesAndBoxes(crateWrapG, { variant: 'beerCrate', seed: seed + 29, weathering, fillRate: 0.0 });
       if (reusedShell && reusedShell.root) {
         reusedShell.root.scale.setScalar(0.74);
         reusedShell.root.position.set(0, 0, 0);
+        reusedCrateRoot = reusedShell.root;
       }
     }
     // 按 seed 随机在 6 个格位内放入 4~6 支完整复用玻璃瓶装酒水（琥珀啤酒瓶 / 翠绿清酒瓶 / 波子汽水瓶），绝不塞入截断感小罐！
@@ -92,15 +94,20 @@
       const localYaw = rnd() * 6.28;
       const dg = group(cratesG, ix, crateHome.y + 0.018, iz, `crate_drink_${ci}`);
       dg.rotation.y = crateHome.ry + localYaw;
+      let drinkRoot = null;
       if (typeof HKP.buildBottlesAndCans === 'function') {
         const db = HKP.buildBottlesAndCans(dg, { variant: dv, seed: seed * 19 + ci * 13, weathering });
-        if (db && db.root) db.root.scale.setScalar(dv === 'ramuneBottle' ? 0.96 : 0.80);
+        if (db && db.root) {
+          db.root.scale.setScalar(dv === 'ramuneBottle' ? 0.96 : 0.80);
+          drinkRoot = db.root;
+        }
       }
       // 倒出方向朝向红框外侧，且初始推离距箱心 >= 0.44m 绝不穿箱壁
       const spillAngle = -0.6 + ci * 1.15 + (rnd() - 0.5) * 0.45;
       const spillDist = 0.44 + rnd() * 0.24;
       looseDrinks.push({
         obj: dg,
+        root: drinkRoot,
         variant: dv,
         cellOffset: { x: cx, y: 0.018, z: cz },
         localYaw,
@@ -154,6 +161,7 @@
 
     // 6) waterG: 地下室漫水联动水体（响应全局「🌊 河道水位」滑块；水位 <= 0.03m 时自动隐藏保持干燥地面）
     const stageW = 2.55, stageD = 2.25;
+    waterG.userData.noCollide = true; // 漫水水面/侧壁为纯液体视觉表现，不参与刚体网格 AABB 碰撞审计
     const cellarWaterMat = HKP.Water.createSurfaceMaterial('open', {
       dirty: tier >= 3 ? 0.34 : 0.14,
       depthScale: 0.95,
@@ -162,6 +170,7 @@
     });
     const cellarWaterMesh = mesh(new T.PlaneGeometry(stageW, stageD, 22, 22), cellarWaterMat, waterG, false, false);
     cellarWaterMesh.rotation.x = -Math.PI / 2;
+    cellarWaterMesh.userData.noCollide = true;
     const cellarSideMat = HKP.Water.createSideMaterial({ dirty: tier >= 3 ? 0.34 : 0.14 });
     const cSides = [];
     for (const [sx, sz, sw, ry] of [
@@ -172,6 +181,7 @@
     ]) {
       const sm = mesh(new T.PlaneGeometry(sw, 1.0, 1, 1), cellarSideMat, waterG, false, false);
       sm.position.set(sx, 0.05, sz); sm.rotation.y = ry;
+      sm.userData.noCollide = true;
       cSides.push(sm);
     }
     const readGlobalWaterY = () => (window.HKProps && window.HKProps.Water && typeof window.HKProps.Water.getWaterLevel === 'function')
@@ -202,7 +212,6 @@
     colliders.push({ type: 'box', tag: 'bough', center: [0.32, PAL_Y + 0.082, -0.18], size: [0.48, 0.165, 0.34], rotation: [0, 0.10, 0] });
     colliders.push({ type: 'box', tag: 'bough', center: [0.32, PAL_Y + 0.082,  0.22], size: [0.48, 0.165, 0.34], rotation: [0, -0.12, 0] });
     colliders.push({ type: 'box', tag: 'bough', center: [tier >= 3 ? 0.36 : 0.31, PAL_Y + 0.232, 0.02], size: [0.48, 0.165, 0.34], rotation: [0, 0.22, tier >= 3 ? -0.16 : 0] });
-    colliders.push({ type: 'box', tag: 'pickup', center: [0, 0.11, 0], size: [0.33, 0.22, 0.24], bindTo: crateWrapG });
     colliders.push({ type: 'cylinder', tag: 'branch', a: [0, 0.155, 0.23], b: [0, 0.155, 0.33], radius: 0.026, radialSegs: 8, bindTo: b1 });
     colliders.push({ type: 'box', tag: 'branch', center: [-0.34, PAL_Y + 0.022, 0.378], size: [0.15, 0.044, 0.14] });
     colliders.push({ type: 'cylinder', tag: 'pickup', a: [0, 0, 0], b: [0, 0.077, 0], radius: 0.038, radialSegs: 14, bindTo: cupG });
@@ -508,6 +517,21 @@
     });
 
     HKP.bindColliders(root, colliders);
+    // 复用子资产碰撞体统一继承进复合根并由父根单一驱动，避免子根重复注册与粗盒叠画
+    if (reusedCrateRoot && typeof HKP.inheritSubAssetColliders === 'function') {
+      HKP.inheritSubAssetColliders(root, reusedCrateRoot, {
+        prefix: 'cellar_crate', packId: 'containers_debris', propId: 'cratesAndBoxes', variant: 'beerCrate',
+      });
+    }
+    if (typeof HKP.inheritSubAssetColliders === 'function') {
+      looseDrinks.forEach((dr, di) => {
+        if (dr.root) {
+          HKP.inheritSubAssetColliders(root, dr.root, {
+            prefix: `cellar_drink_${di}`, packId: 'atomic_food_drink', propId: 'bottlesAndCans', variant: dr.variant,
+          });
+        }
+      });
+    }
     return HKP.finalizeProp(root, {
       pallet: palletG, barrels: barrelsG, sacks: sacksG, crates: cratesG, details: detailsG, water: waterG,
     }, 'scene_interiors_waterfront/cellarBarrelStack', seed, weathering);

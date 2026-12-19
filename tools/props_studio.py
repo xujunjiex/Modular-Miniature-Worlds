@@ -572,9 +572,9 @@ STUDIO_UI_JS = r"""
     holder.updateMatrixWorld(true);
     const b3 = new T.Box3().setFromObject(res.root);
     const sz = new T.Vector3(), ctr = new T.Vector3();
+    let exactMinY = Infinity, exactMaxY = -Infinity;
     if (!b3.isEmpty()) {
       b3.getSize(sz); b3.getCenter(ctr);
-      let exactMinY = Infinity;
       res.root.traverse(ch => {
         if (ch.isMesh && ch.geometry && ch.geometry.attributes.position) {
           const p = ch.geometry.attributes.position;
@@ -582,13 +582,20 @@ STUDIO_UI_JS = r"""
           for (let i = 0; i < p.count; i++) {
             const wy = e[1] * p.getX(i) + e[5] * p.getY(i) + e[9] * p.getZ(i) + e[13];
             if (wy < exactMinY) exactMinY = wy;
+            if (wy > exactMaxY) exactMaxY = wy;
           }
         }
       });
       res.root.position.x -= ctr.x;
       res.root.position.z -= ctr.z;
-      const baseLift = (st.variant === 'pendantLamp' || (res.meta && res.meta.mountType === 'ceiling')) ? 1.18 : 0.0;
-      res.root.position.y -= (isFinite(exactMinY) ? exactMinY : b3.min.y) - baseLift;
+      const allowSubGround = !!(res.root.userData && res.root.userData.allowSubGround) || !!(res.meta && res.meta.allowSubGround);
+      if (allowSubGround) {
+        // 路表/河床向下延伸的资产（井筒 / 系泊桩）保持 y=0 基准面，不按最低地下顶点抬升成凸墩/悬空桩
+        res.root.position.y = 0;
+      } else {
+        const baseLift = (st.variant === 'pendantLamp' || (res.meta && res.meta.mountType === 'ceiling')) ? 1.18 : 0.0;
+        res.root.position.y -= (isFinite(exactMinY) ? exactMinY : b3.min.y) - baseLift;
+      }
       // CRITICAL: sync matrixWorld AFTER centering/grounding so collider debug wireframes match meshes 1:1!
       holder.updateMatrixWorld(true);
     }
@@ -612,8 +619,10 @@ STUDIO_UI_JS = r"""
     if (window.HKColliderRegistry && typeof window.HKColliderRegistry.refresh === 'function' && isColliderOn()) window.HKColliderRegistry.refresh();
     if (reframe) {
       const isCeil = (st.variant === 'pendantLamp' || (res.meta && res.meta.mountType === 'ceiling'));
-      const maxD = Math.max(sz.x, sz.y, sz.z, isCeil ? 1.85 : 0.48);
-      controls.target.set(0, isCeil ? 1.15 : Math.max(0.18, sz.y * 0.46), 0);
+      const allowSubGroundFrame = !!(res.root.userData && res.root.userData.allowSubGround) || !!(res.meta && res.meta.allowSubGround);
+      const frameTopY = allowSubGroundFrame ? Math.max(0.08, isFinite(exactMaxY) ? exactMaxY : 0.2) : sz.y;
+      const maxD = Math.max(sz.x, allowSubGroundFrame ? frameTopY : sz.y, sz.z, isCeil ? 1.85 : 0.48);
+      controls.target.set(0, isCeil ? 1.15 : (allowSubGroundFrame ? frameTopY * 0.46 : Math.max(0.18, sz.y * 0.46)), 0);
       camera.position.set(16, 11.5, 18);
       camera.zoom = clamp(14.5 / maxD, 2.0, 28.0);
       camera.updateProjectionMatrix();

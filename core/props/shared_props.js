@@ -1242,10 +1242,67 @@
     root.userData.__hkStaticCols = null;
     root.userData.__hkStaticColsCount = 0;
     root.userData.__hkStaticPosKey = '';
+    root.userData.__hkStaticColsSig = '';
+    root.userData.__hkDynamicCols = null;
+    root.userData.__hkDynamicColsCount = 0;
+    root.userData.__hkDynamicColsSig = '';
+    root.userData.__hkStaticColsRef = null;
+    root.userData.__hkDynamicColsRef = null;
     root.userData.__hkFrameColsId = -1;
     root.userData.__hkFrameCols = null;
     root.userData.__hkStaticTrigs = null;
     root.userData.__hkWorldColSpan = null;
+  }
+
+  // 祖先链动态判定：父复合资产动画移动子资产/悬挂子件时，子碰撞体也必须逐帧跟随（不得被静态缓存冻死）
+  function _nodeHasPropActivity(node) {
+    const ud = node && node.userData;
+    if (!ud) return false;
+    if (typeof ud.update === 'function' || typeof ud.__streetTick === 'function' || typeof ud.__tabletopExtraTick === 'function') return true;
+    if (ud.electronic || ud.electronicInteract || ud.electronicFX) return true;
+    if (Array.isArray(ud.interactables) && ud.interactables.length > 0) return true;
+    if (ud.__hkDynamicBody || ud.__hkPhysBody || ud.hkPortable) return true;
+    return false;
+  }
+
+  function _hasAncestorPropActivity(root, includeSelf) {
+    let cur = includeSelf ? root : (root && root.parent);
+    while (cur) {
+      if (_nodeHasPropActivity(cur)) return true;
+      cur = cur.parent;
+    }
+    return false;
+  }
+
+  function _syncWorldMatrices(root) {
+    if (!root) return;
+    if (typeof root.updateWorldMatrix === 'function') {
+      root.updateWorldMatrix(true, true);
+    } else {
+      root.updateMatrixWorld(true);
+    }
+  }
+
+  function _colliderWorldSig(root, items) {
+    const rootE = root.matrixWorld && root.matrixWorld.elements ? root.matrixWorld.elements : null;
+    let sig = String(items.length);
+    if (rootE) {
+      for (let i = 0; i < 16; i++) sig += ',' + Math.round(rootE[i] * 1000);
+    }
+    for (let i = 0; i < items.length; i++) {
+      const c = items[i];
+      if (!c) continue;
+      const nd = _colliderNode(c);
+      if (nd && nd.matrixWorld) {
+        const e = nd.matrixWorld.elements;
+        sig += '|' + Math.round(e[0] * 1000) + ',' + Math.round(e[1] * 1000) + ',' + Math.round(e[2] * 1000)
+          + ',' + Math.round(e[4] * 1000) + ',' + Math.round(e[5] * 1000) + ',' + Math.round(e[6] * 1000)
+          + ',' + Math.round(e[8] * 1000) + ',' + Math.round(e[9] * 1000) + ',' + Math.round(e[10] * 1000)
+          + ',' + Math.round(e[12] * 1000) + ',' + Math.round(e[13] * 1000) + ',' + Math.round(e[14] * 1000);
+      }
+      if (c.disabled) sig += 'D';
+    }
+    return sig;
   }
 
   function getWorldColliders(root, out = []) {
@@ -1253,20 +1310,20 @@
     const { items } = computePropColliders(root);
     if (!items.length) return out;
     const ud = root.userData || (root.userData = {});
-    const isDynamic = _propHasDynamicCollider(items) || !!ud.electronic || !!ud.electronicInteract || !!ud.__hkDynamicBody || !!ud.detachables;
-    const frameId = window.__HIKARI_FRAME_ID || 0;
-    // 静态资产一次求值永久复用；动态资产每渲染帧最多求值一次（避免 20 只动物 + 玩家同帧重复 updateMatrixWorld）
-    if (!isDynamic && ud.__hkStaticCols && ud.__hkStaticColsCount === items.length && ud.__hkStaticPosKey === `${root.position.x.toFixed(3)},${root.position.y.toFixed(3)},${root.position.z.toFixed(3)},${root.rotation.y.toFixed(3)}`) {
+    const isDynamic = _propHasDynamicCollider(items) || _nodeHasPropActivity(root) || _hasAncestorPropActivity(root, false) ||
+      !!ud.electronic || !!ud.electronicInteract || !!ud.__hkDynamicBody || !!ud.detachables;
+    _syncWorldMatrices(root);
+    const sig = _colliderWorldSig(root, items);
+    if (!isDynamic && ud.__hkStaticCols && ud.__hkStaticColsCount === items.length && ud.__hkStaticColsRef === items && ud.__hkStaticColsSig === sig) {
       const sc = ud.__hkStaticCols;
       for (let i = 0; i < sc.length; i++) out.push(sc[i]);
       return out;
     }
-    if (isDynamic && ud.__hkFrameColsId === frameId && ud.__hkFrameColsCount === items.length && ud.__hkFrameCols) {
-      const fc = ud.__hkFrameCols;
+    if (isDynamic && ud.__hkDynamicCols && ud.__hkDynamicColsCount === items.length && ud.__hkDynamicColsRef === items && ud.__hkDynamicColsSig === sig) {
+      const fc = ud.__hkDynamicCols;
       for (let i = 0; i < fc.length; i++) out.push(fc[i]);
       return out;
     }
-    root.updateMatrixWorld(true);
     const alignNode = root.children.find((c) => c && c.name === '__hk_align') || root;
     const baseMat = alignNode.matrixWorld;
     const localOut = [];
@@ -1281,9 +1338,15 @@
     if (!isDynamic) {
       ud.__hkStaticCols = localOut;
       ud.__hkStaticColsCount = items.length;
+      ud.__hkStaticColsRef = items;
+      ud.__hkStaticColsSig = sig;
       ud.__hkStaticPosKey = `${root.position.x.toFixed(3)},${root.position.y.toFixed(3)},${root.position.z.toFixed(3)},${root.rotation.y.toFixed(3)}`;
     } else {
-      ud.__hkFrameColsId = frameId;
+      ud.__hkDynamicCols = localOut;
+      ud.__hkDynamicColsCount = items.length;
+      ud.__hkDynamicColsRef = items;
+      ud.__hkDynamicColsSig = sig;
+      ud.__hkFrameColsId = window.__HIKARI_FRAME_ID || 0;
       ud.__hkFrameColsCount = items.length;
       ud.__hkFrameCols = localOut;
     }
@@ -1583,6 +1646,10 @@
     const prefix = opts.prefix || childRoot.name || 'sub';
     parentRoot.userData = parentRoot.userData || {};
     if (!Array.isArray(parentRoot.userData.colliders)) parentRoot.userData.colliders = [];
+    // 同一子资产已由该父根接管时避免重复克隆重叠线框
+    if (childRoot.userData && childRoot.userData.__hkInheritedColliderParent === parentRoot) {
+      return [];
+    }
     const added = [];
     for (let i = 0; i < srcCols.length; i++) {
       const oc = srcCols[i];
@@ -1590,7 +1657,7 @@
       if (opts.skipTrigger && oc.kind === 'trigger') continue;
       const cloned = Object.assign({}, oc, {
         id: `${prefix}_${oc.id || i}`,
-        node: oc.node || childRoot,
+        node: oc.node || oc.bindTo || childRoot,
       });
       if (opts.isDynamicBody) {
         cloned.isDynamicBody = true;
@@ -1599,6 +1666,20 @@
       parentRoot.userData.colliders.push(cloned);
       added.push(cloned);
     }
+    // 已被父根继承的子资产不再作为独立碰撞根重复绘制/静态缓存冻结
+    childRoot.userData = childRoot.userData || {};
+    childRoot.userData.__hkInheritedColliderParent = parentRoot;
+    const globalRoots = (typeof window !== 'undefined' && Array.isArray(window.__HIKARI_PROP_COLLIDER_ROOTS))
+      ? window.__HIKARI_PROP_COLLIDER_ROOTS
+      : null;
+    if (globalRoots) {
+      let idx = globalRoots.indexOf(childRoot);
+      while (idx !== -1) {
+        globalRoots.splice(idx, 1);
+        idx = globalRoots.indexOf(childRoot);
+      }
+    }
+    invalidateColliderCache(parentRoot);
     // 同步透传子资产可交互部件（如 toolBox 铰链翻盖），确保在任何载具/组合场景中保持原生开合能力
     if (opts.inheritInteractables !== false && childRoot.userData && Array.isArray(childRoot.userData.interactables)) {
       for (const it of childRoot.userData.interactables) {
@@ -1639,7 +1720,7 @@
       dbg.userData.shapeStats = shapeStats;
       return dbg;
     }
-    root.updateMatrixWorld(true);
+    _syncWorldMatrices(root);
     const alignNode = root.children.find((c) => c && c.name === '__hk_align') || root;
 
     for (const c of items) {

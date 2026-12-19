@@ -237,16 +237,16 @@
     // 管内暗孔（略微内缩 1.5mm）
     const bore = mesh(new T.CylinderGeometry(r * 0.78, r * 0.78, 0.006, 8), darkMat, capG, false, false);
     bore.position.y = -0.002;
-    // 断口金属撕裂翻边齿片（3~4 片不规则微翘金属缘）
-    const teeth = 4;
+    // 断口金属撕裂翻边（收敛为 3 片低矮圆润翻缘，杜绝怪异尖角/夸张碎铁片）
+    const teeth = 3;
     for (let i = 0; i < teeth; i++) {
-      const ang = (i / teeth) * TAU + rn() * 0.45;
-      const th = 0.012 + rn() * 0.016;
-      const tg = new T.BoxGeometry(r * 0.62, th, 0.005);
+      const ang = (i / teeth) * TAU + rn() * 0.35;
+      const th = 0.006 + rn() * 0.006;
+      const tg = new T.BoxGeometry(r * 0.52, th, 0.004);
       const tm = mesh(tg, mat, capG, false, true);
-      tm.position.set(Math.cos(ang) * r * 0.88, th * 0.35, Math.sin(ang) * r * 0.88);
+      tm.position.set(Math.cos(ang) * r * 0.84, th * 0.35, Math.sin(ang) * r * 0.84);
       tm.rotation.y = -ang + Math.PI * 0.5;
-      tm.rotation.x = (rn() - 0.35) * 0.45;
+      tm.rotation.x = (rn() - 0.5) * 0.20;
     }
   }
 
@@ -705,21 +705,21 @@
       const extDirR = pR.clone().sub(pL).normalize();
 
       if (cantileverRemnant) {
-        // 单柱悬臂半截扭曲波形板（向地面大幅垂落）+ 缺失侧地面平躺断裂立柱与残片（存入 fallenDebris 供 AI 自由摆放）
+        // 单柱悬臂半截波形板自然垂落至地面（末端接地、无悬空碎板）；缺失侧立柱残件平躺于地面
         const survRig = rigL.isMissing ? rigR : rigL;
         const missRig = rigL.isMissing ? rigL : rigR;
         const pStart = survRig.beamBracket.clone();
         const dirToMiss = new T.Vector3(-survRig.side, 0, 0);
         const stubLen = halfW * (1.05 + rn() * 0.25);
         const pOut = pStart.clone().addScaledVector(dirToMiss, -0.14);
-        const pMid = pStart.clone().addScaledVector(dirToMiss, stubLen * 0.52).add(new T.Vector3(0, -0.10, -0.06));
-        const pEnd = pStart.clone().addScaledVector(dirToMiss, stubLen).add(new T.Vector3(0, -0.34, -0.12));
-        pEnd.y = Math.max(0.18, pEnd.y);
+        const pMid = pStart.clone().addScaledVector(dirToMiss, stubLen * 0.52).add(new T.Vector3(0, -0.18, -0.05));
+        const pEnd = pStart.clone().addScaledVector(dirToMiss, stubLen).add(new T.Vector3(0, 0, -0.10));
+        pEnd.y = 0.148; // 波形板截面半高 0.142 => 末端底面贴地，绝无悬空纸片
         const cPts = survRig.side < 0 ? [pOut, pStart, pMid, pEnd] : [pEnd, pMid, pStart, pOut];
         const c3 = new T.CatmullRomCurve3(cPts);
         const geo = _buildWaveBeamAlongCurve(c3, 14,
-          u => (survRig.side < 0 ? u : (1 - u)) * 0.36 * survRig.side,
-          u => (survRig.side < 0 ? u : (1 - u)) * 0.45
+          u => (survRig.side < 0 ? u : (1 - u)) * 0.18 * survRig.side,
+          u => (survRig.side < 0 ? u : (1 - u)) * 0.26
         );
         mesh(geo, railMat, railsG, true, true);
         // 完好端头卷耳帽
@@ -732,30 +732,23 @@
         const fpDir = fpB.clone().sub(fpA).normalize();
         _addBrokenPipeCap(fallenDebrisG, baseRust, M.dark, fpA, fpDir.clone().negate(), postR, rn);
         ellipsoid(fallenDebrisG, baseSteel, fpB.x, fpB.y, fpB.z, postR * 1.06, 0.022, postR * 1.06, smoothStone);
-        // 地面平躺一小截撕落的波形板残片（精确贴地 y=0）
-        const remG = group(fallenDebrisG, missRig.sx - missRig.side * 0.12, 0, 0.24);
-        const rCurve = new T.CatmullRomCurve3([new T.Vector3(-0.24, 0, 0), new T.Vector3(0, 0, 0.03), new T.Vector3(0.24, 0, -0.02)]);
-        const rMesh = mesh(_buildWaveBeamAlongCurve(rCurve, 8, () => Math.PI * 0.5, () => 0.35), railMatAlt, remG, true, true);
-        rMesh.rotation.y = (rn() - 0.5) * 0.5;
-        HKP.snapToGround(remG, 0);
-        // 悬臂波形板（朝向切线的薄板 OBB）+ 地面脱落立柱胶囊体 + 地面撕落残片 OBB（掉落件 100% 必包！）
+        // 悬臂波形板（朝向切线的薄板 OBB）+ 地面脱落立柱胶囊体（零悬空碎片）
         _pushCurveRibbonObbs(gCols, 'beam_cantilever', c3, 0, 1, 0.145, 0.048, 'solid', 4);
         gCols.push(HKP.colliderCapsule('fallen_post_debris', fpA, fpB, postR + 0.008));
-        const remCol = HKP.colliderFromNode(remG, { id: 'fallen_wave_remnant', kind: 'solid' });
-        if (remCol) gCols.push(remCol);
       } else if (brokenMid) {
-        // 中段撞断成左右两截向后撕裂波纹板
+        // 中段撞断成左右两截自然下垂接地波纹板（断口留可穿行豁口，末端触地无悬空）
         const splitU = 0.42 + rn() * 0.16;
         const pSplit = pL.clone().lerp(pR, splitU);
         const pLOut = pL.clone().addScaledVector(extDirL, 0.14);
         const pROut = pR.clone().addScaledVector(extDirR, 0.14);
-        const pLEnd = pSplit.clone().add(new T.Vector3(-0.10, -0.19, -0.26));
-        const pREnd = pSplit.clone().add(new T.Vector3( 0.11, -0.13, -0.17));
+        const pLEnd = pSplit.clone().add(new T.Vector3(-0.10, 0, -0.20));
+        const pREnd = pSplit.clone().add(new T.Vector3( 0.11, 0, -0.15));
+        pLEnd.y = 0.148; pREnd.y = 0.148;
 
-        const cL = new T.CatmullRomCurve3([pLOut, pL, pL.clone().lerp(pLEnd, 0.52).add(new T.Vector3(0, -0.02, -0.05)), pLEnd]);
-        const cR = new T.CatmullRomCurve3([pREnd, pR.clone().lerp(pREnd, 0.52).add(new T.Vector3(0, -0.01, -0.03)), pR, pROut]);
-        mesh(_buildWaveBeamAlongCurve(cL, 12, u => -u * u * 0.58, u => u * u * 0.65), railMat, railsG, true, true);
-        mesh(_buildWaveBeamAlongCurve(cR, 12, u => (1 - u) * (1 - u) * 0.48, u => (1 - u) * (1 - u) * 0.60), railMatAlt, railsG, true, true);
+        const cL = new T.CatmullRomCurve3([pLOut, pL, pL.clone().lerp(pLEnd, 0.52).add(new T.Vector3(0, -0.05, -0.04)), pLEnd]);
+        const cR = new T.CatmullRomCurve3([pREnd, pR.clone().lerp(pREnd, 0.52).add(new T.Vector3(0, -0.05, -0.03)), pR, pROut]);
+        mesh(_buildWaveBeamAlongCurve(cL, 12, u => -u * u * 0.20, u => u * u * 0.32), railMat, railsG, true, true);
+        mesh(_buildWaveBeamAlongCurve(cR, 12, u => (1 - u) * (1 - u) * 0.18, u => (1 - u) * (1 - u) * 0.30), railMatAlt, railsG, true, true);
         for (const ep of [pLOut, pROut]) {
           cylinder(railsG, baseSteel, [ep.x, ep.y - 0.14, ep.z], [ep.x, ep.y + 0.14, ep.z], 0.036, 10);
         }
@@ -782,11 +775,11 @@
         const geo = _buildWaveBeamAlongCurve(c3, 20,
           u => {
             const d = Math.exp(-Math.pow((u - hitU) * 5.2, 2));
-            return d * (tier >= 2 ? 0.32 : 0.05);
+            return d * (tier >= 2 ? 0.16 : 0.035);
           },
           u => {
             const d = Math.exp(-Math.pow((u - hitU) * 5.5, 2));
-            return d * (t2Mode === 0 ? 0.55 : (tier >= 3 ? 0.45 : 0.0));
+            return d * (t2Mode === 0 ? 0.34 : (tier >= 3 ? 0.26 : 0.0));
           }
         );
         mesh(geo, railMat, railsG, true, true);
@@ -819,6 +812,8 @@
         cylinder(delG, baseSteel, [0, -0.02, 0], [0, 0.06, 0], 0.010, 6);
         const disc = cylinder(delG, refAmberMat, [0, 0.06, 0.010], [0, 0.06, 0.026], 0.032, 12);
         disc.rotation.x = Math.PI * 0.5;
+        const delCol = HKP.colliderFromNode(delG, { id: 'post_reflector', kind: 'solid', pad: 0.003 });
+        if (delCol) gCols.push(delCol);
       }
 
     } else {
@@ -867,11 +862,11 @@
         const stubLen = halfW * (1.28 + rn() * 0.28);
         const bendZ = (rn() < 0.5 ? 1 : -1) * (0.08 + rn() * 0.12);
 
-        // 下横管弯垂触地 (y = 0.026)，上横管同步大角度弯垂下沉，形成真实重力落地感
-        const mEnd = new T.Vector3(sMid.x + dirX * stubLen, 0.026, bendZ);
-        const tEnd = new T.Vector3(sTop.x + dirX * (stubLen * 0.96), Math.max(0.24, sTop.y - 0.42), bendZ * 1.15);
-        const cTop = new T.CatmullRomCurve3([sTop, sTop.clone().lerp(tEnd, 0.48).add(new T.Vector3(0, 0.06, bendZ * 0.25)), tEnd]);
-        const cMid = new T.CatmullRomCurve3([sMid, sMid.clone().lerp(mEnd, 0.48).add(new T.Vector3(0, 0.05, bendZ * 0.20)), mEnd]);
+        // 上下横管随缺失立柱侧自然弯垂并末端触地（钢管半径 0.027/0.021 -> 中心 y≈0.032/0.024）
+        const mEnd = new T.Vector3(sMid.x + dirX * stubLen, 0.024, bendZ);
+        const tEnd = new T.Vector3(sTop.x + dirX * (stubLen * 0.96), 0.034, bendZ * 1.15);
+        const cTop = new T.CatmullRomCurve3([sTop, sTop.clone().lerp(tEnd, 0.48).add(new T.Vector3(0, -0.04, bendZ * 0.25)), tEnd]);
+        const cMid = new T.CatmullRomCurve3([sMid, sMid.clone().lerp(mEnd, 0.48).add(new T.Vector3(0, -0.02, bendZ * 0.20)), mEnd]);
 
         mesh(new T.TubeGeometry(cTop, 14, 0.027, 8, false), railMat, railsG, true, true);
         mesh(new T.TubeGeometry(cMid, 14, 0.021, 8, false), railMat, railsG, true, true);
@@ -901,15 +896,17 @@
         const midMidBase = midL.clone().lerp(midR, splitU);
         const hitDirZ = rn() < 0.5 ? -1 : 1;
 
-        const tLEnd = midTopBase.clone().add(new T.Vector3(-0.06, -0.15 - rn() * 0.07, hitDirZ * (0.14 + rn() * 0.06)));
-        const tREnd = midTopBase.clone().add(new T.Vector3( 0.07, -0.11 - rn() * 0.06, hitDirZ * (0.11 + rn() * 0.06)));
-        const mLEnd = midMidBase.clone().add(new T.Vector3(-0.07, -0.09 - rn() * 0.05, hitDirZ * (0.10 + rn() * 0.05)));
-        const mREnd = midMidBase.clone().add(new T.Vector3( 0.08, -0.07 - rn() * 0.04, hitDirZ * (0.08 + rn() * 0.04)));
+        // 断口中段落向地面形成自然下垂断口（端头触地，绝不悬空乱翘）
+        const tLEnd = midTopBase.clone().add(new T.Vector3(-0.06, 0, hitDirZ * (0.10 + rn() * 0.04)));
+        const tREnd = midTopBase.clone().add(new T.Vector3( 0.07, 0, hitDirZ * (0.08 + rn() * 0.04)));
+        const mLEnd = midMidBase.clone().add(new T.Vector3(-0.07, 0, hitDirZ * (0.08 + rn() * 0.04)));
+        const mREnd = midMidBase.clone().add(new T.Vector3( 0.08, 0, hitDirZ * (0.06 + rn() * 0.03)));
+        tLEnd.y = 0.034; tREnd.y = 0.034; mLEnd.y = 0.024; mREnd.y = 0.024;
 
-        const cTopL = new T.CatmullRomCurve3([topL, topL.clone().lerp(tLEnd, 0.52).add(new T.Vector3(0, 0.025, hitDirZ * 0.02)), tLEnd]);
-        const cTopR = new T.CatmullRomCurve3([topR, topR.clone().lerp(tREnd, 0.52).add(new T.Vector3(0, 0.02,  hitDirZ * 0.02)), tREnd]);
-        const cMidL = new T.CatmullRomCurve3([midL, midL.clone().lerp(mLEnd, 0.52).add(new T.Vector3(0, 0.015, hitDirZ * 0.015)), mLEnd]);
-        const cMidR = new T.CatmullRomCurve3([midR, midR.clone().lerp(mREnd, 0.52).add(new T.Vector3(0, 0.01,  hitDirZ * 0.015)), mREnd]);
+        const cTopL = new T.CatmullRomCurve3([topL, topL.clone().lerp(tLEnd, 0.52).add(new T.Vector3(0, -0.05, hitDirZ * 0.02)), tLEnd]);
+        const cTopR = new T.CatmullRomCurve3([topR, topR.clone().lerp(tREnd, 0.52).add(new T.Vector3(0, -0.05, hitDirZ * 0.02)), tREnd]);
+        const cMidL = new T.CatmullRomCurve3([midL, midL.clone().lerp(mLEnd, 0.52).add(new T.Vector3(0, -0.025, hitDirZ * 0.015)), mLEnd]);
+        const cMidR = new T.CatmullRomCurve3([midR, midR.clone().lerp(mREnd, 0.52).add(new T.Vector3(0, -0.025, hitDirZ * 0.015)), mREnd]);
 
         mesh(new T.TubeGeometry(cTopL, 12, 0.027, 8, false), railMat, railsG, true, true);
         mesh(new T.TubeGeometry(cTopR, 12, 0.027, 8, false), railMatAlt, railsG, true, true);
@@ -1824,6 +1821,10 @@
         cfCols.push(HKP.colliderCapsule('post_end_collapsed', postBases[i], postTops[i], postR + 0.010));
       } else {
         cfCols.push(HKP.colliderCylinder(`post_${i}`, postBases[i], postTops[i], postR + 0.008));
+      }
+      if (!(dMode === 'sideCollapse' && i === spans)) {
+        const tp = postTops[i];
+        cfCols.push(HKP.colliderSphere(`post_cap_${i}`, [tp.x, tp.y + 0.015, tp.z], postR * 1.12 + 0.008));
       }
     }
     // 顶部横杆胶囊（精确跟随完好/折弯/斜塌骨架）
@@ -2892,7 +2893,7 @@
 
     // 显式精雕碰撞体（v3.2）：机身 OBB + 每次震落到地面的饮料罐实时追加圆柱碰撞体
     root.userData.colliders = [
-      { id: 'cabinet', kind: 'solid', shape: 'obb', box: [-W * 0.5, W * 0.5, 0.0, H + footH, -D * 0.5, D * 0.5] },
+      { id: 'cabinet', kind: 'solid', shape: 'obb', box: [-W * 0.5 - 0.016, W * 0.5 + 0.016, 0.0, H + footH, -D * 0.5 - 0.020, D * 0.5 + 0.020] },
     ];
     HKP.snapToGround(root, 0);
     return HKP.finalizeProp(root, { body: bodyG, displayWindow: winG, drinks: drinksG, panel: panelG, flap: flapG, feet: feetG, dispensedCan: dropCanG }, 'street_municipal/vendingMachine', seed, weathering);
@@ -3074,12 +3075,13 @@
     // ==================== 显式精雕碰撞体（街角标志设施 v3.2 · 圆柱/胶囊/球体/OBB 精准贴合） ====================
     if (variant === 'convexMirror') {
       // 凸面镜：底座圆柱 + 完整立柱圆柱 + 高空横臂/斜撑胶囊 + 高空镜盘圆柱（y≈2.26 玩家可自由从镜下穿行）+ "注意"牌 OBB
+      const _mirrorCol = HKP.colliderFromNode(mirrorHeadG, { id: 'mirror_disc', kind: 'solid', pad: 0.002 });
       root.userData.colliders = [
         HKP.colliderCylinder('base', [0, 0, 0], [0, 0.225, 0], 0.164),
         HKP.colliderCylinder('post', [0, 0.20, 0], [0, 2.535, 0], 0.052),
         HKP.colliderCapsule('arm', [0, 2.26, 0], [0, 2.26, 0.215], 0.026),
         HKP.colliderCapsule('strut', [0, 2.105, 0], [0, 2.22, 0.195], 0.018),
-        HKP.colliderCylinder('mirror_disc', [0, 0, -0.032], [0, 0, 0.088], 0.330, { node: mirrorHeadG }),
+        ...(_mirrorCol ? [_mirrorCol] : [HKP.colliderCylinder('mirror_disc', [0, 0, -0.032], [0, 0, 0.088], 0.360, { node: mirrorHeadG })]),
         { id: 'note_sign', kind: 'solid', shape: 'obb', box: [-0.145, 0.145, 1.748, 1.892, 0.045, 0.072] },
       ];
     } else if (variant === 'postBoxRound') {
@@ -3615,43 +3617,49 @@
     const darkMat = HKP.makeWeatheredMat(0x1f2226, { seed: 503, weathering, style: 'metal', noSnow: true });
 
     if (variant === 'manholeRound') {
-      // 光坂町可开启铸铁井盖：真中空井口井筒 + 内部钢爬梯踏步 + 可撬起移开铸铁井盖（0 穿模、0 悬空、0 Z-fighting！）
-      // 1) 真中空铸铁井座与内凹井筒（LatheGeometry 严格自底向上绕序 -> 外壁法线朝外、内井壁法线朝井腔内！）
+      // 光坂町可开启铸铁井盖：路面齐平井圈（仅微高 12mm）+ 下沉井筒与钢爬梯 + 可撬起平移落地铸铁井盖
+      const SHAFT_BOTTOM = -0.18;
+      const RIM_TOP = 0.012;
+      const COVER_H = 0.014;
+      const COVER_R = 0.324;
+      // 1) 真中空铸铁井座与下沉井筒（底端深入路面下 -0.18m，井沿与沥青路面仅差 12mm 齐平微凸）
       const collarPts = [
-        new T.Vector2(0.415, 0.000),
-        new T.Vector2(0.415, 0.118),
-        new T.Vector2(0.378, 0.136),
-        new T.Vector2(0.378, 0.162),
-        new T.Vector2(0.332, 0.162),
-        new T.Vector2(0.332, 0.136), // 井盖承口台阶
-        new T.Vector2(0.294, 0.136),
-        new T.Vector2(0.294, 0.012), // 真中空内井壁
+        new T.Vector2(0.415, SHAFT_BOTTOM),
+        new T.Vector2(0.415, 0.002),
+        new T.Vector2(0.422, 0.008),
+        new T.Vector2(0.408, RIM_TOP),
+        new T.Vector2(0.388, RIM_TOP),
+        new T.Vector2(0.350, 0.007), // 井盖承口微凹台阶
+        new T.Vector2(0.336, 0.000),
+        new T.Vector2(0.296, 0.000),
+        new T.Vector2(0.294, SHAFT_BOTTOM), // 真中空内井壁直达路面下 -0.18m
       ];
       const collarGeo = new T.LatheGeometry(collarPts, 32);
       mesh(collarGeo, ironRimMat, frameG, true, true);
 
-      // 井筒底部深邃漆黑底面（y=0.012，绝不穿出地面 y=0）
+      // 井筒底部深邃漆黑底面（y=-0.172 位于路面以下，打开井盖可见深暗井腔）
       const pitFloorMat = new T.MeshStandardMaterial({ color: 0x0b0e12, roughness: 0.96, metalness: 0.05 });
-      const pitFloor = mesh(new T.CircleGeometry(0.298, 28), pitFloorMat, frameG, false, true);
+      const pitFloor = mesh(new T.CircleGeometry(0.297, 28), pitFloorMat, frameG, false, true);
       pitFloor.rotation.x = -Math.PI * 0.5;
-      pitFloor.position.y = 0.012;
+      pitFloor.position.y = SHAFT_BOTTOM + 0.008;
 
-      // 井筒内壁 2 根镀锌钢爬梯踏步（打开井盖即可清晰看到真实井下结构）
+      // 井筒内壁镀锌钢爬梯（双立轨 + 3 级踏步，打开井盖即清晰可见真实井下结构）
       const rungMat = HKP.makeWeatheredMat(0x6e7680, { seed: 507, weathering, style: 'metal', noSnow: true });
-      for (const ry of [0.052, 0.104]) {
+      for (const sx of [-0.11, 0.11]) {
+        cylinder(frameG, rungMat, [sx, SHAFT_BOTTOM + 0.02, -0.250], [sx, 0.004, -0.250], 0.007, 8);
+      }
+      for (const ry of [-0.045, -0.105, -0.155]) {
         cylinder(frameG, rungMat, [-0.11, ry, -0.245], [0.11, ry, -0.245], 0.009, 8);
-        cylinder(frameG, rungMat, [-0.11, ry, -0.290], [-0.11, ry, -0.245], 0.008, 6);
-        cylinder(frameG, rungMat, [ 0.11, ry, -0.290], [ 0.11, ry, -0.245], 0.008, 6);
       }
 
-      // 8 个铸铁外缘防滑耳块
+      // 8 个铸铁外缘防滑耳块（顶面仅 13mm，与齐平井沿同步）
       for (let i = 0; i < 8; i++) {
         const a = (i / 8) * TAU;
-        const ear = box(frameG, ironMat, Math.cos(a) * 0.354, 0.156, Math.sin(a) * 0.354, 0.046, 0.014, 0.024, false);
+        const ear = box(frameG, ironMat, Math.cos(a) * 0.354, RIM_TOP - 0.004, Math.sin(a) * 0.354, 0.046, 0.010, 0.024, false);
         ear.rotation.y = -a;
       }
 
-      // 2) 可拆卸铸铁井盖本体（顶面星纹印刷 + 3D 外沿凸圈 + 双撬盖钥匙孔全部归属 coverG，随盖同步开启！）
+      // 2) 可拆卸铸铁井盖本体（顶面精确 y=0.014，底部 y=0.000 严密平齐路面；全件归属 coverG 随盖同步开启）
       const mhMat = HKP.makePrintMat(`manhole_${wQ}_${seed % 17}`, 256, 256, (g, w, h) => {
         const mr = HKP.makeRng(seed * 41 + wQ * 13);
         g.fillStyle = '#484c52'; g.fillRect(0, 0, w, h);
@@ -3668,7 +3676,6 @@
         }
         g.fillStyle = '#848b94'; g.font = 'bold 22px sans-serif'; g.textAlign = 'center';
         g.fillText('光坂', cx, cy + 8);
-        // 随 seed 与做旧变化的铁锈/泥渍斑驳
         const spotN = 4 + Math.floor(weathering * 14);
         for (let k = 0; k < spotN; k++) {
           const sx = mr() * w, sy = mr() * h, sr = 10 + mr() * (14 + weathering * 24);
@@ -3676,35 +3683,32 @@
           g.beginPath(); g.arc(sx, sy, sr, 0, TAU); g.fill();
         }
       });
-      const coverGeo = new T.CylinderGeometry(0.324, 0.328, 0.026, 28);
+      const coverGeo = new T.CylinderGeometry(COVER_R, COVER_R + 0.002, COVER_H, 28);
       const coverMesh = mesh(coverGeo, [ironMat, mhMat, ironMat], coverG, true, true);
-      coverMesh.position.y = 0.149; // 底面严密坐落在 y=0.136 承口台阶，顶面精确在 y=0.162 与井圈平齐！
-      const ring = torus(coverG, ironRimMat, 0, 0.161, 0, 0.314, 0.008, 28);
+      coverMesh.position.y = COVER_H * 0.5; // 底面 y=0，顶面 y=0.014，与 12mm 井沿齐平微显
+      const ring = torus(coverG, ironRimMat, 0, COVER_H - 0.0018, 0, COVER_R - 0.010, 0.0020, 28);
       ring.rotation.x = Math.PI * 0.5;
       for (const kx of [-0.265, 0.265]) {
-        box(coverG, darkMat, kx, 0.164, 0, 0.028, 0.006, 0.016, false);
+        box(coverG, darkMat, kx, COVER_H - 0.0005, 0, 0.028, 0.0025, 0.016, false);
       }
 
       // 井盖撬起与移开放置地面交互（3 段零穿模轨迹：先垂直抬出井口 -> 水平越过井沿至 x=+0.86 -> 平稳落地 y=0！）
       const setLidOpen = (t) => {
         const v = Math.max(0, Math.min(1, t));
         if (v <= 0.28) {
-          // 阶段 1：原位撬起并抬高至井口上方 +0.16m（彻底脱离承口台阶，0 擦碰）
           const k = v / 0.28;
           const ease = k * k * (3 - 2 * k);
           coverG.position.set(0, ease * 0.16, 0);
           coverG.rotation.set(0, 0, -0.14 * ease);
         } else if (v <= 0.72) {
-          // 阶段 2：在安全高空水平横移至井圈外侧 x = +0.86（0.86 - 0.328 = 0.532 > 井圈外径 0.415，留足 11.7cm 净空！）
           const k = (v - 0.28) / 0.44;
           const ease = k * k * (3 - 2 * k);
           coverG.position.set(ease * 0.86, 0.16 + Math.sin(k * Math.PI) * 0.04, 0);
           coverG.rotation.set(0, 0, -0.14 * (1 - ease));
         } else {
-          // 阶段 3：在井圈外侧垂直平稳落至地面 y = -0.136（井盖底面精确贴合 y = 0，0 穿模！）
           const k = (v - 0.72) / 0.28;
           const ease = k * k * (3 - 2 * k);
-          coverG.position.set(0.86, 0.16 * (1 - ease) - 0.136 * ease, 0);
+          coverG.position.set(0.86, 0.16 * (1 - ease), 0);
           coverG.rotation.set(0, 0, 0);
         }
       };
@@ -3715,9 +3719,9 @@
         story: '沉重的「光坂」昭和铸铁井盖，拿开后可以望见井筒内部的镀锌钢爬梯（可按 G 扔掉，或对准井口按 E 盖回）。',
         node: coverG, parentNode: root,
         restPos: [0, 0, 0], restRot: [0, 0, 0],
-        returnNode: frameG, returnOffsetY: 0.14, returnRadius: 0.44,
+        returnNode: frameG, returnOffsetY: COVER_H * 0.5, returnRadius: 0.44,
         detached: false,
-        physOpts: { hx: 0.32, hy: 0.03, hz: 0.32, cy: 0.14, r: 0.33, mass: 2.0, matType: 'metal', buoyant: false, restEuler: [0, 0], restHy: 0.002, pivotOffsetY: -0.136 }
+        physOpts: { hx: COVER_R, hy: COVER_H * 0.5, hz: COVER_R, cy: COVER_H * 0.5, r: COVER_R + 0.006, mass: 2.0, matType: 'metal', buoyant: false, restEuler: [0, 0], restHy: 0.002, pivotOffsetY: 0 }
       }];
       root.userData.setOpen = (t = 0) => itLid.setValue(t);
       itLid.setValue(opts.openAmount ?? 0);
@@ -3748,28 +3752,30 @@
 
     // ==================== 显式精雕碰撞体（路面井盖与排水件 v3.2 · 真中空井圈 + 可拆卸移动井盖圆柱！） ====================
     if (variant === 'manholeRound') {
-      // 真中空铸铁井圈：沿外环拆 10 段紧凑环形薄壁 OBB（紧贴实际铸铁环 r∈[0.30,0.415]，保留中央真中空井腔！），
-      // 井盖绑定 coverG 圆柱实时随 3 段零穿模轨迹移至井旁落地！
+      // 齐平井圈（顶面 y=0.012，底端井筒 -0.18）+ 随盖平移的井盖圆柱碰撞体（闭盖顶面 y=0.014）
       const rsCols = [];
-      const ringN = 10, rMid = 0.356, segW = 0.228, segT = 0.105;
+      const ringN = 10, rMid = 0.356, segW = 0.230, segT = 0.126;
+      const ringBottom = -0.18, ringTop = 0.012;
+      const ringCY = (ringTop + ringBottom) * 0.5;
       for (let i = 0; i < ringN; i++) {
         const a = (i / ringN) * TAU;
         rsCols.push({
           id: `collar_rim_${i}`, kind: 'hollow_wall', shape: 'obb',
-          center: [Math.cos(a) * rMid, 0.081, Math.sin(a) * rMid],
-          size: [segT, 0.162, segW],
+          center: [Math.cos(a) * rMid, ringCY, Math.sin(a) * rMid],
+          size: [segT, ringTop - ringBottom, segW],
           rot: [0, -a, 0],
         });
       }
-      rsCols.push(HKP.colliderCylinder('manhole_lid', [0, 0.136, 0], [0, 0.166, 0], 0.328, { kind: 'climbable', node: coverG }));
+      rsCols.push(HKP.colliderCylinder('manhole_lid', [0, 0, 0], [0, 0.014, 0], 0.328, { kind: 'climbable', node: coverG }));
       root.userData.colliders = rsCols;
+      root.userData.allowSubGround = true;
     } else {
       root.userData.colliders = [
         { id: 'drain_grate', kind: 'climbable', shape: 'obb', box: [-0.53, 0.53, 0.0, 0.064, -0.21, 0.21] },
       ];
+      HKP.snapToGround(root, 0);
     }
 
-    HKP.snapToGround(root, 0);
     return HKP.finalizeProp(root, { frame: frameG, cover: coverG, detail: detailG }, 'street_municipal/roadSurfaceProps', seed, weathering);
   }
 
@@ -4059,7 +4065,8 @@
     outline(footing, lineInk, 30);
     cylinder(poleG, clampMat, [0, FOOTING_H - 0.01, 0], [0, FOOTING_H + 0.012, 0], 0.19, 12);
 
-    // T2/T3 基座周边风化细节：苔藓斑块、崩裂混凝土碎块（全部水平贴地 y=0！）
+    // T2/T3 基座周边风化细节：苔藓斑块、崩裂混凝土碎块（全部水平贴地 y=0，逐一按真实几何自动配碰撞体）
+    const poleRubbleCols = [];
     if (tier >= 2) {
       const rubbleCnt = tier >= 3 ? 6 : 3;
       for (let r = 0; r < rubbleCnt; r++) {
@@ -4068,6 +4075,8 @@
         const rw = 0.045 + rnd() * 0.045, rh = 0.024 + rnd() * 0.025, rd = 0.04 + rnd() * 0.04;
         const chunk = box(poleG, r % 2 === 0 ? M.concrete : M.concrete, Math.cos(ang) * dist, rh * 0.5, Math.sin(ang) * dist, rw, rh, rd, true);
         chunk.rotation.y = rnd() * TAU;
+        const rcol = HKP.colliderFromNode(chunk, { id: `ts_rubble_${r}`, kind: 'solid', pad: 0.002 });
+        if (rcol) poleRubbleCols.push(rcol);
       }
     }
 
@@ -4605,15 +4614,8 @@
       { type: 'box',      tag: 'branch', center: [0, 0, 0], size: [1.28, HEAD_H, 0.23], bindTo: mainHeadShell },
       ...visorHoods.map(h => ({ type: 'cylinder', tag: 'branch', a: [0, 0.02, 0], b: [0, 0.02, 0.21], radius: 0.148, radialSegs: 14, bindTo: h })),
     ];
-    // 悬垂断缆属于柔性软线，按规范不设碰撞体
-    if (tier >= 3) {
-      colliders.push(
-        { type: 'box', tag: 'trunk', center: [0.30, 0.024, 0.14], size: [0.09, 0.048, 0.09] },
-        { type: 'box', tag: 'trunk', center: [-0.26, 0.020, -0.18], size: [0.08, 0.040, 0.08] },
-        { type: 'box', tag: 'trunk', center: [0.07, 0.02, -0.39], size: [0.10, 0.05, 0.09] },
-        { type: 'box', tag: 'trunk', center: [0.41, 0.02, -0.13], size: [0.10, 0.05, 0.09] }
-      );
-    }
+    // 悬垂断缆属于柔性软线，按规范不设碰撞体；T2/T3 真实随机碎块按其自动节点 OBB 贴合
+    for (const rc of poleRubbleCols) colliders.push(rc);
     if (fallenVisor) {
       colliders.push({ type: 'cylinder', tag: 'pickup', a: [0, 0.02, 0], b: [0, 0.02, 0.21], radius: 0.148, radialSegs: 14, bindTo: fallenVisor });
     }
@@ -5370,12 +5372,15 @@
 
       // 阶梯式深花岗岩底座（y = 0..0.14）
       makeRoundedPanel(frameG, darkGranite, 0, 0.07, 0, 0.72, 0.14, 0.44, 0.03, 0.008);
+      const _spRubbleCols = [];
       if (isWaste) {
         for (let i = 0; i < 3; i++) {
           const r = new T.Mesh(new T.DodecahedronGeometry(0.032 + rn() * 0.016, 0), darkGranite);
           r.scale.set(1.2, 0.55, 0.9);
           r.position.set(tiltDir * (0.34 + i * 0.08), 0.024, 0.18 + (i % 2) * 0.08);
           r.castShadow = true; frameG.add(r);
+          const rc = HKP.colliderFromNode(r, { id: `sp_rubble_${i}`, kind: 'solid', pad: 0.002 });
+          if (rc) _spRubbleCols.push(rc);
         }
       }
 
@@ -5464,10 +5469,14 @@
       }
 
       // 精确碰撞体：pylonPiv 局部 y = 0..2.45（修正旧版世界坐标偏移 +0.14m 问题）
+      const _pylonCol = HKP.colliderFromNode(pylonPiv, { id: 'sp_monolith', kind: 'solid', pad: 0.003 });
       cols.push(
-        { id: 'sp_plinth', kind: 'solid', shape: 'obb', box: [-0.36, 0.36, 0, 0.14, -0.22, 0.22] },
-        { id: 'sp_monolith', kind: 'solid', shape: 'obb', box: [-0.32, 0.32, 0.0, 2.45, -0.14, 0.14], node: pylonPiv },
-        { id: 'sp_rail', kind: 'solid', shape: 'obb', box: [-0.36, 0.36, 0.02, 0.50, 0.15, 0.22], node: railMesh }
+        { id: 'sp_plinth', kind: 'solid', shape: 'obb', box: [-0.36, 0.36, 0, 0.14, -0.23, 0.23] },
+        ..._spRubbleCols,
+        ...(_pylonCol ? [_pylonCol] : [
+          { id: 'sp_monolith', kind: 'solid', shape: 'obb', box: [-0.32, 0.32, 0.0, 2.45, -0.14, 0.14], node: pylonPiv },
+          { id: 'sp_rail', kind: 'solid', shape: 'obb', box: [-0.36, 0.36, 0.02, 0.50, 0.15, 0.22], node: railMesh },
+        ])
       );
     }
 
@@ -5618,11 +5627,14 @@
       polePiv.add(doorPiv);
 
       // 精确碰撞体：杆、扭盘（绑定 discG）、时刻表箱均精确同步
+      const _bsDoorCol = HKP.colliderFromNode(doorPiv, { id: 'bs_door', kind: 'solid', pad: 0.002 });
       cols.push(
         HKP.colliderCylinder('bs_base', [0, 0, 0], [0, 0.15, 0], 0.25),
         HKP.colliderCapsule('bs_pole', [0, 0, 0], [0, 1.60, 0], 0.036, { node: polePiv }),
         HKP.colliderCylinder('bs_disc', [0, 0, -0.024], [0, 0, 0.024], 0.262, { node: discG }),
-        { id: 'bs_case', kind: 'solid', shape: 'obb', box: [-0.20, 0.20, caseY - 0.24, caseY + 0.24, 0.035, 0.115], node: polePiv }
+        HKP.colliderSphere('bs_finial', [0, 0.298, 0], 0.035, { node: discG }),
+        { id: 'bs_case', kind: 'solid', shape: 'obb', box: [-0.20, 0.20, caseY - 0.24, caseY + 0.24, 0.035, 0.115], node: polePiv },
+        ...(_bsDoorCol ? [_bsDoorCol] : [])
       );
     }
 
@@ -5701,8 +5713,9 @@
         }
       }
 
-      // 精确碰撞体：直接绑定 signPiv，使用 signPiv 局部坐标（废土下垂完全同步！）
-      cols.push({ id: 'cs_body', kind: 'solid', shape: 'obb', box: [cx - 1.16, cx + 1.16, -0.30, 0.35, 0.0, 0.22], node: signPiv });
+      // 精确碰撞体：直接绑定 signPiv，按真实几何自动贴合（含鹅颈笠灯，废土下垂完全同步！）
+      const _csCol = HKP.colliderFromNode(signPiv, { id: 'cs_body', kind: 'solid', pad: 0.003 });
+      cols.push(_csCol || { id: 'cs_body', kind: 'solid', shape: 'obb', box: [cx - 1.16, cx + 1.16, -0.30, 0.35, 0.0, 0.32], node: signPiv });
     }
 
     // ========================================================================
@@ -5794,10 +5807,12 @@
         }
       }
 
-      // 精确碰撞体：看板本体绑 sfPiv + 防雨铁皮小庇绑 hood，双同步！
+      // 精确碰撞体：看板本体+鹅颈灯绑 sfPiv + 防雨铁皮小庇绑 hood，双同步！
+      const _sfBodyCol = HKP.colliderFromNode(sfPiv, { id: 'sf_body', kind: 'solid', pad: 0.003 });
+      const _sfHoodCol = HKP.colliderFromNode(hood, { id: 'sf_hood', kind: 'solid', pad: 0.003 });
       cols.push(
-        { id: 'sf_body', kind: 'solid', shape: 'obb', box: [cx - 1.20, cx + 1.20, -0.31, 0.31, 0.0, 0.16], node: sfPiv },
-        { id: 'sf_hood', kind: 'solid', shape: 'obb', box: [-1.25, 1.25, -0.03, 0.03, -0.18, 0.18], node: hood }
+        _sfBodyCol || { id: 'sf_body', kind: 'solid', shape: 'obb', box: [cx - 1.20, cx + 1.20, -0.31, 0.31, 0.0, 0.20], node: sfPiv },
+        _sfHoodCol || { id: 'sf_hood', kind: 'solid', shape: 'obb', box: [-1.25, 1.25, -0.03, 0.03, -0.20, 0.20], node: hood }
       );
     }
 
