@@ -586,6 +586,8 @@ STUDIO_UI_JS = r"""
       res.root.position.z -= ctr.z;
       const baseLift = (st.variant === 'pendantLamp' || (res.meta && res.meta.mountType === 'ceiling')) ? 1.18 : 0.0;
       res.root.position.y -= (isFinite(exactMinY) ? exactMinY : b3.min.y) - baseLift;
+      // CRITICAL: sync matrixWorld AFTER centering/grounding so collider debug wireframes match meshes 1:1!
+      holder.updateMatrixWorld(true);
     }
     st.lastSize = [Number(sz.x.toFixed(2)), Number(sz.y.toFixed(2)), Number(sz.z.toFixed(2))];
     st.currentPartsMap = res.parts || {};

@@ -52338,6 +52338,20 @@ function _enhanceBicycleStatic(r, opts) {
     if (ry) child.rotation.y = ry;
     child.userData.noMerge = true;
     child.updateMatrixWorld(true);
+    // Ground every combo child's own visual bottom flush to target surface y (so wall-mounted
+    // props like milkBox with negative bracket ears never drag sibling props off the ground!).
+    try {
+      const cb = new T.Box3().setFromObject(child);
+      if (!cb.isEmpty() && Number.isFinite(cb.min.y)) {
+        const rootBaseY = root.matrixWorld ? root.matrixWorld.elements[13] : (root.position ? root.position.y : 0);
+        const desiredMinY = rootBaseY + y;
+        const dy = desiredMinY - cb.min.y;
+        if (Math.abs(dy) > 0.001 && Math.abs(dy) < 1.2) {
+          child.position.y += dy;
+          child.updateMatrixWorld(true);
+        }
+      }
+    } catch (_e) {}
     if (typeof HKP.inheritSubAssetColliders === 'function') {
       HKP.inheritSubAssetColliders(root, child, {
         prefix, packId, propId, variant,
@@ -52388,12 +52402,12 @@ function _enhanceBicycleStatic(r, opts) {
       try {
         res = origBuildById(packId, propId, root, { variant: varName, seed: seed + i * 13, weathering: w * 0.7 });
       } catch (_e) { continue; }
-      const cols = tableCount >= 2 ? 4 : Math.min(n, 4);
+      const cols = tableCount >= 2 ? 4 : Math.min(n, 3);
       const row = Math.floor(i / cols), colI = i % cols;
       const colCount = Math.min(cols, n - row * cols);
-      const span = tableCount >= 2 ? 1.30 : 0.78;
+      const span = tableCount >= 2 ? 1.12 : 0.44;
       const x = colCount > 1 ? (-span * 0.5 + (colI / (colCount - 1)) * span) : 0;
-      const z = row === 0 ? -0.10 : 0.14;
+      const z = row === 0 ? -0.12 : 0.13;
       _mountComboChild(root, res, x, topY, z, (colI - 1) * 0.22, `${propId}_${i}`, packId, propId, varName, true);
     }
     return _finishComboRoot(root, `${packId}/${propId}`, seed, w, title);
