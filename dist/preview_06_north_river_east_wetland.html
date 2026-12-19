@@ -6891,6 +6891,7 @@ const walkBounds = [];
 const floorProviders = [];
 const snowShelters = [];
 const pendingStaticBoxes = [];
+const openPassages = [];
 const pendingWildlifeBoxes = [];
 const pendingWildlifeCircles = [];
 const wildlifeCallbacks = [];
@@ -6963,6 +6964,19 @@ function registerSnowShelter(boxDef) {
 const b = normBox(boxDef);
 if (b) snowShelters.push(b);
 }
+function registerStaticBox(boxDef, opts = {}) {
+const b = normBox(boxDef);
+if (!b) return { ok: false, reason: 'invalid_box' };
+registerStaticBoxes([boxDef], opts);
+return { ok: true, box: b };
+}
+function registerOpenPassage(boxDef) {
+const b = normBox(boxDef);
+if (!b) return null;
+const rec = { x0: b.x0, x1: b.x1, y0: b.y0, y1: b.y1, z0: b.z0, z1: b.z1 };
+openPassages.push(rec);
+return rec;
+}
 function registerStaticBoxes(boxes, opts = {}) {
 if (!Array.isArray(boxes)) return;
 const blockWildlife = opts.blockWildlife !== false;
@@ -7032,7 +7046,10 @@ return {
 registerWalkBounds,
 registerFloorHeight,
 registerSnowShelter,
+registerStaticBox,
 registerStaticBoxes,
+registerOpenPassage,
+getOpenPassages: () => openPassages,
 registerWildlifeObstacles,
 onWildlifeReady,
 onPostCoreReady,
@@ -10576,43 +10593,24 @@ const TT = (typeof T !== 'undefined') ? T : (window.THREE || (window.DioramaThre
 if (!TT) return;
 const HKRuntime = (window.HKRuntime = window.HKRuntime || {});
 const _isStudio = !!(window.HIKARI_STAGE_CONFIG && window.HIKARI_STAGE_CONFIG.kind === 'studio');
-const staticBoxes = [
-{ x0: -6.22, x1:  1.58, y0: 0.0, y1: 7.6, z0: -6.25, z1: -5.88 },
-{ x0: -6.22, x1: -5.85, y0: 0.0, y1: 7.6, z0: -6.25, z1:  1.32 },
-{ x0:  1.22, x1:  1.55, y0: 0.0, y1: 4.35, z0: -6.20, z1: -3.90 },
-{ x0:  1.22, x1:  1.55, y0: 4.35, y1: 7.4, z0: -6.20, z1: -5.42 },
-{ x0: -3.65, x1: -2.20, y0: 0.0, y1: 7.6, z0: -3.85, z1: -2.35 },
-{ x0: -5.58, x1: -3.22, y0: 0.0, y1: 1.5, z0:  4.22, z1:  5.72 }, // 旧红车
-{ x0: -0.52, x1:  0.10, y0: -4.4, y1: -1.2, z0: -7.25, z1:  1.55 },
-{ x0: -7.25, x1:  0.10, y0: -4.4, y1: -1.2, z0:  1.18, z1:  1.60 },
-{ x0: -3.72, x1: -2.58, y0: -4.4, y1: -1.2, z0: -3.68, z1: -2.52 },
-{ x0: -3.85, x1: -2.52, y0: 0.2, y1: 1.25, z0: -0.22, z1:  0.60 }, // 1F 冷菓冰柜
-{ x0: -4.25, x1: -2.82, y0: 2.5, y1: 3.95, z0: -1.80, z1: -0.96 }, // 2F 旧钢琴
-{ x0: -5.95, x1: -4.20, y0: 0.2, y1: 1.20, z0:  1.15, z1:  2.25 }, // 店门口货箱与蔬菜架
-{ x0:  0.40, x1:  1.34, y0: 0.34, y1: 1.05, z0: -4.15, z1: -3.20 }, // 原1F->2F楼梯低段实体
-{ x0:  0.40, x1:  1.34, y0: 0.95, y1: 1.75, z0: -5.10, z1: -4.15 }, // 原1F->2F楼梯中段斜板
-{ x0:  0.40, x1:  1.34, y0: 1.65, y1: 2.55, z0: -6.05, z1: -5.10 }, // 原1F->2F楼梯高段斜板（下方可穿行）
-{ x0: -1.10, x1: -0.15, y0: 2.65, y1: 3.40, z0: -5.86, z1: -4.96 }, // 原2F->3F楼梯低段实体
-{ x0: -2.05, x1: -1.10, y0: 3.25, y1: 4.10, z0: -5.86, z1: -4.96 }, // 原2F->3F楼梯中段斜板
-{ x0: -3.05, x1: -2.05, y0: 3.95, y1: 4.88, z0: -5.86, z1: -4.96 }, // 原2F->3F楼梯高段斜板（下方可穿行）
-{ x0:   7.12, x1:   7.58, y0:  0.0, y1:  3.60, z0:   1.32, z1:   1.78 }, // 靠边歪斜信号灯杆
-{ x0:   7.18, x1:   7.60, y0:  0.0, y1:  2.40, z0:  -1.10, z1:  -0.66 }, // 靠边公交站牌
-];
-const openPassages = [
-{ x0:  0.18, x1:  1.48, y0:  0.10, y1:  4.45, z0: -6.15, z1: -2.80 }, // 原建筑 1F->2F 全程净空！
-{ x0: -3.18, x1:  0.15, y0:  2.40, y1:  6.85, z0: -5.98, z1: -4.85 }, // 原建筑 2F->3F 靠北墙全程净空！
-{ x0:  0.75, x1:  8.20, y0:  4.20, y1:  6.60, z0: -5.50, z1: -3.90 }, // 步行天桥及门洞全程净空！
-{ x0: 12.24, x1: 13.52, y0:  0.10, y1:  4.25, z0: -5.70, z1: -0.85 }, // 东侧 1F->2F 净空
-{ x0: 11.20, x1: 12.36, y0:  2.35, y1:  6.20, z0: -4.90, z1: -1.60 }, // 东侧 2F->3F 净空
-{ x0:  4.25, x1:  8.95, y0: -3.55, y1:  1.95, z0:  8.50, z1: 11.30 },
-{ x0: 11.42, x1: 12.24, y0: -3.45, y1: -1.80, z0: 10.65, z1: 12.25 },
-{ x0: -5.45, x1: -4.08, y0: -3.95, y1: -1.55, z0: 14.85, z1: 17.65 },
-{ x0: -1.70, x1: -0.35, y0: -3.95, y1: -1.55, z0: 14.85, z1: 17.65 },
-{ x0: -7.75, x1: -6.55, y0: -3.95, y1: -1.55, z0: 15.72, z1: 16.88 },
-{ x0: -13.98, x1: -12.64, y0: -3.95, y1: -1.55, z0: 14.85, z1: 17.65 },
-{ x0: -10.20, x1:  -8.86, y0: -3.95, y1: -1.55, z0: 14.85, z1: 17.65 },
-{ x0: 10.45, x1: 12.35, y0: -4.30, y1: -1.40, z0: -17.60, z1: -6.80 }, // 河岸排水暗渠与书店地下室破损防水门通道！
-];
+const staticBoxes = [];
+const openPassages = [];
+function _syncOpenPassages() {
+const api = window.HikarizakaZoneAPI;
+if (!api || typeof api.getOpenPassages !== 'function') return;
+const list = api.getOpenPassages();
+if (!Array.isArray(list)) return;
+for (let i = 0; i < list.length; i++) {
+const p = list[i];
+if (!p || !Number.isFinite(p.x0) || !Number.isFinite(p.x1) || !Number.isFinite(p.z0) || !Number.isFinite(p.z1)) continue;
+let dup = false;
+for (let j = 0; j < openPassages.length; j++) {
+const q = openPassages[j];
+if (q.x0 === p.x0 && q.x1 === p.x1 && q.y0 === p.y0 && q.y1 === p.y1 && q.z0 === p.z0 && q.z1 === p.z1) { dup = true; break; }
+}
+if (!dup) openPassages.push(p);
+}
+}
 let _built = false;
 let _sceneRef = null;
 function _boxInSplitBounds(b) {
@@ -10674,6 +10672,7 @@ return false;
 function buildStaticColliders() {
 if (_built) return staticBoxes;
 _built = true;
+_syncOpenPassages();
 _drainPending();
 const G = _resolveGlobals();
 const worldRef = (typeof world !== 'undefined') ? world : (window.world || null);
@@ -41271,6 +41270,13 @@ window.TARGET_ZONE_ASSETS = JSON.parse(document.getElementById('slot-zone-assets
 (() => {
   'use strict';
 
+  // [Batch 3] Open-passage volumes migrated out of core/overview/collider_registry.js
+  if (window.HikarizakaZoneAPI && typeof window.HikarizakaZoneAPI.registerOpenPassage === 'function') {
+    [
+      { x0: 10.45, x1: 12.35, y0: -4.30, y1: -1.40, z0: -17.60, z1: -6.80 }, // 河岸排水暗渠与地下通道
+    ].forEach((b) => window.HikarizakaZoneAPI.registerOpenPassage(b));
+  }
+
   const sharedZone06 = {
     roadKit: null,
     riverShared: null,
@@ -57781,6 +57787,6 @@ _scheduleFrame();
 }
 window.HKRenderLoop.start();
 </script>
-<!-- HIKARI_READONLY_SHA256: 4cf48a5354c28b8b353e938b2cf931fd8067de28b164cc62793af79632f25c6d -->
+<!-- HIKARI_READONLY_SHA256: 98b5f76ce454d01602e3d54c58c825cee326bee6dafc2583502ea60d919b223c -->
 </body>
 </html>

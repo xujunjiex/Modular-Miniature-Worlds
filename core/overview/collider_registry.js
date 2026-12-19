@@ -27,70 +27,33 @@
   const _isStudio = !!(window.HIKARI_STAGE_CONFIG && window.HIKARI_STAGE_CONFIG.kind === 'studio');
 
   // ---------------------------------------------------------------------------
-  // Authored architectural static boxes (retained verbatim from previous kernel)
+  // Authored architectural static boxes — Zone-agnostic empty registry (Batch 3).
+  // core/ keeps LITERALLY ZERO hardcoded zone coordinates: every zone registers
+  // its own shell boxes into Physics3D.staticBoxes via HKRuntime.zoneAssembly /
+  // HikarizakaZoneAPI (registerStaticBox / registerStaticBoxes).
   // ---------------------------------------------------------------------------
-  const staticBoxes = [
-    { x0: -6.22, x1:  1.58, y0: 0.0, y1: 7.6, z0: -6.25, z1: -5.88 },
-    { x0: -6.22, x1: -5.85, y0: 0.0, y1: 7.6, z0: -6.25, z1:  1.32 },
-    { x0:  1.22, x1:  1.55, y0: 0.0, y1: 4.35, z0: -6.20, z1: -3.90 },
-    { x0:  1.22, x1:  1.55, y0: 4.35, y1: 7.4, z0: -6.20, z1: -5.42 },
-    { x0: -3.65, x1: -2.20, y0: 0.0, y1: 7.6, z0: -3.85, z1: -2.35 },
-    { x0: -5.58, x1: -3.22, y0: 0.0, y1: 1.5, z0:  4.22, z1:  5.72 }, // 旧红车
-    // （自动贩卖机已接入 HKProps v3.1 动态碰撞体，不再硬编码旧方块）
-    // 02_east_shops 全部建筑外壳/吧台/地下室/楼梯/围栏与 03_viaduct_rail 坠落残桥全部静态盒
-    // 已迁移至各自 zones/*/layout.js 自注册（HKRuntime.zoneAssembly.registerStaticBox，core 零硬编码）
-    // 04_south_park_subway 全部建筑外壳静态盒已迁移至 zones/04_south_park_subway/layout.js 自注册（core 零硬编码）
-    { x0: -0.52, x1:  0.10, y0: -4.4, y1: -1.2, z0: -7.25, z1:  1.55 },
-    { x0: -7.25, x1:  0.10, y0: -4.4, y1: -1.2, z0:  1.18, z1:  1.60 },
-    { x0: -3.72, x1: -2.58, y0: -4.4, y1: -1.2, z0: -3.68, z1: -2.52 },
-    // 原建筑「みずき商店」固定家具：冷菓冰柜、2F钢琴、门口货箱（1F双货架与2F旧沙发已升级为 HKProps v3.2 显式多原语碰撞，移除旧空气墙！）
-    { x0: -3.85, x1: -2.52, y0: 0.2, y1: 1.25, z0: -0.22, z1:  0.60 }, // 1F 冷菓冰柜
-    { x0: -4.25, x1: -2.82, y0: 2.5, y1: 3.95, z0: -1.80, z1: -0.96 }, // 2F 旧钢琴
-    { x0: -5.95, x1: -4.20, y0: 0.2, y1: 1.20, z0:  1.15, z1:  2.25 }, // 店门口货箱与蔬菜架
-    // （东侧纯喫茶 1F 吧台、后墙柜与 书店铺 楼梯/围栏静态盒已迁移至 zones/02_east_shops/layout.js 自注册）
-    // （楼梯禁物改由 Physics3D.stairNoPropBoxes 专拦动态刚体，彻底撤除挡住楼梯下方的地面大蓝盒！）
-    // 04_south_park_subway 公园低墙 / 地铁口护墙与通风井 / 检票护栏与闸机 / 站务亭 / 售票机 / 站台 6 立柱
-    // 全部外壳静态盒已迁移至 zones/04_south_park_subway/layout.js 自注册（core 零硬编码）
-    // 03_viaduct_rail 东延段检票东护栏与东端立柱已迁移至 zones/03_viaduct_rail/layout.js 自注册
-    // （02_east_shops 地下室工作台与橡木酒桶已升级为 HKProps v3.2 显式多原语碰撞，移除旧硬编码块！）
-    // [v3.3 贴合阶梯斜板碰撞体] 原建筑与东楼全部楼梯均仅包裹阶梯斜板厚度，彻底释放楼梯下方净空通行空间！
-    { x0:  0.40, x1:  1.34, y0: 0.34, y1: 1.05, z0: -4.15, z1: -3.20 }, // 原1F->2F楼梯低段实体
-    { x0:  0.40, x1:  1.34, y0: 0.95, y1: 1.75, z0: -5.10, z1: -4.15 }, // 原1F->2F楼梯中段斜板
-    { x0:  0.40, x1:  1.34, y0: 1.65, y1: 2.55, z0: -6.05, z1: -5.10 }, // 原1F->2F楼梯高段斜板（下方可穿行）
-    { x0: -1.10, x1: -0.15, y0: 2.65, y1: 3.40, z0: -5.86, z1: -4.96 }, // 原2F->3F楼梯低段实体
-    { x0: -2.05, x1: -1.10, y0: 3.25, y1: 4.10, z0: -5.86, z1: -4.96 }, // 原2F->3F楼梯中段斜板
-    { x0: -3.05, x1: -2.05, y0: 3.95, y1: 4.88, z0: -5.86, z1: -4.96 }, // 原2F->3F楼梯高段斜板（下方可穿行）
-    // （02_east_shops 东楼 1F->2F / 2F->3F 楼梯分段斜板静态盒已迁移至 zones/02_east_shops/layout.js 自注册）
-    // [Class 40] 05_west_shrine 拜殿已重建为自声明精确多图元碰撞（可踩踏阶梯/廊台 + 圆柱立柱 + 薄墙 + 精确赛钱箱），彻底移除旧粗粒度方块！
-    // [HKProps v3.4] 05_west_shrine 鸟居/地藏/石灯笼/手水舍/绘马架/双狛狐碰撞已由 HKColliderRegistry 统一托管显式静态碰撞体
-    // （展望台木长椅已升级为 HKProps v3.2 显式碰撞，移除旧空气墙！）
-    // [HKProps Single Source of Truth] 05_west_shrine 投币双筒望远镜 / 全景案内公告栏已由 HKProps 资产自身多图元碰撞体接管
-    // [Batch 2] 05_west_shrine 全部建筑外壳 / 防空洞混凝土墙 / 倒塌防爆门 / 掩埋地铁残壁 /
-    // 倾斜站台立柱 / 南段石垣墙 / 第 2 节地铁车厢分段 / 地下塌方与隧道眉梁静态盒
-    // 已全部迁移至 zones/05_west_shrine/layout.js 自注册（core 零硬编码）
-    // （01_core_street 靠边歪斜信号灯杆与公交站牌静态盒保留在此，待 Batch 3 统一迁出）
-    { x0:   7.12, x1:   7.58, y0:  0.0, y1:  3.60, z0:   1.32, z1:   1.78 }, // 靠边歪斜信号灯杆
-    { x0:   7.18, x1:   7.60, y0:  0.0, y1:  2.40, z0:  -1.10, z1:  -0.66 }, // 靠边公交站牌
-    // [Batch 2] 06_north_river_east_wetland 西北里山挡土石墙 / 跨河断桥桥台桥墩与断桥分段 /
-    // 东段护岸挡墙 / 巴士亭薄背墙 / 河道系船桩与翠鸟桩全部迁移至 zones/06_north_river_east_wetland/layout.js 自注册；
-    // 北岸东/西护栏与东延段护栏已替换为 HKProps.buildGuardrail 原版资产（其自带多原语碰撞），旧硬编码盒已删除（core 零硬编码）
-  ];
+  const staticBoxes = [];
 
-  const openPassages = [
-    { x0:  0.18, x1:  1.48, y0:  0.10, y1:  4.45, z0: -6.15, z1: -2.80 }, // 原建筑 1F->2F 全程净空！
-    { x0: -3.18, x1:  0.15, y0:  2.40, y1:  6.85, z0: -5.98, z1: -4.85 }, // 原建筑 2F->3F 靠北墙全程净空！
-    { x0:  0.75, x1:  8.20, y0:  4.20, y1:  6.60, z0: -5.50, z1: -3.90 }, // 步行天桥及门洞全程净空！
-    { x0: 12.24, x1: 13.52, y0:  0.10, y1:  4.25, z0: -5.70, z1: -0.85 }, // 东侧 1F->2F 净空
-    { x0: 11.20, x1: 12.36, y0:  2.35, y1:  6.20, z0: -4.90, z1: -1.60 }, // 东侧 2F->3F 净空
-    { x0:  4.25, x1:  8.95, y0: -3.55, y1:  1.95, z0:  8.50, z1: 11.30 },
-    { x0: 11.42, x1: 12.24, y0: -3.45, y1: -1.80, z0: 10.65, z1: 12.25 },
-    { x0: -5.45, x1: -4.08, y0: -3.95, y1: -1.55, z0: 14.85, z1: 17.65 },
-    { x0: -1.70, x1: -0.35, y0: -3.95, y1: -1.55, z0: 14.85, z1: 17.65 },
-    { x0: -7.75, x1: -6.55, y0: -3.95, y1: -1.55, z0: 15.72, z1: 16.88 },
-    { x0: -13.98, x1: -12.64, y0: -3.95, y1: -1.55, z0: 14.85, z1: 17.65 },
-    { x0: -10.20, x1:  -8.86, y0: -3.95, y1: -1.55, z0: 14.85, z1: 17.65 },
-    { x0: 10.45, x1: 12.35, y0: -4.30, y1: -1.40, z0: -17.60, z1: -6.80 }, // 河岸排水暗渠与书店地下室破损防水门通道！
-  ];
+  // Open-passage volumes (used to filter auto-scanned architectural meshes) are
+  // 100% registry-driven via HikarizakaZoneAPI.registerOpenPassage; clean empty
+  // default keeps core/ free of any hardcoded zone coordinates.
+  const openPassages = [];
+  function _syncOpenPassages() {
+    const api = window.HikarizakaZoneAPI;
+    if (!api || typeof api.getOpenPassages !== 'function') return;
+    const list = api.getOpenPassages();
+    if (!Array.isArray(list)) return;
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
+      if (!p || !Number.isFinite(p.x0) || !Number.isFinite(p.x1) || !Number.isFinite(p.z0) || !Number.isFinite(p.z1)) continue;
+      let dup = false;
+      for (let j = 0; j < openPassages.length; j++) {
+        const q = openPassages[j];
+        if (q.x0 === p.x0 && q.x1 === p.x1 && q.y0 === p.y0 && q.y1 === p.y1 && q.z0 === p.z0 && q.z1 === p.z1) { dup = true; break; }
+      }
+      if (!dup) openPassages.push(p);
+    }
+  }
 
   let _built = false;
   let _sceneRef = null;
@@ -158,6 +121,7 @@
   function buildStaticColliders() {
     if (_built) return staticBoxes;
     _built = true;
+    _syncOpenPassages();
     _drainPending();
     const G = _resolveGlobals();
     const worldRef = (typeof world !== 'undefined') ? world : (window.world || null);

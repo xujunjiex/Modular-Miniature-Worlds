@@ -78,6 +78,7 @@
     "containers_debris",
     "vehicles_mobility",
     "interior_furnishings",
-    "industrial_infra"
+    "industrial_infra",
+    "atomic_food_drink"
   ]
 }

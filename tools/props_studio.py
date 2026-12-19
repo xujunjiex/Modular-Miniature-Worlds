@@ -258,6 +258,21 @@ STUDIO_UI_JS = r"""
   plinth.position.set(0, -0.11, 0); plinth.receiveShadow = true; scene.add(plinth);
   const ringBase = new T.Mesh(new T.CylinderGeometry(2.54, 2.60, 0.05, 48), rimMat);
   ringBase.position.set(0, -0.22, 0); ringBase.receiveShadow = true; scene.add(ringBase);
+  // Studio display plinth footprint collider (registered by the studio host itself; core collider registry keeps ZERO hardcoded boxes)
+  (function registerStudioPlinthCollider() {
+    const plinthBox = { x0: -2.35, x1: 2.35, y0: -0.22, y1: 0.0, z0: -2.35, z1: 2.35 };
+    const arr = (window.Physics3D && Array.isArray(window.Physics3D.staticBoxes)) ? window.Physics3D.staticBoxes : null;
+    const za = window.HKRuntime && window.HKRuntime.zoneAssembly;
+    if (za && typeof za.registerStaticBox === 'function' && arr) {
+      const res = za.registerStaticBox(arr, plinthBox, { role: 'arch_floor' });
+      if (res && res.ok) return;
+    }
+    if (window.HikarizakaZoneAPI && typeof window.HikarizakaZoneAPI.registerStaticBoxes === 'function') {
+      window.HikarizakaZoneAPI.registerStaticBoxes([plinthBox], { blockWildlife: false });
+      return;
+    }
+    if (arr) arr.push(plinthBox);
+  })();
   const rMat = new T.LineBasicMaterial({ color: 0x62736d, transparent: true, opacity: 0.35 });
   for (const rad of [0.5, 1.0, 1.5, 2.0]) {
     const pts = []; for (let i = 0; i <= 48; i++) { const a = (i / 48) * TAU; pts.push(new T.Vector3(Math.cos(a) * rad, 0.003, Math.sin(a) * rad)); }

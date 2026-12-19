@@ -4,6 +4,17 @@
 // ----------------------------------------------------------------------------
 (() => {
   'use strict';
+
+  // [Batch 3] Open-passage volumes migrated out of core/overview/collider_registry.js
+  if (window.HikarizakaZoneAPI && typeof window.HikarizakaZoneAPI.registerOpenPassage === 'function') {
+    [
+      { x0:  4.25, x1:  8.95, y0: -3.55, y1:  1.95, z0:  8.50, z1: 11.30 }, // 地铁口楼梯井
+      { x0: 11.42, x1: 12.24, y0: -3.45, y1: -1.80, z0: 10.65, z1: 12.25 }, // 检票闸机通道
+      { x0: -5.45, x1: -4.08, y0: -3.95, y1: -1.55, z0: 14.85, z1: 17.65 }, // 地铁车厢门洞
+      { x0: -1.70, x1: -0.35, y0: -3.95, y1: -1.55, z0: 14.85, z1: 17.65 },
+      { x0: -7.75, x1: -6.55, y0: -3.95, y1: -1.55, z0: 15.72, z1: 16.88 },
+    ].forEach((b) => window.HikarizakaZoneAPI.registerOpenPassage(b));
+  }
   // [Stage 5 / Class 45] 04 区统一净空索引与 Zone Assembly 落位/登记助手（严格 IIFE 内零顶层泄漏）
   const ZONE04_SOLID_FOOTPRINTS = [
     { name: 'park_wall_nw',     x0: -7.05, x1: -3.75, z0:  8.95, z1:  9.45 },

@@ -145,40 +145,9 @@ def render_modular_index_html(zones_param: str = "") -> str:
         src = f'/zones/{q}/layout.js' + (f'?part={part}' if part else '')
         scripts.append(f'<script src="{src}"></script>')
 
-    if "01_core_street" in active_ids:
-        z1_parts = split_zone1_parts()
-        for pi in (1, 2, 3):
-            _emit_zone_script("01_core_street", pi)
-        # zones 02..04 first (zone01 tail references top-level consts like railX from zone03)
-        for zid in active_ids:
-            if zid == "01_core_street":
-                continue
-            mp = ROOT / "zones" / zid / "zone.meta.json"
-            num = 99
-            if mp.exists():
-                try:
-                    num = int(json.loads(mp.read_text(encoding="utf-8")).get("num", 99))
-                except Exception:
-                    pass
-            if num <= 4:
-                _emit_zone_script(zid)
-        scripts.append('<script>if (typeof railX === "undefined") window.railX = 16.90;</script>')
-        _emit_zone_script("01_core_street", 4)
-        for zid in active_ids:
-            if zid == "01_core_street":
-                continue
-            mp = ROOT / "zones" / zid / "zone.meta.json"
-            num = 99
-            if mp.exists():
-                try:
-                    num = int(json.loads(mp.read_text(encoding="utf-8")).get("num", 99))
-                except Exception:
-                    pass
-            if num > 4:
-                _emit_zone_script(zid)
-    else:
-        for zid in active_ids:
-            _emit_zone_script(zid)
+    # every zone layout (including 01_core_street) is a self-contained strict IIFE
+    for zid in active_ids:
+        _emit_zone_script(zid)
     scripts.append('<script>window.__HIKARI_BUILDING_ZONE = null;</script>')
 
     # subset composition gets the pure-overview split shim (bounds + camera framing + colliderRegistry.syncScene)

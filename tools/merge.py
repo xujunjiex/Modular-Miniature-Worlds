@@ -251,26 +251,8 @@ def build_merged_world(out_path: Path):
     for rf in get_optional_spec_files(["water_spec", "wildlife_kit"]):
         parts.append(f"\n// === [OPTIONAL_SPEC:{rf}] ===\n")
         parts.append(read_rel(rf))
-    # all enabled zones: preserve zone01 SOURCE_SLICE order relative to zones 02..04
-    # (zone01's tail references top-level consts authored in zones 02..04, e.g. railX)
-    z1_full = read_rel("zones/01_core_street/layout.js")
-    m_s2 = z1_full.find("// [SOURCE_SLICE L7523..L8044]")
-    m_s3 = z1_full.find("// [SOURCE_SLICE L8098..L8413]")
-    m_s4 = z1_full.find("// [SOURCE_SLICE L10343..L10653]")
-    if m_s2 == -1 or m_s3 == -1 or m_s4 == -1:
-        raise SystemExit("[ERROR] zones/01_core_street/layout.js missing SOURCE_SLICE markers; refusing silently mis-ordered merge")
-    z1_p1, z1_p2, z1_p3, z1_p4 = z1_full[:m_s2], z1_full[m_s2:m_s3], z1_full[m_s3:m_s4], z1_full[m_s4:]
-    parts.extend([
-        "\n// === [ZONE_START:01_core_street#part1] ===\n", z1_p1,
-        "\n// === [ZONE_START:01_core_street#part2] ===\n", z1_p2,
-        "\n// === [ZONE_START:01_core_street#part3] ===\n", z1_p3,
-    ])
-    early_zones = [z for z in manifest["zones"] if z["id"] not in ("01_core_street",) and int(z.get("num", 99)) <= 4]
-    late_zones = [z for z in manifest["zones"] if z["id"] not in ("01_core_street",) and int(z.get("num", 99)) > 4]
-    for z in early_zones:
-        parts.append(read_zone_wrapped(z["id"]))
-    parts.extend(["\n// === [ZONE_START:01_core_street#part4] ===\n", z1_p4])
-    for z in late_zones:
+    # all enabled zones (sorted by manifest num; every zone layout is a self-contained strict IIFE)
+    for z in sorted(manifest["zones"], key=lambda zz: int(zz.get("num", 99))):
         parts.append(read_zone_wrapped(z["id"]))
     # wildlife engine, then unified render loop LAST
     parts.extend([

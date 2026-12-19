@@ -11,6 +11,13 @@
 (() => {
   'use strict';
 
+  // [Batch 3] Open-passage volumes migrated out of core/overview/collider_registry.js
+  if (window.HikarizakaZoneAPI && typeof window.HikarizakaZoneAPI.registerOpenPassage === 'function') {
+    [
+      { x0: 10.45, x1: 12.35, y0: -4.30, y1: -1.40, z0: -17.60, z1: -6.80 }, // 河岸排水暗渠与地下通道
+    ].forEach((b) => window.HikarizakaZoneAPI.registerOpenPassage(b));
+  }
+
   const sharedZone06 = {
     roadKit: null,
     riverShared: null,

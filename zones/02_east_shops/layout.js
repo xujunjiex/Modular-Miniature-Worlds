@@ -2,6 +2,16 @@
 (() => {
   'use strict';
 
+  // [Batch 3] Open-passage volumes migrated out of core/overview/collider_registry.js
+  if (window.HikarizakaZoneAPI && typeof window.HikarizakaZoneAPI.registerOpenPassage === 'function') {
+    [
+      { x0: 0.75, x1: 8.20, y0: 4.20, y1: 6.60, z0: -5.50, z1: -3.90 },   // 步行天桥及门洞全程净空
+      { x0: 12.24, x1: 13.52, y0: 0.10, y1: 4.25, z0: -5.70, z1: -0.85 }, // 东侧 1F->2F 净空
+      { x0: 11.20, x1: 12.36, y0: 2.35, y1: 6.20, z0: -4.90, z1: -1.60 }, // 东侧 2F->3F 净空
+      { x0: 10.45, x1: 12.35, y0: -4.30, y1: -1.40, z0: -17.60, z1: -6.80 }, // 河岸排水暗渠与地下通道
+    ].forEach((b) => window.HikarizakaZoneAPI.registerOpenPassage(b));
+  }
+
   // ---------------------------------------------------------------------------
   // [Step 3] Zone-02 Architectural Shell Static Boxes — 100% owned by this zone.
   // Migrated verbatim out of core/overview/collider_registry.js (core keeps ZERO

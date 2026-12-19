@@ -11,6 +11,15 @@
 (() => {
   'use strict';
 
+  // [Batch 3] Open-passage volumes migrated out of core/overview/collider_registry.js
+  if (window.HikarizakaZoneAPI && typeof window.HikarizakaZoneAPI.registerOpenPassage === 'function') {
+    [
+      { x0: -7.75, x1: -6.55, y0: -3.95, y1: -1.55, z0: 15.72, z1: 16.88 },  // 地铁车厢门洞
+      { x0: -13.98, x1: -12.64, y0: -3.95, y1: -1.55, z0: 14.85, z1: 17.65 },
+      { x0: -10.20, x1: -8.86, y0: -3.95, y1: -1.55, z0: 14.85, z1: 17.65 },
+    ].forEach((b) => window.HikarizakaZoneAPI.registerOpenPassage(b));
+  }
+
   const westScene = group(world, 0, 0, 0, '西侧里山神社ひかり稲荷');
   staticRoots.push(westScene);
   const westDynamic = group(world, 0, 0, 0, '西侧动态与生态');

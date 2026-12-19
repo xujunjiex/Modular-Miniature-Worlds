@@ -810,6 +810,7 @@ window.HikarizakaZoneAPI = (() => {
   const floorProviders = [];
   const snowShelters = [];
   const pendingStaticBoxes = [];
+  const openPassages = [];
   const pendingWildlifeBoxes = [];
   const pendingWildlifeCircles = [];
   const wildlifeCallbacks = [];
@@ -888,6 +889,21 @@ window.HikarizakaZoneAPI = (() => {
     if (b) snowShelters.push(b);
   }
 
+  function registerStaticBox(boxDef, opts = {}) {
+    const b = normBox(boxDef);
+    if (!b) return { ok: false, reason: 'invalid_box' };
+    registerStaticBoxes([boxDef], opts);
+    return { ok: true, box: b };
+  }
+
+  function registerOpenPassage(boxDef) {
+    const b = normBox(boxDef);
+    if (!b) return null;
+    const rec = { x0: b.x0, x1: b.x1, y0: b.y0, y1: b.y1, z0: b.z0, z1: b.z1 };
+    openPassages.push(rec);
+    return rec;
+  }
+
   function registerStaticBoxes(boxes, opts = {}) {
     if (!Array.isArray(boxes)) return;
     const blockWildlife = opts.blockWildlife !== false;
@@ -963,7 +979,10 @@ window.HikarizakaZoneAPI = (() => {
     registerWalkBounds,
     registerFloorHeight,
     registerSnowShelter,
+    registerStaticBox,
     registerStaticBoxes,
+    registerOpenPassage,
+    getOpenPassages: () => openPassages,
     registerWildlifeObstacles,
     onWildlifeReady,
     onPostCoreReady,
