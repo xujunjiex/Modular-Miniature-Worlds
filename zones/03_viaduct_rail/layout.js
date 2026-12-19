@@ -543,9 +543,9 @@ if (window.HikarizakaZoneAPI && typeof window.HikarizakaZoneAPI.onPostCoreReady 
       }));
     }
 
-    // 2) 桥下废弃昭和旧自行车（HKProps.buildBicycle，侧倒在 y=0.072 地面）
+    // 2) 桥下废弃昭和旧自行车（HKProps.buildBicycle，侧倒贴地：旋转后最低点 -0.262 + y = 0.072 地面）
     zone03Adopt(railPierRoot, HKProps.buildBicycle(railPierRoot, {
-      variant: 'mamachari', x: 16.48, y: 0.740, z: 10.65, rx: Math.PI * 0.5, ry: 0.85,
+      variant: 'mamachari', x: 16.48, y: 0.334, z: 10.65, rx: Math.PI * 0.5, ry: 0.85,
       seed: 308, weathering: 0.86, name: '桥下废弃旧自行车',
     }));
 

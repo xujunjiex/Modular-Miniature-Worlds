@@ -249,15 +249,9 @@
       cands.push(window.__westTerrainY(x, z));
     }
     if (x > -7.2 && x < 19.4 && z > -7.2 && z < 17.9) {
-      const inOrigWater = (x > 1.65 && x < 5.35 && z > 3.70 && z < 6.10);
       const onNorthSidewalk = (z >= 1.18 && z <= 2.08 && x > -7.2 && x < 14.55);
       const onSouthSidewalk = (z >= 7.18 && z <= 9.05 && x > -7.2 && x < 19.4);
-      const pbdx = x - 7.75, pbdz = z - 4.75;
-      const pblx = pbdx * 0.971338 - pbdz * 0.237703, pblz = pbdx * 0.237703 + pbdz * 0.971338;
-      const onPlankBridge = (Math.abs(pblx) <= 1.32 && Math.abs(pblz) <= 0.44);
-      if (onPlankBridge) cands.push(0.13);
-      else if (inOrigWater) cands.push(-0.26);
-      else if (onNorthSidewalk || onSouthSidewalk) cands.push(0.155);
+      if (onNorthSidewalk || onSouthSidewalk) cands.push(0.155);
       else cands.push(0.08);
     }
     if (z > 7.75 && z < 18.0 && x > -19.3 && x < 19.4) cands.push(0.10);

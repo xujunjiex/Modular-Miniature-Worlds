@@ -379,20 +379,20 @@
         id: 'breakerPower', label: '主断路器合闸测试',
         quickButtons: [{ label: '⚡ 主断路器合闸测试', tag: 'breakerPower' }],
         onTrigger(api) {
-          if (itBrkDoor.value < 0.5) itBrkDoor.setValue(0.85);
+          if (itBrkDoor.value < 0.5) HKP.tweenInteractable(itBrkDoor, 0.85, { duration: 0.55 });
           if (tier <= 1) {
-            if (api.state === 'on') { api.state = 'idle'; itMainSw.setValue(0); api.statusText = '已拉闸断电'; api.audioHint = 'breaker_off'; }
-            else { api.state = 'on'; itMainSw.setValue(1); api.statusText = '合闸通电（绿色电源指示灯常亮）'; api.audioHint = 'breaker_on_ok'; }
+            if (api.state === 'on') { api.state = 'idle'; HKP.tweenInteractable(itMainSw, 0, { duration: 0.45 }); api.statusText = '已拉闸断电'; api.audioHint = 'breaker_off'; }
+            else { api.state = 'on'; HKP.tweenInteractable(itMainSw, 1, { duration: 0.45 }); api.statusText = '合闸通电（绿色电源指示灯常亮）'; api.audioHint = 'breaker_on_ok'; }
           } else if (tier === 2) {
-            if (api.state === 'flicker') { api.state = 'idle'; itMainSw.setValue(0); api.statusText = '已拉闸断电'; api.audioHint = 'breaker_off'; }
-            else { api.state = 'flicker'; itMainSw.setValue(1); bbSpark.burst(0.75); api.statusText = 'T2 接触不良：红绿灯交替闪烁伴微弱火花'; api.audioHint = 'breaker_arc_flicker'; }
+            if (api.state === 'flicker') { api.state = 'idle'; HKP.tweenInteractable(itMainSw, 0, { duration: 0.45 }); api.statusText = '已拉闸断电'; api.audioHint = 'breaker_off'; }
+            else { api.state = 'flicker'; HKP.tweenInteractable(itMainSw, 1, { duration: 0.45 }); bbSpark.burst(0.75); api.statusText = 'T2 接触不良：红绿灯交替闪烁伴微弱火花'; api.audioHint = 'breaker_arc_flicker'; }
           } else {
             if (api.clickCount <= 3) {
-              api.state = 'tripping'; bbTripT = 0.42; itMainSw.setValue(1); bbSpark.burst(1.25);
+              api.state = 'tripping'; bbTripT = 0.42; HKP.tweenInteractable(itMainSw, 1, { duration: 0.45 }); bbSpark.burst(1.25);
               api.statusText = `T3 线路短路（${api.clickCount}/3 次）：合闸爆火花并自动弹回跳闸！`;
               api.audioHint = 'breaker_short_trip';
             } else {
-              api.state = 'blown'; itMainSw.setValue(itMainSw.value > 0.5 ? 0 : 1);
+              api.state = 'blown'; HKP.tweenInteractable(itMainSw, itMainSw.value > 0.5 ? 0 : 1, { duration: 0.45 });
               api.statusText = '主保险已彻底熔断：再合闸无火花仅空扳机械动作';
               api.audioHint = 'breaker_dry_clack';
             }
@@ -406,7 +406,7 @@
           else if (api.state === 'tripping') {
             bbTripT -= dt;
             bbRedLed.emissiveIntensity = 2.0;
-            if (bbTripT <= 0) { itMainSw.setValue(0); bbRedLed.emissiveIntensity = 0; api.state = 'tripped'; }
+            if (bbTripT <= 0) { HKP.tweenInteractable(itMainSw, 0, { duration: 0.45 }); bbRedLed.emissiveIntensity = 0; api.state = 'tripped'; }
           } else { bbGrnLed.emissiveIntensity = 0; bbRedLed.emissiveIntensity = 0; }
         }
       });
@@ -534,7 +534,7 @@
         initialStatus: tier <= 1 ? '正常通电计量（铝盘匀速旋转）' : (tier === 2 ? 'T2 铝盘卡滞慢转（点击敲击可加速）' : 'T3 断电停表（铝盘静止）'),
         onTrigger(api) {
           mbTap = 0.22;
-          if (itMtrDoor.value < 0.4) itMtrDoor.setValue(0.85);
+          if (itMtrDoor.value < 0.4) HKP.tweenInteractable(itMtrDoor, 0.85, { duration: 0.55 });
           if (tier <= 1) { mbBoost = 2.0; api.statusText = '负载波动：铝盘短暂提速计量'; api.audioHint = 'meter_hum_tap'; }
           else if (tier === 2) { mbBoost = 2.6; api.statusText = `敲击表箱（第 ${api.clickCount} 次）：卡滞铝盘顺转数圈后再次变慢`; api.audioHint = 'meter_tap_spin'; }
           else { api.statusText = `T3 断电停表：敲击仅表箱微震，铝盘静止（第 ${api.clickCount} 次）`; api.audioHint = 'meter_dead_knock'; }

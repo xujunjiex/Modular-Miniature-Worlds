@@ -115,23 +115,12 @@ const ground = group(world, 0, 0, 0, '街道与地层');
 staticRoots.push(ground);
 const edge = 7.25;
 const footprint = [[-edge,-edge],[edge,-edge],[edge,edge],[-edge,edge]];
-const pondOutline = [
-  [3.33,2.71],[3.63,2.98],[3.76,3.28],[4.19,3.38],[4.69,3.58],[4.86,3.89],
-  [5.29,4.14],[5.46,4.61],[5.37,4.99],[5.12,5.32],[5.33,5.78],[5.08,6.23],
-  [4.62,6.42],[4.39,6.68],[3.78,6.72],[3.43,6.54],[3.04,6.61],[2.59,6.82],
-  [2.13,6.60],[1.82,6.23],[1.71,5.84],[1.48,5.55],[1.42,5.32],[1.06,5.04],
-  [1.04,4.71],[1.31,4.46],[1.51,4.25],[1.58,3.88],[1.95,3.66],[2.35,3.57],
-  [2.76,3.38],[3.26,3.32],[3.30,2.99],
-];
-const street = [[-edge,3.16],[3.17,3.16],[3.17,-edge],[edge,-edge],[edge,edge],[-edge,edge]];
-const shopFootprint = [[-6.17,-6.25],[1.56,-6.25],[1.56,1.28],[-6.17,1.28]];
-const streamPath = [
-  [1.47,1.04],[1.85,1.44],[2.22,1.56],[2.29,1.94],[2.75,1.92],[3.04,2.17],
-  [3.06,2.44],[3.32,2.71],[3.69,2.91],[3.60,3.21],[3.32,3.34],[3.21,2.98],
-  [2.94,2.80],[2.82,2.51],[2.62,2.36],[2.24,2.38],[2.02,1.98],[1.92,1.75],[1.63,1.63],[1.38,1.28],
-];
-const erodedTerrain=[...streamPath.slice(0,9),...pondOutline.slice(2,32),...streamPath.slice(11)];
-const erodedRoad=[[3.19,2.57],[3.33,2.71],...pondOutline.slice(1,32),[3.19,3.09]];
+// [Class A 修复] 主路中央绿色大水坑 + 裂隙水沟 + 跨坑木板桥已按用户要求彻底移除：
+// 仅保留 1 区后院室内的合法景观积水（indoorWater）与地下溶洞暗池（cavePoolPoly），主路恢复完整平整路面。
+const pondOutline = [];
+const streamPath = [];
+const erodedTerrain = [];
+const erodedRoad = [];
 
 const contour = [];
 for (let side=0; side<4; side++) {
@@ -162,13 +151,8 @@ edgeWalls(ground,M.base,earthCut,contourAt(.058,.055),earthHeight,-1.46);
 edgeWalls(ground,M.base,contourAt(.058,0),bottomCut,-1.46,-1.58);
 underside(ground,M.base,bottomCut,-1.58);
 
-surface(ground,M.earth,footprint,.020,[erodedTerrain]);
-surface(ground,M.asphalt,street,.055,[erodedRoad]);
-edgeWalls(ground,M.riverbed,pondOutline,pondOutline,.047,-.43,signedArea(pondOutline)>0);
-surface(ground,M.riverbed,pondOutline,-.43);
-const littleChannel=[...streamPath.slice(0,9),...streamPath.slice(11)];
-edgeWalls(ground,M.broken,littleChannel,littleChannel,.11,-.25,signedArea(littleChannel)>0);
-surface(ground,M.riverbed,littleChannel,-.25);
+surface(ground,M.earth,footprint,.020);
+surface(ground,M.asphalt,street,.055);
 for (let i=0; i<440; i++) {
   const side = i%4, a=footprint[side], b=footprint[(side+1)%4];
   const f=range(.012,.988);
@@ -304,23 +288,7 @@ zone01Adopt(ground, HKProps.buildRoadSurfaceProps(ground, {
   seed: 120, weathering: 0.68, openAmount: 0.88, name: '被顶开的井盖',
 }));
 
-for (let i=0; i<pondOutline.length; i++) {
-  const p=pondOutline[i], q=pondOutline[(i+1)%pondOutline.length];
-  const stones= 1+Math.floor(V(p[0],0,p[1]).distanceTo(V(q[0],0,q[1]))*5);
-  for (let j=0;j<stones;j++) {
-    const f=j/stones, size=range(.061,.21);
-    const x=mix(p[0],q[0],f)+range(-.076,.077), z=mix(p[1],q[1],f)+range(-.085,.085);
-    cobble(ground,x,range(-.045,.055),z,size,pick(rockColors),range(.40,.79),size>.13);
-  }
-}
-for (let i=0;i<153;i++) {
-  const x=range(1.0,5.5), z=range(3.34,6.82);
-  if (!inPolygon(x,z,pondOutline)) continue;
-  cobble(ground,x,-.38+range(0,.045),z,range(.036,.171),pick(rockColors),.48,true);
-}
-for (const [x,z,r] of [[1.6,4.15,.34],[5.28,5.18,.26],[3.72,3.31,.36],[4.63,6.52,.23],[2.52,6.75,.22]]) {
-  cobble(ground,x,.025,z,r,pick(rockColors),.74,true);
-}
+// 主路大水坑岸石与坑底卵石已随水坑彻底移除（保持路面平整无空洞）
 
 
 // A three-storey concrete shop-house photographed through its collapsed corner.
@@ -924,7 +892,7 @@ zone01Adopt(streetObjects, HKProps.buildDebrisScatter(streetObjects, {
 }));
 
 zone01Adopt(streetObjects, HKProps.buildBicycle(streetObjects, {
-  x: 2.90, y: 0.055, z: -1.24, ry: 0.26, variant: 'mamachari', seed: 114, weathering: 0.62, name: '旧自行车',
+  x: 4.35, y: 0.055, z: -1.35, ry: 0.10, variant: 'mamachari', seed: 114, weathering: 0.62, name: '旧自行车',
 }));
 
 // [HKProps v3.0] 公交站牌（damageMode: leaning，与 #6 站牌 headDamage 样式去重）
@@ -1234,70 +1202,11 @@ for(const [x,y,z,scale] of [
 // Thin runnels and the deeper pool share painted refraction and moving caustics.
 // 共享 effects 容器与 waterSurface 着色器已抽取至 core/engine/scene_helpers.js（顶部别名复用）
 
-// [SOURCE_SLICE L7523..L8044]
-waterSurface(pondOutline,-.106,'pond');
+// 主路大水坑与裂隙水沟已移除：仅保留室内合法积水（indoorWater）与地下溶洞暗池（cavePoolPoly）
 waterSurface(indoorWater,.371,'interior');
-waterSurface(streamPath,0,'stream');
-
-const runoff=group(ground,0,0,0,'裂隙中的水流');
-for(const [x,y,z] of [[1.58,.327,1.15],[1.85,.198,1.49],[2.12,.154,1.81],[2.52,.15,2.13],[2.85,.108,2.43],[3.27,.063,2.69]]) {
-  cobble(runoff,x-.104,y,z+.03,range(.062,.111),pick(rockColors),.54,true);
-  cobble(runoff,x+.108,y,z-.07,range(.058,.10),pick(rockColors),.55,true);
-}
-
-const fishColors=[toon(0xeeb269),toon(0xe5d7a5),toon(0xcd7857),toon(0xdedb9f)];
-function fish(i,cx,cz,rx,rz,pace) {
-  const g=moving(effects,cx,-.209,cz);
-  g.scale.setScalar(i===0?1.15:.86);
-  ellipsoid(g,fishColors[i],0,0,0,.148,.048,.057);
-  ellipsoid(g,M.cream,.008,-.018,.004,.110,.030,.051);
-  ellipsoid(g,M.dark,.100,.014,.040,.012,.010,.007,smoothStone);
-  ellipsoid(g,M.dark,.100,.014,-.040,.012,.010,.007,smoothStone);
-  const fin=toon(i%2?0xb69f62:0xc08050,{side:T.DoubleSide});
-  mesh(arbitraryGeometry([-.061,.033,0,.035,.034,0,-.042,.088,.004,.023,-.014,.039,-.098,-.024,.083,-.07,.011,.035,.023,-.014,-.039,-.098,-.024,-.083,-.07,.011,-.035]),fin,g,false,false);
-  const tail=group(g,-.132,0,0);
-  mesh(arbitraryGeometry([.018,0,0,-.098,.062,.007,-.071,.005,.014,.018,0,0,-.070,.005,.014,-.106,-.066,.006]),fin,tail,false);
-  const pfState = { ang: i * 1.59, act: 'cruise_swim', timer: 1.5 + i * 0.7, spdMul: 1.0, jumpT: -1, lastT: 0 };
-  animators.push(t=>{
-    const dt = Math.min(0.05, Math.max(0.001, t - pfState.lastT));
-    pfState.lastT = t;
-    pfState.timer -= dt;
-    if (pfState.timer <= 0) {
-      const r = Math.random();
-      if (r < 0.55) { pfState.act = 'cruise_swim'; pfState.timer = 2.4 + Math.random() * 2.5; }
-      else if (r < 0.78) { pfState.act = 'hover_pause'; pfState.timer = 1.1 + Math.random() * 1.2; }
-      else if (r < 0.94) { pfState.act = 'burst_dart'; pfState.timer = 0.85 + Math.random() * 0.6; }
-      else { pfState.act = 'surface_breach'; pfState.timer = 0.85; pfState.jumpT = 0; }
-    }
-    const tgtMul = pfState.act === 'hover_pause' ? 0.08 : (pfState.act === 'burst_dart' ? 2.35 : 1.0);
-    pfState.spdMul = mix(pfState.spdMul, tgtMul, Math.min(1, dt * 6));
-    pfState.ang += dt * pace * pfState.spdMul;
-    const a = pfState.ang;
-    let jumpY = 0, jumpPitch = 0;
-    if (pfState.jumpT >= 0) {
-      pfState.jumpT += dt / 0.75;
-      if (pfState.jumpT >= 1) pfState.jumpT = -1;
-      else {
-        jumpY = Math.sin(pfState.jumpT * Math.PI) * 0.14;
-        jumpPitch = Math.cos(pfState.jumpT * Math.PI) * 0.45;
-      }
-    }
-    g.position.set(cx+Math.cos(a)*rx+.052*Math.sin(a*2.5), -.224+.016*Math.sin(a*2.3)+jumpY, cz+Math.sin(a)*rz);
-    g.rotation.y = Math.atan2(-Math.cos(a)*rz,-Math.sin(a)*rx);
-    g.rotation.z = .08*Math.cos(a*3) + jumpPitch * Math.sign(pace);
-    const tFreq = pfState.act === 'burst_dart' ? 15.0 : (pfState.act === 'hover_pause' ? 3.2 : 7.8);
-    tail.rotation.y = (pfState.act === 'hover_pause' ? 0.22 : 0.44) * Math.sin(t * tFreq + i * 2.0);
-  });
-}
-fish(0,3.51,4.68,1.13,.64,.43);
-fish(1,3.37,5.20,1.0,.66,-.37);
-fish(2,3.12,4.83,.93,.79,.50);
-fish(3,3.59,5.32,.79,.62,-.47);
 
 const dropsMaterial=new T.MeshPhongMaterial({color:0xb6e9d7,shininess:95, specular:0xfff1c9,transparent:true,opacity:.64});
 for (const [x,top,z,floor,period,offset] of [
-  [4.82,2.91,4.83,-.105,6.37,2.13],
-  [2.34,2.11,5.78,-.105,6.89,4.31],
   [.43,2.36,-.54,.372,6.0,1.4],
   [5.49,4.104,-4.36,.063,8.2,3.8],
   [-5.04,4.795,1.05,2.68,6.7,5.2],
@@ -1463,197 +1372,7 @@ linen(-5.40,4.55,1.021,.72,1.26,.10,.36,0);
 linen(-5.83,4.67,-2.11,.59,1.14,Math.PI/2,1.6,0);
 linen(4.60,4.91,-4.16,.48,.68,-.08,1.94,1);
 
-// Insects, and a sparrow that rests on the sagging line between flights.
-const insects = group(effects,0,0,0,'昆虫与小鸟');
-const inkWing=toon(0x69513d,{side:T.DoubleSide});
-const insectBody=toon(0x45463c);
-const wingColors=[toon(0xea9c49,{side:T.DoubleSide}),toon(0xc393bd,{side:T.DoubleSide}),toon(0xf5d388,{side:T.DoubleSide})];
-const wingSpots=[toon(0xffdf91,{side:T.DoubleSide}),toon(0xead1da,{side:T.DoubleSide}),toon(0xf5eed3,{side:T.DoubleSide})];
-const butterflyOutline=[[.04,.016],[.12,.048],[.179,.121],[.171,.187],[.136,.216],[.072,.201],[.036,.169],[-.016,.204],[-.104,.184],[-.132,.135],[-.112,.088],[-.058,.054],[-.035,.008]];
-function butterfly(index,center){
-  const g=moving(insects,...center);
-  const scale=index===0?1.11:.77;
-  g.scale.setScalar(scale);
-  ellipsoid(g,insectBody,0,0,0,.077,.015,.017,smoothStone);
-  const wings=[];
-  for(const side of [-1,1]) {
-    const wing=group(g,0,0,0);
-    surface(wing,inkWing,butterflyOutline.map(([x,z])=>[x,z*side]),0,[],false);
-    surface(wing,wingColors[index],butterflyOutline.map(([x,z])=>[x*.84,z*side*.87]),.002,[],false);
-    for(const [x,z,s] of [[.091,.157,.027],[.125,.123,.019],[-.076,.136,.023],[-.093,.109,.014]]) {
-      surface(wing,wingSpots[index],organicOutline(x,side*z,s,s*.60,8,.06),.004);
-    }
-    wings.push(wing);
-  }
-  for(const side of [-1,1]) {
-    curve(g,insectBody,[[.057,.006,side*.009],[.071,.016,side*.02],[.094,.023,side*.032]],.0023,7,4);
-  }
-  const phase=range(0,TAU);
-  const bfState = { p: phase, resting: false, timer: 2.5 + index * 1.1, lastT: 0, wingMix: 1 };
-  animators.push(t=>{
-    const dt = Math.min(0.05, Math.max(0.001, t - bfState.lastT));
-    bfState.lastT = t;
-    bfState.timer -= dt;
-    if (bfState.timer <= 0) {
-      bfState.resting = !bfState.resting;
-      bfState.timer = bfState.resting ? (2.2 + Math.random() * 1.8) : (4.5 + Math.random() * 4.0);
-    }
-    bfState.wingMix = mix(bfState.wingMix, bfState.resting ? 0 : 1, Math.min(1, dt * 6));
-    if (!bfState.resting) bfState.p += dt * (.68 + index * .15);
-    const p = bfState.p;
-    const tgtY = center[1] + Math.cos(p*1.13)*.28 + Math.sin(p*2.16)*.104 - (bfState.resting ? 0.16 : 0);
-    g.position.x = center[0]+Math.sin(p)*.69+Math.sin(p*1.48)*.21;
-    g.position.y = mix(g.position.y, tgtY, Math.min(1, dt * 5));
-    g.position.z = center[2]+Math.cos(p*.81)*.58+Math.cos(p*2)*.113;
-    g.rotation.y = Math.atan2(.81*Math.sin(p*.81),.94*Math.cos(p));
-    g.rotation.z = bfState.resting ? 0.04 : .18*Math.sin(p*1.59);
-    const flyW = .47 + .66 * Math.sin(t * 16.4 + phase);
-    const restW = .58 + .42 * Math.sin(t * 2.2 + phase); // 停落花草尖缓缓开合双翅！
-    const wAng = mix(restW, flyW, bfState.wingMix);
-    for(let i=0;i<2;i++) wings[i].rotation.x=(i?1:-1)*wAng;
-  });
-}
-butterfly(0,[-1.23,1.21,2.80]);
-butterfly(1,[5.18,.91,5.84]);
-butterfly(2,[-4.50,2.04,4.77]);
-
-const dragon=moving(insects,3.58,.48,4.44);
-const dragonTint=toon(0x478b77);
-ellipsoid(dragon,dragonTint,.023,0,0,.139,.017,.017);
-ellipsoid(dragon,M.dark,.113,.013,0,.033,.023,.022,smoothStone);
-const translucentWing = new T.MeshPhongMaterial({color:0xc4e8d9,shininess:96,specular:0xfff9cd,side:T.DoubleSide,transparent:true,opacity:.62,depthWrite:false});
-const dragonWings=[];
-for(const sign of [-1,1]) {
-  const g=group(dragon,.033,.005,0);
-  surface(g,translucentWing,[[0,0],[.035,sign*.072],[.074,sign*.175],[.047,sign*.231],[.016,sign*.202],[-.012,sign*.093]],.001);
-  surface(g,translucentWing,[[-.027,0],[-.027,sign*.11],[-.047,sign*.205],[-.080,sign*.181],[-.076,sign*.091]],.002);
-  line(g,[[.005,.003,0],[.039,.003,sign*.139],[.049,.003,sign*.218]],glassInk);
-  dragonWings.push(g);
-}
-const drState = { a: 1.9, b: 0, hover: false, timer: 3.2, lastT: 0 };
-animators.push(t=>{
-  const dt = Math.min(0.05, Math.max(0.001, t - drState.lastT));
-  drState.lastT = t;
-  drState.timer -= dt;
-  if (drState.timer <= 0) {
-    drState.hover = !drState.hover;
-    drState.timer = drState.hover ? (1.2 + Math.random() * 1.1) : (3.5 + Math.random() * 3.0);
-  }
-  const spd = drState.hover ? 0.06 : 1.0;
-  drState.a += dt * .76 * spd;
-  drState.b += dt * .95;
-  const a = drState.a, b = drState.b;
-  dragon.position.set(3.36+1.22*Math.cos(a)+.14*Math.sin(b*1.81), .62+.25*Math.cos(b)*(drState.hover?0.25:1), 4.98+1.04*Math.sin(a));
-  dragon.rotation.y=Math.atan2(-Math.cos(a),-Math.sin(a));
-  dragon.rotation.z=(drState.hover ? 0.03 : .17)*Math.cos(b*2);
-  for(let i=0;i<2;i++) dragonWings[i].rotation.x=(i?1:-1)*(.23+.38*Math.sin(t*38));
-});
-
-const bird=moving(insects,0,0,0);
-bird.scale.setScalar(1.08);
-const feather=toon(0x887356,{side:T.DoubleSide}), stripeFeather=toon(0x574c41,{side:T.DoubleSide});
-const birdBreast=toon(0xe7ce9d);
-ellipsoid(bird,feather,0,0,0,.153,.086,.078);
-ellipsoid(bird,birdBreast,.040,-.031,.001,.109,.069,.067);
-const head=group(bird,.117,.057,0);
-ellipsoid(head,feather,0,0,0,.074,.069,.063);
-for(const sign of [-1,1]) {
-  ellipsoid(head,birdBreast,.017,-.017,sign*.049,.041,.033,.012);
-  ellipsoid(head,M.dark,.031,.017,sign*.054,.010,.010,.008,smoothStone);
-}
-const beak=mesh(new T.ConeGeometry(.022,.059,7),M.oak,head);
-beak.position.set(.082,-.005,0);
-beak.rotation.z=-Math.PI/2;
-surface(bird,stripeFeather,[[-.09,-.045],[-.28,-.063],[-.247,-.011],[-.277,.053],[-.092,.039]],.009);
-const birdWings=[];
-for(const sign of [-1,1]) {
-  const wing=group(bird,-.04,.017,sign*.042);
-  surface(wing,feather,[[.096,0],[.049,sign*.145],[.004,sign*.282],[-.051,sign*.378],[-.087,sign*.404],[-.115,sign*.326],
-    [-.139,sign*.324],[-.15,sign*.273],[-.153,sign*.22],[-.15,sign*.157],[-.164,sign*.097],[-.136,0]],.007);
-  surface(wing,stripeFeather,[[-.033,sign*.266],[-.052,sign*.375],[-.087,sign*.404],[-.116,sign*.316],[-.142,sign*.318],[-.147,sign*.243]],.009);
-  birdWings.push(wing);
-}
-const feet=group(bird,.030,-.035,0);
-for(const z of [-.031,.032]){
-  curve(feet,M.rust,[[.007,-.009,z],[.012,-.056,z],[-.009,-.074,z],[.034,-.070,z]],.0075,8,5);
-}
-const perch=wirePath.getPoint(.703).add(V(.016,.110,0));
-const arrivals=new T.CatmullRomCurve3([V(-6.63,5.30,6.34),V(-4.69,4.96,5.89),V(-1.14,4.62,4.64),V(1.13,3.82,3.51),perch]);
-const departures=new T.CatmullRomCurve3([perch,V(3.87,3.72,1.34),V(5.53,4.42,-.92),V(6.74,5.18,-4.74)]);
-const heroBirdState = { scared: false, scareT: 0, startPos: perch.clone(), lastT: 0 };
-window.__heroBird = {
-  bird,
-  perch,
-  get isPerched() { return bird.visible && !heroBirdState.scared && bird.position.distanceTo(perch) < 0.45; },
-  scare(reason = 'click') {
-    if (!bird.visible || heroBirdState.scared) return false;
-    heroBirdState.scared = true;
-    heroBirdState.scareT = 0;
-    heroBirdState.startPos.copy(bird.position);
-    if (typeof AudioEngine !== 'undefined') { AudioEngine.birdChirp(bird.position); AudioEngine.birdFlap(bird.position); }
-    if (typeof InteractionSystem !== 'undefined') {
-      InteractionSystem.showToast(
-        reason === 'zap'
-          ? '⚡ 电流窜过电线！机警的大麻雀提前振翅高飞，灵巧躲过了电击！'
-          : '停在电线上的大麻雀被惊动，「啾！」地一声展翅掠过街角飞向高空！',
-        2800
-      );
-    }
-    return true;
-  }
-};
-animators.push(t=>{
-  const dtB = Math.min(0.05, Math.max(0.001, t - heroBirdState.lastT));
-  heroBirdState.lastT = t;
-  if (heroBirdState.scared) {
-    heroBirdState.scareT += dtB;
-    const f = heroBirdState.scareT / 3.4;
-    if (f >= 1) {
-      heroBirdState.scared = false;
-      bird.visible = false;
-    } else {
-      bird.visible = true;
-      feet.visible = false;
-      const u = clamp(f, 0, 1);
-      const p = departures.getPointAt(u);
-      const tangent = departures.getTangentAt(u);
-      bird.position.copy(p).add(V(0, Math.sin(u * Math.PI) * 1.45, 0));
-      bird.rotation.set(0, Math.atan2(-tangent.z, tangent.x), 0.24 + Math.asin(clamp(tangent.y, -0.9, 0.9)) * 0.58);
-      head.rotation.y = 0;
-      for(let i=0;i<2;i++){
-        const wing=birdWings[i], side=i?1:-1;
-        wing.rotation.x=side*(.42 + .82*Math.sin(t*24.0));
-        wing.rotation.y=side*(.08 + Math.sin(t*24.0+.4)*.16);
-        wing.scale.setScalar(1);
-      }
-    }
-    return;
-  }
-  const age=(t+1.39)%34.7;
-  bird.visible=age<15.9;
-  if(!bird.visible) return;
-  const perched=age>3.8 && age<12.3;
-  feet.visible=perched || age>3.43 && age<3.8;
-  if(perched) {
-    bird.position.copy(perch);
-    bird.rotation.set(.05,.62,.108+Math.sin(t*.94)*.036);
-    head.rotation.y=.44*Math.sin(t*.93);
-  } else {
-    const path=age<=3.8?arrivals:departures;
-    const u=age<=3.8?clamp(age/3.8,0,1):clamp((age-12.3)/3.6,0,1);
-    const tangent=path.getTangentAt(u);
-    bird.position.copy(path.getPointAt(u));
-    bird.rotation.set(0,Math.atan2(-tangent.z,tangent.x),.19+Math.asin(tangent.y)*.58);
-    head.rotation.y=0;
-  }
-  for(let i=0;i<2;i++){
-    const wing=birdWings[i], side=i?1:-1;
-    wing.rotation.x=side*(perched ? 1.33 : .42 + .76*Math.sin(t*17.8));
-    wing.rotation.y=side*(perched ? .75 : .08+Math.sin(t*17.8+.4)*.16);
-    wing.scale.setScalar(perched?.51:1);
-  }
-});
-
+// [v3] 旧手写低模蝴蝶/蜻蜓/电线大麻雀已彻底移除（高精 v3 物种由 wildlife_engine.js 统一驱动）
 
 // [SOURCE_SLICE L8098..L8413]
 // ============================================================================
@@ -1808,71 +1527,9 @@ for (let i = 0; i < rockAnchors.length; i++) {
   }
 }
 
-// 7) 洞穴活体生物：绕中央根盘游动的 3 条发光小鱼 + 趴在西北湿石顶的蓝斑蝾螈 + 洞顶 3 只小蝙蝠
-const caveFishes = [];
-const fishMat = new T.MeshBasicMaterial({ color: 0xc2fff4 });
-for (let f = 0; f < 3; f++) {
-  const fg = moving(effects, -3.8, -4.16, -4.2);
-  ellipsoid(fg, fishMat, 0, 0, 0, 0.12, 0.042, 0.036, smoothStone);
-  const tail = mesh(new T.ConeGeometry(0.042, 0.09, 4), fishMat, fg);
-  tail.position.set(-0.14, 0, 0);
-  tail.rotation.z = -Math.PI / 2;
-  caveFishes.push({ g: fg, tail, cx: hubX, cz: hubZ, rx: 1.55 + f * 0.34, rz: 1.45 + f * 0.28, spd: 0.42 + f * 0.12, ph: f * 2.1 });
-}
+// [v3] 洞穴手写低模鱼群/蝾螈/蝙蝠已彻底移除（高精 v3 物种由 wildlife_engine.js 统一驱动，仅保留蝾螈落点锚点）
 const [sx, sy, sz] = rockAnchors[1];
-const salamander = moving(effects, sx, sy - 0.01, sz);
-salamander.rotation.y = 0.72;
-const salaMat = toon(0x3a647a);
-ellipsoid(salamander, salaMat, 0, 0.04, 0, 0.15, 0.045, 0.055, smoothStone);
-ellipsoid(salamander, salaMat, 0.15, 0.05, 0, 0.065, 0.038, 0.048, smoothStone);
-for (const [bx, bz] of [[-0.04, 0.03], [0.05, -0.02], [0.01, 0.025]]) ellipsoid(salamander, glowMushroomMat, bx, 0.075, bz, 0.016, 0.012, 0.016, smoothStone);
-const salaTail = group(salamander, -0.13, 0.035, 0);
-curve(salaTail, salaMat, [[0, 0, 0], [-0.11, 0, 0.03], [-0.22, -0.01, -0.02]], 0.022, 8, 5);
-const salaGillM = toon(0xa83e48);
-for (const side of [-1, 1]) {
-  for (let g = 0; g < 3; g++) {
-    cylinder(salamander, salaGillM, [0.10 - g * 0.014, 0.052, side * 0.042], [0.08 - g * 0.02, 0.068 + g * 0.008, side * 0.085], 0.006, 4);
-  }
-  for (const lx of [0.065, -0.075]) {
-    cylinder(salamander, salaMat, [lx, 0.032, side * 0.045], [lx + 0.015, 0.015, side * 0.095], 0.011, 5);
-    cylinder(salamander, salaMat, [lx + 0.015, 0.015, side * 0.095], [lx + 0.032, 0.004, side * 0.118], 0.008, 5);
-  }
-}
-salamander.userData.baseY = sy - 0.01;
-salamander.userData.diveT = 0;
-const caveBats = [];
-for (const [bx, by, bz] of [[-5.6, -1.62, -4.6], [-2.3, -1.64, -5.7], [-4.4, -1.62, -1.9]]) {
-  const bg = moving(effects, bx, by, bz);
-  ellipsoid(bg, M.dark, 0, -0.12, 0, 0.055, 0.09, 0.048, smoothStone);
-  box(bg, M.dark, -0.05, -0.10, 0, 0.07, 0.11, 0.02);
-  box(bg, M.dark,  0.05, -0.10, 0, 0.07, 0.11, 0.02);
-  caveBats.push({ g: bg, ph: bx * 1.7 });
-}
-const caveWildlife = { fishPanic: 0, batPanic: 0, lastT: 0 };
-animators.push((t) => {
-  const dt = Math.min(0.05, Math.max(0.001, t - caveWildlife.lastT));
-  caveWildlife.lastT = t;
-  caveWildlife.fishPanic = Math.max(0, caveWildlife.fishPanic - dt * 0.65);
-  caveWildlife.batPanic  = Math.max(0, caveWildlife.batPanic  - dt * 0.75);
-  const spdMul = 1.0 + caveWildlife.fishPanic * 2.8;
-  for (const cf of caveFishes) {
-    cf.ph += dt * cf.spd * spdMul;
-    const a = cf.ph;
-    const radMul = 1.0 + caveWildlife.fishPanic * 0.18;
-    const x = cf.cx + Math.cos(a) * cf.rx * radMul, z = cf.cz + Math.sin(a) * cf.rz * radMul;
-    const dx = -Math.sin(a) * cf.rx, dz = Math.cos(a) * cf.rz;
-    cf.g.position.set(x, -4.16 + Math.sin(t * 2.2 + cf.rx) * 0.015, z);
-    cf.g.rotation.y = Math.atan2(-dz, dx);
-    cf.tail.rotation.y = Math.sin(t * (9.5 + caveWildlife.fishPanic * 14) + cf.rx) * 0.38;
-  }
-  salaTail.rotation.y = Math.sin(t * (1.8 + caveWildlife.fishPanic * 3.0)) * 0.28;
-  salamander.rotation.y = 0.72 + Math.sin(t * 0.45) * 0.16;
-  for (const cb of caveBats) {
-    const stretch = Math.max(0, Math.sin(t * 0.55 + cb.ph * 2.1) - 0.72) * 1.4;
-    cb.g.rotation.z = Math.sin(t * (1.3 + caveWildlife.batPanic * 9.0) + cb.ph) * (0.08 + caveWildlife.batPanic * 0.36);
-    cb.g.scale.x = 1.0 + stretch * 0.28;
-  }
-});
+window.__caveSalaAnchor = { x: sx, y: sy - 0.01, z: sz };
 const caveLight = new T.PointLight(0x64f0da, 2.2, 11.5, 1.5);
 caveLight.position.set(-3.6, -2.75, -4.4);
 scene.add(caveLight);
@@ -1882,114 +1539,7 @@ scene.add(caveLight);
 // ----------------------------------------------------------------------------
 // 6. 动态生灵（车顶晒太阳三花猫 & 水畔点水白鹭）+ 额外丁达尔光束 + 夏夜萤火虫
 // ----------------------------------------------------------------------------
-// 6A. 高精度昭和猫咪通用建模器（分节躯干+四爪+尖耳粉内耳+胡须+眼鼻+动态尾巴+抚摸拱背蹭头动画！）
-const catPinkMat = toon(0xe89ca2, { noSnow: true });
-function buildDetailedCat(x, y, z, yaw, style = 'calico') {
-  const root = moving(effects, x, y, z);
-  root.rotation.y = yaw;
-  const baseM = style === 'calico' ? EM.egretWhite : EM.catOrange;
-  const patch1 = style === 'calico' ? EM.catOrange : M.cream;
-  const patch2 = style === 'calico' ? EM.catDark : M.oak;
-  const bodyG = group(root, 0, 0, 0);
-  // 雕塑感弓背躯干、胸毛与臀部
-  ellipsoid(bodyG, baseM, 0.0, 0.12, 0, 0.19, 0.10, 0.115, smoothStone);
-  ellipsoid(bodyG, baseM, 0.12, 0.145, 0, 0.10, 0.095, 0.095, smoothStone); // 胸脯
-  ellipsoid(bodyG, baseM, -0.11, 0.115, 0, 0.11, 0.095, 0.105, smoothStone); // 后胯
-  // 斑纹（三花斑 / 橘猫条纹）
-  ellipsoid(bodyG, patch1, -0.04, 0.155, 0.055, 0.095, 0.065, 0.072, smoothStone);
-  ellipsoid(bodyG, patch2,  0.05, 0.155, -0.048, 0.085, 0.062, 0.068, smoothStone);
-  if (style === 'ginger') ellipsoid(bodyG, M.cream, 0.14, 0.11, 0, 0.075, 0.065, 0.07, smoothStone);
-  // 四条收拢的小腿与圆润白爪
-  for (const [lx, lz] of [[0.13, -0.055], [0.13, 0.055], [-0.12, -0.065], [-0.12, 0.065]]) {
-    cylinder(bodyG, baseM, [lx, 0.03, lz], [lx, 0.10, lz], 0.026, 7);
-    ellipsoid(bodyG, EM.egretWhite, lx + 0.025, 0.026, lz, 0.036, 0.022, 0.028, smoothStone);
-  }
-  // 精细猫头（圆脸、吻部、粉鼻、杏眼、双耳含粉耳廓、细胡须）
-  const head = group(bodyG, 0.21, 0.21, 0);
-  ellipsoid(head, baseM, 0, 0, 0, 0.088, 0.078, 0.084, smoothStone);
-  ellipsoid(head, EM.egretWhite, 0.068, -0.018, 0, 0.038, 0.028, 0.042, smoothStone); // 嘴套
-  ellipsoid(head, catPinkMat, 0.096, -0.008, 0, 0.014, 0.010, 0.014, smoothStone);   // 粉鼻头
-  if (style === 'calico') ellipsoid(head, patch1, -0.01, 0.035, 0.038, 0.052, 0.042, 0.045, smoothStone);
-  for (const ez of [-0.044, 0.044]) {
-    ellipsoid(head, M.dark, 0.066, 0.016, ez * 0.78, 0.014, 0.018, 0.012, smoothStone); // 杏眼
-    const ear = mesh(new T.ConeGeometry(0.030, 0.072, 5), ez > 0 ? patch1 : patch2, head);
-    ear.position.set(-0.005, 0.078, ez); ear.rotation.x = ez * 3.2;
-    const inEar = mesh(new T.ConeGeometry(0.017, 0.046, 4), catPinkMat, head);
-    inEar.position.set(0.004, 0.072, ez * 0.96); inEar.rotation.x = ez * 3.2;
-    // 胡须
-    for (const wy of [-0.012, -0.024]) line(head, [[0.075, wy, ez * 0.6], [0.065, wy - 0.008, ez * 2.1]], lineInk);
-  }
-  // 优雅弯曲猫尾
-  // 右前爪独立舔毛枢轴（用于 groom_paw 抬爪洗脸）
-  const pawLiftG = group(bodyG, 0.14, 0.10, 0.06);
-  ellipsoid(pawLiftG, EM.egretWhite, 0.02, 0, 0, 0.026, 0.022, 0.024, smoothStone);
-  pawLiftG.visible = false;
-  const tail = group(bodyG, -0.19, 0.12, 0);
-  curve(tail, style === 'calico' ? EM.catDark : EM.catOrange, [[0, 0, 0], [-0.09, 0.05, 0.04], [-0.15, 0.14, 0.08], [-0.12, 0.21, 0.05]], 0.021, 10, 6);
-  const ctrl = { root, bodyG, head, tail, petTimer: 0, voiceIdx: 0, act: 'sit_tail', actTimer: 3.0 + Math.abs(x), lastT: 0 };
-  animators.push((t) => {
-    const dt = Math.min(0.05, Math.max(0.001, t - ctrl.lastT));
-    ctrl.lastT = t;
-    let tSx = 1, tSy = 1, tSz = 1, tRz = 0, tY = 0;
-    let tHeadRz = 0, tHeadRy = 0, tHeadRx = 0, tTailRz = 0, tTailRy = 0;
-    if (ctrl.petTimer > 0) {
-      ctrl.petTimer = Math.max(0, ctrl.petTimer - dt);
-      pawLiftG.visible = false;
-      const p = Math.sin(ctrl.petTimer * 9.0);
-      tSx = 0.95; tSy = 1.14 + Math.abs(p) * 0.06;
-      tHeadRz = 0.22 + p * 0.24; tHeadRy = Math.sin(ctrl.petTimer * 6.0) * 0.35;
-      tTailRz = 0.32 + Math.sin(ctrl.petTimer * 14.0) * 0.28; tTailRy = Math.sin(ctrl.petTimer * 10.0) * 0.45;
-    } else {
-      ctrl.actTimer -= dt;
-      if (ctrl.actTimer <= 0) {
-        const r = Math.random();
-        if (r < 0.35) { ctrl.act = 'sit_tail'; ctrl.actTimer = 3.2 + Math.random() * 2.5; }
-        else if (r < 0.60) { ctrl.act = 'groom_paw'; ctrl.actTimer = 2.6 + Math.random() * 1.4; }
-        else if (r < 0.85) { ctrl.act = 'curl_sleep'; ctrl.actTimer = 4.0 + Math.random() * 3.0; }
-        else { ctrl.act = 'stretch_bow'; ctrl.actTimer = 2.0; }
-      }
-      if (ctrl.act === 'groom_paw') {
-        pawLiftG.visible = true;
-        const lk = Math.sin(t * 9.0 + x);
-        pawLiftG.position.set(0.16, 0.22 + lk * 0.035, 0.03);
-        tHeadRz = -0.32 + lk * 0.14; tHeadRy = 0.28;
-        tTailRy = Math.sin(t * 1.2 + x) * 0.15;
-      } else if (ctrl.act === 'stretch_bow') {
-        pawLiftG.visible = false;
-        tSx = 1.18; tSy = 0.86; tSz = 0.94; tRz = -0.22; tY = -0.02;
-        tHeadRz = 0.26; tTailRz = 0.55; tTailRy = Math.sin(t * 2.5) * 0.12;
-      } else if (ctrl.act === 'curl_sleep') {
-        pawLiftG.visible = false;
-        tSx = 1.06; tSy = 0.78 + Math.sin(t * 1.6 + x) * 0.025; tSz = 1.14; tY = -0.035;
-        tHeadRz = -0.24; tHeadRy = 0.48; tTailRy = 0.75; tTailRz = -0.18;
-      } else {
-        pawLiftG.visible = false;
-        tSy = 1 + Math.sin(t * 1.8 + x) * 0.03;
-        tHeadRz = Math.sin(t * 0.7 + z) * 0.08;
-        tHeadRy = Math.sin(t * 0.5 + x) * 0.16;
-        tTailRy = Math.sin(t * 1.35 + x) * 0.34;
-      }
-    }
-    const sm = Math.min(1, dt * 6.5);
-    bodyG.scale.x = mix(bodyG.scale.x, tSx, sm);
-    bodyG.scale.y = mix(bodyG.scale.y, tSy, sm);
-    bodyG.scale.z = mix(bodyG.scale.z, tSz, sm);
-    bodyG.rotation.z = mix(bodyG.rotation.z, tRz, sm);
-    bodyG.position.y = mix(bodyG.position.y, tY, sm);
-    head.rotation.z = mix(head.rotation.z, tHeadRz, sm);
-    head.rotation.y = mix(head.rotation.y, tHeadRy, sm);
-    head.rotation.x = mix(head.rotation.x, tHeadRx, sm);
-    tail.rotation.z = mix(tail.rotation.z, tTailRz, sm);
-    tail.rotation.y = mix(tail.rotation.y, tTailRy, sm);
-  });
-  return ctrl;
-}
-const calicoCtrl = buildDetailedCat(-4.40, 1.43, 5.02, 0.45, 'calico');
-const calicoCat = calicoCtrl.root;
-
-// 6B. [已归位至 02_east_shops] 东侧积水马路白鹭 (egret / egretAI)
-// 6C. [已归位至 02_east_shops / 04_south_park_subway] 书店屋顶与地铁楼梯井丁达尔光束
-
+// 6A/6B. 旧手写低模三花猫 / 白鹭已彻底移除（高精 v3 猫、白鹭由 wildlife_engine.js 统一驱动）
 // 6D. 夏夜大规模萤火虫与发光生物孢子粒子系统（165 只覆盖全街区、公园、电车、地铁与两大地下秘境！）
 const fireflyCount = 165;
 const ffPos = [], ffSeed = [], ffColorMix = [];
@@ -2088,11 +1638,7 @@ zone01Adopt(streetObjects, HKProps.buildUtilityBins(streetObjects, {
 
 // ----------------------------------------------------------------------------
 // Explicit minimal window.* bridges consumed by wildlife_engine.js / render_loop.js / zone 06
+// (legacy animal meshes removed; cave salamander anchor exported above as window.__caveSalaAnchor)
 // ----------------------------------------------------------------------------
-window.salamander = salamander;
-window.salaTail = salaTail;
-window.caveFishes = caveFishes;
-window.caveBats = caveBats;
-window.calicoCat = calicoCat;
 })();
 

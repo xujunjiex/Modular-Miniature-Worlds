@@ -6472,10 +6472,6 @@ const extBlossoms = foliageBuffer();
 // ----------------------------------------------------------------------------
 const extGround = group(extRoot, 0, 0, 0, '核心老街扩展地层与切面');
 
-const roadPuddlePoly = [
-  [7.60, 3.70], [9.40, 3.35], [11.80, 3.45], [13.55, 4.10], [14.20, 5.10],
-  [13.45, 6.20], [10.80, 6.55], [8.20, 6.30], [7.60, 5.35]
-];
 
 // [v71] 精工昭和日式市政管状人行道防护栏（已收口至全局公共资产库 HKProps.buildGuardrail）
 function buildGuardrailUnit(parent, opts = {}) {
@@ -6576,7 +6572,6 @@ const glowStemMat = toon(0xd8efe6);
   if (typeof extLeaves !== 'undefined') window.extLeaves = window.extLeaves === undefined ? extLeaves : window.extLeaves;
   if (typeof extBlossoms !== 'undefined') window.extBlossoms = window.extBlossoms === undefined ? extBlossoms : window.extBlossoms;
   if (typeof extGround !== 'undefined') window.extGround = window.extGround === undefined ? extGround : window.extGround;
-  if (typeof roadPuddlePoly !== 'undefined') window.roadPuddlePoly = window.roadPuddlePoly === undefined ? roadPuddlePoly : window.roadPuddlePoly;
   if (typeof buildGuardrailUnit !== 'undefined') window.buildGuardrailUnit = window.buildGuardrailUnit === undefined ? buildGuardrailUnit : window.buildGuardrailUnit;
   if (typeof buildCutWall !== 'undefined') window.buildCutWall = window.buildCutWall === undefined ? buildCutWall : window.buildCutWall;
   if (typeof glowMushroomMat !== 'undefined') window.glowMushroomMat = window.glowMushroomMat === undefined ? glowMushroomMat : window.glowMushroomMat;
@@ -10136,15 +10131,9 @@ function batchStatic(roots) {
       cands.push(window.__westTerrainY(x, z));
     }
     if (x > -7.2 && x < 19.4 && z > -7.2 && z < 17.9) {
-      const inOrigWater = (x > 1.65 && x < 5.35 && z > 3.70 && z < 6.10);
       const onNorthSidewalk = (z >= 1.18 && z <= 2.08 && x > -7.2 && x < 14.55);
       const onSouthSidewalk = (z >= 7.18 && z <= 9.05 && x > -7.2 && x < 19.4);
-      const pbdx = x - 7.75, pbdz = z - 4.75;
-      const pblx = pbdx * 0.971338 - pbdz * 0.237703, pblz = pbdx * 0.237703 + pbdz * 0.971338;
-      const onPlankBridge = (Math.abs(pblx) <= 1.32 && Math.abs(pblz) <= 0.44);
-      if (onPlankBridge) cands.push(0.13);
-      else if (inOrigWater) cands.push(-0.26);
-      else if (onNorthSidewalk || onSouthSidewalk) cands.push(0.155);
+      if (onNorthSidewalk || onSouthSidewalk) cands.push(0.155);
       else cands.push(0.08);
     }
     if (z > 7.75 && z < 18.0 && x > -19.3 && x < 19.4) cands.push(0.10);
@@ -14520,6 +14509,32 @@ function batchStatic(roots) {
         return `[Q] ${qVerb}「${name}」${extraSuffix || ''}`;
       },
     };
+  };
+
+  // --------------------------------------------------------------------------
+  // Unified smooth mechanical tween entry (Class A anti-teleport SSOT)
+  // Click / quick-button callbacks MUST route mechanical open/close through this
+  // helper so every hinge / lid / slide / valve uses the shared cubic ease queue
+  // in HKOverviewInteract.animateInteractable (0.45~0.65s) instead of jumping.
+  // --------------------------------------------------------------------------
+  api.tweenInteractable = function tweenInteractable(it, targetVal, opts) {
+    if (!it || typeof it.setValue !== 'function') return null;
+    const to = Number(targetVal);
+    if (!Number.isFinite(to)) return null;
+    const o = (typeof opts === 'number') ? { duration: opts } : Object.assign({}, opts || {});
+    if (!Number.isFinite(o.duration)) {
+      const isLid = it.id && String(it.id).toLowerCase().includes('lid');
+      o.duration = isLid ? 0.65 : 0.50;
+    }
+    o.duration = Math.max(0.45, Math.min(0.65, o.duration));
+    const OI = (typeof window !== 'undefined') ? window.HKOverviewInteract : null;
+    if (OI && typeof OI.animateInteractable === 'function') {
+      return OI.animateInteractable(it, to, o);
+    }
+    // Fallback only when the overview interaction kernel is not loaded.
+    it._targetVal = to;
+    try { it.setValue(to); } catch (_e) {}
+    return null;
   };
 
   Object.defineProperty(api, 'buildById', {
@@ -37517,11 +37532,11 @@ float hkCanopyNoise(vec3 p) {
       tvLight.target = tvLightTarget;
       tvRig.add(tvLight);
 
-      let tvT = 0, tvSlap = 0, tvTick = 0;
+      let tvT = 0, tvSlap = 0, tvTick = 0, tvKnobTarget = 0;
       HKP.attachElectronicFX(root, {
         id: 'crtTV', label: 'CRT 电视电源/拍打修屏',
         onTrigger(api) {
-          chKnobs[0].rotation.z += 0.55;
+          tvKnobTarget += 0.55;
           if (!isDirty) {
             if (api.state === 'on') { api.state = 'idle'; drawTvFrame('off'); api.statusText = '关闭电视'; api.audioHint = 'tv_power_off'; }
             else { api.state = 'on'; drawTvFrame('testcard'); api.statusText = '开机播放（4:3 曲面彩条测试卡 + 柔和屏光）'; api.audioHint = 'tv_hum_on'; }
@@ -37531,9 +37546,10 @@ float hkCanopyNoise(vec3 p) {
             else { api.state = 'dead'; tvSlap = 0.24; drawTvFrame('off'); api.statusText = '显像管彻底报废，拍打仅引发整机发闷震动'; api.audioHint = 'tv_dead_thud'; }
           }
         },
-        onReset() { drawTvFrame('off'); tvScreenMat.emissiveIntensity = 0; ledMat.emissiveIntensity = 0; tvLight.intensity = 0; tvRig.rotation.z = 0; tvT = 0; tvSlap = 0; },
+        onReset() { drawTvFrame('off'); tvScreenMat.emissiveIntensity = 0; ledMat.emissiveIntensity = 0; tvLight.intensity = 0; tvRig.rotation.z = 0; tvT = 0; tvSlap = 0; tvKnobTarget = 0; chKnobs[0].rotation.z = 0; },
         onUpdate(dt, api) {
           tvTick += dt;
+          chKnobs[0].rotation.z += (tvKnobTarget - chKnobs[0].rotation.z) * Math.min(1, dt * 12);
           if (tvSlap > 0) { tvSlap = Math.max(0, tvSlap - dt); tvRig.rotation.z = Math.sin(tvSlap * 44) * 0.042 * (tvSlap / 0.30); }
           else { tvRig.rotation.z = 0; }
           if (api.state === 'on') {
@@ -38504,6 +38520,8 @@ float hkCanopyNoise(vec3 p) {
     }
     _ifBindColliders(root, colliders);
     _ifTag(root, { body: bodyG, lid: lidG, keys: keysG, pedals: pedG, score: scoreG, stool: stoolG });
+    keysG.traverse((o) => { if (o.isMesh) o.userData.interactTag = 'play'; });
+    lidG.traverse((o) => { if (o.isMesh) o.userData.interactTag = 'lid'; });
 
     let playTimer = 0;
     let lidOpen = false;
@@ -38885,15 +38903,38 @@ float hkCanopyNoise(vec3 p) {
     _ifBindColliders(root, cfCols);
 
     _ifTag(root, { body: bodyG, inner: innerG, lidLeft: lidLG, lidRight: lidRG, fx: fxG });
+    lidLG.traverse((o) => { if (o.isMesh) o.userData.interactTag = 'left'; });
+    lidRG.traverse((o) => { if (o.isMesh) o.userData.interactTag = 'right'; });
 
     // 交互：推开左盖 / 推开右盖 / 电源总开关（控制指示灯 + 内部冷光 + 冷气白雾）
     let powerOn = tier < 3;
     let leftOpen = tier >= 2;
     let rightOpen = false;
-    let targetLX = restLeftX;
-    let targetRX = restRightX;
     let localT = 0;
     let mistAcc = 0;
+    // 左右玻璃盖统一走 HKOverviewInteract 平滑三次缓动队列（Class A 防瞬移）
+    const _lidClosedX = -0.282;
+    const _lidOpenLeftX = 0.14;
+    const _lidOpenRightX = -0.14;
+    const _initLeftRatio = Math.max(0, Math.min(1, (restLeftX - _lidClosedX) / (_lidOpenLeftX - _lidClosedX)));
+    const itFreezerLidLeft = {
+      id: 'freezerLidLeft', label: '左玻璃盖', value: _initLeftRatio,
+      setValue(v) {
+        const cl = Math.max(0, Math.min(1, Number(v) || 0));
+        this.value = cl;
+        lidLG.position.x = _lidClosedX + (_lidOpenLeftX - _lidClosedX) * cl;
+      },
+    };
+    const itFreezerLidRight = {
+      id: 'freezerLidRight', label: '右玻璃盖', value: 0,
+      setValue(v) {
+        const cl = Math.max(0, Math.min(1, Number(v) || 0));
+        this.value = cl;
+        lidRG.position.x = restRightX + (_lidOpenRightX - restRightX) * cl;
+      },
+    };
+    itFreezerLidLeft.setValue(_initLeftRatio);
+    itFreezerLidRight.setValue(0);
 
     function syncPowerVisuals() {
       swRocker.rotation.x = powerOn ? -0.28 : 0.28;
@@ -38951,11 +38992,11 @@ float hkCanopyNoise(vec3 p) {
           api.statusText = powerOn ? '电源已接通：指示灯点亮，柜内冷光与冷气雾气恢复' : '电源已断开：柜内灯光与制冷雾气已关闭';
         } else if (tag === 'right') {
           rightOpen = !rightOpen;
-          targetRX = rightOpen ? -0.14 : restRightX;
+          HKP.tweenInteractable(itFreezerLidRight, rightOpen ? 1 : 0, { duration: 0.55 });
           api.statusText = rightOpen ? '右玻璃盖已滑开，露出右篮冰镇饮料' : '右玻璃盖已推合';
         } else {
           leftOpen = !leftOpen;
-          targetLX = leftOpen ? 0.14 : -0.282;
+          HKP.tweenInteractable(itFreezerLidLeft, leftOpen ? 1 : 0, { duration: 0.55 });
           api.statusText = leftOpen ? '左玻璃盖已滑开，露出左篮昭和冷饮' : '左玻璃盖已推合';
         }
       },
@@ -38964,17 +39005,13 @@ float hkCanopyNoise(vec3 p) {
         syncPowerVisuals();
         leftOpen = tier >= 2;
         rightOpen = false;
-        targetLX = restLeftX;
-        targetRX = restRightX;
-        lidLG.position.x = restLeftX;
-        lidRG.position.x = restRightX;
+        itFreezerLidLeft.setValue(_initLeftRatio);
+        itFreezerLidRight.setValue(0);
         mists.forEach(p => { p.life = 0; p.mesh.visible = false; });
       },
       onUpdate(dt) {
         const cdt = Math.min(dt, 0.05);
         localT += cdt;
-        lidLG.position.x += (targetLX - lidLG.position.x) * Math.min(1, cdt * 6.5);
-        lidRG.position.x += (targetRX - lidRG.position.x) * Math.min(1, cdt * 6.5);
 
         // T2 通电时琥珀灯微闪烁；断电时保持暗灭
         if (powerOn && tier === 2) {
@@ -39189,7 +39226,8 @@ float hkCanopyNoise(vec3 p) {
       box(frameG, brassMat, lx, TOP_Y - 0.014, 0, 0.026, 0.022, 0.048);
     }
     const lampBarMat = new T.MeshBasicMaterial({ color: tier >= 3 ? 0x4a453c : 0xffe4a8 });
-    box(frameG, lampBarMat, 0, TOP_Y - 0.018, 0, 0.70, 0.010, 0.024);
+    const lampBarMesh = box(frameG, lampBarMat, 0, TOP_Y - 0.018, 0, 0.70, 0.010, 0.024);
+    lampBarMesh.userData.interactTag = 'light';
 
     // 3) shelvesG: 内部中层阶梯木框玻璃架 + 四角黄铜支腿（视觉实体清晰、绝不疑似悬空）
     const SHELF_Y = BASE_TOP + 0.165;
@@ -39422,7 +39460,7 @@ float hkCanopyNoise(vec3 p) {
           return;
         }
         const nextDoor = doorValue > 0.5 ? 0 : 1;
-        itSlideDoor.setValue(nextDoor);
+        HKP.tweenInteractable(itSlideDoor, nextDoor, { duration: 0.55 });
         api.statusText = nextDoor > 0.5 ? '后侧推拉玻璃门已滑开，可取放昭和甜品' : '后侧推拉玻璃门已合拢';
       },
       onReset(api) { itSlideDoor.setValue(tier >= 3 ? 1 : 0); lightOn = tier <= 2; api.lightOn = lightOn; api.statusText = '已复位'; },
@@ -39834,20 +39872,20 @@ float hkCanopyNoise(vec3 p) {
         id: 'breakerPower', label: '主断路器合闸测试',
         quickButtons: [{ label: '⚡ 主断路器合闸测试', tag: 'breakerPower' }],
         onTrigger(api) {
-          if (itBrkDoor.value < 0.5) itBrkDoor.setValue(0.85);
+          if (itBrkDoor.value < 0.5) HKP.tweenInteractable(itBrkDoor, 0.85, { duration: 0.55 });
           if (tier <= 1) {
-            if (api.state === 'on') { api.state = 'idle'; itMainSw.setValue(0); api.statusText = '已拉闸断电'; api.audioHint = 'breaker_off'; }
-            else { api.state = 'on'; itMainSw.setValue(1); api.statusText = '合闸通电（绿色电源指示灯常亮）'; api.audioHint = 'breaker_on_ok'; }
+            if (api.state === 'on') { api.state = 'idle'; HKP.tweenInteractable(itMainSw, 0, { duration: 0.45 }); api.statusText = '已拉闸断电'; api.audioHint = 'breaker_off'; }
+            else { api.state = 'on'; HKP.tweenInteractable(itMainSw, 1, { duration: 0.45 }); api.statusText = '合闸通电（绿色电源指示灯常亮）'; api.audioHint = 'breaker_on_ok'; }
           } else if (tier === 2) {
-            if (api.state === 'flicker') { api.state = 'idle'; itMainSw.setValue(0); api.statusText = '已拉闸断电'; api.audioHint = 'breaker_off'; }
-            else { api.state = 'flicker'; itMainSw.setValue(1); bbSpark.burst(0.75); api.statusText = 'T2 接触不良：红绿灯交替闪烁伴微弱火花'; api.audioHint = 'breaker_arc_flicker'; }
+            if (api.state === 'flicker') { api.state = 'idle'; HKP.tweenInteractable(itMainSw, 0, { duration: 0.45 }); api.statusText = '已拉闸断电'; api.audioHint = 'breaker_off'; }
+            else { api.state = 'flicker'; HKP.tweenInteractable(itMainSw, 1, { duration: 0.45 }); bbSpark.burst(0.75); api.statusText = 'T2 接触不良：红绿灯交替闪烁伴微弱火花'; api.audioHint = 'breaker_arc_flicker'; }
           } else {
             if (api.clickCount <= 3) {
-              api.state = 'tripping'; bbTripT = 0.42; itMainSw.setValue(1); bbSpark.burst(1.25);
+              api.state = 'tripping'; bbTripT = 0.42; HKP.tweenInteractable(itMainSw, 1, { duration: 0.45 }); bbSpark.burst(1.25);
               api.statusText = `T3 线路短路（${api.clickCount}/3 次）：合闸爆火花并自动弹回跳闸！`;
               api.audioHint = 'breaker_short_trip';
             } else {
-              api.state = 'blown'; itMainSw.setValue(itMainSw.value > 0.5 ? 0 : 1);
+              api.state = 'blown'; HKP.tweenInteractable(itMainSw, itMainSw.value > 0.5 ? 0 : 1, { duration: 0.45 });
               api.statusText = '主保险已彻底熔断：再合闸无火花仅空扳机械动作';
               api.audioHint = 'breaker_dry_clack';
             }
@@ -39861,7 +39899,7 @@ float hkCanopyNoise(vec3 p) {
           else if (api.state === 'tripping') {
             bbTripT -= dt;
             bbRedLed.emissiveIntensity = 2.0;
-            if (bbTripT <= 0) { itMainSw.setValue(0); bbRedLed.emissiveIntensity = 0; api.state = 'tripped'; }
+            if (bbTripT <= 0) { HKP.tweenInteractable(itMainSw, 0, { duration: 0.45 }); bbRedLed.emissiveIntensity = 0; api.state = 'tripped'; }
           } else { bbGrnLed.emissiveIntensity = 0; bbRedLed.emissiveIntensity = 0; }
         }
       });
@@ -39989,7 +40027,7 @@ float hkCanopyNoise(vec3 p) {
         initialStatus: tier <= 1 ? '正常通电计量（铝盘匀速旋转）' : (tier === 2 ? 'T2 铝盘卡滞慢转（点击敲击可加速）' : 'T3 断电停表（铝盘静止）'),
         onTrigger(api) {
           mbTap = 0.22;
-          if (itMtrDoor.value < 0.4) itMtrDoor.setValue(0.85);
+          if (itMtrDoor.value < 0.4) HKP.tweenInteractable(itMtrDoor, 0.85, { duration: 0.55 });
           if (tier <= 1) { mbBoost = 2.0; api.statusText = '负载波动：铝盘短暂提速计量'; api.audioHint = 'meter_hum_tap'; }
           else if (tier === 2) { mbBoost = 2.6; api.statusText = `敲击表箱（第 ${api.clickCount} 次）：卡滞铝盘顺转数圈后再次变慢`; api.audioHint = 'meter_tap_spin'; }
           else { api.statusText = `T3 断电停表：敲击仅表箱微震，铝盘静止（第 ${api.clickCount} 次）`; api.audioHint = 'meter_dead_knock'; }
@@ -43460,8 +43498,9 @@ float hkCanopyNoise(vec3 p) {
       candles.forEach((cObj, ci) => {
         const cs = candleSpecs[ci];
         colliders.push({ type: 'cylinder', tag: 'pickup', a: [cs.x, 0.42, cs.z], b: [cs.x, 0.52, cs.z], radius: 0.038, radialSegs: 10 });
-        if (cObj && cObj.root) {
-          root.userData.pickupables.push({ id: `jizo_candle_${ci}`, label: '石台供烛', mesh: cObj.root, partKey: 'detail', action: 'pickup', supportedActions: ['pickup', 'inspect', 'return'] });
+        const candleMesh = cObj && (cObj.group || cObj.root);
+        if (candleMesh) {
+          root.userData.pickupables.push({ id: `jizo_candle_${ci}`, label: '石台供烛', mesh: candleMesh, partKey: 'detail', action: 'pickup', supportedActions: ['pickup', 'inspect', 'return'] });
         }
       });
       colliders.push(
@@ -43484,6 +43523,11 @@ float hkCanopyNoise(vec3 p) {
 
     _psTag(statueG, 'statue');
     _psTag(detailG, 'detail');
+    // 供烛子件独立 interactTag='candle'，校准 quickButtons 物理点击路由（Class B）
+    candles.forEach((cObj) => {
+      const cg = cObj && (cObj.group || cObj.root);
+      if (cg) cg.traverse((o) => { if (o.isMesh) o.userData.interactTag = 'candle'; });
+    });
 
     const quickButtons = variant === 'komainuFox'
       ? [{ label: '🙏 参拜狛狐', tag: 'statue' }, { label: '🎐 微风拂围兜', tag: 'detail' }]
@@ -45765,6 +45809,209 @@ float hkCanopyNoise(vec3 p) {
   // =========================================================================
   // 7) buildUwabakiShoes — 高精日式校园室内鞋（上履き · hkPortable）
   // =========================================================================
+  function _uwbCurveSample(pts, t) {
+    const tt = Math.max(0, Math.min(1, t));
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i], b = pts[i + 1];
+      if (tt <= b[0] || i === pts.length - 2) {
+        const span = Math.max(1e-6, b[0] - a[0]);
+        const u = Math.max(0, Math.min(1, (tt - a[0]) / span));
+        const s = u * u * (3 - 2 * u);
+        return a[1] + (b[1] - a[1]) * s;
+      }
+    }
+    return pts[pts.length - 1][1];
+  }
+  function _makeUwbCanvasTex(seed, tier) {
+    const c = document.createElement('canvas'); c.width = 256; c.height = 256;
+    const g = c.getContext('2d'); const r = _slRng(seed * 71 + tier * 193 + 17);
+    const base = tier === 0 ? '#f4f0e5' : tier === 1 ? '#ebe5d5' : tier === 2 ? '#ddd5c0' : '#c9c1ad';
+    g.fillStyle = base; g.fillRect(0, 0, 256, 256);
+    // 手绘帆布经纬编织纹（细密横竖织线）
+    for (let y = 0; y < 256; y += 4) {
+      g.fillStyle = y % 8 === 0 ? 'rgba(255,255,255,0.18)' : 'rgba(128,116,94,0.09)';
+      g.fillRect(0, y, 256, 1);
+    }
+    for (let x = 0; x < 256; x += 4) {
+      g.fillStyle = x % 8 === 0 ? 'rgba(255,255,255,0.12)' : 'rgba(128,116,94,0.07)';
+      g.fillRect(x, 0, 1, 256);
+    }
+    // 鞋头微旧化、鞋面折痕与手绘墨线
+    const creaseN = 4 + tier * 4;
+    for (let i = 0; i < creaseN; i++) {
+      const y0 = 40 + r() * 176;
+      g.strokeStyle = `rgba(112,101,82,${0.10 + tier * 0.035})`;
+      g.lineWidth = 0.8 + r() * 1.3;
+      g.beginPath();
+      g.moveTo(10 + r() * 70, y0);
+      g.quadraticCurveTo(128, y0 - 10 + r() * 22, 246 - r() * 60, y0 + 4);
+      g.stroke();
+    }
+    const scuffN = 4 + tier * 8;
+    for (let i = 0; i < scuffN; i++) {
+      const x = r() * 256, y = r() * 256;
+      const rx = 4 + r() * 12, ry = 2 + r() * 7;
+      g.fillStyle = r() > 0.45 ? `rgba(126,112,88,${0.10 + tier * 0.05})` : `rgba(98,86,67,${0.10 + tier * 0.05})`;
+      g.beginPath(); g.ellipse(x, y, rx, ry, r() * 2.2, 0, Math.PI * 2); g.fill();
+    }
+    // 鞋头折边缝线（扇贝状双排手缝线）
+    for (let i = 0; i < 26; i++) {
+      const x = 8 + i * 9.6;
+      g.strokeStyle = 'rgba(92,84,70,0.34)';
+      g.lineWidth = 1.2;
+      g.beginPath(); g.moveTo(x, 16); g.lineTo(x + 4.5, 26); g.stroke();
+    }
+    g.strokeStyle = 'rgba(84,76,62,0.42)'; g.lineWidth = 1.5;
+    g.strokeRect(4, 4, 248, 248);
+    const tex = new T.CanvasTexture(c); tex.colorSpace = T.SRGBColorSpace;
+    tex.wrapS = tex.wrapT = T.RepeatWrapping;
+    return tex;
+  }
+  function _makeUwbRubberTex(seed, tier, accentHex) {
+    const c = document.createElement('canvas'); c.width = 128; c.height = 128;
+    const g = c.getContext('2d'); const r = _slRng(seed * 43 + tier * 137 + accentHex);
+    const col = new T.Color(accentHex);
+    const hsl = {}; col.getHSL(hsl);
+    col.setHSL(hsl.h, Math.max(0, hsl.s - tier * 0.05), Math.max(0.12, hsl.l - tier * 0.045));
+    const grd = g.createLinearGradient(0, 128, 0, 0);
+    grd.addColorStop(0, '#' + col.clone().multiplyScalar(0.72).getHexString());
+    grd.addColorStop(0.55, '#' + col.getHexString());
+    grd.addColorStop(1, '#' + col.clone().multiplyScalar(1.12).getHexString());
+    g.fillStyle = grd; g.fillRect(0, 0, 128, 128);
+    // 手绘高光弧面与鞋头磨损擦痕
+    g.fillStyle = 'rgba(255,255,255,0.20)';
+    g.beginPath(); g.ellipse(62, 34, 30, 12, 0.15, 0, Math.PI * 2); g.fill();
+    for (let i = 0; i < 7 + tier * 8; i++) {
+      const x = r() * 128, y = r() * 128;
+      g.fillStyle = r() > 0.5 ? `rgba(244,236,220,${0.12 + tier * 0.05})` : `rgba(52,38,30,${0.10 + tier * 0.06})`;
+      g.beginPath(); g.ellipse(x, y, 3 + r() * 9, 1.5 + r() * 3.5, r() * 2, 0, Math.PI * 2); g.fill();
+    }
+    g.strokeStyle = 'rgba(60,44,36,0.35)'; g.lineWidth = 1;
+    for (let i = 0; i < 16; i++) { g.beginPath(); g.moveTo(r() * 128, r() * 128); g.lineTo(r() * 128, r() * 128); g.stroke(); }
+    const tex = new T.CanvasTexture(c); tex.colorSpace = T.SRGBColorSpace;
+    tex.wrapS = tex.wrapT = T.RepeatWrapping;
+    return tex;
+  }
+  function _makeUwbAccentTex(seed, tier, accentHex) {
+    const c = document.createElement('canvas'); c.width = 128; c.height = 128;
+    const g = c.getContext('2d'); const r = _slRng(seed * 59 + tier * 151 + accentHex);
+    const col = new T.Color(accentHex);
+    const hsl = {}; col.getHSL(hsl);
+    col.setHSL(hsl.h, Math.max(0, hsl.s - tier * 0.04), Math.max(0.16, hsl.l - tier * 0.04));
+    g.fillStyle = '#' + col.getHexString(); g.fillRect(0, 0, 128, 128);
+    // 松紧带纵向罗纹
+    for (let x = 0; x < 128; x += 5) {
+      g.fillStyle = x % 10 === 0 ? 'rgba(255,255,255,0.16)' : 'rgba(30,16,14,0.16)';
+      g.fillRect(x, 0, 1.6, 128);
+    }
+    // 上下包边缝线
+    g.strokeStyle = 'rgba(250,240,224,0.52)'; g.lineWidth = 2;
+    g.beginPath(); g.moveTo(0, 12); g.lineTo(128, 12); g.stroke();
+    g.beginPath(); g.moveTo(0, 116); g.lineTo(128, 116); g.stroke();
+    for (let i = 0; i < 12 + tier * 5; i++) {
+      g.fillStyle = `rgba(222,208,186,${0.12 + tier * 0.04})`;
+      g.beginPath(); g.ellipse(r() * 128, r() * 128, 2 + r() * 6, 1 + r() * 3, r() * 2, 0, Math.PI * 2); g.fill();
+    }
+    const tex = new T.CanvasTexture(c); tex.colorSpace = T.SRGBColorSpace;
+    tex.wrapS = tex.wrapT = T.RepeatWrapping;
+    return tex;
+  }
+  function _makeUwbSoleTex(seed, tier) {
+    const c = document.createElement('canvas'); c.width = 256; c.height = 256;
+    const g = c.getContext('2d'); const r = _slRng(seed * 67 + tier * 181 + 29);
+    const base = tier === 0 ? '#cdc4af' : tier === 1 ? '#bdb49e' : tier === 2 ? '#a89f8a' : '#938b78';
+    g.fillStyle = base; g.fillRect(0, 0, 256, 256);
+    // 防滑菱格纹路（斜向交叉菱形凸纹 + 细颗粒点）
+    g.strokeStyle = 'rgba(58,52,42,0.48)'; g.lineWidth = 3;
+    for (let k = -256; k < 512; k += 22) {
+      g.beginPath(); g.moveTo(k, 0); g.lineTo(k + 256, 256); g.stroke();
+      g.beginPath(); g.moveTo(k, 256); g.lineTo(k + 256, 0); g.stroke();
+    }
+    g.strokeStyle = 'rgba(255,250,236,0.22)'; g.lineWidth = 1;
+    for (let k = -246; k < 512; k += 22) {
+      g.beginPath(); g.moveTo(k, 0); g.lineTo(k + 250, 250); g.stroke();
+    }
+    for (let i = 0; i < 90 + tier * 90; i++) {
+      g.fillStyle = `rgba(66,60,48,${0.10 + r() * 0.12})`;
+      g.fillRect(r() * 256, r() * 256, 1 + r() * 2, 1 + r() * 2);
+    }
+    // 鞋底侧墙手绘细线与泥渍
+    g.strokeStyle = 'rgba(70,62,50,0.36)'; g.lineWidth = 2;
+    g.beginPath(); g.moveTo(0, 10); g.lineTo(256, 10); g.stroke();
+    for (let i = 0; i < 8 + tier * 10; i++) {
+      g.fillStyle = `rgba(112,94,66,${0.12 + tier * 0.05})`;
+      g.beginPath(); g.ellipse(r() * 256, 190 + r() * 66, 8 + r() * 18, 3 + r() * 6, r(), 0, Math.PI * 2); g.fill();
+    }
+    const tex = new T.CanvasTexture(c); tex.colorSpace = T.SRGBColorSpace;
+    tex.wrapS = tex.wrapT = T.RepeatWrapping;
+    tex.repeat.set(3, 3);
+    return tex;
+  }
+  function _makeUwbInsoleTex(seed, tier) {
+    const c = document.createElement('canvas'); c.width = 128; c.height = 256;
+    const g = c.getContext('2d'); const r = _slRng(seed * 73 + tier * 167 + 41);
+    const grd = g.createLinearGradient(0, 0, 0, 256);
+    grd.addColorStop(0, tier >= 2 ? '#b9ad92' : '#e7dfc9');
+    grd.addColorStop(1, tier >= 2 ? '#93876f' : '#d3c8ae');
+    g.fillStyle = grd; g.fillRect(0, 0, 128, 256);
+    // 鞋垫压痕轮廓与印刷尺码
+    g.strokeStyle = 'rgba(84,70,52,0.42)'; g.lineWidth = 4;
+    g.beginPath(); g.ellipse(64, 132, 38, 96, 0, 0, Math.PI * 2); g.stroke();
+    g.fillStyle = 'rgba(62,52,38,0.62)'; g.font = 'bold 24px serif'; g.textAlign = 'center';
+    g.fillText('23.5', 64, 122);
+    g.font = 'bold 13px serif'; g.fillText('上履き', 64, 150);
+    g.fillStyle = 'rgba(170,64,48,0.55)'; g.fillRect(38, 92, 52, 4);
+    for (let i = 0; i < 12 + tier * 14; i++) {
+      g.fillStyle = `rgba(88,76,56,${0.10 + r() * 0.10})`;
+      g.beginPath(); g.ellipse(r() * 128, r() * 256, 4 + r() * 12, 2 + r() * 6, r(), 0, Math.PI * 2); g.fill();
+    }
+    const tex = new T.CanvasTexture(c); tex.colorSpace = T.SRGBColorSpace;
+    return tex;
+  }
+  function _uwbGridGeo(nI, nJ, posFn, uvFn) {
+    const positions = new Float32Array((nI + 1) * (nJ + 1) * 3);
+    const uvs = new Float32Array((nI + 1) * (nJ + 1) * 2);
+    let pi = 0, ui = 0;
+    for (let i = 0; i <= nI; i++) {
+      for (let j = 0; j <= nJ; j++) {
+        const u = i / nI, v = j / nJ;
+        const p = posFn(u, v);
+        positions[pi++] = p[0]; positions[pi++] = p[1]; positions[pi++] = p[2];
+        const uv = uvFn ? uvFn(u, v) : [u, v];
+        uvs[ui++] = uv[0]; uvs[ui++] = uv[1];
+      }
+    }
+    const indices = [];
+    for (let i = 0; i < nI; i++) {
+      for (let j = 0; j < nJ; j++) {
+        const a = i * (nJ + 1) + j;
+        const b = (i + 1) * (nJ + 1) + j;
+        const c = (i + 1) * (nJ + 1) + j + 1;
+        const d = i * (nJ + 1) + j + 1;
+        indices.push(a, b, c, a, c, d);
+      }
+    }
+    const geo = new T.BufferGeometry();
+    geo.setAttribute('position', new T.BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new T.BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return geo;
+  }
+  function _uwbExtrudeFoot(shape, depth, bevel) {
+    const geo = new T.ExtrudeGeometry(shape, {
+      depth,
+      bevelEnabled: bevel > 0,
+      bevelThickness: bevel,
+      bevelSize: bevel,
+      bevelSegments: 2,
+      curveSegments: 4,
+    });
+    geo.rotateX(Math.PI / 2);
+    geo.computeBoundingBox();
+    if (geo.boundingBox) geo.translate(0, -geo.boundingBox.min.y, 0);
+    return geo;
+  }
   function buildUwabakiShoes(parent, opts = {}) {
     const seed = opts.seed ?? 711;
     const weathering = opts.weathering ?? 0.45;
@@ -45781,62 +46028,247 @@ float hkCanopyNoise(vec3 p) {
     const strapG = group(root, 0, 0, 0, 'strap');
 
     const toeHex = variant === 'blueToe' ? 0x3b678f : 0xb83c34;
-    const canvasMat = toon(tier >= 2 ? 0xe0d9c6 : 0xf2eee4, { paint: 'rough', noSnow: true });
-    const soleMat = toon(tier >= 2 ? 0xa89f8c : 0xc4bca8, { paint: 'rough', noSnow: true });
-    const accentMat = toon(toeHex, { paint: 'rough', noSnow: true });
-    const innerMat = toon(0x2a2d32, { paint: 'rough', noSnow: true });
+    const zBack = -0.112, zFront = 0.114, zLen = zFront - zBack;
+    const baseY = 0.022;
+    const wallT = 0.0036;
+    const widthPts = [[0, 0.026], [0.08, 0.033], [0.25, 0.037], [0.48, 0.043], [0.68, 0.047], [0.84, 0.046], [0.94, 0.038], [1, 0.017]];
+    const wallHpts = [[0, 0.050], [0.10, 0.070], [0.22, 0.080], [0.38, 0.078], [0.50, 0.062], [0.62, 0.056]];
+    const vampHpts = [[0.48, 0.047], [0.62, 0.044], [0.76, 0.040], [0.88, 0.034], [0.96, 0.024], [1, 0.0025]];
+    const wAt = (t) => _uwbCurveSample(widthPts, t);
+    const zAt = (t) => zBack + zLen * t;
 
-    const shoeShape = new T.Shape();
-    shoeShape.moveTo(-0.030, -0.095);
-    shoeShape.quadraticCurveTo(0.0, -0.106, 0.030, -0.095);
-    shoeShape.bezierCurveTo(0.036, -0.055, 0.033, 0.005, 0.039, 0.048);
-    shoeShape.quadraticCurveTo(0.041, 0.095, 0.0, 0.104);
-    shoeShape.quadraticCurveTo(-0.041, 0.095, -0.039, 0.048);
-    shoeShape.bezierCurveTo(-0.033, 0.005, -0.036, -0.055, -0.030, -0.095);
+    const canvasMat = HKP.makeToonMat({ map: _makeUwbCanvasTex(seed, tier), color: 0xffffff, side: T.DoubleSide, noSnow: true });
+    const canvasInMat = HKP.makeToonMat({ map: _makeUwbCanvasTex(seed + 7, tier), color: tier >= 2 ? 0xcfc6b2 : 0xd9d2c0, side: T.DoubleSide, noSnow: true });
+    const rubberMat = HKP.makeToonMat({ map: _makeUwbRubberTex(seed + 13, tier, toeHex), color: 0xffffff, side: T.DoubleSide, noSnow: true });
+    const accentMat = HKP.makeToonMat({ map: _makeUwbAccentTex(seed + 19, tier, toeHex), color: 0xffffff, side: T.DoubleSide, noSnow: true });
+    const soleMat = HKP.makeToonMat({ map: _makeUwbSoleTex(seed + 23, tier), color: 0xffffff, noSnow: true });
+    const insoleMat = HKP.makeToonMat({ map: _makeUwbInsoleTex(seed + 29, tier), color: 0xffffff, noSnow: true });
+    const innerDarkMat = toon(tier >= 2 ? 0x6c6253 : 0x7a7062, { paint: 'rough', noSnow: true });
+    const stitchMat = toon(0xd8ceb8, { paint: 'rough', noSnow: true });
+    const inkMat = lineInk;
 
-    const soleGeo = new T.ExtrudeGeometry(shoeShape, { depth: 0.011, bevelEnabled: true, bevelThickness: 0.002, bevelSize: 0.002, bevelSegments: 2 });
-    soleGeo.rotateX(Math.PI / 2);
-    const soleM = mesh(soleGeo, soleMat, soleG, true, true);
-    soleM.position.y = 0.013;
-    outline(soleM, lineInk, 34);
-    const foxGeo = new T.ExtrudeGeometry(shoeShape, { depth: 0.006, bevelEnabled: false });
-    foxGeo.rotateX(Math.PI / 2);
-    const foxM = mesh(foxGeo, accentMat, soleG, false, false);
-    foxM.position.y = 0.018;
-    foxM.scale.set(1.02, 1.0, 1.02);
+    const labelTex = imageTexture(128, 48, (g, w, h) => {
+      g.fillStyle = tier >= 2 ? '#ddd4be' : '#f7f2e4'; g.fillRect(0, 0, w, h);
+      g.strokeStyle = '#' + new T.Color(toeHex).getHexString(); g.lineWidth = 4; g.strokeRect(3, 3, w - 6, h - 6);
+      g.fillStyle = '#3b3832'; g.font = 'bold 26px serif'; g.textAlign = 'center';
+      g.fillText('上履き', w * 0.5, 33);
+    });
+    labelTex.colorSpace = T.SRGBColorSpace;
+    const labelMat = HKP.makeToonMat({ map: labelTex, color: 0xffffff, noSnow: true });
 
-    const vampGeo = new T.ExtrudeGeometry(shoeShape, { depth: 0.028, bevelEnabled: true, bevelThickness: 0.004, bevelSize: 0.003, bevelSegments: 2 });
-    vampGeo.rotateX(Math.PI / 2);
-    const vampM = mesh(vampGeo, canvasMat, upperG, true, true);
-    vampM.position.y = 0.042;
-    vampM.scale.set(0.94, 1.0, 0.94);
-    outline(vampM, lineInk, 34);
+    const shoeMeshes = { L: [], R: [] };
+    const colliders = [];
+    function addTo(parentG, geo, mat, side, outlineIt) {
+      const m = mesh(geo, mat, parentG, true, true);
+      if (outlineIt) outline(m, inkMat, 38);
+      if (side && shoeMeshes[side]) shoeMeshes[side].push(m);
+      return m;
+    }
+    function buildFootprintShape(scale) {
+      const shape = new T.Shape();
+      const N = 26;
+      const pts = [];
+      for (let i = 0; i <= N; i++) {
+        const t = i / N;
+        pts.push([wAt(t) * scale, zAt(t)]);
+      }
+      for (let i = N; i >= 0; i--) {
+        const t = i / N;
+        pts.push([-wAt(t) * scale, zAt(t)]);
+      }
+      shape.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) shape.lineTo(pts[i][0], pts[i][1]);
+      shape.closePath();
+      return shape;
+    }
+    function buildSingleShoe(side, px, pz, ry) {
+      const soleP = group(soleG, px, 0, pz, `uwabaki_sole_${side}`); soleP.rotation.y = ry;
+      const upperP = group(upperG, px, 0, pz, `uwabaki_upper_${side}`); upperP.rotation.y = ry;
+      const strapP = group(strapG, px, 0, pz, `uwabaki_strap_${side}`); strapP.rotation.y = ry;
 
-    const toeCap = mesh(new T.SphereGeometry(0.036, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), accentMat, upperG, true, true);
-    toeCap.scale.set(1.02, 0.82, 1.22);
-    toeCap.position.set(0, 0.018, 0.058);
-    outline(toeCap, lineInk, 36);
+      // 1) 薄橡胶鞋底（防滑菱格纹路贴图）+ 轻质包边中底
+      const outSoleGeo = _uwbExtrudeFoot(buildFootprintShape(1.0), 0.011, 0.0016);
+      const outSole = addTo(soleP, outSoleGeo, soleMat, side, true);
+      outSole.position.y = 0;
+      const midSoleGeo = _uwbExtrudeFoot(buildFootprintShape(1.028), 0.0055, 0.0012);
+      const midSole = addTo(soleP, midSoleGeo, canvasInMat, side, true);
+      midSole.position.y = 0.0135;
+      // 前掌橡胶防滑包边条（沿鞋底外缘手绘旧化色）
+      const foxing = addTo(soleP, _uwbExtrudeFoot(buildFootprintShape(1.036), 0.0022, 0), rubberMat, side, false);
+      foxing.position.y = 0.0128;
 
-    const cav = mesh(new T.CylinderGeometry(0.025, 0.022, 0.016, 12), innerMat, upperG, false, false);
-    cav.scale.set(1.0, 1.0, 1.85);
-    cav.position.set(0, 0.042, -0.028);
+      // 2) 真开口鞋腔：鞋垫（印刷尺码）+ 内里内衬
+      const insoleShape = buildFootprintShape(0.9);
+      const insole = addTo(upperP, _uwbExtrudeFoot(insoleShape, 0.0022, 0), insoleMat, side, false);
+      insole.position.y = baseY - 0.0022;
+      const insoleSideL = addTo(upperP, _uwbExtrudeFoot(buildFootprintShape(0.9), 0.0045, 0), innerDarkMat, side, false);
+      insoleSideL.position.y = baseY - 0.0065;
 
-    const strapCurve = new T.CatmullRomCurve3([
-      new T.Vector3(-0.035, 0.030, 0.022),
-      new T.Vector3(-0.022, 0.049, 0.026),
-      new T.Vector3( 0.000, 0.054, 0.028),
-      new T.Vector3( 0.022, 0.049, 0.026),
-      new T.Vector3( 0.035, 0.030, 0.022),
-    ]);
-    const strapM = mesh(new T.TubeGeometry(strapCurve, 12, 0.0065, 6, false), accentMat, strapG, true, false);
-    strapM.scale.set(1.0, 0.55, 1.45);
-    outline(strapM, lineInk, 36);
-    const tabM = box(strapG, accentMat, 0, 0.046, -0.095, 0.014, 0.024, 0.008, false);
-    tabM.rotation.x = -0.22;
+      // 3) 立体弧形白色帆布鞋面：前掌封闭鞋头楦 + 真实中空后帮围壁（左右墙 + 后跟弧墙）
+      const tVampStart = (0.004 - zBack) / zLen;
+      const vampPosOuter = (u, v) => {
+        const t = tVampStart + (0.995 - tVampStart) * v;
+        const w = wAt(t) * 0.985, h = _uwbCurveSample(vampHpts, t);
+        const th = Math.PI * u;
+        return [w * Math.cos(th), baseY + h * Math.sin(th), zAt(t)];
+      };
+      const vampGeo = _uwbGridGeo(16, 14, vampPosOuter, (u, v) => [u * 2.0, v * 1.4]);
+      const vamp = addTo(upperP, vampGeo, canvasMat, side, true);
+      // 内里衬面（真鞋腔厚壁）
+      const vampPosInner = (u, v) => {
+        const t = tVampStart + (0.94 - tVampStart) * v;
+        const w = Math.max(0.004, wAt(t) * 0.985 - wallT), h = Math.max(0.003, _uwbCurveSample(vampHpts, t) - wallT);
+        const th = Math.PI * u;
+        return [w * Math.cos(th), baseY + h * Math.sin(th), zAt(t)];
+      };
+      addTo(upperP, _uwbGridGeo(14, 12, vampPosInner, (u, v) => [u * 2.0, v * 1.4]), canvasInMat, side, false);
 
-    const colliders = [
-      { id: 'uwabaki_body', shape: 'obb', kind: 'solid', center: [0, 0.028, 0], size: [0.084, 0.056, 0.210] }
-    ];
+      const tWallEnd = 0.58;
+      const zWallEnd = zAt(tWallEnd);
+      for (const sign of [-1, 1]) {
+        const wallPos = (u, v) => {
+          // u: 沿鞋长, v: 沿墙高
+          const t = tWallEnd * u;
+          const w = wAt(t), H = _uwbCurveSample(wallHpts, t);
+          const xMag = w * (1 - 0.10 * v * v) + 0.0025 * Math.sin(Math.PI * v);
+          return [sign * xMag, baseY + H * v, zBack + (zWallEnd - zBack) * u];
+        };
+        const wallOuter = addTo(upperP, _uwbGridGeo(12, 10, wallPos, (u, v) => [u * 1.6, v * 1.3]), canvasMat, side, true);
+        const wallInnerPos = (u, v) => {
+          const t = tWallEnd * u;
+          const w = Math.max(0.004, wAt(t) * (1 - 0.10 * v * v) - wallT);
+          const H = Math.max(0.006, _uwbCurveSample(wallHpts, t) - wallT);
+          return [sign * w, baseY + H * v, zBack + (zWallEnd - zBack) * u];
+        };
+        addTo(upperP, _uwbGridGeo(12, 9, wallInnerPos, (u, v) => [u * 1.6, v * 1.3]), canvasInMat, side, false);
+      }
+      // 后跟弧形包覆墙（与侧墙圆滑相接，真双面壁厚）
+      const w0 = wAt(0), H0 = _uwbCurveSample(wallHpts, 0);
+      const backPos = (u, v) => {
+        const vv = u * 2 - 1;
+        const x = w0 * vv * (1 - 0.08 * v * v);
+        const z = zBack - 0.011 * (1 - vv * vv);
+        return [x, baseY + H0 * v * (0.94 + 0.06 * (1 - vv * vv)), z];
+      };
+      addTo(upperP, _uwbGridGeo(10, 9, backPos, (u, v) => [u * 1.2, v * 1.1]), canvasMat, side, true);
+      const backInnerPos = (u, v) => {
+        const vv = u * 2 - 1;
+        const x = Math.max(-0.004, w0 - wallT) * vv * (1 - 0.08 * v * v);
+        const z = zBack - 0.011 * (1 - vv * vv) + wallT;
+        return [x, baseY + Math.max(0.006, H0 - wallT) * v * (0.94 + 0.06 * (1 - vv * vv)), z];
+      };
+      addTo(upperP, _uwbGridGeo(9, 8, backInnerPos, (u, v) => [u * 1.2, v * 1.1]), canvasInMat, side, false);
+
+      // 4) 标志性微翘圆润彩色橡胶包头（覆盖鞋头 20%，与帆布鞋面自然错层 1.8mm）
+      const toeStartT = 0.805;
+      const toePos = (u, v) => {
+        const t = toeStartT + (0.999 - toeStartT) * v;
+        const w = wAt(t) * 0.985 + 0.0018, h = _uwbCurveSample(vampHpts, t) + 0.0016;
+        const th = Math.PI * u;
+        return [w * Math.cos(th), baseY + Math.max(0.003, h) * Math.sin(th), zAt(t)];
+      };
+      const toeCap = addTo(upperP, _uwbGridGeo(8, 14, toePos, (u, v) => [u * 1.3, v * 0.9]), rubberMat, side, true);
+      // 圆润鞋尖封闭鼻头 + 微翘橡胶包头前沿
+      const nose = addTo(upperP, new T.SphereGeometry(0.018, 14, 10), rubberMat, side, true);
+      nose.scale.set(1.0, 0.72, 0.74);
+      nose.position.set(0, baseY + 0.012, zFront - 0.001);
+      // 包头弧形缝线压条（手绘帆布折痕）
+      const toeSeamPts = [];
+      for (let k = 0; k <= 8; k++) {
+        const th = 0.10 * Math.PI + (0.80 * Math.PI) * (k / 8);
+        const t = toeStartT;
+        const w = wAt(t) * 0.985 + 0.0012, h = _uwbCurveSample(vampHpts, t) + 0.0010;
+        toeSeamPts.push([w * Math.cos(th), baseY + h * Math.sin(th), zAt(t)]);
+      }
+      curve(upperP, stitchMat, toeSeamPts, 0.0018, 12, 5);
+
+      // 5) 真开口护口滚边：左右墙沿 + 后跟顶沿 + 鞋舌前沿弧线
+      const rimPtsL = [], rimPtsR = [];
+      for (let k = 0; k <= 10; k++) {
+        const t = tWallEnd * (k / 10);
+        const w = wAt(t) * 0.90 + 0.0025 * Math.sin(Math.PI);
+        const H = _uwbCurveSample(wallHpts, t) - 0.001;
+        rimPtsL.push([-(wAt(t) * 0.90), baseY + H, zBack + (zWallEnd - zBack) * (k / 10)]);
+        rimPtsR.push([ (wAt(t) * 0.90), baseY + H, zBack + (zWallEnd - zBack) * (k / 10)]);
+      }
+      curve(strapP, canvasMat, rimPtsL, 0.0032, 16, 6);
+      curve(strapP, canvasMat, rimPtsR, 0.0032, 16, 6);
+      const heelRimPts = [];
+      for (let k = 0; k <= 8; k++) {
+        const vv = -1 + 2 * (k / 8);
+        heelRimPts.push([w0 * vv * 0.92, baseY + H0 * (0.94 + 0.06 * (1 - vv * vv)) - 0.001, zBack - 0.011 * (1 - vv * vv) + 0.001]);
+      }
+      curve(strapP, canvasMat, heelRimPts, 0.0030, 12, 6);
+      const vampRimPts = [];
+      for (let k = 0; k <= 8; k++) {
+        const th = 0.16 * Math.PI + 0.68 * Math.PI * (k / 8);
+        const t = tVampStart + 0.01;
+        const w = wAt(t) * 0.985, h = _uwbCurveSample(vampHpts, t);
+        vampRimPts.push([w * Math.cos(th), baseY + h * Math.sin(th) + 0.001, zAt(t) + 0.003]);
+      }
+      curve(strapP, stitchMat, vampRimPts, 0.0026, 12, 6);
+
+      // 6) 标志性彩色松紧跨带（横跨脚背的弧形织带 + 中央手绘「上履き」布标）
+      const zStrap = 0.031;
+      const tStrap = (zStrap - zBack) / zLen;
+      const wS = wAt(tStrap) * 0.985, hS = _uwbCurveSample(vampHpts, tStrap);
+      const strapPos = (u, v) => {
+        const th = (0.08 + 0.84 * u) * Math.PI;
+        const ang = Math.PI - th; // 左右翻转保持对称
+        const halfW = 0.011;
+        const z = zStrap + (v - 0.5) * 2 * halfW;
+        const tt = (z - zBack) / zLen;
+        const w = wAt(tt) * 0.985 + 0.0042, h = _uwbCurveSample(vampHpts, tt) + 0.0038;
+        const thh = Math.PI * u;
+        return [w * Math.cos(thh), baseY + Math.max(0.004, h) * Math.sin(thh) + 0.0018, z];
+      };
+      const strapGeo = _uwbGridGeo(18, 4, strapPos, (u, v) => [u * 2, v]);
+      addTo(strapP, strapGeo, accentMat, side, true);
+      const label = addTo(strapP, new T.PlaneGeometry(0.034, 0.013), labelMat, side, false);
+      label.position.set(0, baseY + hS + 0.0068, zStrap);
+      label.rotation.x = -Math.PI / 2;
+      label.rotation.z = 0.0;
+
+      // 7) 后跟提耳拉环 + 鞋跟加固贴片
+      const heelTopY = baseY + H0;
+      const heelLoopPts = [
+        [-0.010, heelTopY - 0.004, zBack - 0.006],
+        [-0.012, heelTopY + 0.022, zBack - 0.012],
+        [0.0, heelTopY + 0.031, zBack - 0.017],
+        [0.012, heelTopY + 0.022, zBack - 0.012],
+        [0.010, heelTopY - 0.004, zBack - 0.006],
+      ];
+      curve(strapP, accentMat, heelLoopPts, 0.0032, 14, 6);
+      const heelTab = addTo(strapP, new T.BoxGeometry(0.026, 0.022, 0.004), accentMat, side, true);
+      heelTab.position.set(0, heelTopY - 0.012, zBack - 0.009);
+      const heelTab2 = addTo(upperP, new T.CylinderGeometry(0.004, 0.004, 0.001, 8), stitchMat, side, false);
+      heelTab2.rotation.x = Math.PI / 2;
+      heelTab2.position.set(0, heelTopY - 0.012, zBack - 0.0115);
+
+      // 8) 鞋底缝隙压线（鞋头/后跟双针）
+      for (const sx of [-0.038, 0.038]) {
+        const seam = addTo(soleP, new T.BoxGeometry(0.012, 0.0018, 0.006), stitchMat, side, false);
+        seam.position.set(sx, 0.0205, 0.08);
+      }
+    }
+
+    buildSingleShoe('L', -0.052, 0.008, -0.13);
+    buildSingleShoe('R', 0.052, -0.010, 0.155);
+
+    // 9) 紧贴每只鞋真实几何包络的独立 OBB 碰撞体（左右鞋不共用，防穿模）
+    root.updateMatrixWorld(true);
+    for (const side of ['L', 'R']) {
+      const box = new T.Box3();
+      for (const m of shoeMeshes[side]) box.expandByObject(m);
+      if (!box.isEmpty()) {
+        colliders.push({
+          id: `uwabaki_shoe_${side}`,
+          shape: 'obb',
+          kind: 'solid',
+          box: [box.min.x, box.max.x, box.min.y, box.max.y, box.min.z, box.max.z],
+        });
+      }
+    }
     HKP.bindColliders(root, colliders);
     _slTag(root, 'uwabakiShoes', variant, tier, { seed, weathering, portable: true });
     return HKP.finalizeProp(root, { sole: soleG, upper: upperG, strap: strapG }, 'station_campus/uwabakiShoes', seed, weathering);
@@ -45853,124 +46285,539 @@ float hkCanopyNoise(vec3 p) {
     const root = HKP.createPropRoot(parent, opts, opts.name || '体育用具箱');
     root.userData.noMerge = true;
 
+    const W = 0.58, D = 0.32;
+    const FOOT_H = 0.035, BOT_T = 0.040, WALL_T = 0.045;
+    const FLOOR_Y = FOOT_H + BOT_T;
+    const TOP_Y = 0.620;
+    const LID_Y = 0.615;
+    const INNER_FLOOR_Y = FLOOR_Y + 0.006;
+
+    // 真实 5 壁中空厚木箱碰撞（底板 + 前后左右 4 厚壁，顶口全开）
+    const colliders = [
+      ...HKP.colliderHollowBox('chest_hull', -W, W, 0.0, TOP_Y, -D, D, { wallT: WALL_T, bottomT: FLOOR_Y, openTop: true }),
+    ];
+
     const hullG = group(root, 0, 0, 0, 'hull');
     const hardwareG = group(root, 0, 0, 0, 'hardware');
     const contentsG = group(root, 0, 0, 0, 'contents');
-    const lidPivot = group(root, 0, 0.70, -0.32, 'lid');
+    const lidPivot = group(root, 0, LID_Y, -D, 'lid');
     lidPivot.userData.noMerge = true;
 
-    const woodDark = HKP.makeToonMat({ map: _slWoodTex(seed + 1, tier, 0x563c27, true), color: 0xffffff });
-    const woodMid  = HKP.makeToonMat({ map: _slWoodTex(seed + 5, tier, 0x875f3c, true), color: 0xffffff });
-    const woodLite = HKP.makeToonMat({ map: _slWoodTex(seed + 9, tier, 0xa2774c, false), color: 0xffffff });
-    const innerMat = toon(0x4a3826, { paint: 'rough', noSnow: true });
-    const ironDark = HKP.makeToonMat({ map: _slMetalTex(seed + 13, tier, 0x2d3236), color: 0xffffff });
-    const rustMat  = HKP.makeToonMat({ map: _slMetalTex(seed + 17, Math.min(3, tier + 1), 0x8a482c), color: 0xffffff });
-    const redMat   = toon(0xb84238, { paint: 'rough', noSnow: true });
-    const blueMat  = toon(0x3f698c, { paint: 'rough', noSnow: true });
-    const creamMat = toon(0xefe8d4, { paint: 'rough', noSnow: true });
-    const yelMat   = toon(0xdcb448, { paint: 'rough', noSnow: true });
+    const woodPlankMats = [
+      HKP.makeToonMat({ map: _slWoodTex(seed + 1, tier, 0x7a5636, false), color: 0xffffff }),
+      HKP.makeToonMat({ map: _slWoodTex(seed + 5, tier, 0x6c4a2e, false), color: 0xffffff }),
+      HKP.makeToonMat({ map: _slWoodTex(seed + 9, tier, 0x87603d, false), color: 0xffffff }),
+      HKP.makeToonMat({ map: _slWoodTex(seed + 13, tier, 0x735033, false), color: 0xffffff }),
+    ];
+    const woodDarkMat = HKP.makeToonMat({ map: _slWoodTex(seed + 17, tier, 0x4d3522, true), color: 0xffffff });
+    const woodTrimMat = HKP.makeToonMat({ map: _slWoodTex(seed + 21, tier, 0x9a7248, true), color: 0xffffff });
+    const innerWoodMat = HKP.makeToonMat({ map: _slWoodTex(seed + 25, tier, 0x5c412a, false), color: 0xffffff });
+    const ironDark = HKP.makeToonMat({ map: _slMetalTex(seed + 29, tier, 0x2c3135), color: 0xffffff });
+    const rustMat = HKP.makeToonMat({ map: _slMetalTex(seed + 33, Math.min(3, tier + 1), 0x8a482c), color: 0xffffff });
+    const innerFloorMat = HKP.makeToonMat({ map: _slWoodTex(seed + 37, tier, 0x6a4a2f, false), color: 0xffffff });
 
-    for (const fx of [-0.46, 0.46]) box(hullG, woodDark, fx, 0.035, 0, 0.09, 0.07, 0.64, true);
-    box(hullG, innerMat, 0, 0.085, 0, 1.10, 0.035, 0.60, true);
-    box(hullG, innerMat, 0, 0.38,  0.285, 1.08, 0.56, 0.022, false);
-    box(hullG, innerMat, 0, 0.38, -0.285, 1.08, 0.56, 0.022, false);
-    box(hullG, innerMat, -0.535, 0.38, 0, 0.022, 0.56, 0.58, false);
-    box(hullG, innerMat,  0.535, 0.38, 0, 0.022, 0.56, 0.58, false);
-    for (let r = 0; r < 4; r++) {
-      const py = 0.145 + r * 0.148;
-      const pm = r % 2 === 0 ? woodMid : woodLite;
-      const fP = box(hullG, pm, 0, py,  0.308, 1.12, 0.132, 0.028, true); outline(fP, lineInk, 38);
-      const bP = box(hullG, pm, 0, py, -0.308, 1.12, 0.132, 0.028, true); outline(bP, lineInk, 38);
-      const lP = box(hullG, pm, -0.556, py, 0, 0.028, 0.132, 0.62, true); outline(lP, lineInk, 38);
-      const rP = box(hullG, pm,  0.556, py, 0, 0.028, 0.132, 0.62, true); outline(rP, lineInk, 38);
+    // 1) 底部厚木板 + 四角防潮木垫脚
+    box(hullG, woodDarkMat, 0, FOOT_H * 0.5, 0, 2 * W - 0.14, FOOT_H, 2 * D - 0.14, true);
+    for (const fx of [-0.46, 0.46]) for (const fz of [-0.23, 0.23]) {
+      const foot = box(hullG, woodDarkMat, fx, FOOT_H * 0.5, fz, 0.13, FOOT_H, 0.12, true);
+      box(hullG, rustMat, fx, 0.012, fz + 0.061, 0.085, 0.010, 0.008, false);
+      void foot;
     }
-    for (const cx of [-0.56, 0.56]) for (const cz of [-0.31, 0.31]) {
-      const post = box(hardwareG, woodDark, cx, 0.38, cz, 0.068, 0.64, 0.068, true); outline(post, lineInk, 36);
-      box(hardwareG, ironDark, cx, 0.11, cz, 0.078, 0.06, 0.078, false);
-      box(hardwareG, ironDark, cx, 0.65, cz, 0.078, 0.06, 0.078, false);
-    }
-    box(hardwareG, rustMat, 0, 0.62, 0.335, 0.10, 0.14, 0.025, false);
-    box(hardwareG, ironDark, 0, 0.59, 0.352, 0.04, 0.05, 0.022, false);
-    for (const sx of [-0.59, 0.59]) {
-      box(hardwareG, ironDark, sx, 0.44, 0, 0.024, 0.06, 0.22, false);
-      cylinder(hardwareG, rustMat, [sx + Math.sign(sx) * 0.025, 0.42, -0.08], [sx + Math.sign(sx) * 0.025, 0.42, 0.08], 0.012, 6);
+    box(hullG, woodPlankMats[1], 0, FOOT_H + BOT_T * 0.5, 0, 2 * W - 0.012, BOT_T, 2 * D - 0.012, true);
+    // 内底四条厚实木底板（顶面 = INNER_FLOOR_Y）
+    for (let i = 0; i < 4; i++) {
+      const zc = -D + WALL_T + 0.062 + i * 0.132;
+      box(hullG, innerFloorMat, 0, FLOOR_Y + 0.003, zc, 2 * (W - WALL_T) - 0.01, 0.006, 0.122, true);
     }
 
-    for (const [cx, cz, cy] of [[-0.32, -0.10, 0.10], [-0.32, -0.10, 0.19]]) {
-      box(contentsG, redMat, cx, cy + 0.012, cz, 0.22, 0.024, 0.22, false);
-      const cn = mesh(new T.ConeGeometry(0.078, 0.28, 10), redMat, contentsG, true, false);
-      cn.position.set(cx, cy + 0.16, cz);
-      const st = mesh(new T.CylinderGeometry(0.036, 0.052, 0.06, 10), creamMat, contentsG, false, false);
-      st.position.set(cx, cy + 0.18, cz);
+    // 2) 四壁：水平厚木板拼缝 + 立柱框 + 上下压条
+    const wallRows = 4;
+    const rowH = (TOP_Y - FLOOR_Y - 0.03) / wallRows;
+    for (let r = 0; r < wallRows; r++) {
+      const yc = FLOOR_Y + 0.015 + rowH * (r + 0.5);
+      const mat = woodPlankMats[r % woodPlankMats.length];
+      const jitter = ((r * 37 + seed) % 5 - 2) * 0.002;
+      box(hullG, mat, 0, yc,  D - WALL_T * 0.5, 2 * W - 0.06, rowH - 0.006, WALL_T, true); // 前壁
+      box(hullG, mat, 0, yc, -D + WALL_T * 0.5, 2 * W - 0.06, rowH - 0.006, WALL_T, true); // 后壁
+      box(hullG, mat, -W + WALL_T * 0.5, yc, 0, WALL_T, rowH - 0.006, 2 * D - WALL_T * 1.4 + jitter, true); // 左壁
+      box(hullG, woodPlankMats[(r + 1) % woodPlankMats.length], W - WALL_T * 0.5, yc, 0, WALL_T, rowH - 0.006, 2 * D - WALL_T * 1.4 - jitter, true); // 右壁
     }
-    mesh(new T.SphereGeometry(0.128, 14, 10), toon(0xc8642c, { paint: 'rough' }), contentsG, true, false).position.set(0.02, 0.23, -0.06);
-    mesh(new T.SphereGeometry(0.115, 14, 10), creamMat, contentsG, true, false).position.set(-0.08, 0.22, 0.15);
-    for (const ry of [0.14, 0.185]) torus(contentsG, yelMat, 0.30, ry, -0.08, 0.11, 0.016, 14).rotation.x = Math.PI / 2;
-    cylinder(contentsG, woodLite, [0.22, 0.20, -0.18], [0.34, 0.22, -0.16], 0.018, 6);
-    cylinder(contentsG, woodLite, [0.24, 0.20,  0.02], [0.36, 0.22,  0.04], 0.018, 6);
-    cylinder(contentsG, redMat,  [0.14, 0.14, 0.16], [0.46, 0.42, 0.14], 0.018, 8);
-    cylinder(contentsG, blueMat, [0.18, 0.14, 0.20], [0.48, 0.38, 0.18], 0.018, 8);
-    box(contentsG, redMat,   -0.28, 0.14, 0.14, 0.26, 0.045, 0.20, false);
-    box(contentsG, creamMat, -0.27, 0.185, 0.14, 0.24, 0.04, 0.18, false);
-
-    lidPivot.rotation.set(-0.05, 0, 0);
-    const lidFrame = box(lidPivot, woodDark, 0, 0.025, 0.33, 1.24, 0.048, 0.70, true); outline(lidFrame, lineInk, 34);
-    for (let sIdx = -2; sIdx <= 2; sIdx++) {
-      box(lidPivot, sIdx % 2 === 0 ? woodLite : woodMid, 0, 0.056, 0.33 + sIdx * 0.132, 1.22, 0.022, 0.122, true);
+    // 四角立柱（外凸 1.5cm，木纹竖向）与上下实木压条
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      box(hullG, woodDarkMat, sx * (W - 0.032), (FOOT_H + TOP_Y) * 0.5, sz * (D - 0.032), 0.075, TOP_Y - FOOT_H, 0.075, true);
     }
-    for (const hx of [-0.36, 0.36]) box(lidPivot, ironDark, hx, 0.02, 0.01, 0.06, 0.05, 0.08, false);
+    box(hullG, woodTrimMat, 0, TOP_Y - 0.018,  D - 0.018, 2 * W, 0.036, 0.040, true);
+    box(hullG, woodTrimMat, 0, TOP_Y - 0.018, -D + 0.018, 2 * W, 0.036, 0.040, true);
+    box(hullG, woodTrimMat, -W + 0.018, TOP_Y - 0.018, 0, 0.040, 0.036, 2 * D - 0.06, true);
+    box(hullG, woodTrimMat,  W - 0.018, TOP_Y - 0.018, 0, 0.040, 0.036, 2 * D - 0.06, true);
+    // 内壁深色实木衬板（打开箱盖可见真实内腔）
+    const innerW = W - WALL_T - 0.004;
+    const innerD = D - WALL_T - 0.004;
+    const innerH = TOP_Y - FLOOR_Y - 0.022;
+    box(hullG, innerWoodMat, 0, FLOOR_Y + innerH * 0.5 + 0.011,  innerD, 2 * innerW, innerH, 0.010, false);
+    box(hullG, innerWoodMat, 0, FLOOR_Y + innerH * 0.5 + 0.011, -innerD, 2 * innerW, innerH, 0.010, false);
+    box(hullG, innerWoodMat, -innerW, FLOOR_Y + innerH * 0.5 + 0.011, 0, 0.010, innerH, 2 * innerD - 0.02, false);
+    box(hullG, innerWoodMat,  innerW, FLOOR_Y + innerH * 0.5 + 0.011, 0, 0.010, innerH, 2 * innerD - 0.02, false);
+    // 背面两道横向加强木条
+    for (const by of [0.22, 0.47]) box(hullG, woodTrimMat, 0, by, -D - 0.012, 2 * W - 0.15, 0.058, 0.024, true);
 
-    const lidState = { open: false, angle: -0.05, target: -0.05 };
-    const toggleLid = () => {
-      lidState.open = !lidState.open;
-      lidState.target = lidState.open ? -1.72 : -0.05;
-      if (typeof window !== 'undefined' && typeof window.showToast === 'function') {
-        window.showToast(lidState.open ? '打开了体育用具箱（内有锥筒、篮球、跳绳与接力棒）' : '合上了体育用具箱盖');
+    // 3) 转角加固铁包角 + 铆钉（上下两圈，共 8 组）
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      for (const cy of [0.145, 0.525]) {
+        const plateH = 0.145, plateW = 0.135, th = 0.010;
+        box(hardwareG, ironDark, sx * (W - 0.060), cy, sz * (D + 0.006), plateW, plateH, th, true);
+        box(hardwareG, ironDark, sx * (W + 0.006), cy, sz * (D - 0.060), th, plateH, plateW, true);
+        for (const ry of [-0.042, 0.042]) {
+          const rv1 = cylinder(hardwareG, rustMat, [sx * (W - 0.060 + 0.042 * sx * -1), cy + ry, sz * (D + 0.013)], [sx * (W - 0.060 + 0.042 * sx * -1), cy + ry, sz * (D + 0.018)], 0.0065, 8);
+          void rv1;
+          cylinder(hardwareG, rustMat, [sx * (W + 0.013), cy + ry, sz * (D - 0.060 + 0.042 * sz * -1)], [sx * (W + 0.018), cy + ry, sz * (D - 0.060 + 0.042 * sz * -1)], 0.0065, 8);
+        }
       }
-      return lidState.open;
-    };
-    const updateLid = (dt) => {
-      const sDt = Math.min(0.08, Math.max(0.004, dt || 0.016));
-      lidState.angle += (lidState.target - lidState.angle) * Math.min(1, sDt * 8.0);
-      lidPivot.rotation.x = lidState.angle;
-      lidPivot.updateMatrixWorld(true);
-    };
+    }
 
-    root.userData.interactables = [{
+    // 4) 双侧实木提手 + 铸铁 U 型提梁
+    for (const sx of [-1, 1]) {
+      const x0 = sx * (W + 0.002);
+      const pts = [
+        [x0, 0.425, -0.115],
+        [sx * (W + 0.042), 0.418, -0.088],
+        [sx * (W + 0.052), 0.405, 0.0],
+        [sx * (W + 0.042), 0.418, 0.088],
+        [x0, 0.425, 0.115],
+      ];
+      curve(hardwareG, ironDark, pts, 0.013, 16, 8);
+      box(hardwareG, ironDark, sx * (W + 0.004), 0.424, -0.108, 0.014, 0.050, 0.048, true);
+      box(hardwareG, ironDark, sx * (W + 0.004), 0.424, 0.108, 0.014, 0.050, 0.048, true);
+      const grip = cylinder(hardwareG, woodTrimMat, [sx * (W + 0.050), 0.404, -0.066], [sx * (W + 0.050), 0.404, 0.066], 0.017, 10);
+      outline(grip, lineInk, 38);
+      for (const gz of [-0.052, 0.052]) {
+        const band = cylinder(hardwareG, rustMat, [sx * (W + 0.050), 0.404, gz - 0.006], [sx * (W + 0.050), 0.404, gz + 0.006], 0.019, 10);
+        void band;
+      }
+    }
+
+    // 5) 手绘正面木铭牌「体育倉庫 / 1年」+ 四角钉 + 木框
+    const plaqueMat = HKP.makePrintMat(`gym_chest_plaque_${tier}_${seed % 97}`, 320, 160, (g, w, h) => {
+      g.fillStyle = tier >= 2 ? '#d8cfb8' : '#efe7d2'; g.fillRect(0, 0, w, h);
+      // 手绘木纹刷痕
+      for (let i = 0; i < 28; i++) {
+        g.strokeStyle = `rgba(124,94,58,${0.06 + (i % 5) * 0.02})`;
+        g.lineWidth = 1 + (i % 2);
+        g.beginPath(); g.moveTo(0, 10 + i * 5.2); g.lineTo(w, 10 + i * 5.2 + (i % 3) * 2); g.stroke();
+      }
+      g.strokeStyle = '#3a2c1e'; g.lineWidth = 8; g.strokeRect(8, 8, w - 16, h - 16);
+      g.strokeStyle = tier >= 2 ? '#8f5c34' : '#c9a24a'; g.lineWidth = 3; g.strokeRect(18, 18, w - 36, h - 36);
+      g.fillStyle = '#201c16'; g.textAlign = 'center'; g.font = 'bold 66px serif';
+      g.fillText('体育倉庫', w * 0.5, 92);
+      g.font = 'bold 40px serif';
+      g.fillStyle = tier >= 2 ? '#8a2e22' : '#b23a2a';
+      g.fillText('1年', w * 0.5, 138);
+      g.fillStyle = 'rgba(176,48,34,0.86)';
+      g.beginPath(); g.arc(w - 48, 52, 20, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#f2ead8'; g.font = 'bold 18px serif'; g.fillText('体', w - 48, 59);
+      if (tier >= 1) {
+        for (let i = 0; i < 8 + tier * 9; i++) {
+          g.fillStyle = `rgba(92,62,34,${0.10 + tier * 0.05})`;
+          g.beginPath(); g.ellipse((i * 53 + seed * 7) % w, (i * 37 + seed * 3) % h, 4 + (i % 5) * 3, 2 + (i % 3) * 2, i, 0, Math.PI * 2); g.fill();
+        }
+      }
+    }, { noSnow: true });
+    box(hullG, woodDarkMat, 0, 0.365, D + 0.010, 0.44, 0.235, 0.020, true);
+    box(hullG, woodTrimMat, 0, 0.365, D + 0.011, 0.46, 0.022, 0.023, true);
+    box(hullG, woodTrimMat, 0, 0.250, D + 0.011, 0.46, 0.022, 0.023, true);
+    box(hullG, woodTrimMat, 0, 0.480, D + 0.011, 0.46, 0.022, 0.023, true);
+    box(hullG, woodTrimMat, -0.219, 0.365, D + 0.011, 0.022, 0.248, 0.023, true);
+    box(hullG, woodTrimMat,  0.219, 0.365, D + 0.011, 0.022, 0.248, 0.023, true);
+    const plaque = mesh(new T.PlaneGeometry(0.40, 0.20), plaqueMat, hullG, false, true);
+    plaque.position.set(0, 0.365, D + 0.0212);
+    for (const sx of [-0.185, 0.185]) for (const sy of [0.285, 0.445]) {
+      cylinder(hardwareG, ironDark, [sx, sy, D + 0.021], [sx, sy, D + 0.026], 0.008, 8);
+    }
+
+    // 6) 背面双铸铁铰链（固定铰叶 + 铰轴碗）+ 正面箱扣
+    for (const hx of [-0.34, 0.34]) {
+      box(hardwareG, ironDark, hx, 0.585, -D - 0.006, 0.125, 0.075, 0.010, true);
+      cylinder(hardwareG, ironDark, [hx - 0.060, LID_Y - 0.002, -D - 0.012], [hx + 0.060, LID_Y - 0.002, -D - 0.012], 0.014, 10);
+      for (const sx of [-0.043, 0.043]) cylinder(hardwareG, rustMat, [hx + sx, 0.585, -D - 0.011], [hx + sx, 0.585, -D - 0.015], 0.006, 8);
+    }
+    box(hardwareG, ironDark, 0, 0.572, D + 0.006, 0.105, 0.065, 0.010, true);
+    curve(hardwareG, rustMat, [[0, 0.560, D + 0.011], [0, 0.548, D + 0.038], [0, 0.570, D + 0.040], [0, 0.582, D + 0.012]], 0.0065, 10, 6);
+    box(hardwareG, ironDark, 0, 0.590, D + 0.007, 0.060, 0.028, 0.009, true);
+
+    // 7) 箱盖：厚木板拼接 + 框料 + 铁带 + 锁扣 + 铰链叶
+    const LID_LEN = 2 * D + 0.042;
+    const LID_CZ = D + 0.006; // 局部 z 中心
+    for (let i = 0; i < 5; i++) {
+      const lz = LID_CZ - LID_LEN * 0.5 + (i + 0.5) * (LID_LEN / 5);
+      const plank = box(lidPivot, woodPlankMats[(i + 1) % woodPlankMats.length], 0, 0.026, lz, 2 * W + 0.036, 0.040, LID_LEN / 5 - 0.006, true);
+      outline(plank, lineInk, 38);
+    }
+    box(lidPivot, woodDarkMat, 0, 0.026, -0.008, 2 * W + 0.040, 0.052, 0.042, true);
+    box(lidPivot, woodDarkMat, 0, 0.026, 2 * D + 0.020, 2 * W + 0.040, 0.052, 0.042, true);
+    box(lidPivot, woodDarkMat, -(W + 0.004), 0.026, LID_CZ, 0.042, 0.052, LID_LEN, true);
+    box(lidPivot, woodDarkMat,  (W + 0.004), 0.026, LID_CZ, 0.042, 0.052, LID_LEN, true);
+    for (const bx of [-0.33, 0.33]) {
+      box(lidPivot, ironDark, bx, 0.050, LID_CZ, 0.050, 0.008, LID_LEN - 0.09, true);
+      for (const bz of [-0.21, 0.0, 0.21]) cylinder(lidPivot, rustMat, [bx, 0.050, LID_CZ + bz], [bx, 0.056, LID_CZ + bz], 0.007, 8);
+    }
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      box(lidPivot, ironDark, sx * (W - 0.005), 0.030, LID_CZ + sz * (LID_CZ - 0.030), 0.115, 0.060, 0.011, true);
+      box(lidPivot, ironDark, sx * (W + 0.008), 0.030, LID_CZ + sz * (LID_CZ - 0.060), 0.011, 0.060, 0.115, true);
+    }
+    for (const hx of [-0.34, 0.34]) {
+      box(lidPivot, ironDark, hx, 0.052, 0.048, 0.115, 0.010, 0.125, true);
+      cylinder(lidPivot, ironDark, [hx - 0.045, 0.054, 0.090], [hx + 0.045, 0.054, 0.090], 0.010, 8);
+    }
+    box(lidPivot, ironDark, 0, 0.034, 2 * D + 0.020, 0.105, 0.075, 0.012, true);
+    box(lidPivot, rustMat, 0, 0.040, 2 * D + 0.028, 0.034, 0.062, 0.010, true);
+    // 盖顶提手
+    curve(lidPivot, ironDark, [[-0.16, 0.054, LID_CZ], [-0.11, 0.080, LID_CZ], [0.11, 0.080, LID_CZ], [0.16, 0.054, LID_CZ]], 0.011, 14, 7);
+
+    // 8) 箱内精细体育器材（严格位于内腔，不穿壁、不悬空）
+    const coneOrange = toon(0xdc5a2a, { paint: 'rough', noSnow: true });
+    const coneCream = toon(0xf0e9d8, { paint: 'rough', noSnow: true });
+    const coneBase = toon(0x2c3033, { paint: 'rough', noSnow: true });
+    const buildMarkerCone = (cx, cz, coneSeed) => {
+      const cg = group(contentsG, cx, INNER_FLOOR_Y, cz, 'markerCone');
+      box(cg, coneBase, 0, 0.010, 0, 0.142, 0.020, 0.142, true);
+      const segs = [
+        [0.062, 0.044, 0.095, 0.020, 0.115, coneOrange],
+        [0.044, 0.034, 0.036, 0.115, 0.151, coneCream],
+        [0.034, 0.013, 0.060, 0.151, 0.211, coneOrange],
+      ];
+      for (const [rb, rt, hh, y0, y1, mat] of segs) {
+        const seg = mesh(new T.CylinderGeometry(rt, rb, hh, 18, 1, false), mat, cg, true, true);
+        seg.position.y = (y0 + y1) * 0.5;
+        outline(seg, lineInk, 42);
+      }
+      cylinder(cg, coneBase, [0, 0.211, 0], [0, 0.216, 0], 0.015, 10);
+      void coneSeed;
+    };
+    buildMarkerCone(-0.355, -0.155, seed + 1);
+    buildMarkerCone(-0.225, -0.170, seed + 2);
+
+    // 排球（真 18 片拼皮缝线）
+    _buildVolleyballMesh(contentsG, { x: 0.075, y: INNER_FLOOR_Y + 0.122, z: -0.050, radius: 0.122, seed: seed + 101, tier });
+    // 跳跃绳（盘绕绳圈 + 双木柄）
+    {
+      const ropeMat = toon(tier >= 2 ? 0xd8c8a4 : 0xf0e6cc, { paint: 'rough', noSnow: true });
+      const ropeRed = toon(tier >= 2 ? 0x9a3e32 : 0xc44b3c, { paint: 'rough', noSnow: true });
+      const ropeG = group(contentsG, 0.335, INNER_FLOOR_Y, -0.125, 'jumpRope');
+      for (const [ry, rx] of [[0.007, 0], [0.0155, 0]]) {
+        const coil = torus(ropeG, ropeMat, 0.012 * rx, ry, 0, 0.083, 0.0062, 20);
+        coil.rotation.x = Math.PI * 0.5;
+        outline(coil, lineInk, 42);
+        const coil2 = torus(ropeG, ropeRed, 0, ry + 0.002, 0, 0.070, 0.0042, 18);
+        coil2.rotation.x = Math.PI * 0.5;
+      }
+      const handleMat = _slWoodTex ? HKP.makeToonMat({ map: _slWoodTex(seed + 77, tier, 0xa67646, false), color: 0xffffff }) : ropeRed;
+      for (const hz of [0.098, 0.132]) {
+        const handle = cylinder(ropeG, handleMat, [-0.105, 0.015, hz], [0.015, 0.015, hz], 0.0125, 12);
+        outline(handle, lineInk, 38);
+        const capA = mesh(new T.SphereGeometry(0.0135, 10, 8), handleMat, ropeG, true, true); capA.position.set(-0.105, 0.015, hz);
+        const band = cylinder(ropeG, ropeRed, [-0.092, 0.015, hz], [-0.074, 0.015, hz], 0.0145, 10);
+        void band;
+      }
+      curve(ropeG, ropeMat, [[0.005, 0.016, 0.098], [0.030, 0.020, 0.092], [0.038, 0.018, 0.116], [0.020, 0.016, 0.132], [0.008, 0.016, 0.132]], 0.0062, 12, 6);
+    }
+    // 接力棒 ×3（阳极氧化红/蓝/黄，真中空管口倒角 + 橡胶防滑环，平躺不外露）
+    _buildRelayBatonMesh(contentsG, { x: 0.170, y: INNER_FLOOR_Y + 0.0215, z: 0.150, length: 0.270, radius: 0.019, colorHex: 0xc44234, seed: seed + 201, tier, ry: 0.02 });
+    _buildRelayBatonMesh(contentsG, { x: 0.200, y: INNER_FLOOR_Y + 0.0215, z: 0.198, length: 0.270, radius: 0.019, colorHex: 0x3b6b92, seed: seed + 202, tier, ry: -0.03 });
+    _buildRelayBatonMesh(contentsG, { x: 0.160, y: INNER_FLOOR_Y + 0.0215, z: 0.244, length: 0.270, radius: 0.019, colorHex: 0xdcb448, seed: seed + 203, tier, ry: 0.015 });
+    // 标志盘叠放组（三片橡胶标志盘 + 一片倾斜靠边）
+    {
+      const discMats = [toon(0xdcb448, { paint: 'rough', noSnow: true }), toon(0xc84c36, { paint: 'rough', noSnow: true }), toon(0x3f7d6c, { paint: 'rough', noSnow: true })];
+      for (let i = 0; i < 3; i++) {
+        const disc = mesh(new T.CylinderGeometry(0.052, 0.052, 0.008, 20), discMats[i % 3], contentsG, true, true);
+        disc.position.set(-0.315 + i * 0.003, INNER_FLOOR_Y + 0.004 + i * 0.0082, 0.085);
+        outline(disc, lineInk, 40);
+        const ring = mesh(new T.TorusGeometry(0.034, 0.0035, 6, 18), toon(0xeee7d6, { paint: 'rough', noSnow: true }), contentsG, false, true);
+        ring.rotation.x = Math.PI * 0.5;
+        ring.position.set(-0.315 + i * 0.003, INNER_FLOOR_Y + 0.0082 + i * 0.0082, 0.085);
+      }
+    }
+
+    // 9) 机械交互：平滑三次缓动开合箱盖（严禁瞬移）+ 可动 door 碰撞体
+    const lidState = { value: 0, open: false };
+    const CLOSED_ANGLE = 0, OPEN_ANGLE = -1.58;
+    const itLid = {
       id: 'chest_lid',
       label: '体育用具箱盖',
-      node: lidPivot,
-      type: 'hinge_lid',
+      type: 'hinge',
       axis: 'x',
-      closedAngle: -0.05,
-      openAngle: -1.72,
-      state: lidState,
+      range: [CLOSED_ANGLE, OPEN_ANGLE],
+      node: lidPivot,
       value: 0,
-      setValue: (v) => {
-        const wantOpen = Number(v) > 0.5;
-        if (lidState.open !== wantOpen) toggleLid();
+      closedAngle: CLOSED_ANGLE,
+      openAngle: OPEN_ANGLE,
+      setValue(v) {
+        const cl = Math.max(0, Math.min(1, Number(v) || 0));
+        this.value = cl;
+        lidPivot.rotation.x = CLOSED_ANGLE + (OPEN_ANGLE - CLOSED_ANGLE) * cl;
+        lidPivot.updateMatrixWorld(true);
+        lidState.value = cl;
+        lidState.open = cl > 0.5;
       },
-      toggle: toggleLid,
-      update: updateLid,
-      getPrompt: () => lidState.open ? '[E] 合上：体育用具箱' : '[E] 打开：体育用具箱',
-    }];
-    root.userData.update = (dt) => updateLid(dt);
+      toggle() {
+        const next = this.value > 0.5 ? 0 : 1;
+        HKP.tweenInteractable(this, next, { duration: 0.65 });
+        return next > 0.5;
+      },
+      getPrompt: () => (lidState.open ? '[E] 合上：体育用具箱' : '[E] 打开：体育用具箱'),
+    };
+    root.userData.interactables = [itLid];
+    root.userData.setOpen = (t = 0) => itLid.setValue(t);
     root.userData.lidState = lidState;
-    root.userData.toggleLid = toggleLid;
-    root.userData.updateLid = updateLid;
-
-    const colliders = [
-      ...HKP.colliderHollowBox('chest_hull', -0.58, 0.58, 0.0, 0.70, -0.33, 0.33, { wallT: 0.05, openTop: true }),
-      { id: 'chest_lid', shape: 'obb', kind: 'climbable', node: lidPivot, center: [0, 0.036, 0.33], size: [1.24, 0.068, 0.70] },
-    ];
+    itLid.setValue(0);
+    const lidCol = HKP.colliderFromNode(lidPivot, { id: 'chest_lid', kind: 'door' });
+    if (lidCol) {
+      lidCol.linkedInteractable = 'chest_lid';
+      colliders.push(lidCol);
+    }
     HKP.bindColliders(root, colliders);
     _slTag(root, 'sportsEquipmentBox', variant, tier, { seed, weathering, hollow: true });
     return HKP.finalizeProp(root, { hull: hullG, hardware: hardwareG, contents: contentsG, lid: lidPivot }, 'station_campus/sportsEquipmentBox', seed, weathering);
   }
 
+  // ---- 精雕排球 18 片贴图与网格 / 阳极氧化中空接力棒（箱内与操场器材共用） ----
+  function _makeVolleyballTexture(seed, tier) {
+    const c = document.createElement('canvas'); c.width = 512; c.height = 256;
+    const g = c.getContext('2d'); const r = _slRng(seed * 59 + tier * 173 + 23);
+    const panelCols = ['#3f6f9e', '#efe9d8', '#e0b94e', '#3f6f9e', '#efe9d8', '#e0b94e'];
+    const colW = 512 / 6;
+    for (let i = 0; i < 6; i++) {
+      const base = panelCols[i];
+      const grad = g.createLinearGradient(i * colW, 0, (i + 1) * colW, 256);
+      grad.addColorStop(0, base);
+      grad.addColorStop(0.45, '#ffffff');
+      grad.addColorStop(0.55, base);
+      grad.addColorStop(1, base);
+      g.fillStyle = base; g.fillRect(i * colW, 0, colW + 1, 256);
+      // 每列 3 条横向拼皮面板（18 片 = 6 列 × 3 横条）
+      for (let row = 0; row < 3; row++) {
+        const y0 = row * 256 / 3;
+        g.fillStyle = row === 1 ? 'rgba(255,255,255,0.16)' : 'rgba(40,34,26,0.08)';
+        g.fillRect(i * colW, y0, colW, 256 / 3);
+        // 横向弯曲缝线
+        g.strokeStyle = 'rgba(44,40,34,0.62)'; g.lineWidth = 3;
+        g.beginPath();
+        for (let x = 0; x <= colW; x += 8) {
+          const yy = y0 + Math.sin((x / colW) * Math.PI) * 5 + (row > 0 ? 0 : 0);
+          if (x === 0) g.moveTo(i * colW + x, yy); else g.lineTo(i * colW + x, yy);
+        }
+        g.stroke();
+        // 手绘高光弧
+        g.strokeStyle = 'rgba(255,255,255,0.26)'; g.lineWidth = 2;
+        g.beginPath();
+        g.moveTo(i * colW + 6, y0 + 20);
+        g.quadraticCurveTo(i * colW + colW * 0.5, y0 + 8, i * colW + colW - 6, y0 + 20);
+        g.stroke();
+      }
+      // 纵向拼皮缝线
+      g.strokeStyle = 'rgba(44,40,34,0.52)'; g.lineWidth = 3;
+      g.beginPath(); g.moveTo(i * colW, 0); g.lineTo(i * colW, 256); g.stroke();
+    }
+    // 轻微旧化污渍与擦痕
+    for (let i = 0; i < 16 + tier * 22; i++) {
+      const x = r() * 512, y = r() * 256;
+      g.fillStyle = `rgba(98,86,66,${0.06 + tier * 0.04})`;
+      g.beginPath(); g.ellipse(x, y, 4 + r() * 14, 2 + r() * 7, r() * 2, 0, Math.PI * 2); g.fill();
+    }
+    const tex = new T.CanvasTexture(c);
+    tex.colorSpace = T.SRGBColorSpace;
+    tex.wrapS = T.RepeatWrapping;
+    tex.wrapT = T.ClampToEdgeWrapping;
+    return tex;
+  }
+  function _buildVolleyballMesh(parent, opts = {}) {
+    const radius = opts.radius ?? 0.135;
+    const seed = opts.seed ?? 101;
+    const tier = opts.tier ?? 1;
+    const x = opts.x ?? 0, y = opts.y ?? radius, z = opts.z ?? 0;
+    const g = group(parent, x, y, z, 'volleyball');
+    const mat = HKP.makeToonMat({ map: _makeVolleyballTexture(seed, tier), color: 0xffffff, noSnow: true });
+    const ball = mesh(new T.SphereGeometry(radius, 32, 24), mat, g, true, true);
+    outline(ball, lineInk, 48);
+    // 气门芯小点
+    const valve = mesh(new T.CylinderGeometry(radius * 0.035, radius * 0.035, 0.004, 10), toon(0x272b2e, { paint: 'rough', noSnow: true }), g, false, false);
+    valve.position.set(0, -radius + 0.002, 0);
+    valve.rotation.x = 0;
+    return g;
+  }
+  function _makeBatonTexture(seed, tier, colorHex) {
+    const c = document.createElement('canvas'); c.width = 64; c.height = 128;
+    const g = c.getContext('2d'); const r = _slRng(seed * 37 + tier * 149 + colorHex);
+    const col = new T.Color(colorHex);
+    const hsl = {}; col.getHSL(hsl);
+    col.setHSL(hsl.h, Math.min(1, hsl.s + 0.08), Math.max(0.18, hsl.l - tier * 0.035));
+    const grad = g.createLinearGradient(0, 0, 0, 128);
+    grad.addColorStop(0, '#' + col.clone().multiplyScalar(0.72).getHexString());
+    grad.addColorStop(0.16, '#' + col.clone().multiplyScalar(1.04).getHexString());
+    grad.addColorStop(0.5, '#' + col.getHexString());
+    grad.addColorStop(0.84, '#' + col.clone().multiplyScalar(1.12).getHexString());
+    grad.addColorStop(1, '#' + col.clone().multiplyScalar(0.70).getHexString());
+    g.fillStyle = grad; g.fillRect(0, 0, 64, 128);
+    // 金属阳极氧化细拉丝与手绘高光条
+    for (let i = 0; i < 28; i++) {
+      g.fillStyle = r() > 0.5 ? 'rgba(255,255,255,0.10)' : 'rgba(20,16,14,0.10)';
+      g.fillRect(r() * 64, 0, 0.8 + r() * 1.2, 128);
+    }
+    g.fillStyle = 'rgba(255,255,255,0.22)'; g.fillRect(10, 0, 5, 128);
+    g.strokeStyle = 'rgba(30,26,22,0.35)'; g.lineWidth = 2; g.strokeRect(1, 1, 62, 126);
+    for (let i = 0; i < 5 + tier * 7; i++) {
+      g.fillStyle = `rgba(240,230,216,${0.08 + tier * 0.04})`;
+      g.beginPath(); g.ellipse(r() * 64, r() * 128, 2 + r() * 4, 1 + r() * 2, r(), 0, Math.PI * 2); g.fill();
+    }
+    const tex = new T.CanvasTexture(c); tex.colorSpace = T.SRGBColorSpace;
+    tex.wrapS = tex.wrapT = T.ClampToEdgeWrapping;
+    return tex;
+  }
+  function _buildRelayBatonMesh(parent, opts = {}) {
+    const x = opts.x ?? 0, y = opts.y ?? 0.019, z = opts.z ?? 0;
+    const length = opts.length ?? 0.300;
+    const radius = opts.radius ?? 0.019;
+    const colorHex = opts.colorHex ?? 0xc44234;
+    const seed = opts.seed ?? 101;
+    const tier = opts.tier ?? 1;
+    const g = group(parent, x, y, z, 'relayBaton');
+    if (opts.ry) g.rotation.y = opts.ry;
+    if (opts.rz) g.rotation.z = opts.rz;
+    const mat = HKP.makeToonMat({ map: _makeBatonTexture(seed, tier, colorHex), color: 0xffffff, side: T.DoubleSide, noSnow: true });
+    const innerMat = toon(0x262a2d, { paint: 'rough', noSnow: true });
+    const half = length * 0.5;
+    const rIn = radius * 0.62;
+    const cham = 0.0022;
+    // 真中空管口倒角拉丝管（LatheGeometry 闭合壁厚剖面，旋转至 X 轴）
+    const profile = [
+      new T.Vector2(rIn + cham, -half),
+      new T.Vector2(radius - cham, -half),
+      new T.Vector2(radius, -half + cham),
+      new T.Vector2(radius, half - cham),
+      new T.Vector2(radius - cham, half),
+      new T.Vector2(rIn + cham, half),
+      new T.Vector2(rIn, half - cham),
+      new T.Vector2(rIn, -half + cham),
+      new T.Vector2(rIn + cham, -half),
+    ];
+    const tubeGeo = new T.LatheGeometry(profile, 20);
+    tubeGeo.rotateZ(Math.PI / 2);
+    const tube = mesh(tubeGeo, mat, g, true, true);
+    outline(tube, lineInk, 40);
+    // 内壁深色衬套（透过管口可见真中空）
+    const linerGeo = new T.CylinderGeometry(rIn * 0.96, rIn * 0.96, length - 0.004, 16, 1, true);
+    linerGeo.rotateZ(Math.PI / 2);
+    const liner = mesh(linerGeo, innerMat, g, false, false);
+    void liner;
+    // 橡胶防滑环（双端各一道 + 中部握持环）
+    const rubberMat = toon(0x25292b, { paint: 'rough', noSnow: true });
+    for (const off of [-half + 0.048, half - 0.048, -0.035, 0.035]) {
+      const ring = mesh(new T.CylinderGeometry(radius + 0.0018, radius + 0.0018, 0.014, 20), rubberMat, g, true, true);
+      ring.rotation.z = Math.PI / 2;
+      ring.position.x = off;
+      outline(ring, lineInk, 42);
+      const groove = mesh(new T.TorusGeometry(radius + 0.0004, 0.0014, 6, 18), toon(0x141718, { paint: 'rough', noSnow: true }), g, false, false);
+      groove.rotation.y = Math.PI * 0.5;
+      groove.position.x = off;
+    }
+    // 两端金属倒角亮环
+    for (const end of [-half + 0.002, half - 0.002]) {
+      const lip = mesh(new T.TorusGeometry(radius - cham * 0.5, 0.0016, 6, 22), toon(0xe4ddd0, { paint: 'rough', noSnow: true }), g, false, false);
+      lip.rotation.y = Math.PI * 0.5;
+      lip.position.x = end;
+    }
+    return g;
+  }
+
   // =========================================================================
   // 9) buildCampusSportsGear — 操场石灰划线车 / 18片排球 / 运动接力棒
   // =========================================================================
+  function _makeCartPaintTex(seed, tier) {
+    const c = document.createElement('canvas'); c.width = 256; c.height = 256;
+    const g = c.getContext('2d'); const r = _slRng(seed * 47 + tier * 163 + 31);
+    const baseCols = ['#406885', '#3a607c', '#365873', '#314f68'];
+    const bc = baseCols[Math.min(3, tier)] || baseCols[2];
+    const grad = g.createLinearGradient(0, 256, 0, 0);
+    grad.addColorStop(0, tier >= 2 ? '#263a4b' : '#345a76');
+    grad.addColorStop(0.55, bc);
+    grad.addColorStop(1, tier >= 2 ? '#4a6d85' : '#56809d');
+    g.fillStyle = grad; g.fillRect(0, 0, 256, 256);
+    // 手绘金属漆笔触与高光条
+    for (let i = 0; i < 40; i++) {
+      g.strokeStyle = r() > 0.45 ? 'rgba(226,240,248,0.10)' : 'rgba(20,28,36,0.10)';
+      g.lineWidth = 1 + r() * 3;
+      const y = r() * 256;
+      g.beginPath(); g.moveTo(0, y); g.lineTo(256, y + (r() - 0.5) * 18); g.stroke();
+    }
+    // 掉漆锈斑与白色石灰粉残留
+    const patchN = 8 + tier * 18;
+    for (let i = 0; i < patchN; i++) {
+      const x = r() * 256, y = r() * 256;
+      const px = 2 + r() * (8 + tier * 12), py = 2 + r() * (6 + tier * 10);
+      g.fillStyle = i % 5 === 0 ? `rgba(236,232,220,${0.16 + tier * 0.06})` : `rgba(116,62,34,${0.18 + tier * 0.12})`;
+      g.beginPath();
+      for (let k = 0; k < 7; k++) {
+        const a = (k / 7) * Math.PI * 2;
+        const rr = 0.6 + r() * 0.7;
+        const xx = x + Math.cos(a) * px * rr, yy = y + Math.sin(a) * py * rr;
+        if (k === 0) g.moveTo(xx, yy); else g.lineTo(xx, yy);
+      }
+      g.closePath(); g.fill();
+    }
+    for (let i = 0; i < Math.max(2, tier); i++) {
+      const sx = r() * 256;
+      g.strokeStyle = `rgba(104,54,28,${0.18 + tier * 0.08})`;
+      g.lineWidth = 1 + r() * 2;
+      g.beginPath(); g.moveTo(sx, r() * 120); g.lineTo(sx + (r() - 0.5) * 12, 140 + r() * 110); g.stroke();
+    }
+    // 底部边角压暗与手绘墨线磨损
+    const eg = g.createLinearGradient(0, 256, 0, 200);
+    eg.addColorStop(0, 'rgba(30,22,18,0.28)'); eg.addColorStop(1, 'rgba(30,22,18,0)');
+    g.fillStyle = eg; g.fillRect(0, 200, 256, 56);
+    const tex = new T.CanvasTexture(c); tex.colorSpace = T.SRGBColorSpace;
+    tex.wrapS = tex.wrapT = T.RepeatWrapping;
+    return tex;
+  }
+  function _makeWheelTreadTex(seed, tier) {
+    const c = document.createElement('canvas'); c.width = 128; c.height = 64;
+    const g = c.getContext('2d'); const r = _slRng(seed * 53 + tier * 127 + 43);
+    g.fillStyle = tier >= 2 ? '#262a29' : '#2c302e'; g.fillRect(0, 0, 128, 64);
+    for (let i = 0; i < 16; i++) {
+      const x = i * 8;
+      g.strokeStyle = 'rgba(12,14,14,0.58)'; g.lineWidth = 3;
+      g.beginPath(); g.moveTo(x, 0); g.lineTo(x + 8, 64); g.stroke();
+      g.strokeStyle = 'rgba(120,118,110,0.14)'; g.lineWidth = 1.2;
+      g.beginPath(); g.moveTo(x + 4, 0); g.lineTo(x + 12, 64); g.stroke();
+    }
+    for (let i = 0; i < 12 + tier * 14; i++) {
+      g.fillStyle = `rgba(132,104,72,${0.10 + tier * 0.06})`;
+      g.beginPath(); g.ellipse(r() * 128, r() * 64, 2 + r() * 7, 1 + r() * 4, r(), 0, Math.PI * 2); g.fill();
+    }
+    const tex = new T.CanvasTexture(c); tex.colorSpace = T.SRGBColorSpace;
+    tex.wrapS = tex.wrapT = T.RepeatWrapping;
+    return tex;
+  }
+  function _makeChalkPowderTex(seed, tier) {
+    const c = document.createElement('canvas'); c.width = 128; c.height = 128;
+    const g = c.getContext('2d'); const r = _slRng(seed * 61 + tier * 139 + 53);
+    const grd = g.createRadialGradient(64, 58, 8, 64, 64, 74);
+    grd.addColorStop(0, tier >= 3 ? '#e8e5da' : '#fbfaf4');
+    grd.addColorStop(0.72, tier >= 2 ? '#d8d3c4' : '#ece8dc');
+    grd.addColorStop(1, tier >= 2 ? '#b8b2a2' : '#cfc9b8');
+    g.fillStyle = grd; g.fillRect(0, 0, 128, 128);
+    // 手绘细腻粉粒与浅灰结块阴影
+    for (let i = 0; i < 240; i++) {
+      const x = r() * 128, y = r() * 128;
+      g.fillStyle = r() > 0.5 ? `rgba(255,255,255,${0.30 + r() * 0.35})` : `rgba(142,136,122,${0.12 + r() * 0.20})`;
+      g.fillRect(x, y, 1 + r() * 1.5, 1 + r() * 1.5);
+    }
+    for (let i = 0; i < 10 + tier * 8; i++) {
+      g.fillStyle = `rgba(158,150,134,${0.10 + tier * 0.04})`;
+      g.beginPath(); g.ellipse(r() * 128, r() * 128, 3 + r() * 9, 2 + r() * 5, r() * 2, 0, Math.PI * 2); g.fill();
+    }
+    const tex = new T.CanvasTexture(c); tex.colorSpace = T.SRGBColorSpace;
+    tex.wrapS = tex.wrapT = T.RepeatWrapping;
+    return tex;
+  }
   function buildCampusSportsGear(parent, opts = {}) {
     const seed = opts.seed ?? 740;
     const weathering = opts.weathering ?? 0.50;
@@ -45989,80 +46836,192 @@ float hkCanopyNoise(vec3 p) {
     const colliders = [];
 
     if (variant === 'chalkLineCart') {
-      const mBody = HKP.makeToonMat({ map: _slMetalTex(seed + 1, tier, 0x3b607e), color: 0xffffff });
-      const mRim  = HKP.makeToonMat({ map: _slMetalTex(seed + 5, tier, 0x8b9496), color: 0xffffff });
-      const mIron = HKP.makeToonMat({ map: _slMetalTex(seed + 9, tier, 0x2c3135), color: 0xffffff });
-      const mRust = HKP.makeToonMat({ map: _slMetalTex(seed + 13, Math.min(3, tier + 1), 0x8c4728), color: 0xffffff });
-      const mTire = toon(0x282d2b, { paint: 'rough', noSnow: true });
-      const mChalk = toon(0xf1efe6, { paint: 'rough', noSnow: true });
-      const wy = 0.125;
-      cylinder(mainG, mRim, [0, wy, -0.22], [0, wy, 0.22], 0.015, 8);
-      for (const wz of [-0.21, 0.21]) {
-        const wg = group(mainG, 0, wy, wz);
-        const tire = torus(wg, mTire, 0, 0, 0, 0.102, 0.024, 16); outline(tire, lineInk, 38);
-        cylinder(wg, mRim, [0, 0, -0.018], [0, 0, 0.018], 0.026, 8);
-        for (let sp = 0; sp < 4; sp++) {
-          const a = (sp / 4) * Math.PI;
-          cylinder(wg, mRim, [-Math.cos(a) * 0.092, -Math.sin(a) * 0.092, 0], [Math.cos(a) * 0.092, Math.sin(a) * 0.092, 0], 0.007, 5);
+      const paintMat = HKP.makeToonMat({ map: _makeCartPaintTex(seed + 1, tier), color: 0xffffff, side: T.DoubleSide, noSnow: true });
+      const paintSideMat = HKP.makeToonMat({ map: _makeCartPaintTex(seed + 3, tier), color: 0xffffff, side: T.DoubleSide, noSnow: true });
+      const steelMat = HKP.makeToonMat({ map: _slMetalTex(seed + 9, tier, 0x9aa3a6), color: 0xffffff, noSnow: true });
+      const ironMat = HKP.makeToonMat({ map: _slMetalTex(seed + 13, tier, 0x30363a), color: 0xffffff, noSnow: true });
+      const rustMat = HKP.makeToonMat({ map: _slMetalTex(seed + 17, Math.min(3, tier + 1), 0x8a482c), color: 0xffffff, noSnow: true });
+      const tireMat = HKP.makeToonMat({ map: _makeWheelTreadTex(seed + 21, tier), color: 0xffffff, noSnow: true });
+      const rubberMat = toon(0x24282a, { paint: 'rough', noSnow: true });
+      const chalkMat = HKP.makeToonMat({ map: _makeChalkPowderTex(seed + 25, tier), color: 0xffffff, noSnow: true });
+
+      const WHEEL_R_OUT = 0.127;
+      const WHEEL_Y = WHEEL_R_OUT;
+      const HOP_Y0 = 0.240, HOP_Y1 = 0.560;
+      const HOP_CX = 0.020;
+      const HOP_TOP_HX = 0.170, HOP_TOP_HZ = 0.165;
+      const HOP_BOT_HX = 0.085, HOP_BOT_HZ = 0.095;
+
+      // 1) 双实心钢辐橡胶滚轮 + 轮轴 + 轮毂/辐条/轮圈
+      for (const wz of [-0.195, 0.195]) {
+        const wg = group(mainG, 0, WHEEL_Y, wz, 'chalk_wheel');
+        const tire = torus(wg, tireMat, 0, 0, 0, 0.104, 0.023, 26);
+        outline(tire, lineInk, 44);
+        const rim = torus(wg, steelMat, 0, 0, 0, 0.083, 0.010, 22);
+        outline(rim, lineInk, 42);
+        const hub = cylinder(wg, steelMat, [0, 0, -0.030], [0, 0, 0.030], 0.032, 14);
+        outline(hub, lineInk, 38);
+        cylinder(wg, rustMat, [0, 0, 0.031], [0, 0, 0.040], 0.014, 10);
+        // 6 根实心钢辐条（三组对穿圆柱）
+        for (let sp = 0; sp < 3; sp++) {
+          const a = (sp / 3) * Math.PI + 0.15;
+          const spoke = cylinder(wg, steelMat, [-Math.cos(a) * 0.076, -Math.sin(a) * 0.076, 0], [Math.cos(a) * 0.076, Math.sin(a) * 0.076, 0], 0.0085, 8);
+          outline(spoke, lineInk, 38);
         }
+        for (let sp = 0; sp < 6; sp++) {
+          const a = (sp / 6) * TAU + 0.27;
+          cylinder(wg, rustMat, [Math.cos(a) * 0.033, Math.sin(a) * 0.033, 0.032], [Math.cos(a) * 0.033, Math.sin(a) * 0.033, 0.039], 0.006, 8);
+        }
+        // 轮轴夹箍
+        box(mainG, ironMat, 0, WHEEL_Y, wz + Math.sign(wz) * 0.042, 0.070, 0.050, 0.020, true);
+        colliders.push(HKP.colliderCylinder(`chalk_wheel_${wz < 0 ? 'L' : 'R'}`, [0, WHEEL_Y, wz - 0.024], [0, WHEEL_Y, wz + 0.024], WHEEL_R_OUT + 0.001));
       }
-      box(mainG, mIron, 0, 0.12, 0, 0.16, 0.06, 0.24, true);
-      const hopperGeo = new T.CylinderGeometry(0.22, 0.10, 0.34, 4);
-      hopperGeo.rotateY(Math.PI / 4);
-      const hopper = mesh(hopperGeo, mBody, mainG, true, true);
-      hopper.position.set(0, 0.31, 0);
-      hopper.scale.set(1.15, 1.0, 0.96);
-      outline(hopper, lineInk, 34);
-      box(mainG, mRim, 0, 0.485, 0, 0.36, 0.022, 0.30, true);
-      const chalkM = mesh(new T.SphereGeometry(0.11, 12, 8), mChalk, detailG, false, false);
-      chalkM.scale.set(1.15, 0.32, 0.90);
-      chalkM.position.set(0, 0.47, 0);
-      const lid = box(detailG, mBody, -0.15, 0.56, 0, 0.34, 0.018, 0.28, true);
-      lid.rotation.z = 0.58; outline(lid, lineInk, 36);
-      for (const fz of [-0.10, 0.10]) cylinder(detailG, mIron, [0.12, 0.20, fz], [0.22, 0.01, fz], 0.011, 6);
-      cylinder(detailG, mIron, [0.22, 0.01, -0.11], [0.22, 0.01, 0.11], 0.012, 6);
-      for (const hz of [-0.14, 0.14]) {
-        curve(detailG, mRust, [[-0.04, 0.28, hz], [-0.36, 0.52, hz], [-0.66, 0.84, hz]], 0.014, 10, 6);
+      // 通长钢车轴 + 轴端螺母
+      cylinder(mainG, steelMat, [0, WHEEL_Y, -0.232], [0, WHEEL_Y, 0.232], 0.015, 12);
+      for (const zEnd of [-0.235, 0.235]) {
+        const nut = cylinder(mainG, rustMat, [0, WHEEL_Y, zEnd - 0.008], [0, WHEEL_Y, zEnd + 0.008], 0.021, 6);
+        outline(nut, lineInk, 38);
       }
-      cylinder(detailG, mTire, [-0.66, 0.84, -0.15], [-0.66, 0.84, 0.15], 0.019, 8);
-      colliders.push(
-        { id: 'hopper', shape: 'obb', kind: 'solid', center: [0, 0.28, 0], size: [0.42, 0.56, 0.48] },
-        HKP.colliderCapsule('handle_L', [-0.04, 0.28, -0.14], [-0.66, 0.84, -0.14], 0.022),
-        HKP.colliderCapsule('handle_R', [-0.04, 0.28,  0.14], [-0.66, 0.84,  0.14], 0.022),
-        HKP.colliderCapsule('grip', [-0.66, 0.84, -0.15], [-0.66, 0.84, 0.15], 0.024)
-      );
+      colliders.push(HKP.colliderCapsule('chalk_axle', [0, WHEEL_Y, -0.230], [0, WHEEL_Y, 0.230], 0.018));
+
+      // 2) 钢制承重底盘 + 轮轴支架 + 斜撑
+      box(mainG, paintSideMat, HOP_CX, HOP_Y0 - 0.030, 0, 0.30, 0.036, 0.23, true);
+      outline(box(mainG, ironMat, HOP_CX, HOP_Y0 - 0.062, 0.105, 0.26, 0.030, 0.032, true), lineInk, 38);
+      outline(box(mainG, ironMat, HOP_CX, HOP_Y0 - 0.062, -0.105, 0.26, 0.030, 0.032, true), lineInk, 38);
+      for (const sz of [-0.135, 0.135]) {
+        for (const bx of [-0.055, 0.095]) {
+          const strut = cylinder(mainG, ironMat, [bx, WHEEL_Y + 0.028, sz], [bx, HOP_Y0 - 0.038, sz * 0.82], 0.014, 8);
+          outline(strut, lineInk, 38);
+          colliders.push(HKP.colliderCapsule(`chalk_strut_${sz < 0 ? 'L' : 'R'}_${bx < 0 ? 'A' : 'B'}`, [bx, WHEEL_Y + 0.028, sz], [bx, HOP_Y0 - 0.038, sz * 0.82], 0.017));
+        }
+        box(mainG, rustMat, 0, WHEEL_Y, sz, 0.115, 0.018, 0.022, false);
+      }
+      colliders.push({ id: 'chalk_chassis', shape: 'obb', kind: 'solid', box: [HOP_CX - 0.16, HOP_CX + 0.16, HOP_Y0 - 0.085, HOP_Y0 - 0.010, -0.125, 0.125] });
+
+      // 3) 真实梯形金属漏斗石灰箱（真中空四壁，内可见洁白石灰粉面）
+      const funnelH = HOP_Y1 - HOP_Y0;
+      const funnelGeo = new T.CylinderGeometry(1, 0.5, funnelH, 4, 1, true);
+      funnelGeo.rotateY(Math.PI / 4);
+      const funnel = mesh(funnelGeo, paintMat, mainG, true, true);
+      funnel.position.set(HOP_CX, (HOP_Y0 + HOP_Y1) * 0.5, 0);
+      funnel.scale.set(HOP_TOP_HX * Math.SQRT2, 1, HOP_TOP_HZ * Math.SQRT2);
+      outline(funnel, lineInk, 34);
+      // 上下口卷边钢框 + 四角斜撑角钢
+      box(mainG, steelMat, HOP_CX, HOP_Y1 + 0.008,  HOP_TOP_HZ, HOP_TOP_HX * 2 + 0.024, 0.020, 0.022, true);
+      box(mainG, steelMat, HOP_CX, HOP_Y1 + 0.008, -HOP_TOP_HZ, HOP_TOP_HX * 2 + 0.024, 0.020, 0.022, true);
+      box(mainG, steelMat, HOP_CX - HOP_TOP_HX, HOP_Y1 + 0.008, 0, 0.022, 0.020, HOP_TOP_HZ * 2 - 0.022, true);
+      box(mainG, steelMat, HOP_CX + HOP_TOP_HX, HOP_Y1 + 0.008, 0, 0.022, 0.020, HOP_TOP_HZ * 2 - 0.022, true);
+      box(mainG, ironMat, HOP_CX, HOP_Y0 - 0.008,  HOP_BOT_HZ, HOP_BOT_HX * 2 + 0.020, 0.020, 0.022, true);
+      box(mainG, ironMat, HOP_CX, HOP_Y0 - 0.008, -HOP_BOT_HZ, HOP_BOT_HX * 2 + 0.020, 0.020, 0.022, true);
+      box(mainG, ironMat, HOP_CX - HOP_BOT_HX, HOP_Y0 - 0.008, 0, 0.022, 0.020, HOP_BOT_HZ * 2 - 0.022, true);
+      box(mainG, ironMat, HOP_CX + HOP_BOT_HX, HOP_Y0 - 0.008, 0, 0.022, 0.020, HOP_BOT_HZ * 2 - 0.022, true);
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+        const edge = cylinder(mainG, rustMat,
+          [HOP_CX + sx * HOP_BOT_HX, HOP_Y0, sz * HOP_BOT_HZ],
+          [HOP_CX + sx * HOP_TOP_HX, HOP_Y1, sz * HOP_TOP_HZ], 0.0075, 6);
+        outline(edge, lineInk, 38);
+      }
+      // 漏斗四壁精确碰撞（真中空，顶部开口）
+      const tX0 = HOP_CX - HOP_TOP_HX, tX1 = HOP_CX + HOP_TOP_HX;
+      const bX0 = HOP_CX - HOP_BOT_HX, bX1 = HOP_CX + HOP_BOT_HX;
+      colliders.push(...[
+        HKP.colliderQuadObb('chalk_hop_front', [bX0, HOP_Y0, HOP_BOT_HZ], [bX1, HOP_Y0, HOP_BOT_HZ], [tX0, HOP_Y1, HOP_TOP_HZ], [tX1, HOP_Y1, HOP_TOP_HZ], 0.014, { kind: 'solid' }),
+        HKP.colliderQuadObb('chalk_hop_back', [bX0, HOP_Y0, -HOP_BOT_HZ], [bX1, HOP_Y0, -HOP_BOT_HZ], [tX0, HOP_Y1, -HOP_TOP_HZ], [tX1, HOP_Y1, -HOP_TOP_HZ], 0.014, { kind: 'solid' }),
+        HKP.colliderQuadObb('chalk_hop_left', [bX0, HOP_Y0, HOP_BOT_HZ], [bX0, HOP_Y0, -HOP_BOT_HZ], [tX0, HOP_Y1, HOP_TOP_HZ], [tX0, HOP_Y1, -HOP_TOP_HZ], 0.014, { kind: 'solid' }),
+        HKP.colliderQuadObb('chalk_hop_right', [bX1, HOP_Y0, HOP_BOT_HZ], [bX1, HOP_Y0, -HOP_BOT_HZ], [tX1, HOP_Y1, HOP_TOP_HZ], [tX1, HOP_Y1, -HOP_TOP_HZ], 0.014, { kind: 'solid' }),
+        { id: 'chalk_hop_bottom', shape: 'obb', kind: 'solid', box: [bX0, bX1, HOP_Y0 - 0.020, HOP_Y0 + 0.004, -HOP_BOT_HZ, HOP_BOT_HZ] }
+      ].filter(Boolean));
+      // 漏斗内部洁白石灰粉面（严格位于漏斗内壁以内，不穿壁）+ 粉块
+      const powder = mesh(new T.SphereGeometry(1, 20, 12), chalkMat, detailG, false, true);
+      powder.scale.set(0.132, 0.030, 0.128);
+      powder.position.set(HOP_CX, 0.492, 0);
+      outline(powder, lineInk, 46);
+      const rChalk = _slRng(seed * 31 + 77);
+      for (let i = 0; i < 9; i++) {
+        const a = rChalk() * TAU, rad = 0.02 + rChalk() * 0.095;
+        const clod = mesh(new T.SphereGeometry(0.010 + rChalk() * 0.011, 8, 6), toon(i % 2 ? 0xf6f4ec : 0xe4e0d4, { paint: 'rough', noSnow: true }), detailG, false, true);
+        clod.position.set(HOP_CX + Math.cos(a) * rad, 0.512 + rChalk() * 0.012, Math.sin(a) * rad * 0.95);
+        clod.scale.y = 0.55;
+      }
+      // 粉箱顶盖（后铰链揭开约 105°，露出内部石灰粉）+ 前拉扣 + 盖提手
+      const lidPivot = group(detailG, HOP_CX + HOP_TOP_HX + 0.012, HOP_Y1 + 0.022, 0, 'chalk_lid');
+      lidPivot.rotation.z = -1.86;
+      box(lidPivot, paintMat, -HOP_TOP_HX, 0.008, 0, HOP_TOP_HX * 2 + 0.016, 0.016, HOP_TOP_HZ * 2 + 0.026, true);
+      box(lidPivot, steelMat, -HOP_TOP_HX, 0.019,  HOP_TOP_HZ + 0.010, HOP_TOP_HX * 2 + 0.020, 0.018, 0.022, true);
+      box(lidPivot, steelMat, -HOP_TOP_HX, 0.019, -HOP_TOP_HZ - 0.010, HOP_TOP_HX * 2 + 0.020, 0.018, 0.022, true);
+      curve(lidPivot, ironMat, [[-HOP_TOP_HX * 2 + 0.03, 0.020, 0], [-HOP_TOP_HX * 2 + 0.09, 0.042, 0], [-HOP_TOP_HX * 2 + 0.15, 0.020, 0]], 0.008, 10, 6);
+      box(lidPivot, rustMat, -0.004, 0.010, 0, 0.030, 0.034, 0.055, true);
+      const lidCol = HKP.colliderFromNode(lidPivot, { id: 'chalk_lid', kind: 'solid' });
+      if (lidCol) colliders.push(lidCol);
+      // 前部可开合拉扣（挂在漏斗前壁上沿）
+      box(detailG, ironMat, HOP_CX, HOP_Y1 + 0.014, HOP_TOP_HZ + 0.024, 0.060, 0.040, 0.014, true);
+      curve(detailG, rustMat, [[HOP_CX, HOP_Y1 + 0.014, HOP_TOP_HZ + 0.031], [HOP_CX, HOP_Y1 - 0.012, HOP_TOP_HZ + 0.045], [HOP_CX, HOP_Y1 - 0.036, HOP_TOP_HZ + 0.032]], 0.006, 8, 6);
+
+      // 4) 底部出粉滚刷 + 可调拉杆
+      box(mainG, ironMat, HOP_CX, HOP_Y0 - 0.018, 0, 0.19, 0.020, 0.20, true);
+      const brush = mesh(new T.CylinderGeometry(0.035, 0.035, 0.185, 18, 1, false), chalkMat, detailG, true, true);
+      brush.rotation.x = Math.PI * 0.5;
+      brush.position.set(HOP_CX, HOP_Y0 - 0.050, 0);
+      outline(brush, lineInk, 42);
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * TAU;
+        const bristle = box(detailG, toon(0xe8e2d2, { paint: 'rough', noSnow: true }), HOP_CX + Math.cos(a) * 0.036, HOP_Y0 - 0.050 + Math.sin(a) * 0.036, 0, 0.012, 0.012, 0.19, false);
+        bristle.rotation.z = a;
+      }
+      colliders.push(HKP.colliderCylinder('chalk_brush', [HOP_CX, HOP_Y0 - 0.050, -0.095], [HOP_CX, HOP_Y0 - 0.050, 0.095], 0.040));
+      // 出粉调节拉杆（沿右侧延伸至推把下方的球头手柄）
+      const rodPts = [
+        [HOP_CX + 0.10, HOP_Y0 - 0.030, 0.155],
+        [-0.06, 0.34, 0.185],
+        [-0.22, 0.50, 0.185],
+        [-0.34, 0.64, 0.185],
+      ];
+      curve(detailG, steelMat, rodPts, 0.008, 16, 7);
+      const rodKnob = mesh(new T.SphereGeometry(0.024, 12, 10), rubberMat, detailG, true, true);
+      rodKnob.position.set(-0.345, 0.648, 0.185);
+      outline(rodKnob, lineInk, 38);
+      box(detailG, ironMat, -0.04, 0.315, 0.170, 0.035, 0.06, 0.035, true);
+      box(detailG, ironMat, -0.205, 0.485, 0.170, 0.035, 0.06, 0.035, true);
+      colliders.push(...HKP.colliderFromCurve(rodPts, 0.012, { id: 'chalk_rod', segments: 3 }));
+
+      // 5) 弧形双管推把（带黑色橡胶握把套 + 横梁 + 防滑环纹）
+      const hz = 0.135;
+      for (const sz of [-hz, hz]) {
+        const hPts = [
+          [-0.085, 0.320, sz],
+          [-0.220, 0.450, sz],
+          [-0.360, 0.660, sz],
+          [-0.425, 0.862, sz],
+        ];
+        const tube = curve(mainG, paintSideMat, hPts, 0.014, 18, 8);
+        outline(tube, lineInk, 40);
+        colliders.push(...HKP.colliderFromCurve(hPts, 0.017, { id: `chalk_handle_${sz < 0 ? 'L' : 'R'}`, segments: 3 }));
+      }
+      const topBarPts = [[-0.425, 0.868, -0.158], [-0.425, 0.868, 0.0], [-0.425, 0.868, 0.158]];
+      curve(mainG, paintSideMat, topBarPts, 0.015, 14, 8);
+      const grip = cylinder(detailG, rubberMat, [-0.425, 0.868, -0.118], [-0.425, 0.868, 0.118], 0.021, 14);
+      outline(grip, lineInk, 40);
+      for (let i = -3; i <= 3; i++) {
+        const ring = torus(detailG, toon(0x16191a, { paint: 'rough', noSnow: true }), -0.425, 0.868, i * 0.032, 0.021, 0.004, 16);
+        ring.rotation.x = Math.PI * 0.5;
+      }
+      colliders.push(HKP.colliderCapsule('chalk_topbar', [-0.425, 0.868, -0.158], [-0.425, 0.868, 0.158], 0.022));
+
     } else if (variant === 'volleyball') {
       root.userData.hkPortable = true;
       root.userData.muStatic = 0.22;
       root.userData.muKinetic = 0.12;
-      const vbTex = imageTexture(256, 128, (g, w, h) => {
-        g.fillStyle = '#efe9d8'; g.fillRect(0, 0, w, h);
-        g.fillStyle = '#486b8a'; g.fillRect(0, h * 0.22, w, h * 0.18);
-        g.fillStyle = '#e2be58'; g.fillRect(0, h * 0.60, w, h * 0.18);
-        g.strokeStyle = '#6c685c'; g.lineWidth = 3;
-        for (const y of [h * 0.22, h * 0.40, h * 0.60, h * 0.78]) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
-        for (let x = 0; x <= w; x += w / 6) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); }
-        g.fillStyle = 'rgba(130,108,78,0.18)'; g.fillRect(0, 0, w, h);
-      });
-      const ball = mesh(new T.SphereGeometry(0.135, 18, 14), HKP.makeToonMat({ map: vbTex, color: 0xffffff }), mainG, true, true);
-      ball.position.y = 0.135;
-      outline(ball, lineInk, 34);
-      colliders.push(HKP.colliderSphere('volleyball', [0, 0.135, 0], 0.135));
+      _buildVolleyballMesh(mainG, { x: 0, y: 0.135, z: 0, radius: 0.135, seed: seed + 7, tier });
+      colliders.push(HKP.colliderSphere('volleyball', [0, 0.135, 0], 0.137));
     } else {
       root.userData.hkPortable = true;
       root.userData.muStatic = 0.35;
       root.userData.muKinetic = 0.22;
-      const colHex = opts.batonColor === 'yellow' ? 0xdcb448 : (opts.batonColor === 'blue' ? 0x3b6b92 : 0xc44234);
-      const bMat = toon(colHex, { paint: 'rough', noSnow: true });
-      const gripMat = toon(0x282c30, { paint: 'rough', noSnow: true });
-      const tube = mesh(new T.CylinderGeometry(0.019, 0.019, 0.30, 12), bMat, mainG, true, true);
-      tube.rotation.z = Math.PI / 2;
-      tube.position.y = 0.019;
-      outline(tube, lineInk, 36);
-      const grip = mesh(new T.CylinderGeometry(0.0205, 0.0205, 0.095, 12), gripMat, detailG, false, false);
-      grip.rotation.z = Math.PI / 2;
-      grip.position.y = 0.019;
-      colliders.push(HKP.colliderCapsule('baton', [-0.15, 0.019, 0], [0.15, 0.019, 0], 0.021));
+      const colMap = { red: 0xc44234, blue: 0x3b6b92, yellow: 0xdcb448, green: 0x3f8a5a };
+      const colHex = colMap[opts.batonColor] || colMap.red;
+      const batonR = 0.019;
+      _buildRelayBatonMesh(mainG, { x: 0, y: batonR + 0.002, z: 0, length: 0.300, radius: batonR, colorHex: colHex, seed: seed + 11, tier });
+      colliders.push(HKP.colliderCapsule('relay_baton', [-0.150, batonR + 0.002, 0], [0.150, batonR + 0.002, 0], batonR + 0.002));
     }
 
     HKP.bindColliders(root, colliders);
@@ -53745,95 +54704,6 @@ function _publishEnvironmentSnapshot(elapsed) {
   else if (RT.uniformBus && typeof RT.uniformBus.publish === 'function') RT.uniformBus.publish(snap);
 }
 
-function _stepWestAnim(elapsed) {
-  const wa = window.__westAnim;
-  if (!wa) return;
-  wa.pinwheelBoost = Math.max(0, wa.pinwheelBoost - 0.04);
-  if (wa.pinwheel) wa.pinwheel.rotation.z -= (0.025 + wa.pinwheelBoost * 0.015);
-  for (const sp of wa.swayProps) {
-    if (!sp || !sp.obj || !sp.obj.rotation) continue;
-    const axis = sp.axis || 'z';
-    const base = Number.isFinite(sp.base) ? sp.base : (Number.isFinite(sp.baseZ) ? sp.baseZ : 0);
-    const amp = Number.isFinite(sp.amp) ? sp.amp : 0.08;
-    const spd = Number.isFinite(sp.spd) ? sp.spd : 2.2;
-    const phase = Number.isFinite(sp.phase) ? sp.phase : 0;
-    sp.obj.rotation[axis] = base + Math.sin(elapsed * spd + phase) * amp;
-  }
-  if (wa.bellGroup) { wa.bellSwing = Math.max(0, wa.bellSwing - 0.012); wa.bellGroup.rotation.x = Math.sin(elapsed * 16) * 0.35 * wa.bellSwing; }
-  const isNight = (typeof TimeSystem !== 'undefined') && (TimeSystem.hour >= 18.5 || TimeSystem.hour <= 5.5);
-  const isSnow = (typeof WeatherSystem !== 'undefined') && (WeatherSystem.current === 'snow' || WeatherSystem.current === 'snowAfter');
-  for (const gl of wa.ginkgoLeaves) {
-    gl.m.visible = !isSnow;
-    if (!isSnow) {
-      gl.m.position.y -= 0.012 * gl.spd;
-      gl.m.position.x = gl.bx + Math.sin(elapsed * 1.4 + gl.phase) * 0.55;
-      gl.m.rotation.set(elapsed * gl.spd, elapsed * 0.8 + gl.phase, Math.sin(elapsed + gl.phase));
-      if (gl.m.position.y < (window.__westTerrainY ? window.__westTerrainY(gl.m.position.x, gl.m.position.z) : 3.8)) gl.m.position.y = 8.4 + (gl.phase % 1.4);
-    }
-  }
-  for (const ff of wa.fireflies) {
-    ff.m.visible = isNight && !isSnow;
-    if (ff.m.visible) ff.m.position.set(ff.bx + Math.sin(elapsed * 0.9 + ff.phase) * 0.55, ff.by + Math.sin(elapsed * 1.6 + ff.phase * 1.3) * 0.28, ff.bz + Math.cos(elapsed * 0.8 + ff.phase) * 0.55);
-  }
-  for (const sf of wa.subFish) {
-    sf.g.position.x = sf.bx + Math.sin(elapsed * 0.65 + sf.phase) * 1.4;
-    sf.g.position.z = sf.bz + Math.cos(elapsed * 0.45 + sf.phase) * 0.35;
-    sf.g.rotation.y = Math.cos(elapsed * 0.65 + sf.phase) >= 0 ? 0 : Math.PI;
-  }
-  if (typeof salamander !== 'undefined' && salamander && salamander.userData && salamander.userData.baseY !== undefined) {
-    if (salamander.userData.diveT > 0) {
-      salamander.userData.diveT = Math.max(0, salamander.userData.diveT - 0.016);
-      const dip = Math.sin(clamp(salamander.userData.diveT / 2.4, 0, 1) * Math.PI);
-      salamander.position.y = salamander.userData.baseY - dip * 0.26;
-    } else {
-      salamander.position.y = salamander.userData.baseY;
-    }
-    if (typeof salaTail !== 'undefined' && salaTail) salaTail.rotation.y = Math.sin(elapsed * 3.8) * 0.28;
-  }
-  if (typeof egretNeck !== 'undefined' && typeof egretAI !== 'undefined' && egretAI && egretAI.state === 'idle') {
-    const peck = Math.max(0, Math.sin(elapsed * 1.1) - 0.82) * 4.5;
-    egretNeck.rotation.z = -peck * 0.65;
-  }
-  if (wa.fox) {
-    const fx = wa.fox, shelter = isNight || isSnow, tgt = shelter ? [-14.6, -3.0] : fx.waypoints[fx.wpIdx];
-    const dx = tgt[0] - fx.x, dz = tgt[1] - fx.z, dist = Math.hypot(dx, dz);
-    let tDrop = 0, tHeadZ = 0, tHeadY = Math.sin(elapsed * 1.2) * 0.22, tTailY = Math.sin(elapsed * 2.4) * 0.22, pounceY = 0;
-    if (fx.petTimer > 0) {
-      fx.petTimer = Math.max(0, fx.petTimer - 0.016);
-      tTailY = Math.sin(elapsed * 14) * 0.58;
-      tHeadZ = Math.sin(elapsed * 6) * 0.24;
-      for (const lg of fx.legs) lg.rotation.x = mix(lg.rotation.x, 0, 0.2);
-    } else if (dist > 0.14) {
-      const spd = shelter ? 0.045 : 0.022;
-      fx.x += (dx / dist) * spd; fx.z += (dz / dist) * spd; fx.g.rotation.y = Math.atan2(dx, dz);
-      for (let li = 0; li < fx.legs.length; li++) fx.legs[li].rotation.x = Math.sin(elapsed * 8.5 + li * Math.PI * 0.5) * 0.42;
-      tTailY = Math.sin(elapsed * 3.4) * 0.28;
-    } else if (!shelter) {
-      fx.timer += 0.016;
-      if (fx.wpIdx === 1 && fx.timer < 5.0) {
-        tDrop = 0.11; tTailY = 0.85; tHeadY = 0.45;
-        for (const lg of fx.legs) lg.rotation.x = mix(lg.rotation.x, 0.95, 0.14);
-      } else if (fx.wpIdx === 2 && fx.timer < 2.2) {
-        if (fx.timer < 0.8) { tDrop = 0.06; tTailY = Math.sin(elapsed * 11) * 0.32; tHeadZ = 0.08; }
-        else if (fx.timer < 1.5) {
-          const u = (fx.timer - 0.8) / 0.7;
-          pounceY = Math.sin(u * Math.PI) * 0.18;
-          for (const lg of fx.legs) lg.rotation.x = -0.55 * Math.sin(u * Math.PI);
-        }
-      } else {
-        tHeadZ = Math.sin(elapsed * 1.8) > 0.3 ? 0.28 : -0.18;
-        for (const lg of fx.legs) lg.rotation.x = mix(lg.rotation.x, 0, 0.16);
-      }
-      if (fx.timer > (fx.wpIdx === 1 ? 5.5 : 3.2)) { fx.timer = 0; fx.wpIdx = (fx.wpIdx + 1) % fx.waypoints.length; }
-    }
-    const gy = window.__westTerrainY ? window.__westTerrainY(fx.x, fx.z) : 3.85;
-    fx.g.position.set(fx.x, gy - tDrop + pounceY, fx.z);
-    fx.head.rotation.z = mix(fx.head.rotation.z, tHeadZ, 0.15);
-    fx.head.rotation.y = mix(fx.head.rotation.y, tHeadY, 0.15);
-    fx.tail.rotation.y = mix(fx.tail.rotation.y, tTailY, 0.18);
-  }
-}
-
 function frame(now) {
   if (Number.isFinite(now) && now === _rafLastNow) return;
   _rafLastNow = now;
@@ -53864,7 +54734,9 @@ function frame(now) {
   const shouldRender = _isStudioLoop ? true : (dirty || moved || !still);
   if (shouldRender && (now - lastRender > (_isStudioLoop ? 0 : (moved ? 11 : 25)))) {
     window.__HIKARI_FRAME_ID = (window.__HIKARI_FRAME_ID || 0) + 1;
-    const frameDt = lastRender > 0 ? Math.min(0.05, Math.max(0.001, (now - lastRender) * 0.001)) : 0.016;
+    const _rawFrameDt = lastRender > 0 ? Math.max(0.001, (now - lastRender) * 0.001) : 0.016;
+    const _interactDt = Math.min(0.35, _rawFrameDt);
+    const frameDt = Math.min(0.05, _rawFrameDt);
     const elapsed = still ? 3.85 : (now - started) / 1000;
     _lastElapsed = elapsed;
     if (typeof clockUniform !== 'undefined' && clockUniform) clockUniform.value = elapsed;
@@ -53888,12 +54760,11 @@ function frame(now) {
       try { RT.lifecycle.tickUpdaters(frameDt, { elapsed, still: false, playerPos }); } catch (err) { console.error('[HKRenderLoop] lifecycle tick error:', err); }
     }
     if (RT && RT.overviewInteract && typeof RT.overviewInteract.tick === 'function') {
-      try { RT.overviewInteract.tick(frameDt); } catch (err) { console.error('[HKRenderLoop] overviewInteract tick error:', err); }
+      try { RT.overviewInteract.tick(_interactDt); } catch (err) { console.error('[HKRenderLoop] overviewInteract tick error:', err); }
     }
     if (RT && RT.colliderRegistry && typeof RT.colliderRegistry.tick === 'function') {
       try { RT.colliderRegistry.tick(frameDt); } catch (err) { console.error('[HKRenderLoop] colliderRegistry tick error:', err); }
     }
-    if (typeof window.__westAnim !== 'undefined') _stepWestAnim(elapsed);
     if (typeof animators !== 'undefined' && Array.isArray(animators)) {
       for (let ai = 0; ai < animators.length; ai++) {
         try { animators[ai](elapsed); } catch (_e) {}

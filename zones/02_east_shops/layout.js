@@ -101,45 +101,17 @@
 // ----------------------------------------------------------------------------
 (function buildEastShopsGround() {
   const eastShopsGround = group(extRoot, 0, 0, 0, '东侧商铺地台与街道');
-  const puddlePoly = (typeof roadPuddlePoly !== 'undefined' && roadPuddlePoly.length) ? roadPuddlePoly : [
-    [7.60, 3.70], [9.40, 3.35], [11.80, 3.45], [13.55, 4.10], [14.20, 5.10],
-    [13.45, 6.20], [10.80, 6.55], [8.20, 6.30], [7.60, 5.35]
-  ];
-  surface(eastShopsGround, M.earth, [[7.25, -7.25], [14.80, -7.25], [14.80, 7.25], [7.25, 7.25]], 0.020, [puddlePoly]);
-  surface(eastShopsGround, M.asphalt, [[7.25, 1.80], [14.80, 1.80], [14.80, 7.25], [7.25, 7.25]], 0.055, [puddlePoly]);
-  edgeWalls(eastShopsGround, M.riverbed, puddlePoly, puddlePoly, 0.050, -0.14, signedArea(puddlePoly) > 0);
-  surface(eastShopsGround, M.riverbed, puddlePoly, -0.14);
-  for (let i = 0; i < puddlePoly.length; i++) {
-    const a = puddlePoly[i], b = puddlePoly[(i + 1) % puddlePoly.length];
-    const n = 2 + Math.floor(V(a[0], 0, a[1]).distanceTo(V(b[0], 0, b[1])) * 3.5);
-    for (let j = 0; j < n; j++) {
-      const f = j / n;
-      cobble(eastShopsGround, mix(a[0], b[0], f) + range(-0.07, 0.07), range(-0.02, 0.04), mix(a[1], b[1], f) + range(-0.07, 0.07), range(0.06, 0.16), pick(rockColors), range(0.40, 0.65), true);
-    }
-  }
-  for (let i = 0; i < 36; i++) {
-    const x = range(7.65, 14.1), z = range(3.4, 6.5);
-    if (inPolygon(x, z, puddlePoly)) cobble(eastShopsGround, x, -0.12, z, range(0.04, 0.13), pick(rockColors), 0.45, true);
-  }
-  waterSurface(puddlePoly, -0.025, 'pond');
+  // [Class A 修复] 主路大水坑 + 跨坑木板桥已彻底移除：东侧商铺前恢复连贯平整柏油马路（零破洞/零水洼/零木板桥）
+  surface(eastShopsGround, M.earth, [[7.25, -7.25], [14.80, -7.25], [14.80, 7.25], [7.25, 7.25]], 0.020);
+  surface(eastShopsGround, M.asphalt, [[7.25, 1.80], [14.80, 1.80], [14.80, 7.25], [7.25, 7.25]], 0.055);
 
-  // 临时旧木门板独木桥（稳稳搭在东侧水洼西岸与浅水间）
-  const plankBridge = group(eastShopsGround, 7.75, 0.085, 4.75, '旧木板小桥');
-  plankBridge.rotation.set(0.02, 0.24, -0.03);
-  for (let i = 0; i < 4; i++) {
-    rounded(plankBridge, i % 2 ? M.oak : M.wood, 0, 0, -0.27 + i * 0.18, 2.52, 0.055, 0.165, 0.012);
-  }
-  box(plankBridge, EM.darkWood, -0.92, -0.035, 0, 0.12, 0.05, 0.72);
-  box(plankBridge, EM.darkWood, 0.92, -0.035, 0, 0.12, 0.05, 0.72);
-  // 桥头草岸苔藓改用统一资产库 buildGroundFlora
-  zone02Adopt(eastShopsGround, HKProps.buildGroundFlora(eastShopsGround, { variant: 'moss', x: 7.06, y: 0.055, z: 4.78, ry: 0.3, scale: 0.40, seed: 150, weathering: 0.64, name: '桥头石缝苔藓' }));
-  zone02Adopt(eastShopsGround, HKProps.buildGroundFlora(eastShopsGround, { variant: 'moss', x: 8.42, y: 0.055, z: 5.62, ry: 1.1, scale: 0.34, seed: 151, weathering: 0.66, name: '水洼岸边苔藓' }));
-
-  // 东侧商铺前道路中心虚线（仅绘制在干沥青路面上，绝不浮在水洼上空！）
+  // 东侧商铺前道路中心黄色虚线（完整连贯绘于平整沥青路面）
   for (const [x, z, w, l, rot] of [
-    [7.40, 5.18, 0.065, 0.30, Math.PI / 2], [14.55, 5.18, 0.065, 0.42, Math.PI / 2],
+    [7.55, 5.18, 0.065, 0.34, Math.PI / 2], [9.15, 5.18, 0.065, 0.34, Math.PI / 2],
+    [10.75, 5.18, 0.065, 0.34, Math.PI / 2], [12.35, 5.18, 0.065, 0.34, Math.PI / 2],
+    [13.95, 5.18, 0.065, 0.34, Math.PI / 2], [14.55, 5.18, 0.065, 0.42, Math.PI / 2],
   ]) {
-    if (!inPolygon(x, z, puddlePoly)) strip(eastShopsGround, M.yellow, x, z, w, l, rot);
+    strip(eastShopsGround, M.yellow, x, z, w, l, rot);
   }
 
   // 东侧建筑人行道地砖与路缘石（x: 7.25..14.4, z: -7.25..2.0）
@@ -154,9 +126,9 @@
       box(eastShopsGround, pick(tileColors), x, 0.095, z, 0.49, range(0.095, 0.145), 0.49);
     }
   }
-  // [v3.2 公共资产还原] 2 段临街歪斜护栏（分配不同 damageMode: dent / brokenMid 与不同 seed，精确贴沥青地面 y=0.055）
-  zone02Adopt(eastShopsGround, HKProps.buildGuardrail(eastShopsGround, { variant: 'standard', damageMode: 'dent',      x:  8.65, y: 0.055, z: 2.42, ry:  0.14, seed: 201, weathering: 0.72 }));
-  zone02Adopt(eastShopsGround, HKProps.buildGuardrail(eastShopsGround, { variant: 'waveBeam', damageMode: 'brokenMid', x: 11.45, y: 0.055, z: 2.52, ry: -0.18, seed: 202, weathering: 0.86 }));
+  // [v3.2 公共资产还原] 2 段临街微损护栏（平行沥青路面、无跨路缘/无扭曲破断，精确贴沥青地面 y=0.055）
+  zone02Adopt(eastShopsGround, HKProps.buildGuardrail(eastShopsGround, { variant: 'standard', damageMode: 'dent',     x:  8.65, y: 0.055, z: 2.46, ry:  0.02, seed: 201, weathering: 0.46 }));
+  zone02Adopt(eastShopsGround, HKProps.buildGuardrail(eastShopsGround, { variant: 'standard', damageMode: 'lean',     x: 11.45, y: 0.055, z: 2.46, ry: -0.02, seed: 202, weathering: 0.50 }));
   // 临街人行道昭和细节：店门旁可掀盖送奶箱 + 东角可开盖铁皮垃圾桶（精确贴人行道砖面 y=0.14）
   zone02Adopt(eastShopsGround, HKProps.buildCratesAndBoxes(eastShopsGround, { variant: 'milkBox',  x:  7.58, y: 0.14, z: -1.12, ry: -Math.PI / 2, seed: 203, weathering: 0.65 }));
   zone02Adopt(eastShopsGround, HKProps.buildUtilityBins(eastShopsGround,    { variant: 'trashBin', x: 14.08, y: 0.14, z:  1.42, ry: -0.25,       seed: 204, weathering: 0.76 }));
@@ -822,117 +794,7 @@ const basementLight = new T.PointLight(0x7ef5d8, 0.8, 10.5, 1.5);
 basementLight.position.set(9.1, -3.15, -4.85);
 window.HKRuntime.zoneAssembly.registerZoneLight(baseG, basementLight, { zoneId: '02_east_shops' });
 
-// 2C. [归位至 #2] 东侧积水马路白鹭（在 x: 9.0..13.6, z: 2.5..6.3 自主漫步/啄水/理羽）+ 书店破屋顶光束
-const egret = moving(effects, 11.4, 0.04, 4.90);
-egret.rotation.y = -0.75;
-function buildEgretLeg(zOff) {
-  const leg = group(egret, 0, 0.36, zOff);
-  cylinder(leg, M.dark, [0, 0, 0], [-0.03, -0.17, 0], 0.012, 6);
-  cylinder(leg, M.dark, [-0.03, -0.17, 0], [0.01, -0.35, 0], 0.009, 6);
-  for (const ang of [-0.45, 0, 0.45]) {
-    cylinder(leg, M.dark, [0.01, -0.35, 0], [0.01 + Math.cos(ang) * 0.065, -0.355, Math.sin(ang) * 0.065], 0.005, 4);
-  }
-  cylinder(leg, M.dark, [0.01, -0.35, 0], [-0.035, -0.355, 0], 0.005, 4);
-  return leg;
-}
-const egretLegL = buildEgretLeg(-0.042);
-const egretLegR = buildEgretLeg(0.042);
-const egretBody = group(egret, 0, 0.38, 0);
-ellipsoid(egretBody, EM.egretWhite, 0.0, 0.07, 0, 0.19, 0.10, 0.092, smoothStone);
-ellipsoid(egretBody, M.cream, -0.17, 0.045, 0, 0.10, 0.032, 0.055, smoothStone);
-const egretWingL = group(egretBody, 0.02, 0.11, -0.075);
-ellipsoid(egretWingL, EM.egretWhite, -0.04, -0.02, -0.01, 0.175, 0.072, 0.028, smoothStone);
-ellipsoid(egretWingL, M.cream, -0.11, -0.035, -0.015, 0.10, 0.045, 0.020, smoothStone);
-const egretWingR = group(egretBody, 0.02, 0.11, 0.075);
-ellipsoid(egretWingR, EM.egretWhite, -0.04, -0.02, 0.01, 0.175, 0.072, 0.028, smoothStone);
-ellipsoid(egretWingR, M.cream, -0.11, -0.035, 0.015, 0.10, 0.045, 0.020, smoothStone);
-const egretNeck = group(egretBody, 0.12, 0.10, 0);
-curve(egretNeck, EM.egretWhite, [[0, 0, 0], [0.08, 0.12, 0], [0.03, 0.24, 0], [0.07, 0.33, 0]], 0.026, 10, 7);
-ellipsoid(egretNeck, EM.egretWhite, 0.08, 0.34, 0, 0.062, 0.044, 0.044, smoothStone);
-curve(egretNeck, M.cream, [[0.03, 0.36, 0], [-0.04, 0.38, 0], [-0.11, 0.35, 0]], 0.008, 6, 4);
-for (const ez of [-0.036, 0.036]) ellipsoid(egretNeck, M.dark, 0.115, 0.352, ez, 0.010, 0.010, 0.008, smoothStone);
-const egretBeak = mesh(new T.ConeGeometry(0.015, 0.145, 6), M.yellow, egretNeck);
-egretBeak.position.set(0.195, 0.335, 0);
-egretBeak.rotation.z = -Math.PI / 2 - 0.08;
-
-const egretAI = {
-  x: 11.4, z: 4.9, yaw: -0.75,
-  tx: 10.2, tz: 4.3,
-  state: 'walk', timer: 0, dur: 4.0,
-  lastT: 0, walkPhase: 0,
-  rng: 1337
-};
-function egretRand() {
-  egretAI.rng = (egretAI.rng * 16807) % 2147483647;
-  return (egretAI.rng - 1) / 2147483646;
-}
-animators.push((t) => {
-  const dt = Math.min(0.05, Math.max(0.001, t - egretAI.lastT));
-  egretAI.lastT = t;
-  egretAI.timer += dt;
-  if (egretAI.state === 'walk') {
-    const dx = egretAI.tx - egretAI.x, dz = egretAI.tz - egretAI.z;
-    const dist = Math.hypot(dx, dz);
-    if (dist < 0.16) {
-      egretAI.state = egretRand() < 0.62 ? 'peck' : 'idle';
-      egretAI.timer = 0;
-      egretAI.dur = egretAI.state === 'peck' ? 1.8 + egretRand() * 1.2 : 1.5 + egretRand() * 2.0;
-    } else {
-      const targetYaw = Math.atan2(-dz, dx);
-      let diff = targetYaw - egretAI.yaw;
-      while (diff > Math.PI) diff -= TAU;
-      while (diff < -Math.PI) diff += TAU;
-      egretAI.yaw += diff * Math.min(1, dt * 3.8);
-      const speed = 0.52;
-      egretAI.x += Math.cos(egretAI.yaw) * speed * dt;
-      egretAI.z -= Math.sin(egretAI.yaw) * speed * dt;
-      egretAI.walkPhase += dt * 5.8;
-    }
-    const stride = Math.sin(egretAI.walkPhase);
-    egretLegL.rotation.z = stride * 0.42;
-    egretLegR.rotation.z = -stride * 0.42;
-    egretBody.position.y = 0.38 + Math.abs(Math.cos(egretAI.walkPhase)) * 0.018;
-    egretBody.rotation.z = -0.05;
-    egretNeck.rotation.z = Math.sin(egretAI.walkPhase) * 0.08;
-    egretWingL.rotation.x = 0.04;
-    egretWingR.rotation.x = -0.04;
-  } else if (egretAI.state === 'peck') {
-    const p = Math.min(1, egretAI.timer / egretAI.dur);
-    const dip = Math.sin(p * Math.PI);
-    egretLegL.rotation.z *= 0.88;
-    egretLegR.rotation.z *= 0.88;
-    egretBody.rotation.z = -dip * 0.65;
-    egretNeck.rotation.z = -dip * 0.32;
-    const flutter = p > 0.72 ? Math.sin((p - 0.72) * 38) * 0.24 : 0;
-    egretWingL.rotation.x = 0.08 + flutter;
-    egretWingR.rotation.x = -0.08 - flutter;
-    if (egretAI.timer >= egretAI.dur) {
-      egretAI.state = 'walk';
-      egretAI.timer = 0;
-      egretAI.tx = 9.1 + egretRand() * 4.4;
-      egretAI.tz = 2.6 + egretRand() * 3.6;
-    }
-  } else {
-    const restOneLeg = (egretAI.dur > 2.4);
-    const wingPreen  = (!restOneLeg && egretAI.dur > 1.85);
-    egretLegL.rotation.z = mix(egretLegL.rotation.z, restOneLeg ? 1.12 : 0, Math.min(1, dt * 5));
-    egretLegR.rotation.z = mix(egretLegR.rotation.z, 0, Math.min(1, dt * 5));
-    egretBody.rotation.z = mix(egretBody.rotation.z, 0, Math.min(1, dt * 5));
-    egretNeck.rotation.y = wingPreen ? (0.85 + Math.sin(t * 5.0) * 0.14) : Math.sin(egretAI.timer * 1.8) * 0.34;
-    egretNeck.rotation.z = wingPreen ? -0.22 : (restOneLeg ? 0.18 : 0);
-    egretWingL.rotation.x = mix(egretWingL.rotation.x, wingPreen ? 0.42 + Math.sin(t * 6.0) * 0.08 : 0.04, Math.min(1, dt * 5));
-    egretWingR.rotation.x = mix(egretWingR.rotation.x, wingPreen ? -0.18 : -0.04, Math.min(1, dt * 5));
-    if (egretAI.timer >= egretAI.dur) {
-      egretNeck.rotation.y = 0;
-      egretAI.state = 'walk';
-      egretAI.timer = 0;
-      egretAI.tx = 9.1 + egretRand() * 4.4;
-      egretAI.tz = 2.6 + egretRand() * 3.6;
-    }
-  }
-  egret.position.set(egretAI.x, inPolygon(egretAI.x, egretAI.z, roadPuddlePoly) ? -0.02 : 0.05, egretAI.z);
-  egret.rotation.y = egretAI.yaw;
-});
+// 2C. 旧手写低模白鹭已彻底移除（高精 v3 白鹭由 core/wildlife/wildlife_engine.js 统一驱动）+ 书店破屋顶光束
 if (typeof lightShaft === 'function') {
   lightShaft({ top: [9.0, 7.6, -2.5], low: [10.8, 2.55, -2.0], r: [0.16, 0.62], power: 0.34 }, 6);
 }

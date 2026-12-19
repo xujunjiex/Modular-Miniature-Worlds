@@ -862,8 +862,9 @@
       candles.forEach((cObj, ci) => {
         const cs = candleSpecs[ci];
         colliders.push({ type: 'cylinder', tag: 'pickup', a: [cs.x, 0.42, cs.z], b: [cs.x, 0.52, cs.z], radius: 0.038, radialSegs: 10 });
-        if (cObj && cObj.root) {
-          root.userData.pickupables.push({ id: `jizo_candle_${ci}`, label: '石台供烛', mesh: cObj.root, partKey: 'detail', action: 'pickup', supportedActions: ['pickup', 'inspect', 'return'] });
+        const candleMesh = cObj && (cObj.group || cObj.root);
+        if (candleMesh) {
+          root.userData.pickupables.push({ id: `jizo_candle_${ci}`, label: '石台供烛', mesh: candleMesh, partKey: 'detail', action: 'pickup', supportedActions: ['pickup', 'inspect', 'return'] });
         }
       });
       colliders.push(
@@ -886,6 +887,11 @@
 
     _psTag(statueG, 'statue');
     _psTag(detailG, 'detail');
+    // 供烛子件独立 interactTag='candle'，校准 quickButtons 物理点击路由（Class B）
+    candles.forEach((cObj) => {
+      const cg = cObj && (cObj.group || cObj.root);
+      if (cg) cg.traverse((o) => { if (o.isMesh) o.userData.interactTag = 'candle'; });
+    });
 
     const quickButtons = variant === 'komainuFox'
       ? [{ label: '🙏 参拜狛狐', tag: 'statue' }, { label: '🎐 微风拂围兜', tag: 'detail' }]

@@ -1576,97 +1576,14 @@
     ];
   })();
 
-  // [高精度沙洲白鹭] 完全对齐主街白鹭解剖精度（分节双腿三趾爪 + 双层折翼 + 尾羽 + S颈 + 头冠饰羽 + 零瞬移贝塞尔起降！）
-  const egretPts = [V(0.85, 0, -29.1), V(-0.65, 0, -28.6), V(-1.65, 0, -29.5), V(0.15, 0, -29.8)];
-  const egretAI = {
-    state: 'walk', x: 0.75, y: riverBedY(0.75, -29.1) + 0.04, z: -29.1,
-    yaw: -0.65, wpIdx: 1, timer: 1.8, flyT: 0, flyStart: V(0.75, -1.9, -29.1), flyEnd: V(0.75, -1.9, -29.1)
-  };
-  const egretG = group(northDynamic, egretAI.x, egretAI.y, egretAI.z);
-  const egModel = group(egretG, 0, 0, 0); egModel.rotation.y = -Math.PI / 2;
-  function buildNWEgretLeg(zOff) {
-    const leg = group(egModel, 0, 0.36, zOff);
-    cylinder(leg, M.dark, [0, 0, 0], [-0.03, -0.17, 0], 0.012, 6);
-    cylinder(leg, M.dark, [-0.03, -0.17, 0], [0.01, -0.35, 0], 0.009, 6);
-    for (const ang of [-0.45, 0, 0.45]) cylinder(leg, M.dark, [0.01, -0.35, 0], [0.01 + Math.cos(ang) * 0.065, -0.355, Math.sin(ang) * 0.065], 0.005, 4);
-    cylinder(leg, M.dark, [0.01, -0.35, 0], [-0.035, -0.355, 0], 0.005, 4);
-    return leg;
-  }
-  const egLegL = buildNWEgretLeg(-0.042);
-  const egLegR = buildNWEgretLeg( 0.042);
-  const egBody = group(egModel, 0, 0.38, 0);
-  ellipsoid(egBody, WB.egretWhite, 0.0, 0.07, 0, 0.19, 0.10, 0.092, smoothStone);
-  ellipsoid(egBody, M.cream, -0.17, 0.045, 0, 0.10, 0.032, 0.055, smoothStone);
-  const egWingL = group(egBody, 0.02, 0.11, -0.075);
-  ellipsoid(egWingL, WB.egretWhite, -0.04, -0.02, -0.01, 0.185, 0.074, 0.028, smoothStone);
-  ellipsoid(egWingL, M.cream,       -0.11, -0.035, -0.015, 0.105, 0.046, 0.020, smoothStone);
-  const egWingR = group(egBody, 0.02, 0.11,  0.075);
-  ellipsoid(egWingR, WB.egretWhite, -0.04, -0.02,  0.01, 0.185, 0.074, 0.028, smoothStone);
-  ellipsoid(egWingR, M.cream,       -0.11, -0.035,  0.015, 0.105, 0.046, 0.020, smoothStone);
-  const egNeck = group(egBody, 0.12, 0.10, 0);
-  curve(egNeck, WB.egretWhite, [[0, 0, 0], [0.08, 0.12, 0], [0.03, 0.24, 0], [0.07, 0.33, 0]], 0.026, 10, 7);
-  ellipsoid(egNeck, WB.egretWhite, 0.08, 0.34, 0, 0.062, 0.044, 0.044, smoothStone);
-  curve(egNeck, M.cream, [[0.03, 0.36, 0], [-0.04, 0.38, 0], [-0.11, 0.35, 0]], 0.008, 6, 4);
-  for (const ez of [-0.036, 0.036]) ellipsoid(egNeck, M.dark, 0.115, 0.352, ez, 0.010, 0.010, 0.008, smoothStone);
-  const egBeak = mesh(new T.ConeGeometry(0.015, 0.145, 6), M.yellow, egNeck);
-  egBeak.position.set(0.195, 0.335, 0); egBeak.rotation.z = -Math.PI / 2 - 0.08;
-
-  // [复用精致小鱼资产] 「ひかり川」9 条双鱼群（橙白锦鲤/银青溪鱼/绯红金鲤，摆尾游动 + 靠近受惊四散逃逸！）
-  const riverFish = [];
-  const fishPalettes = [
-    [toon(0xeb7838, { noSnow: true }), toon(0xf6efe0, { noSnow: true })],
-    [toon(0x7aa4b2, { noSnow: true }), toon(0xcde2e8, { noSnow: true })],
-    [toon(0xd94e3c, { noSnow: true }), toon(0xf4c87a, { noSnow: true })],
-  ];
-  for (let fi = 0; fi < 9; fi++) {
-    const [bMat, fMat] = fishPalettes[fi % 3];
-    const fg = group(northDynamic, 0, curWaterY - 0.55, -24);
-    fg.scale.setScalar(0.85 + (fi % 3) * 0.16);
-    ellipsoid(fg, bMat, 0, 0, 0, 0.045, 0.055, 0.135, smoothStone);
-    ellipsoid(fg, fMat, 0, 0.048, -0.01, 0.010, 0.035, 0.065, smoothStone);
-    ellipsoid(fg, fMat, -0.045, -0.01, 0.03, 0.035, 0.010, 0.025, smoothStone);
-    ellipsoid(fg, fMat,  0.045, -0.01, 0.03, 0.035, 0.010, 0.025, smoothStone);
-    for (const ex of [-0.028, 0.028]) ellipsoid(fg, M.dark, ex, 0.015, 0.095, 0.010, 0.010, 0.010, smoothStone);
-    const tailG = group(fg, 0, 0, -0.125);
-    const tailFin = mesh(new T.ConeGeometry(0.045, 0.10, 4), fMat, tailG, false, false);
-    tailFin.rotation.x = Math.PI / 2; tailFin.scale.set(0.32, 1, 1); tailFin.position.z = -0.04;
-    const grp = fi < 5 ? 0 : 1;
-    const cx = grp === 0 ? 5.6 : -3.8, cz = grp === 0 ? -25.0 : -26.8;
-    const rx = grp === 0 ? 3.4 + (fi % 3) * 0.55 : 2.6 + (fi % 3) * 0.45;
-    const rz = grp === 0 ? 2.2 + (fi % 2) * 0.45 : 2.0 + (fi % 2) * 0.35;
-    const initA = fi * 1.15;
-    const ix = cx + Math.cos(initA) * rx * 0.65, iz = cz + Math.sin(initA) * rz * 0.65;
-    fg.position.set(ix, curWaterY - 0.35, iz);
-    const poolNode = { x: ix, z: iz, y: curWaterY - 0.35, r: 0.17 };
-    (window.__surfaceFishPool = window.__surfaceFishPool || []).push(poolNode);
-    riverFish.push({
-      g: fg, tailG, poolNode,
-      cx, cz, rx, rz,
-      x: ix, z: iz, y: curWaterY - 0.35, yaw: initA + Math.PI * 0.5,
-      tx: ix + 0.6, tz: iz + 0.4, speed: 0.34,
-      ang: initA, spd: 0.30 + (fi % 3) * 0.05,
-      flee: 0, fx: 0, fz: 0, depthOff: 0.28 + (fi % 4) * 0.08,
-      flopSide: (fi % 2 === 0 ? 1 : -1), flopCd: 0.3 + fi * 0.21, flopT: -1, flopDir: Math.random() * TAU, roll: 0,
-      pitch: 0, jumpT: -1, jumpH: 0.26, breachCd: 4.5 + fi * 2.7 + Math.random() * 5.0, sepCd: 0
-    });
-  }
-  function spookRiverFish(sx, sz, rad = 3.2) {
-    let any = false;
-    for (const f of riverFish) {
-      const dx = f.g.position.x - sx, dz = f.g.position.z - sz, d = Math.hypot(dx, dz);
-      if (d < rad && d > 0.01) {
-        f.flee = 1.8; f.fx = (dx / d) * 3.8; f.fz = (dz / d) * 3.8; any = true;
-      }
-    }
-    if (any) spawnShaderRipple(sx, sz, 0.72);
-  }
+  // [v3] 旧手写低模白鹭/鱼群已彻底移除（高精 v3 白鹭与河鱼由 core/wildlife/wildlife_engine.js 统一驱动）
 
   // 河岸石系船桩（建筑）+ HKProps 原版木质和船（自带精确船舷多分段碰撞、双桨与动态系泊缆绳）
   cylinder(northScene, WP.stone, [-6.05, bedY, -18.85], [-6.05, -1.58, -18.85], 0.16, 10);
   cylinder(northScene, WP.stoneLight, [-6.05, -1.58, -18.85], [-6.05, -1.48, -18.85], 0.21, 10);
   const boatState = { bx: -2.65, bz: -21.35, ox: 0, oz: 0, vx: 0, vz: 0, rock: 0, vRock: 0, grounded: false };
   const boatProp = zone06Adopt(northDynamic, HKProps.buildWoodenRowboat(northDynamic, {
-    variant: 'riverWasen', x: boatState.bx, y: curWaterY + 0.03, z: boatState.bz, ry: -0.94,
+    variant: 'riverWasen', x: boatState.bx, y: curWaterY - 0.08, z: boatState.bz, ry: -0.94,
     seed: 631, weathering: 0.82, waterLevel: curWaterY, name: '北岸旧和船',
   }));
   const boatG = boatProp.root;
@@ -1737,14 +1654,6 @@
       window.__kfPostTopWorld = { x: topW.x, y: topW.y, z: topW.z };
     }
   }
-  const kfHome = V(-5.35, bedY + 2.52, -25.80);
-  const kfG = group(northDynamic, kfHome.x, kfHome.y, kfHome.z); kfG.visible = false;
-  ellipsoid(kfG, WB.kingfisher, 0, 0.04, 0, 0.075, 0.085, 0.11, smoothStone);
-  ellipsoid(kfG, WB.kfBelly,    0, 0.00, 0.02, 0.055, 0.055, 0.08, smoothStone);
-  ellipsoid(kfG, WB.kingfisher, 0, 0.11, 0.07, 0.055, 0.052, 0.06, smoothStone);
-  cylinder(kfG, WB.duckBeak, [0, 0.11, 0.11], [0, 0.09, 0.24], 0.012, 5);
-  let kfDiveT = -1;
-
   // [HKProps v3.2] 河床半沉旧轮胎（轴向圆柱精确碰撞，底部落在河床 y≈-3.586，仍由水面包裹呈半沉态）
   zone06Adopt(northScene, HKProps.buildDebrisScatter(northScene, {
     variant: 'tire', x: 5.15, y: -3.586, z: -20.80, ry: 0.40,
@@ -1763,32 +1672,8 @@
     _pushObsBox(scx, scz, shx, shz, sb.min.y, sb.max.y, 'sunken_sign', false);
   }
 
-  // [两栖高精度绿头鸭群] 水深时游水，退水露滩时自动切换为河滩摇摆漫步！
-  function buildDetailedDuck() {
-    const g = group(northDynamic, 0, curWaterY + 0.04, 0);
-    ellipsoid(g, WB.duckBody,   0, 0.08, 0, 0.13, 0.10, 0.22, smoothStone);
-    ellipsoid(g, WB.duckBreast, 0, 0.09, 0.12, 0.105, 0.085, 0.10, smoothStone);
-    const wingL = group(g, -0.11, 0.10, -0.02); ellipsoid(wingL, WB.duckWing, -0.02, 0, 0, 0.045, 0.075, 0.17, smoothStone);
-    const wingR = group(g,  0.11, 0.10, -0.02); ellipsoid(wingR, WB.duckWing,  0.02, 0, 0, 0.045, 0.075, 0.17, smoothStone);
-    const tail = mesh(new T.ConeGeometry(0.065, 0.14, 6), WB.duckWing, g, true, true);
-    tail.position.set(0, 0.14, -0.23); tail.rotation.x = -0.95;
-    const neckG = group(g, 0, 0.14, 0.16);
-    cylinder(neckG, WB.duckHead, [0, 0, 0], [0, 0.12, 0.04], 0.042, 8);
-    torus(neckG, WB.duckNeckRing, 0, 0.035, 0.012, 0.044, 0.011, 10).rotation.x = Math.PI / 2;
-    ellipsoid(neckG, WB.duckHead, 0, 0.145, 0.055, 0.062, 0.058, 0.075, smoothStone);
-    rounded(neckG, WB.duckBeak, 0, 0.135, 0.145, 0.048, 0.022, 0.085, 0.008);
-    ellipsoid(neckG, M.dark, -0.048, 0.16, 0.075, 0.012, 0.012, 0.012, smoothStone);
-    ellipsoid(neckG, M.dark,  0.048, 0.16, 0.075, 0.012, 0.012, 0.012, smoothStone);
-    const footL = group(g, -0.055, 0.02, 0); box(footL, WB.duckFoot, 0, -0.02, 0.02, 0.048, 0.016, 0.08);
-    const footR = group(g,  0.055, 0.02, 0); box(footR, WB.duckFoot, 0, -0.02, 0.02, 0.048, 0.016, 0.08);
-    return { g, wingL, wingR, neckG, footL, footR };
-  }
-  const duckFleet = [
-    { cx: 2.2, cz: -23.4, rx: 3.4, rz: 1.9, spd: 0.25, phase: 0.0,   boost: 0, walking: false, ...buildDetailedDuck() },
-    { cx: 2.2, cz: -23.4, rx: 3.1, rz: 1.6, spd: 0.25, phase: -0.42, boost: 0, walking: false, ...buildDetailedDuck() },
-    { cx: 2.2, cz: -23.4, rx: 3.7, rz: 2.2, spd: 0.23, phase: -0.88, boost: 0, walking: false, ...buildDetailedDuck() },
-  ];
-  window.__legacyNorthAnimals = { duckFleet, kfG, egretG, riverFish, riverBedY, getWaterY: () => curWaterY, bedY };
+  // [v3] 旧手写低模绿头鸭群已彻底移除（高精绿头鸭/小鸭由 wildlife_engine.js 统一驱动）
+  window.__legacyNorthAnimals = { riverBedY, getWaterY: () => curWaterY, bedY };
 
   // 2E. [全新升级：吉卜力/三渲二自定义流动河水 Shader + 剔透微缩水切面 Shader！]
   const ripPool = [];
@@ -3006,15 +2891,28 @@
   }
   zone06Adopt(northScene, HKProps.buildHeroTrees(northScene, {
     variant: 'pine', x: -17.20, y: nwSlopeGroundY(-17.20, -10.80, 0.52, 0.08), z: -10.80,
-    ry: 0.85, scale: 0.88, seed: 621, weathering: 0.55, name: '西北里山苍松甲',
+    ry: 0.85, scale: 0.88, seed: 621, weathering: 0.46, name: '西北里山苍松甲',
   }));
   zone06Adopt(northScene, HKProps.buildHeroTrees(northScene, {
     variant: 'pine', x: -13.80, y: nwSlopeGroundY(-13.80, -12.60, 0.48, 0.08), z: -12.60,
-    ry: -1.25, scale: 0.80, seed: 622, weathering: 0.58, name: '西北里山苍松乙',
+    ry: -1.25, scale: 0.80, seed: 622, weathering: 0.48, name: '西北里山苍松乙',
   }));
   zone06Adopt(northScene, HKProps.buildHeroTrees(northScene, {
     variant: 'pine', x: -16.10, y: nwSlopeGroundY(-16.10, -18.20, 0.44, 0.08), z: -18.20,
-    ry: 2.10, scale: 0.68, seed: 623, weathering: 0.62, name: '西北水岸小松丙',
+    ry: 2.10, scale: 0.68, seed: 623, weathering: 0.50, name: '西北水岸小松丙',
+  }));
+  // 山头主景树组合：红枫 / 古银杏 / 古樱（生机与岁月感兼具，weathering 0.25~0.52，全山无成片枯树）
+  zone06Adopt(northScene, HKProps.buildHeroTrees(northScene, {
+    variant: 'autumnMaple', x: -11.60, y: nwSlopeGroundY(-11.60, -14.30, 0.50, 0.08), z: -14.30,
+    ry: 1.35, scale: 0.76, seed: 624, weathering: 0.44, name: '西北里山红枫',
+  }));
+  zone06Adopt(northScene, HKProps.buildHeroTrees(northScene, {
+    variant: 'ginkgo', x: -15.45, y: nwSlopeGroundY(-15.45, -15.35, 0.50, 0.08), z: -15.35,
+    ry: 0.65, scale: 0.82, seed: 625, weathering: 0.42, name: '西北山坡金黄银杏',
+  }));
+  zone06Adopt(northScene, HKProps.buildHeroTrees(northScene, {
+    variant: 'sakura', x: -17.55, y: nwSlopeGroundY(-17.55, -13.25, 0.48, 0.08), z: -13.25,
+    ry: 1.70, scale: 0.78, seed: 626, weathering: 0.44, name: '西北山坡古樱',
   }));
 
   for (let i = 0; i < 7; i++) {
@@ -3261,42 +3159,6 @@
         : '枯水露出了河床上的雾蓝旧自行车，车筐和链条上沾满了湿润的河泥与水草。', 3200);
     }
   }
-  function triggerDucks() {
-    let anyWalk = false;
-    for (const d of duckFleet) {
-      d.boost = 2.6;
-      if (d.walking) anyWalk = true;
-      else {
-        spawnShaderRipple(d.g.position.x, d.g.position.z, 0.9);
-        if (typeof VFXSystem !== 'undefined') VFXSystem.spawnSplash(d.g.position.x, curWaterY, d.g.position.z, 6);
-      }
-    }
-    if (typeof AudioEngine !== 'undefined' && AudioEngine.birdFlap) AudioEngine.birdFlap();
-    if (typeof InteractionSystem !== 'undefined') {
-      InteractionSystem.showToast(anyWalk
-        ? '河滩上的绿头鸭「嘎嘎」叫着，扑棱着翅膀摇摇摆摆地在湿卵石滩上小跑开！'
-        : '三只绿头鸭「嘎嘎」叫着拍打水面，激起水花顺着河道绕了一大圈！', 3000);
-    }
-  }
-  function triggerEgret() {
-    if (egretAI.state !== 'fly') {
-      egretAI.state = 'fly'; egretAI.flyT = 0;
-      egretAI.flyStart.set(egretAI.x, egretAI.y, egretAI.z);
-      const endPt = egretPts[egretAI.wpIdx];
-      egretAI.flyEnd.set(endPt.x, Math.max(curWaterY - 0.06, riverBedY(endPt.x, endPt.z) + 0.03), endPt.z);
-      if (typeof AudioEngine !== 'undefined' && AudioEngine.birdFlap) AudioEngine.birdFlap();
-      if (typeof InteractionSystem !== 'undefined') {
-        InteractionSystem.showToast('沙洲上的白鹭长鸣一声，展开雪白双翼腾空而起，绕着ひかり川与断桥优雅盘旋！', 3400);
-      }
-    }
-  }
-  function triggerKingfisher() {
-    if (kfDiveT < 0) kfDiveT = 0;
-    if (typeof AudioEngine !== 'undefined' && AudioEngine.birdFlap) AudioEngine.birdFlap();
-    if (typeof InteractionSystem !== 'undefined') {
-      InteractionSystem.showToast('木桩上的翠鸟化作一道蓝橙色箭影扎入ひかり川捕鱼，溅起一朵清澈水花！', 3200);
-    }
-  }
   function inspectFloodDoor() {
     const msg = curWaterY > culFloorY + 0.03
       ? `河道水位(${curWaterY.toFixed(2)}m)已漫过圆形排水涵管！河水正透过这扇锈蚀歪斜的圆形防水舱门倒灌进书店地下室。`
@@ -3304,9 +3166,6 @@
     if (typeof InteractionSystem !== 'undefined') InteractionSystem.showToast(msg, 4600);
   }
   zone06ClickTarget('zone06_bike', { object: bikeG, label: '拨动半浮旧自行车', onClick: () => { interactBike(); return true; } });
-  zone06ClickTarget('zone06_ducks', { objects: duckFleet.map((d) => d.g), label: '惊起河滩绿头鸭群', onClick: () => { triggerDucks(); return true; } });
-  zone06ClickTarget('zone06_egret', { object: egretG, label: '惊飞沙洲白鹭', onClick: () => { triggerEgret(); return true; } });
-  zone06ClickTarget('zone06_kingfisher', { object: kfG, label: '观察木桩翠鸟捕鱼', onClick: () => { triggerKingfisher(); return true; } });
   zone06ClickTarget('zone06_culvert', { object: pipeMesh, label: '检视圆形排水涵管', onClick: inspectFloodDoor });
   zone06ClickTarget('zone06_busStop', {
     object: signPivot, label: '查看ひかり川前公交站牌',
@@ -3341,7 +3200,7 @@
       boatState.oz = clamp(boatState.oz + boatState.vz * dt, -0.85, 0.85);
       boatState.vRock += -boatState.rock * 6.5 * dt; boatState.vRock *= Math.exp(-2.2 * dt);
       boatState.rock += boatState.vRock * dt;
-      const boatY = curWaterY + 0.03 + Math.sin(t * 1.45) * 0.032;
+      const boatY = curWaterY - 0.08 + Math.sin(t * 1.45) * 0.032;
       boatG.position.set(boatState.bx + boatState.ox, boatY, boatState.bz + boatState.oz);
       boatG.rotation.z = mix(boatG.rotation.z, Math.sin(t * 1.15 + 0.8) * 0.032 + boatState.rock * 0.16, Math.min(1, dt * 8));
       boatG.rotation.x = mix(boatG.rotation.x, Math.cos(t * 0.95) * 0.020 + boatState.rock * 0.08, Math.min(1, dt * 8));
@@ -3433,130 +3292,6 @@
     bikeG.rotation.y = mix(bikeG.rotation.y, tgtRY, Math.min(1, dt * 6.5));
     bikeG.rotation.z = mix(bikeG.rotation.z, tgtRZ, Math.min(1, dt * 6.5));
 
-    // 3) 两栖绿头鸭群（深水游泳，低水露出河滩时自动切换为河滩摇摆漫步！）
-    for (const d of duckFleet) {
-      if (d.boost > 0) d.boost = Math.max(0, d.boost - dt * 1.4);
-      const curNx = d.cx + Math.cos(d.phase) * d.rx + Math.sin(d.phase * 2.0) * 0.45;
-      const curNz = d.cz + Math.sin(d.phase) * d.rz;
-      const gY = riverBedY(curNx, curNz);
-      d.walking = (curWaterY - gY) <= 0.14;
-      const moveSpd = (d.walking ? d.spd * 0.58 : d.spd) + d.boost * 0.42;
-      d.phase += dt * moveSpd;
-      const nx = d.cx + Math.cos(d.phase) * d.rx + Math.sin(d.phase * 2.0) * 0.45;
-      const nz = d.cz + Math.sin(d.phase) * d.rz;
-      const dx = -Math.sin(d.phase) * d.rx + Math.cos(d.phase * 2.0) * 0.90;
-      const dz =  Math.cos(d.phase) * d.rz;
-      const groundY = riverBedY(nx, nz);
-      d.g.rotation.y = Math.atan2(dx, dz);
-      if (d.walking) {
-        // 河滩摇摆鸭步 + 双脚交替迈步 + 低头啄食
-        const stride = t * (9.5 + d.boost * 5.0) + d.phase * 4.0;
-        d.g.position.set(nx, groundY + 0.045 + Math.abs(Math.sin(stride)) * 0.015, nz);
-        d.g.rotation.z = Math.sin(stride) * 0.14;
-        d.footL.rotation.x = Math.sin(stride) * 0.55;
-        d.footR.rotation.x = -Math.sin(stride) * 0.55;
-      } else {
-        // 水面巡游轻晃
-        d.g.position.set(nx, curWaterY + 0.015 + Math.sin(t * 2.4 + d.phase) * 0.018, nz);
-        d.g.rotation.z = Math.sin(t * 1.8 + d.phase) * 0.03;
-        d.footL.rotation.x = Math.sin(t * 6.0 + d.phase) * 0.35;
-        d.footR.rotation.x = -Math.sin(t * 6.0 + d.phase) * 0.35;
-      }
-      d.actTimer = (d.actTimer === undefined) ? (1.8 + Math.abs(d.phase) * 2.0) : (d.actTimer - dt);
-      if (d.actTimer <= 0 && d.boost <= 0.05) {
-        const r = Math.random();
-        if (r < 0.50) { d.act = 'swim_glide'; d.actTimer = 2.6 + Math.random() * 2.5; }
-        else if (r < 0.72) { d.act = 'dabble_dive'; d.actTimer = 2.0; }
-        else if (r < 0.86) { d.act = 'wing_flap_shake'; d.actTimer = 1.4; }
-        else { d.act = 'preen_back'; d.actTimer = 2.2; }
-      }
-      const isDabble = (!d.walking && d.boost <= 0.05 && d.act === 'dabble_dive');
-      const isShake  = (d.boost > 0.1 || (d.boost <= 0.05 && d.act === 'wing_flap_shake'));
-      const isPreen  = (!isDabble && !isShake && d.act === 'preen_back');
-      d.g.rotation.x = mix(d.g.rotation.x, isDabble ? 1.18 : 0, Math.min(1, dt * 6)); // 75° 倒立翘尾扎猛子！
-      d.neckG.rotation.x = mix(d.neckG.rotation.x, isDabble ? 0.35 : (isPreen ? 0.25 : 0), Math.min(1, dt * 6));
-      d.neckG.rotation.y = mix(d.neckG.rotation.y, isPreen ? 1.05 + Math.sin(t * 7.0) * 0.18 : 0, Math.min(1, dt * 6));
-      const flap = isShake ? Math.abs(Math.sin(t * 20)) * 0.92 : (isDabble ? 0.18 : 0);
-      d.wingL.rotation.z = mix(d.wingL.rotation.z, flap, Math.min(1, dt * 12));
-      d.wingR.rotation.z = mix(d.wingR.rotation.z, -flap, Math.min(1, dt * 12));
-      if (isDabble) {
-        d.footL.rotation.x = Math.sin(t * 14.0) * 0.72;
-        d.footR.rotation.x = -Math.sin(t * 14.0) * 0.72;
-      }
-      // 绿头鸭游动/扎猛子/扑翅实时搅动河水物理波纹！
-      if (!d.walking) {
-        d.ripCD = (d.ripCD || 0) - dt;
-        if (d.ripCD <= 0) {
-          d.ripCD = (d.boost > 0.1 || isDabble || isShake) ? 0.45 : 1.18;
-          spawnShaderRipple(nx, nz, (d.boost > 0.1 || isDabble || isShake) ? 0.56 : 0.28);
-        }
-      }
-    }
-
-    // 4) 高精沙洲白鹭常驻 AI + 零瞬移平滑闭环盘旋起降曲线！
-    if (egretAI.state === 'fly') {
-      egretAI.flyT += dt / 4.8;
-      if (egretAI.flyT >= 1.0) {
-        egretAI.state = 'idle'; egretAI.timer = 1.8;
-        egretAI.x = egretAI.flyEnd.x; egretAI.z = egretAI.flyEnd.z;
-        egretAI.y = egretAI.flyEnd.y;
-      } else {
-        const u = egretAI.flyT;
-        const env = Math.sin(u * Math.PI);
-        const ang = u * TAU;
-        const loopX = Math.sin(ang) * 5.6;
-        const loopZ = (1.0 - Math.cos(ang)) * 3.4;
-        const baseX = mix(egretAI.flyStart.x, egretAI.flyEnd.x, u);
-        const baseZ = mix(egretAI.flyStart.z, egretAI.flyEnd.z, u);
-        const baseY = mix(egretAI.flyStart.y, egretAI.flyEnd.y, u);
-        const tx = baseX + loopX * env;
-        const tz = baseZ + loopZ * env;
-        const ty = baseY + Math.pow(env, 0.85) * 4.2;
-        if (Math.hypot(tx - egretAI.x, tz - egretAI.z) > 0.002) {
-          egretAI.yaw = Math.atan2(tx - egretAI.x, tz - egretAI.z);
-        }
-        egretAI.x = tx; egretAI.y = ty; egretAI.z = tz;
-        const flap = Math.sin(t * 14.0) * 0.82 + 0.22;
-        egWingL.rotation.x = flap; egWingR.rotation.x = -flap;
-        egNeck.rotation.z = -0.25; egLegL.rotation.z = -0.78; egLegR.rotation.z = -0.78;
-      }
-    } else {
-      const targetPt = egretPts[egretAI.wpIdx];
-      const groundH = Math.max(curWaterY - 0.06, riverBedY(egretAI.x, egretAI.z) + 0.03);
-      egretAI.y = mix(egretAI.y, groundH, Math.min(1, dt * 8));
-      egWingL.rotation.x = mix(egWingL.rotation.x, Math.sin(t * 1.4) * 0.04, Math.min(1, dt * 6));
-      egWingR.rotation.x = mix(egWingR.rotation.x, -Math.sin(t * 1.4) * 0.04, Math.min(1, dt * 6));
-      if (egretAI.state === 'walk') {
-        const dx = targetPt.x - egretAI.x, dz = targetPt.z - egretAI.z, dist = Math.hypot(dx, dz);
-        if (dist < 0.15) {
-          egretAI.state = 'peck'; egretAI.timer = 2.2;
-          egretAI.wpIdx = (egretAI.wpIdx + 1) % egretPts.length;
-        } else {
-          const step = Math.min(dist, dt * 0.65);
-          egretAI.x += (dx / dist) * step; egretAI.z += (dz / dist) * step;
-          egretAI.yaw = Math.atan2(dx, dz);
-          const s = Math.sin(t * 6.5);
-          egLegL.rotation.z = s * 0.40; egLegR.rotation.z = -s * 0.40;
-          egNeck.rotation.z = Math.sin(t * 6.5) * 0.08;
-        }
-      } else {
-        const oneLeg = (egretAI.state !== 'peck');
-        egLegL.rotation.z = mix(egLegL.rotation.z, oneLeg ? 1.12 : 0, Math.min(1, dt * 5));
-        egLegR.rotation.z = mix(egLegR.rotation.z, 0, Math.min(1, dt * 5));
-        egretAI.timer -= dt;
-        if (egretAI.state === 'peck') {
-          const strike = Math.sin(t * 3.6) > 0.35;
-          egNeck.rotation.z = mix(egNeck.rotation.z, strike ? -0.62 : 0.04, Math.min(1, dt * 12));
-          egWingL.rotation.x = mix(egWingL.rotation.x, strike ? 0.16 : 0.04, Math.min(1, dt * 6));
-          egWingR.rotation.x = mix(egWingR.rotation.x, strike ? -0.16 : -0.04, Math.min(1, dt * 6));
-        } else {
-          egNeck.rotation.z = mix(egNeck.rotation.z, 0.16 + Math.sin(t * 1.5) * 0.05, Math.min(1, dt * 5));
-          egWingL.rotation.x = mix(egWingL.rotation.x, 0.28 + Math.sin(t * 2.4) * 0.06, Math.min(1, dt * 4));
-        }
-        if (egretAI.timer <= 0) egretAI.state = 'walk';
-      }
-    }
-
     // 4.4) [v49 人物靠近惊扰系统] 第一人称玩家走近/涉水靠近时，白鹭、鸭子、小鸭、鱼、鸟、蜻蜓自动惊起飞走或逃离！
     const _w3Scare = window.__HIKARI_WILDLIFE_V3__;
     const _pScare = (_w3Scare && Array.isArray(_w3Scare.dynamicAgents)) ? _w3Scare.dynamicAgents.find((a) => a && a.isPlayer && a.active) : null;
@@ -3600,368 +3335,10 @@
           if (hit) _scd[id] = t + (isEgret || isBird ? 4.5 : 3.2);
         }
       }
-      // B) 惊飞电线大麻雀
-      if (window.__heroBird && window.__heroBird.isPerched && (_scd._heroBird || 0) <= t) {
-        const bp = window.__heroBird.bird.position;
-        if (Math.hypot(bp.x - _pScare.x, bp.z - _pScare.z) < 4.0 && Math.abs(bp.y - _pScare.y) < 3.5) {
-          window.__heroBird.scare('approach');
-          _scd._heroBird = t + 5.0;
-        }
-      }
-      // C) 惊散河道 9 条小鱼（玩家涉水靠近时触发加速逃离！）
-      for (const f of riverFish) {
-        if (Math.hypot(f.x - _pScare.x, f.z - _pScare.z) < 2.8 && Math.abs(f.y - _pScare.y) < 1.35) {
-          f.flee = Math.max(f.flee, 1.5);
-          const fa = Math.atan2(f.x - _pScare.x, f.z - _pScare.z);
-          f.tx = clamp(f.x + Math.sin(fa) * 3.0, -10.5, 13.2);
-          f.tz = clamp(f.z + Math.cos(fa) * 3.0, -32.6, -18.2);
-        }
-      }
+      // B) 旧手写电线麻雀/河道鱼群已随旧低模清除，统一由上方 v3 entities 惊飞/惊散逻辑接管
     }
 
-    // 4.5) 「ひかり川」河道 9 条小鱼群：主动多射线避障 + 切向防颤抖分离 + 绝不主动游上岸 + 降水位被动搁浅随机拍打 + 偶发跃出水面！
-    const _rfPool = window.__surfaceFishPool || [];
-    const _rfBedAt = (px, pz) => {
-      const rb = (px < -5.88 && typeof window.__nwBankY === 'function')
-        ? window.__nwBankY(px, pz)
-        : (px > 19.45 && typeof window.__eastBankY === 'function')
-          ? window.__eastBankY(px, pz)
-          : riverBedY(px, pz);
-      return typeof window.__riverStoneSurfaceY === 'function' ? window.__riverStoneSurfaceY(px, pz, rb) : rb;
-    };
-    for (const f of riverFish) {
-      f.g.visible = true;
-      if (f.sepCd > 0) f.sepCd = Math.max(0, f.sepCd - dt);
-      const bedHere = _rfBedAt(f.x, f.z);
-      const localDepth = curWaterY - bedHere;
-      const isStranded = localDepth <= 0.03;
-
-      if (isStranded) {
-        f.jumpT = -1;
-        f.speed = mix(f.speed, 0, Math.min(1, dt * 8));
-        if (f.flopT < 0) {
-          f.flopCd -= dt;
-          if (f.flopCd <= 0) {
-            f.flopT = 0;
-            f.flopCd = 0.55 + Math.random() * 0.65;
-            f.flopDir = Math.random() * TAU;
-            f.flopSide = Math.random() < 0.5 ? 1 : -1;
-          }
-        }
-        let hopY = 0, burst = 0;
-        if (f.flopT >= 0) {
-          f.flopT += dt / 0.42;
-          if (f.flopT >= 1) {
-            f.flopT = -1;
-          } else {
-            burst = Math.sin(f.flopT * Math.PI);
-            hopY = Math.pow(burst, 1.1) * 0.055;
-            const flopSpd = 0.54 * burst;
-            f.x = clamp(f.x + Math.sin(f.flopDir) * flopSpd * dt, -11.5, 13.8);
-            f.z = clamp(f.z + Math.cos(f.flopDir) * flopSpd * dt, -33.2, -17.5);
-            f.yaw = f.flopDir + f.flopSide * Math.sin(f.flopT * TAU) * 0.55;
-          }
-        }
-        if (typeof HK !== 'undefined' && HK.Collide && HK.Collide.built) {
-          const rOut = HK.Collide.resolveCircle({ x: f.x, z: f.z, y: f.y, r: 0.20, h: 0.20, aquatic: true });
-          if (rOut.hit) { f.x = rOut.x; f.z = rOut.z; }
-        }
-        const curB = _rfBedAt(f.x, f.z);
-        f.y = mix(f.y, curB + 0.032, Math.min(1, dt * 12));
-        f.roll = mix(f.roll, f.flopSide * (1.35 - burst * 0.45), Math.min(1, dt * 12));
-        f.pitch = mix(f.pitch || 0, 0, Math.min(1, dt * 10));
-        f.g.position.set(f.x, f.y + hopY, f.z);
-        f.g.rotation.set(f.pitch, f.yaw, f.roll);
-        f.tailG.rotation.y = Math.sin(t * (burst > 0.05 ? 28.0 : 6.0) + f.ang) * (burst > 0.05 ? 0.65 : 0.25);
-      } else {
-        f.flopT = -1;
-        f.roll = mix(f.roll, 0, Math.min(1, dt * 10));
-        let targetSpd = f.spd;
-        if (f.flee > 0) {
-          f.flee = Math.max(0, f.flee - dt);
-          targetSpd = 0.88;
-          f.tx = clamp(f.x + f.fx * 0.8, -11.0, 13.5);
-          f.tz = clamp(f.z + f.fz * 0.8, -32.8, -18.0);
-        } else {
-          f.actT = (f.actT === undefined) ? (1.5 + f.ang) : (f.actT - dt);
-          if (f.actT <= 0) {
-            const r = Math.random();
-            f.act = r < 0.62 ? 'cruise' : (r < 0.86 ? 'pause' : 'burst');
-            f.actT = f.act === 'burst' ? 1.1 : (1.8 + Math.random() * 2.4);
-          }
-          targetSpd = f.act === 'pause' ? 0.06 : (f.act === 'burst' ? 0.68 : f.spd);
-        }
-        f.speed = mix(f.speed, targetSpd, Math.min(1, dt * 5.0));
-
-        const dx = f.tx - f.x, dz = f.tz - f.z, dist = Math.hypot(dx, dz);
-        if (dist < 0.40 || (curWaterY - _rfBedAt(f.tx, f.tz)) < 0.16) {
-          for (let tries = 0; tries < 10; tries++) {
-            const a = Math.random() * TAU, rad = 0.22 + Math.random() * 0.78;
-            const cx = clamp(f.cx + Math.cos(a) * f.rx * rad, -10.5, 13.5);
-            const cz = clamp(f.cz + Math.sin(a) * f.rz * rad, -32.8, -18.0);
-            const okD = (curWaterY - _rfBedAt(cx, cz)) >= 0.18;
-            const okO = !(typeof HK !== 'undefined' && HK.Collide && HK.Collide.built && HK.Collide.penetration({ x: cx, z: cz, y: curWaterY - 0.25, r: 0.28, h: 0.25, aquatic: true }));
-            if (okD && okO) { f.tx = cx; f.tz = cz; break; }
-          }
-        }
-        let dirX = dx / Math.max(0.001, dist), dirZ = dz / Math.max(0.001, dist);
-        // 切向+径向平滑鱼间避让（迎面相遇顺滑错身，绝不顶牛颤抖！）
-        for (let pi = 0; pi < _rfPool.length; pi++) {
-          const o = _rfPool[pi];
-          if (o === f.poolNode) continue;
-          const odx = f.x - o.x, odz = f.z - o.z, od = Math.hypot(odx, odz);
-          const avoidR = f.poolNode.r + o.r + 0.42;
-          if (od < avoidR && od > 0.001) {
-            const w = (avoidR - od) / avoidR;
-            const nx = odx / od, nz = odz / od;
-            dirX += (nx * 2.4 - nz * 1.4) * w;
-            dirZ += (nz * 2.4 + nx * 1.4) * w;
-          }
-        }
-        // 前方浅滩/岸坡预判（鱼绝不会自己游向岸上搁浅！）
-        const pfx = f.x + Math.sin(f.yaw) * 0.70, pfz = f.z + Math.cos(f.yaw) * 0.70;
-        if ((curWaterY - _rfBedAt(pfx, pfz)) < 0.14) {
-          let bestA = f.yaw + Math.PI, bestD = -9;
-          for (let k = 0; k < 6; k++) {
-            const ta = f.yaw + (k / 6) * TAU;
-            const td = curWaterY - _rfBedAt(f.x + Math.sin(ta) * 0.9, f.z + Math.cos(ta) * 0.9);
-            if (td > bestD) { bestD = td; bestA = ta; }
-          }
-          dirX += Math.sin(bestA) * 3.8; dirZ += Math.cos(bestA) * 3.8;
-        }
-        // 多射线实心障碍主动避让（木桩、桥墩、路牌、桁架、船体）
-        if (typeof HK !== 'undefined' && HK.Collide && HK.Collide.built) {
-          const fHit = HK.Collide.penetration({ x: f.x + Math.sin(f.yaw) * 0.58, z: f.z + Math.cos(f.yaw) * 0.58, y: f.y, r: 0.24, h: 0.24, aquatic: true });
-          if (fHit) {
-            const lA = f.yaw + 0.90, rA = f.yaw - 0.90;
-            const lH = HK.Collide.penetration({ x: f.x + Math.sin(lA) * 0.62, z: f.z + Math.cos(lA) * 0.62, y: f.y, r: 0.24, h: 0.24, aquatic: true });
-            const rH = HK.Collide.penetration({ x: f.x + Math.sin(rA) * 0.62, z: f.z + Math.cos(rA) * 0.62, y: f.y, r: 0.24, h: 0.24, aquatic: true });
-            const turnA = !lH ? lA : (!rH ? rA : f.yaw + Math.PI * 0.75);
-            dirX += Math.sin(turnA) * 4.5; dirZ += Math.cos(turnA) * 4.5;
-          }
-        }
-        const wantYaw = Math.atan2(dirX, dirZ);
-        let dYaw = wantYaw - f.yaw;
-        while (dYaw > Math.PI) dYaw -= TAU;
-        while (dYaw < -Math.PI) dYaw += TAU;
-        f.yaw += clamp(dYaw, -4.2 * dt, 4.2 * dt);
-
-        // 避让鸭子、小鸭、白鹭与涉水玩家（含垂直重叠判定，平滑右旋绕行不颤抖）
-        const _w3Rf = window.__HIKARI_WILDLIFE_V3__;
-        if (_w3Rf && Array.isArray(_w3Rf.dynamicAgents)) {
-          for (let ai = 0; ai < _w3Rf.dynamicAgents.length; ai++) {
-            const da = _w3Rf.dynamicAgents[ai];
-            if (!da || (da.isPlayer && !da.active)) continue;
-            const daY = (typeof da.y === 'number') ? da.y : curWaterY;
-            if (Math.abs(daY - f.y) > 0.72) continue;
-            const adx = f.x - da.x, adz = f.z - da.z, ad = Math.hypot(adx, adz);
-            const avR = f.poolNode.r + (da.r || 0.30) + 0.45;
-            if (ad < avR && ad > 1e-4) {
-              const k = (avR - ad) / avR;
-              const rxN = adx / ad, rzN = adz / ad;
-              dirX += (rxN * 1.7 + (-rzN) * 1.35) * k;
-              dirZ += (rzN * 1.7 + ( rxN) * 1.35) * k;
-            }
-          }
-          const _newYaw = Math.atan2(dirX, dirZ);
-          let _dY2 = _newYaw - f.yaw;
-          while (_dY2 > Math.PI) _dY2 -= TAU;
-          while (_dY2 < -Math.PI) _dY2 += TAU;
-          f.yaw += clamp(_dY2, -4.6 * dt, 4.6 * dt);
-        }
-
-        const stepSpd = Math.min(0.95, Math.max(localDepth < 0.14 ? 0.42 : 0.0, f.speed));
-        const nx = clamp(f.x + Math.sin(f.yaw) * stepSpd * dt, -11.5, 13.8);
-        const nz = clamp(f.z + Math.cos(f.yaw) * stepSpd * dt, -33.2, -17.5);
-        const nextDepth = curWaterY - _rfBedAt(nx, nz);
-        if (nextDepth >= 0.09 || (localDepth < 0.14 && nextDepth >= localDepth - 0.004)) {
-          f.x = nx; f.z = nz;
-        } else {
-          // 刚脱离搁浅处于浅水边缘或遇到浅滩：主动向 8 方向最深处游出，绝不卡死原地！
-          let bestA = f.yaw + 2.2 * dt, bestD = localDepth;
-          for (let k = 0; k < 8; k++) {
-            const ta = (k / 8) * TAU;
-            const td = curWaterY - _rfBedAt(f.x + Math.sin(ta) * 0.65, f.z + Math.cos(ta) * 0.65);
-            if (td > bestD) { bestD = td; bestA = ta; }
-          }
-          let dBA = bestA - f.yaw;
-          while (dBA > Math.PI) dBA -= TAU;
-          while (dBA < -Math.PI) dBA += TAU;
-          f.yaw += clamp(dBA, -5.5 * dt, 5.5 * dt);
-          if (bestD > localDepth + 0.01) {
-            f.x = clamp(f.x + Math.sin(bestA) * stepSpd * 0.72 * dt, -11.5, 13.8);
-            f.z = clamp(f.z + Math.cos(bestA) * stepSpd * 0.72 * dt, -33.2, -17.5);
-            f.tx = clamp(f.x + Math.sin(bestA) * 1.8, -10.5, 13.2);
-            f.tz = clamp(f.z + Math.cos(bestA) * 1.8, -32.6, -18.2);
-          }
-        }
-
-        // v51 电影级三段式鱼跃动画（蓄力下潜加速 -> 破水起跳水花+前冲抛物线+速度切线俯仰+空中翻肚甩尾 -> 顺滑头先入水大水花）
-        if (!window.__computeFishBreach) {
-          window.__computeFishBreach = function(u, depthGap, jumpH, dirSign) {
-            const hTot = Math.max(0.14, depthGap) + jumpH;
-            if (u < 0.14) {
-              const p = u / 0.14;
-              return { y: -Math.sin(p * Math.PI) * 0.065, pitch: -0.44 * p, roll: Math.sin(p * Math.PI * 2) * 0.10, tailMul: 2.6, spdMul: 1.75, phase: 'prep' };
-            } else if (u <= 0.86) {
-              const a = (u - 0.14) / 0.72;
-              const arc = 4.0 * a * (1.0 - a);
-              const dy = 4.0 * (1.0 - 2.0 * a) * hTot;
-              return {
-                y: arc * hTot,
-                pitch: -Math.atan2(dy, 1.35),
-                roll: Math.sin(a * Math.PI) * 0.42 * (dirSign || 1) + Math.sin(a * Math.PI * 3.0) * 0.16,
-                tailMul: a < 0.28 ? 3.0 : 1.5,
-                spdMul: 1.95,
-                phase: 'air'
-              };
-            } else {
-              const q = (u - 0.86) / 0.14;
-              return { y: -Math.sin(q * Math.PI) * 0.11, pitch: (1.0 - q) * 0.68, roll: (1.0 - q) * 0.18 * (dirSign || 1), tailMul: 1.8, spdMul: 1.15, phase: 'plunge' };
-            }
-          };
-        }
-        let jumpY = 0, wantPitch = 0, jumpRoll = 0, jumpTailMul = 1.0;
-        if (f.jumpT >= 0) {
-          f.jumpT += dt / 1.05;
-          if (f.jumpT >= 1) {
-            f.jumpT = -1; f._tookOff = false; f._splashedDown = false;
-          } else {
-            const br = window.__computeFishBreach(f.jumpT, curWaterY - f.y, f.jumpH || 0.48, f.jumpDir || 1);
-            jumpY = br.y; wantPitch = br.pitch; jumpRoll = br.roll; jumpTailMul = br.tailMul;
-            if (br.phase === 'air' && !f._tookOff) {
-              f._tookOff = true;
-              spawnShaderRipple(f.x, f.z, 0.62);
-              if (typeof VFXSystem !== 'undefined') VFXSystem.spawnSplash(f.x, curWaterY, f.z, 7);
-            }
-            if (br.phase === 'plunge' && !f._splashedDown) {
-              f._splashedDown = true;
-              spawnShaderRipple(f.x, f.z, 0.78);
-              if (typeof VFXSystem !== 'undefined') VFXSystem.spawnSplash(f.x, curWaterY, f.z, 10);
-            }
-            if (br.spdMul > 1.1) {
-              const jnx = clamp(f.x + Math.sin(f.yaw) * 0.55 * br.spdMul * dt, -11.4, 13.7);
-              const jnz = clamp(f.z + Math.cos(f.yaw) * 0.55 * br.spdMul * dt, -33.0, -17.6);
-              if ((curWaterY - _rfBedAt(jnx, jnz)) >= 0.10) { f.x = jnx; f.z = jnz; }
-            }
-          }
-        } else {
-          f.breachCd -= dt;
-          if (f.breachCd <= 0) {
-            f.breachCd = 7.5 + Math.random() * 9.5;
-            const noObs = !(typeof HK !== 'undefined' && HK.Collide && HK.Collide.built && HK.Collide.penetration({ x: f.x, z: f.z, y: f.y, r: 0.35, h: 0.30, aquatic: true }));
-            if (localDepth >= 0.28 && f.flee <= 0 && noObs) {
-              f.jumpT = 0; f._tookOff = false; f._splashedDown = false;
-              f.jumpH = 0.44 + Math.random() * 0.20;
-              f.jumpDir = Math.random() > 0.5 ? 1 : -1;
-            }
-          }
-        }
-
-        // 鱼间硬防重叠分离（若触发则顺势改向远离，不回弹颤抖，且不把游动中的鱼推上干岸）
-        for (let pi = 0; pi < _rfPool.length; pi++) {
-          const o = _rfPool[pi];
-          if (o === f.poolNode) continue;
-          const odx = f.x - o.x, odz = f.z - o.z, od = Math.hypot(odx, odz);
-          const minD = f.poolNode.r + o.r;
-          if (od < minD && od > 1e-4) {
-            const push = (minD - od) * 0.52;
-            const px = f.x + (odx / od) * push, pz = f.z + (odz / od) * push;
-            if ((curWaterY - _rfBedAt(px, pz)) >= 0.08) { f.x = px; f.z = pz; }
-            if (f.sepCd <= 0) {
-              const awayA = Math.atan2(odx, odz) + 0.35;
-              f.tx = clamp(f.x + Math.sin(awayA) * 1.4, -10.5, 13.5);
-              f.tz = clamp(f.z + Math.cos(awayA) * 1.4, -32.8, -18.0);
-              f.sepCd = 0.55;
-            }
-          }
-        }
-        // 鱼与鸭子/小鸭/白鹭/玩家硬分离碰撞（不推上干岸 + 顺势改向不颤抖）
-        if (_w3Rf && Array.isArray(_w3Rf.dynamicAgents)) {
-          for (let ai = 0; ai < _w3Rf.dynamicAgents.length; ai++) {
-            const da = _w3Rf.dynamicAgents[ai];
-            if (!da || (da.isPlayer && !da.active)) continue;
-            const daY = (typeof da.y === 'number') ? da.y : curWaterY;
-            if (Math.abs(daY - f.y) > 0.72) continue;
-            const adx = f.x - da.x, adz = f.z - da.z, ad = Math.hypot(adx, adz);
-            const minD = f.poolNode.r + (da.r || 0.30) + 0.04;
-            if (ad < minD && ad > 1e-4) {
-              const push = Math.min(0.075, (minD - ad) * 0.85);
-              const px = clamp(f.x + (adx / ad) * push, -11.5, 13.8);
-              const pz = clamp(f.z + (adz / ad) * push, -33.2, -17.5);
-              if ((curWaterY - _rfBedAt(px, pz)) >= 0.06) { f.x = px; f.z = pz; }
-              if (f.sepCd <= 0) {
-                const awayA = Math.atan2(adx, adz) + 0.35;
-                f.tx = clamp(f.x + Math.sin(awayA) * 1.8, -10.5, 13.2);
-                f.tz = clamp(f.z + Math.cos(awayA) * 1.8, -32.6, -18.2);
-                f.sepCd = 0.55;
-              }
-            }
-          }
-        }
-        // 实心障碍最终硬解算（必须在鱼间分离之后，杜绝被同伴挤进路牌/木桩/桥墩碰撞盒！）
-        if (typeof HK !== 'undefined' && HK.Collide && HK.Collide.built) {
-          const rOut = HK.Collide.resolveCircle({ x: f.x, z: f.z, y: f.y, r: 0.22, h: 0.22, aquatic: true });
-          if (rOut.hit) {
-            f.x = rOut.x; f.z = rOut.z;
-            const awayA = Math.atan2(rOut.x - nx, rOut.z - nz);
-            f.tx = clamp(f.x + Math.sin(awayA) * 1.5, -10.5, 13.5);
-            f.tz = clamp(f.z + Math.cos(awayA) * 1.5, -32.8, -18.0);
-          }
-        }
-
-        const curB = _rfBedAt(f.x, f.z);
-        const minY = curB + 0.05, maxY = Math.max(minY, curWaterY - 0.06);
-        const wantY = clamp(curWaterY - f.depthOff, minY, maxY);
-        f.y = mix(f.y, wantY, Math.min(1, dt * 6.0));
-        f.pitch = mix(f.pitch || 0, wantPitch, Math.min(1, dt * 10.0));
-        f.g.position.set(f.x, f.y + Math.sin(t * 3.0 + f.ang) * 0.014 + jumpY, f.z);
-        f.g.rotation.set(f.pitch, f.yaw, f.roll);
-        f.tailG.rotation.y = Math.sin(t * (f.flee > 0 || f.jumpT >= 0 ? 22.0 : 9.5) + f.ang) * (f.flee > 0 || f.jumpT >= 0 ? 0.55 : 0.35);
-      }
-      f.poolNode.x = f.x; f.poolNode.z = f.z; f.poolNode.y = f.g.position.y;
-      f.poolNode.stranded = (curWaterY - _rfBedAt(f.x, f.z)) <= 0.03;
-    }
-    egretG.position.set(egretAI.x, egretAI.y, egretAI.z);
-    egretG.rotation.y = egretAI.yaw;
-    // 白鹭在浅水中踱步/啄鱼时实时荡开水波！
-    if (egretAI.state !== 'fly' && curWaterY > riverBedY(egretAI.x, egretAI.z) - 0.08) {
-      egretAI.ripCD = (egretAI.ripCD || 0) - dt;
-      if (egretAI.ripCD <= 0) {
-        egretAI.ripCD = egretAI.state === 'peck' ? 0.48 : 0.78;
-        spawnShaderRipple(egretAI.x, egretAI.z, egretAI.state === 'peck' ? 0.62 : 0.38);
-      }
-    }
-
-    // 5) 木桩翠鸟俯冲捕鱼动画
-    if (kfDiveT >= 0) {
-      kfDiveT += dt * 1.35;
-      if (kfDiveT < 0.5) {
-        const u = kfDiveT / 0.5;
-        kfG.position.set(mix(kfHome.x, kfHome.x + 1.35, u), mix(kfHome.y, curWaterY - 0.05, u * u), mix(kfHome.z, kfHome.z + 1.1, u));
-        kfG.rotation.x = 0.85;
-      } else if (kfDiveT < 1.2) {
-        if (kfDiveT - dt * 1.35 < 0.5) {
-          spawnShaderRipple(kfHome.x + 1.35, kfHome.z + 1.1, 1.1); spookRiverFish(kfHome.x + 1.35, kfHome.z + 1.1, 3.6);
-          if (typeof VFXSystem !== 'undefined') VFXSystem.spawnSplash(kfHome.x + 1.35, curWaterY, kfHome.z + 1.1, 8);
-        }
-        const u = (kfDiveT - 0.5) / 0.7;
-        kfG.position.set(mix(kfHome.x + 1.35, kfHome.x, u), mix(curWaterY, kfHome.y, Math.sqrt(u)) + Math.sin(u * Math.PI) * 0.55, mix(kfHome.z + 1.1, kfHome.z, u));
-        kfG.rotation.x = -0.45 * (1 - u);
-      } else {
-        kfDiveT = -1; kfG.position.copy(kfHome); kfG.rotation.x = 0;
-      }
-    } else {
-      kfG.userData.autoDiveCD = (kfG.userData.autoDiveCD === undefined) ? 7.5 : (kfG.userData.autoDiveCD - dt);
-      if (kfG.userData.autoDiveCD <= 0 && curWaterY > bedY + 0.4) {
-        kfG.userData.autoDiveCD = 11.0 + Math.random() * 6.0;
-        kfDiveT = 0;
-      } else {
-        const tailBob = Math.max(0, Math.sin(t * 5.2) - 0.55) * 0.32;
-        kfG.position.set(kfHome.x, kfHome.y + Math.sin(t * 2.0) * 0.012, kfHome.z);
-        kfG.rotation.set(-tailBob, 0.4 + Math.sin(t * 1.3) * 0.48, 0);
-      }
-    }
+    // [v3] 旧手写河道鱼群/白鹭/翠鸟动画已彻底移除（均由 wildlife_engine v3 统一驱动）
 
     // 5.5) 瀑布底部飞溅水珠实时抛物线弹跳动画
     if (curWaterfallOn) {

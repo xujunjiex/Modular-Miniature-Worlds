@@ -785,10 +785,6 @@ const extBlossoms = foliageBuffer();
 // ----------------------------------------------------------------------------
 const extGround = group(extRoot, 0, 0, 0, '核心老街扩展地层与切面');
 
-const roadPuddlePoly = [
-  [7.60, 3.70], [9.40, 3.35], [11.80, 3.45], [13.55, 4.10], [14.20, 5.10],
-  [13.45, 6.20], [10.80, 6.55], [8.20, 6.30], [7.60, 5.35]
-];
 
 // [v71] 精工昭和日式市政管状人行道防护栏（已收口至全局公共资产库 HKProps.buildGuardrail）
 function buildGuardrailUnit(parent, opts = {}) {
@@ -889,7 +885,6 @@ const glowStemMat = toon(0xd8efe6);
   if (typeof extLeaves !== 'undefined') window.extLeaves = window.extLeaves === undefined ? extLeaves : window.extLeaves;
   if (typeof extBlossoms !== 'undefined') window.extBlossoms = window.extBlossoms === undefined ? extBlossoms : window.extBlossoms;
   if (typeof extGround !== 'undefined') window.extGround = window.extGround === undefined ? extGround : window.extGround;
-  if (typeof roadPuddlePoly !== 'undefined') window.roadPuddlePoly = window.roadPuddlePoly === undefined ? roadPuddlePoly : window.roadPuddlePoly;
   if (typeof buildGuardrailUnit !== 'undefined') window.buildGuardrailUnit = window.buildGuardrailUnit === undefined ? buildGuardrailUnit : window.buildGuardrailUnit;
   if (typeof buildCutWall !== 'undefined') window.buildCutWall = window.buildCutWall === undefined ? buildCutWall : window.buildCutWall;
   if (typeof glowMushroomMat !== 'undefined') window.glowMushroomMat = window.glowMushroomMat === undefined ? glowMushroomMat : window.glowMushroomMat;

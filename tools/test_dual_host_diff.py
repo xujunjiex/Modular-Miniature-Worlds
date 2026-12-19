@@ -680,6 +680,380 @@ SCORECARD_JS = r"""
     errors.push('packContractStage4: ' + packContractStage4.error);
   }
 
+  // ---- No-Teleport Smooth Animation Gate (proves no instant teleport + smooth mid + collider follow) ----
+  const noTeleportAnimationGate = { present: false, cases: {}, overallOk: false, error: null };
+  try {
+    const OI = window.HKOverviewInteract;
+    noTeleportAnimationGate.present = !!OI;
+    if (!OI) throw new Error('missing HKOverviewInteract');
+    const findColliderEntry = (root, id) => {
+      const out = [];
+      try { window.HKProps.getWorldColliders(root, out); } catch (_e) { return null; }
+      for (let i = 0; i < out.length; i++) {
+        if (out[i] && out[i].id === id) return out[i];
+      }
+      return null;
+    };
+    const colliderCenterOf = (root, id) => {
+      const c = findColliderEntry(root, id);
+      if (!c) return null;
+      if (c.center && Number.isFinite(c.center.x)) return new T.Vector3(c.center.x, c.center.y, c.center.z);
+      if (c.p0 && c.p1) return new T.Vector3((c.p0.x + c.p1.x) * 0.5, (c.p0.y + c.p1.y) * 0.5, (c.p0.z + c.p1.z) * 0.5);
+      return null;
+    };
+    const colliderSigOf = (root, id) => {
+      const c = findColliderEntry(root, id);
+      if (!c) return null;
+      const r = (v) => Math.round(v * 1000) / 1000;
+      const parts = [];
+      if (c.center) parts.push('c', r(c.center.x), r(c.center.y), r(c.center.z));
+      if (c.p0 && c.p1) parts.push('p', r(c.p0.x), r(c.p0.y), r(c.p0.z), r(c.p1.x), r(c.p1.y), r(c.p1.z));
+      if (c.ux && c.uy && c.uz) parts.push('u', r(c.ux.x), r(c.uy.y), r(c.uz.z));
+      return parts.join(',');
+    };
+    const findTaggedHitMesh = (root, tag) => {
+      let found = null;
+      const pickMesh = (node) => {
+        if (node && node.isMesh) return node;
+        let m = null;
+        if (node && typeof node.traverse === 'function') node.traverse((q) => { if (!m && q && q.isMesh) m = q; });
+        return m;
+      };
+      root.traverse((o) => {
+        if (found || !o || !o.userData) return;
+        if (String(o.userData.interactTag) === String(tag)) {
+          const m = pickMesh(o);
+          if (m) found = m;
+        }
+      });
+      return found;
+    };
+    const isDescendantOf = (node, anc) => {
+      let cur = node;
+      while (cur) { if (cur === anc) return true; cur = cur.parent; }
+      return false;
+    };
+    const ntSpecs = [
+      { name: 'cafeShowcase', pack: 'interior_furnishings', family: 'cafeShowcase', variant: 'cafe', mode: 'tag', tag: 'door', colliderId: 'cs_slide_door' },
+      { name: 'chestFreezerLeft', pack: 'interior_furnishings', family: 'chestFreezer', variant: 'shopFreezer', mode: 'tag', tag: 'left', colliderId: 'freezer_lid_l' },
+      { name: 'chestFreezerRight', pack: 'interior_furnishings', family: 'chestFreezer', variant: 'shopFreezer', mode: 'tag', tag: 'right', colliderId: 'freezer_lid_r' },
+      { name: 'gymStorageBox', pack: 'station_campus', family: 'sportsEquipmentBox', variant: 'schoolChest', mode: 'mechanical', interactableId: 'chest_lid', colliderId: 'chest_lid' },
+      { name: 'phoneBooth', pack: 'street_municipal', family: 'phoneBooth', variant: 'greenGlass', mode: 'mechanical', interactableId: 'door', colliderId: 'door' },
+      { name: 'valveAssembly', pack: 'industrial_infra', family: 'pipesAndValves', variant: 'valveAssembly', mode: 'mechanical', interactableId: 'valveWheel', colliderId: 'pv_handwheel', measure: 'needle', colliderFollowMode: 'binding' },
+      { name: 'trashBin', pack: 'containers_debris', family: 'utilityBins', variant: 'trashBin', mode: 'mechanical', interactableId: 'lid', colliderId: 'bin_lid' },
+      { name: 'ticketGate', pack: 'station_campus', family: 'stationGateAndTicket', variant: 'ticketGate', mode: 'tag', tag: 'pass', colliderId: 'gate_flap_L1' },
+      { name: 'breakerBoxDoor', pack: 'industrial_infra', family: 'pipesAndValves', variant: 'breakerBox', mode: 'tag', tag: 'breakerPower', colliderId: 'bb_door' },
+      { name: 'wallMeterBoxDoor', pack: 'industrial_infra', family: 'pipesAndValves', variant: 'wallMeterBox', mode: 'tag', tag: 'wallMeterEddy', colliderId: 'mb_door' },
+    ];
+    for (const spec of ntSpecs) {
+      const rec = {
+        ok: false, kind: null, id: null, tag: null,
+        totalMove: 0, t0Progress: 0, midProgress: 0, endProgress: 0,
+        t0NotTeleport: false, midSmooth: false, endReached: false,
+        colliderBound: false, colliderFollowed: false, error: null,
+      };
+      const holder = makeHolder(`nt_${spec.name}`);
+      let root = null;
+      try {
+        const res = HKP.buildById(spec.pack, spec.family, holder, { variant: spec.variant, seed: 42, weathering: 0.35 });
+        root = res && res.root;
+        if (!root) throw new Error('missing root');
+        holder.updateMatrixWorld(true);
+        const its = (root.userData && Array.isArray(root.userData.interactables)) ? root.userData.interactables : [];
+        let triggerObject = null, cls = null, it = null;
+        if (spec.mode === 'mechanical') {
+          it = its.find((x) => x && x.id === spec.interactableId);
+          if (!it) throw new Error(`missing interactable ${spec.interactableId}`);
+          triggerObject = it.node || it.pivot || it.mesh || it.target || root;
+          cls = OI.classifyHit(triggerObject);
+          if (!cls || cls.kind !== 'mechanical' || cls.target !== it) {
+            throw new Error(`classifyHit mech failed (kind=${cls && cls.kind}, id=${cls && cls.target && cls.target.id})`);
+          }
+        } else {
+          triggerObject = findTaggedHitMesh(root, spec.tag);
+          if (!triggerObject) throw new Error(`missing tagged mesh ${spec.tag}`);
+          cls = OI.classifyHit(triggerObject);
+          if (!cls || cls.kind !== 'electronicPart' || cls.tag !== spec.tag) {
+            throw new Error(`classifyHit part failed (kind=${cls && cls.kind}, tag=${cls && cls.tag}, expect=${spec.tag})`);
+          }
+        }
+        rec.kind = cls.kind || null;
+        rec.tag = cls.tag || null;
+        rec.id = (cls.target && cls.target.id) || null;
+        let measure = null;
+        if (spec.measure === 'needle') {
+          const nd = root.getObjectByName('pv_gaugeNeedle');
+          if (!nd) throw new Error('missing pv_gaugeNeedle');
+          measure = () => nd.rotation.z;
+        } else {
+          measure = () => {
+            const c = colliderCenterOf(root, spec.colliderId);
+            if (!c) throw new Error(`missing collider ${spec.colliderId}`);
+            return c;
+          };
+        }
+        const startPose = measure();
+        const sigBefore = colliderSigOf(root, spec.colliderId);
+        const acted = OI._performClassified(cls, triggerObject, null);
+        if (!acted) throw new Error('_performClassified returned false');
+        const t0Pose = measure();
+        const stepFrame = () => {
+          try { OI.tick(0.05); } catch (_e) {}
+          if (root.userData && typeof root.userData.update === 'function') {
+            try { root.userData.update(0.05); } catch (_e) {}
+          }
+          holder.updateMatrixWorld(true);
+        };
+        for (let f = 0; f < 3; f++) stepFrame();
+        const midPose = measure();
+        for (let f = 0; f < 50; f++) stepFrame();
+        const endPose = measure();
+        const sigAfter = colliderSigOf(root, spec.colliderId);
+        const dist = (a, b) => (typeof a === 'number' && typeof b === 'number') ? Math.abs(a - b) : a.distanceTo(b);
+        const total = dist(endPose, startPose);
+        const d0 = dist(t0Pose, startPose);
+        const dm = dist(midPose, startPose);
+        rec.totalMove = toNum(total, 4) || 0;
+        rec.t0Progress = total > 1e-6 ? toNum(d0 / total, 4) : 0;
+        rec.midProgress = total > 1e-6 ? toNum(dm / total, 4) : 0;
+        rec.endProgress = total > 1e-6 ? toNum(dist(endPose, startPose) / total, 4) : 0;
+        rec.t0NotTeleport = !!(total > 0.01 && rec.t0Progress <= 0.5);
+        rec.midSmooth = !!(total > 0.01 && rec.midProgress > 0.002 && rec.midProgress < 0.995);
+        rec.endReached = !!(total > 0.01 && rec.endProgress >= 0.98);
+        if (spec.colliderFollowMode === 'binding') {
+          const rawCols = Array.isArray(root.userData.colliders) ? root.userData.colliders : [];
+          const rawCol = rawCols.find((c) => c && c.id === spec.colliderId);
+          const rawNode = rawCol && (rawCol.node || rawCol.bindTo);
+          const boundOk = !!(rawNode && rawNode.isObject3D && it && isDescendantOf(rawNode, triggerObject));
+          rec.colliderBound = boundOk && !!findColliderEntry(root, spec.colliderId);
+          rec.colliderFollowed = rec.colliderBound;
+        } else {
+          rec.colliderBound = !!sigBefore && !!sigAfter;
+          rec.colliderFollowed = !!(sigBefore && sigAfter && sigBefore !== sigAfter);
+        }
+        rec.ok = !!(rec.t0NotTeleport && rec.midSmooth && rec.endReached && rec.colliderBound && rec.colliderFollowed);
+      } catch (eNt) {
+        rec.error = String((eNt && eNt.message) || eNt);
+      } finally {
+        disposeClean(holder, root);
+      }
+      noTeleportAnimationGate.cases[spec.name] = rec;
+    }
+    noTeleportAnimationGate.overallOk = ntSpecs.every((s) => {
+      const r = noTeleportAnimationGate.cases[s.name];
+      return !!(r && r.ok);
+    });
+  } catch (eNtAll) {
+    noTeleportAnimationGate.error = String((eNtAll && eNtAll.message) || eNtAll);
+    errors.push(`noTeleportAnimationGate: ${noTeleportAnimationGate.error}`);
+  }
+
+  // ---- Direct-Part Click Gate (chestFreezer left/right lid + cafeShowcase slideDoor + tag audit) ----
+  const directPartClickGate = { present: false, clickCases: {}, tagAudit: {}, overallOk: false, error: null };
+  try {
+    const OI = window.HKOverviewInteract;
+    directPartClickGate.present = !!OI;
+    if (!OI) throw new Error('missing HKOverviewInteract');
+    const probeCam = (typeof camera !== 'undefined' && camera && camera.isCamera) ? camera : new T.PerspectiveCamera(60, 1.6, 0.1, 200);
+    probeCam.updateMatrixWorld(true);
+    const findTaggedHitMesh = (root, tag) => {
+      let found = null;
+      const pickMesh = (node) => {
+        if (node && node.isMesh) return node;
+        let m = null;
+        if (node && typeof node.traverse === 'function') node.traverse((q) => { if (!m && q && q.isMesh) m = q; });
+        return m;
+      };
+      root.traverse((o) => {
+        if (found || !o || !o.userData) return;
+        if (String(o.userData.interactTag) === String(tag)) {
+          const m = pickMesh(o);
+          if (m) found = m;
+        }
+      });
+      return found;
+    };
+    const colliderCenterOf = (root, id) => {
+      const out = [];
+      try { window.HKProps.getWorldColliders(root, out); } catch (_e) { return null; }
+      const c = out.find((x) => x && x.id === id);
+      if (!c) return null;
+      if (c.center) return new T.Vector3(c.center.x, c.center.y, c.center.z);
+      if (c.p0 && c.p1) return new T.Vector3((c.p0.x + c.p1.x) * 0.5, (c.p0.y + c.p1.y) * 0.5, (c.p0.z + c.p1.z) * 0.5);
+      return null;
+    };
+    const auditSpecs = [
+      { pack: 'interior_furnishings', family: 'chestFreezer', variant: 'shopFreezer', tags: ['left', 'right', 'power'], kind: 'electronicPart' },
+      { pack: 'interior_furnishings', family: 'cafeShowcase', variant: 'cafe', tags: ['door', 'light'], kind: 'electronicPart' },
+      { pack: 'interior_furnishings', family: 'oldPiano', variant: 'upright', tags: ['play', 'lid'], kind: 'electronicPart' },
+      { pack: 'shrine_heritage', family: 'jizoAndFox', variant: 'jizoShrine', tags: ['candle', 'statue', 'detail'], kind: 'electronicPart' },
+      { pack: 'street_municipal', family: 'phoneBooth', variant: 'greenGlass', tags: ['coin_slot', 'keypad', 'roof_light'], kind: 'electronicPart' },
+      { pack: 'station_campus', family: 'stationGateAndTicket', variant: 'ticketGate', tags: ['pass', 'mode'], kind: 'electronicPart' },
+      { pack: 'station_campus', family: 'stationGateAndTicket', variant: 'ticketMachine', tags: ['buy', 'power'], kind: 'electronicPart' },
+      { pack: 'station_campus', family: 'paHornSpeaker', variant: 'parkPole', tags: ['horns', 'controlBox'], kind: 'electronicPart' },
+      { pack: 'station_campus', family: 'trainControlDesk', variant: 'subwayCab', tags: ['throttle', 'ebrake'], kind: 'electronicPart' },
+      { pack: 'station_campus', family: 'schoolClockTower', variant: 'campusClock', tags: ['fastForward', 'chime'], kind: 'electronicPart' },
+      { pack: 'station_campus', family: 'noticeBoard', variant: 'school', tags: ['poster', 'flutter'], kind: 'electronicPart' },
+      { pack: 'shrine_heritage', family: 'toriiGate', variant: 'myojin', tags: ['wind', 'pray'], kind: 'electronicPart' },
+      { pack: 'park_playground', family: 'parkSwing', variant: 'doubleSwing', tags: ['leftSwing', 'rightSwing'], kind: 'electronicPart' },
+      { pack: 'park_playground', family: 'parkSlide', variant: 'metalSlide', tags: ['chute', 'ladder'], kind: 'electronicPart' },
+      { pack: 'water_facilities', family: 'woodenRowboat', variant: 'riverWasen', tags: ['rock', 'moor'], kind: 'electronicPart' },
+      { pack: 'composite_assemblies', family: 'schoolWashbasin', variant: 'concreteTrough', tags: ['faucet_0', 'faucet_3', 'main_valve'], kind: 'electronicPart' },
+    ];
+    for (const spec of auditSpecs) {
+      const holder = makeHolder(`partaudit_${spec.family}_${spec.variant}`);
+      let root = null;
+      try {
+        const res = HKP.buildById(spec.pack, spec.family, holder, { variant: spec.variant, seed: 42, weathering: 0.35 });
+        root = res && res.root;
+        if (!root) throw new Error('missing root');
+        holder.updateMatrixWorld(true);
+        for (const tag of spec.tags) {
+          const key = `${spec.family}:${spec.variant}:${tag}`;
+          const rec = { found: false, kind: null, tag: null, id: null, ok: false, error: null };
+          try {
+            const mesh = findTaggedHitMesh(root, tag);
+            if (!mesh) throw new Error('missing tagged mesh');
+            rec.found = true;
+            const cls = OI.classifyHit(mesh);
+            rec.kind = cls && cls.kind || null;
+            rec.tag = cls && cls.tag || null;
+            rec.id = (cls && cls.target && cls.target.id) || null;
+            rec.ok = !!(cls && cls.kind === spec.kind && String(cls.tag) === String(tag));
+          } catch (eTag) {
+            rec.error = String((eTag && eTag.message) || eTag);
+          }
+          directPartClickGate.tagAudit[key] = rec;
+        }
+      } catch (eAudit) {
+        for (const tag of spec.tags) {
+          const key = `${spec.family}:${spec.variant}:${tag}`;
+          directPartClickGate.tagAudit[key] = { found: false, kind: null, tag: null, id: null, ok: false, error: String((eAudit && eAudit.message) || eAudit) };
+        }
+      } finally {
+        disposeClean(holder, root);
+      }
+    }
+    const runRayClickProbe = (name, pack, family, variant, opts) => {
+      const rec = {
+        ok: false, rayHit: false, kind: null, tag: null, id: null,
+        t0Progress: 0, midProgress: 0, endProgress: 0,
+        t0NotTeleport: false, midSmooth: false, endReached: false,
+        isolated: false, colliderFollowed: false, error: null,
+      };
+      const holder = makeHolder(`partclick_${name}`);
+      let root = null;
+      try {
+        const res = HKP.buildById(pack, family, holder, { variant, seed: 42, weathering: 0.35 });
+        root = res && res.root;
+        if (!root) throw new Error('missing root');
+        holder.updateMatrixWorld(true);
+        const node = root.getObjectByName(opts.nodeName);
+        if (!node) throw new Error(`missing node ${opts.nodeName}`);
+        const box = new T.Box3().setFromObject(node);
+        if (box.isEmpty()) throw new Error('empty target bbox');
+        const boxCtr = box.getCenter(new T.Vector3());
+        const rc = new T.Raycaster();
+        rc.camera = probeCam;
+        rc.near = 0.02;
+        rc.far = 100;
+        const origin = new T.Vector3(boxCtr.x + (opts.originOffset ? opts.originOffset[0] : 0), boxCtr.y + (opts.originOffset ? opts.originOffset[1] : 0), boxCtr.z + (opts.originOffset ? opts.originOffset[2] : 0));
+        const dir = new T.Vector3(boxCtr.x - origin.x, boxCtr.y - origin.y, boxCtr.z - origin.z).normalize();
+        rc.set(origin, dir);
+        const hits = rc.intersectObject(root, true) || [];
+        let hit = null;
+        for (const h of hits) {
+          if (!h || !h.object || !Number.isFinite(h.distance)) continue;
+          if (!h.object.isMesh) continue;
+          hit = h;
+          break;
+        }
+        if (!hit) throw new Error('raycast missed target');
+        rec.rayHit = true;
+        const cls = OI.classifyHit(hit.object);
+        if (!cls) throw new Error('classifyHit returned null');
+        rec.kind = cls.kind || null;
+        rec.tag = cls.tag || null;
+        rec.id = (cls.target && cls.target.id) || null;
+        const startMain = colliderCenterOf(root, opts.colliderId);
+        const startOther = opts.otherColliderId ? colliderCenterOf(root, opts.otherColliderId) : null;
+        if (!startMain) throw new Error(`missing collider ${opts.colliderId}`);
+        if (opts.otherColliderId && !startOther) throw new Error(`missing other collider ${opts.otherColliderId}`);
+        let startStaticCenter = null;
+        if (opts.staticNodeName) {
+          const sn0 = root.getObjectByName(opts.staticNodeName);
+          if (!sn0) throw new Error(`missing static node ${opts.staticNodeName}`);
+          startStaticCenter = new T.Box3().setFromObject(sn0).getCenter(new T.Vector3());
+        }
+        const acted = OI._performClassified(cls, hit.object, { point: hit.point });
+        if (!acted) throw new Error('_performClassified returned false');
+        const step = () => {
+          try { OI.tick(0.05); } catch (_e) {}
+          if (root.userData && typeof root.userData.update === 'function') {
+            try { root.userData.update(0.05); } catch (_e) {}
+          }
+          holder.updateMatrixWorld(true);
+        };
+        const t0Main = colliderCenterOf(root, opts.colliderId);
+        for (let f = 0; f < 3; f++) step();
+        const midMain = colliderCenterOf(root, opts.colliderId);
+        for (let f = 0; f < 50; f++) step();
+        const endMain = colliderCenterOf(root, opts.colliderId);
+        const endOther = opts.otherColliderId ? colliderCenterOf(root, opts.otherColliderId) : null;
+        const total = endMain.distanceTo(startMain);
+        rec.t0Progress = total > 1e-6 ? toNum(t0Main.distanceTo(startMain) / total, 4) : 0;
+        rec.midProgress = total > 1e-6 ? toNum(midMain.distanceTo(startMain) / total, 4) : 0;
+        rec.endProgress = total > 1e-6 ? toNum(endMain.distanceTo(startMain) / total, 4) : 0;
+        rec.t0NotTeleport = !!(total > 0.01 && rec.t0Progress <= 0.5);
+        rec.midSmooth = !!(total > 0.01 && rec.midProgress > 0.002 && rec.midProgress < 0.995);
+        rec.endReached = !!(total > 0.01 && rec.endProgress >= 0.98);
+        rec.colliderFollowed = !!(total > 0.01);
+        let isolatedOk = true;
+        if (opts.otherColliderId && endOther) {
+          isolatedOk = endOther.distanceTo(startOther) < 1e-4;
+        }
+        if (opts.staticNodeName) {
+          const sn = root.getObjectByName(opts.staticNodeName);
+          if (!sn || !startStaticCenter) isolatedOk = false;
+          else {
+            const sc = new T.Box3().setFromObject(sn).getCenter(new T.Vector3());
+            isolatedOk = isolatedOk && sc.distanceTo(startStaticCenter) < 1e-4;
+          }
+        }
+        rec.isolated = isolatedOk;
+        const expectedKindOk = opts.expectKind ? (rec.kind === opts.expectKind) : true;
+        const expectedTagOk = opts.expectTag ? (String(rec.tag) === String(opts.expectTag)) : true;
+        const expectedIdOk = opts.expectId ? (String(rec.id) === String(opts.expectId)) : true;
+        rec.ok = !!(rec.rayHit && expectedKindOk && expectedTagOk && expectedIdOk && rec.t0NotTeleport && rec.midSmooth && rec.endReached && rec.colliderFollowed && rec.isolated);
+      } catch (eClick) {
+        rec.error = String((eClick && eClick.message) || eClick);
+      } finally {
+        disposeClean(holder, root);
+      }
+      return rec;
+    };
+    directPartClickGate.clickCases.chestFreezerLeftLid = runRayClickProbe(
+      'cf_left', 'interior_furnishings', 'chestFreezer', 'shopFreezer',
+      { nodeName: 'lidLeft', originOffset: [0, 0.6, 0], colliderId: 'freezer_lid_l', otherColliderId: 'freezer_lid_r', expectKind: 'electronicPart', expectTag: 'left' }
+    );
+    directPartClickGate.clickCases.chestFreezerRightLid = runRayClickProbe(
+      'cf_right', 'interior_furnishings', 'chestFreezer', 'shopFreezer',
+      { nodeName: 'lidRight', originOffset: [0, 0.6, 0], colliderId: 'freezer_lid_r', otherColliderId: 'freezer_lid_l', expectKind: 'electronicPart', expectTag: 'right' }
+    );
+    directPartClickGate.clickCases.cafeShowcaseSlideDoor = runRayClickProbe(
+      'cafe_door', 'interior_furnishings', 'cafeShowcase', 'cafe',
+      { nodeName: 'cs_slide_door', originOffset: [0, 0, -1.2], colliderId: 'cs_slide_door', staticNodeName: 'cs_back_left', expectKind: 'electronicPart', expectTag: 'door' }
+    );
+    const tagKeys = Object.keys(directPartClickGate.tagAudit);
+    const allTagsOk = tagKeys.length > 0 && tagKeys.every((k) => directPartClickGate.tagAudit[k] && directPartClickGate.tagAudit[k].ok);
+    const clickKeys = Object.keys(directPartClickGate.clickCases);
+    const allClicksOk = clickKeys.length >= 3 && clickKeys.every((k) => directPartClickGate.clickCases[k] && directPartClickGate.clickCases[k].ok);
+    directPartClickGate.overallOk = !!(allTagsOk && allClicksOk);
+  } catch (eDpcAll) {
+    directPartClickGate.error = String((eDpcAll && eDpcAll.message) || eDpcAll);
+    errors.push(`directPartClickGate: ${directPartClickGate.error}`);
+  }
+
   // ---- Zero FP globals check (clean static overview kernel) ----
   const hostChecks = {
     FPControllerUndefined: (typeof FPController === 'undefined') && (typeof window.FPController === 'undefined'),
@@ -696,6 +1070,8 @@ SCORECARD_JS = r"""
     lightingGovernor,
     overviewInteractStage,
     packContractStage4,
+    noTeleportAnimationGate,
+    directPartClickGate,
     hostChecks,
     errors,
   };
@@ -929,6 +1305,25 @@ PARITY_SECTIONS = (
     "lightingGovernor",
     "overviewInteractStage",
     "packContractStage4",
+    "noTeleportAnimationGate",
+    "directPartClickGate",
+)
+
+REQUIRED_NO_TELEPORT_CASES = (
+    "cafeShowcase",
+    "chestFreezerLeft",
+    "chestFreezerRight",
+    "gymStorageBox",
+    "phoneBooth",
+    "valveAssembly",
+    "trashBin",
+    "ticketGate",
+)
+
+REQUIRED_DIRECT_PART_CLICK_CASES = (
+    "chestFreezerLeftLid",
+    "chestFreezerRightLid",
+    "cafeShowcaseSlideDoor",
 )
 
 
@@ -1057,6 +1452,70 @@ def compute_strict_parity_violations(scorecard: dict, host_label: str):
             violations.append(f"{host_label}: packContractStage4[{key}] rawShaderlessToonMaterials={raw_n!r} (require 0)")
         if not (isinstance(unified_n, (int, float)) and unified_n == toon_n):
             violations.append(f"{host_label}: packContractStage4[{key}] unifiedShaderMaterials={unified_n!r} != toonMaterials={toon_n!r}")
+
+    nt = sc.get("noTeleportAnimationGate") or {}
+    if nt.get("error"):
+        violations.append(f"{host_label}: noTeleportAnimationGate error={nt.get('error')}")
+    if nt.get("present") is not True:
+        violations.append(f"{host_label}: noTeleportAnimationGate.present={nt.get('present')!r} (require true)")
+    if nt.get("overallOk") is not True:
+        violations.append(f"{host_label}: noTeleportAnimationGate.overallOk={nt.get('overallOk')!r} (require true)")
+    nt_cases = nt.get("cases") or {}
+    for case_name in REQUIRED_NO_TELEPORT_CASES:
+        if case_name not in nt_cases:
+            violations.append(f"{host_label}: noTeleportAnimationGate.cases[{case_name}] missing")
+    for case_name, rec in sorted(nt_cases.items()):
+        if not isinstance(rec, dict):
+            violations.append(f"{host_label}: noTeleportAnimationGate[{case_name}] malformed")
+            continue
+        if rec.get("error"):
+            violations.append(f"{host_label}: noTeleportAnimationGate[{case_name}] error={rec.get('error')}")
+            continue
+        if rec.get("ok") is not True:
+            violations.append(
+                f"{host_label}: noTeleportAnimationGate[{case_name}] FAIL "
+                f"(t0={rec.get('t0Progress')!r},mid={rec.get('midProgress')!r},end={rec.get('endProgress')!r},"
+                f"t0Ok={rec.get('t0NotTeleport')!r},midOk={rec.get('midSmooth')!r},endOk={rec.get('endReached')!r},"
+                f"colBound={rec.get('colliderBound')!r},colFollow={rec.get('colliderFollowed')!r})"
+            )
+
+    dpc = sc.get("directPartClickGate") or {}
+    if dpc.get("error"):
+        violations.append(f"{host_label}: directPartClickGate error={dpc.get('error')}")
+    if dpc.get("present") is not True:
+        violations.append(f"{host_label}: directPartClickGate.present={dpc.get('present')!r} (require true)")
+    if dpc.get("overallOk") is not True:
+        violations.append(f"{host_label}: directPartClickGate.overallOk={dpc.get('overallOk')!r} (require true)")
+    dpc_clicks = dpc.get("clickCases") or {}
+    for click_name in REQUIRED_DIRECT_PART_CLICK_CASES:
+        if click_name not in dpc_clicks:
+            violations.append(f"{host_label}: directPartClickGate.clickCases[{click_name}] missing")
+    for click_name, rec in sorted(dpc_clicks.items()):
+        if not isinstance(rec, dict):
+            violations.append(f"{host_label}: directPartClickGate.clickCases[{click_name}] malformed")
+            continue
+        if rec.get("error"):
+            violations.append(f"{host_label}: directPartClickGate.clickCases[{click_name}] error={rec.get('error')}")
+            continue
+        if rec.get("ok") is not True:
+            violations.append(
+                f"{host_label}: directPartClickGate.clickCases[{click_name}] FAIL "
+                f"(hit={rec.get('rayHit')!r},kind={rec.get('kind')!r},tag={rec.get('tag')!r},"
+                f"t0={rec.get('t0Progress')!r},mid={rec.get('midProgress')!r},end={rec.get('endProgress')!r},"
+                f"isolated={rec.get('isolated')!r},colFollow={rec.get('colliderFollowed')!r})"
+            )
+    dpc_audit = dpc.get("tagAudit") or {}
+    if not dpc_audit:
+        violations.append(f"{host_label}: directPartClickGate.tagAudit empty")
+    for key, rec in sorted(dpc_audit.items()):
+        if not isinstance(rec, dict):
+            violations.append(f"{host_label}: directPartClickGate.tagAudit[{key}] malformed")
+            continue
+        if rec.get("ok") is not True:
+            violations.append(
+                f"{host_label}: directPartClickGate.tagAudit[{key}] FAIL "
+                f"(found={rec.get('found')!r},kind={rec.get('kind')!r},tag={rec.get('tag')!r},err={rec.get('error')!r})"
+            )
 
     errs = sc.get("errors") or []
     if errs:

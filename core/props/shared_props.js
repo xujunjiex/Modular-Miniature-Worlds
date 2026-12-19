@@ -3184,6 +3184,32 @@
     };
   };
 
+  // --------------------------------------------------------------------------
+  // Unified smooth mechanical tween entry (Class A anti-teleport SSOT)
+  // Click / quick-button callbacks MUST route mechanical open/close through this
+  // helper so every hinge / lid / slide / valve uses the shared cubic ease queue
+  // in HKOverviewInteract.animateInteractable (0.45~0.65s) instead of jumping.
+  // --------------------------------------------------------------------------
+  api.tweenInteractable = function tweenInteractable(it, targetVal, opts) {
+    if (!it || typeof it.setValue !== 'function') return null;
+    const to = Number(targetVal);
+    if (!Number.isFinite(to)) return null;
+    const o = (typeof opts === 'number') ? { duration: opts } : Object.assign({}, opts || {});
+    if (!Number.isFinite(o.duration)) {
+      const isLid = it.id && String(it.id).toLowerCase().includes('lid');
+      o.duration = isLid ? 0.65 : 0.50;
+    }
+    o.duration = Math.max(0.45, Math.min(0.65, o.duration));
+    const OI = (typeof window !== 'undefined') ? window.HKOverviewInteract : null;
+    if (OI && typeof OI.animateInteractable === 'function') {
+      return OI.animateInteractable(it, to, o);
+    }
+    // Fallback only when the overview interaction kernel is not loaded.
+    it._targetVal = to;
+    try { it.setValue(to); } catch (_e) {}
+    return null;
+  };
+
   Object.defineProperty(api, 'buildById', {
     configurable: true,
     enumerable: true,

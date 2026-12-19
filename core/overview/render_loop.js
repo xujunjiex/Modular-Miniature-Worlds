@@ -157,95 +157,6 @@ function _publishEnvironmentSnapshot(elapsed) {
   else if (RT.uniformBus && typeof RT.uniformBus.publish === 'function') RT.uniformBus.publish(snap);
 }
 
-function _stepWestAnim(elapsed) {
-  const wa = window.__westAnim;
-  if (!wa) return;
-  wa.pinwheelBoost = Math.max(0, wa.pinwheelBoost - 0.04);
-  if (wa.pinwheel) wa.pinwheel.rotation.z -= (0.025 + wa.pinwheelBoost * 0.015);
-  for (const sp of wa.swayProps) {
-    if (!sp || !sp.obj || !sp.obj.rotation) continue;
-    const axis = sp.axis || 'z';
-    const base = Number.isFinite(sp.base) ? sp.base : (Number.isFinite(sp.baseZ) ? sp.baseZ : 0);
-    const amp = Number.isFinite(sp.amp) ? sp.amp : 0.08;
-    const spd = Number.isFinite(sp.spd) ? sp.spd : 2.2;
-    const phase = Number.isFinite(sp.phase) ? sp.phase : 0;
-    sp.obj.rotation[axis] = base + Math.sin(elapsed * spd + phase) * amp;
-  }
-  if (wa.bellGroup) { wa.bellSwing = Math.max(0, wa.bellSwing - 0.012); wa.bellGroup.rotation.x = Math.sin(elapsed * 16) * 0.35 * wa.bellSwing; }
-  const isNight = (typeof TimeSystem !== 'undefined') && (TimeSystem.hour >= 18.5 || TimeSystem.hour <= 5.5);
-  const isSnow = (typeof WeatherSystem !== 'undefined') && (WeatherSystem.current === 'snow' || WeatherSystem.current === 'snowAfter');
-  for (const gl of wa.ginkgoLeaves) {
-    gl.m.visible = !isSnow;
-    if (!isSnow) {
-      gl.m.position.y -= 0.012 * gl.spd;
-      gl.m.position.x = gl.bx + Math.sin(elapsed * 1.4 + gl.phase) * 0.55;
-      gl.m.rotation.set(elapsed * gl.spd, elapsed * 0.8 + gl.phase, Math.sin(elapsed + gl.phase));
-      if (gl.m.position.y < (window.__westTerrainY ? window.__westTerrainY(gl.m.position.x, gl.m.position.z) : 3.8)) gl.m.position.y = 8.4 + (gl.phase % 1.4);
-    }
-  }
-  for (const ff of wa.fireflies) {
-    ff.m.visible = isNight && !isSnow;
-    if (ff.m.visible) ff.m.position.set(ff.bx + Math.sin(elapsed * 0.9 + ff.phase) * 0.55, ff.by + Math.sin(elapsed * 1.6 + ff.phase * 1.3) * 0.28, ff.bz + Math.cos(elapsed * 0.8 + ff.phase) * 0.55);
-  }
-  for (const sf of wa.subFish) {
-    sf.g.position.x = sf.bx + Math.sin(elapsed * 0.65 + sf.phase) * 1.4;
-    sf.g.position.z = sf.bz + Math.cos(elapsed * 0.45 + sf.phase) * 0.35;
-    sf.g.rotation.y = Math.cos(elapsed * 0.65 + sf.phase) >= 0 ? 0 : Math.PI;
-  }
-  if (typeof salamander !== 'undefined' && salamander && salamander.userData && salamander.userData.baseY !== undefined) {
-    if (salamander.userData.diveT > 0) {
-      salamander.userData.diveT = Math.max(0, salamander.userData.diveT - 0.016);
-      const dip = Math.sin(clamp(salamander.userData.diveT / 2.4, 0, 1) * Math.PI);
-      salamander.position.y = salamander.userData.baseY - dip * 0.26;
-    } else {
-      salamander.position.y = salamander.userData.baseY;
-    }
-    if (typeof salaTail !== 'undefined' && salaTail) salaTail.rotation.y = Math.sin(elapsed * 3.8) * 0.28;
-  }
-  if (typeof egretNeck !== 'undefined' && typeof egretAI !== 'undefined' && egretAI && egretAI.state === 'idle') {
-    const peck = Math.max(0, Math.sin(elapsed * 1.1) - 0.82) * 4.5;
-    egretNeck.rotation.z = -peck * 0.65;
-  }
-  if (wa.fox) {
-    const fx = wa.fox, shelter = isNight || isSnow, tgt = shelter ? [-14.6, -3.0] : fx.waypoints[fx.wpIdx];
-    const dx = tgt[0] - fx.x, dz = tgt[1] - fx.z, dist = Math.hypot(dx, dz);
-    let tDrop = 0, tHeadZ = 0, tHeadY = Math.sin(elapsed * 1.2) * 0.22, tTailY = Math.sin(elapsed * 2.4) * 0.22, pounceY = 0;
-    if (fx.petTimer > 0) {
-      fx.petTimer = Math.max(0, fx.petTimer - 0.016);
-      tTailY = Math.sin(elapsed * 14) * 0.58;
-      tHeadZ = Math.sin(elapsed * 6) * 0.24;
-      for (const lg of fx.legs) lg.rotation.x = mix(lg.rotation.x, 0, 0.2);
-    } else if (dist > 0.14) {
-      const spd = shelter ? 0.045 : 0.022;
-      fx.x += (dx / dist) * spd; fx.z += (dz / dist) * spd; fx.g.rotation.y = Math.atan2(dx, dz);
-      for (let li = 0; li < fx.legs.length; li++) fx.legs[li].rotation.x = Math.sin(elapsed * 8.5 + li * Math.PI * 0.5) * 0.42;
-      tTailY = Math.sin(elapsed * 3.4) * 0.28;
-    } else if (!shelter) {
-      fx.timer += 0.016;
-      if (fx.wpIdx === 1 && fx.timer < 5.0) {
-        tDrop = 0.11; tTailY = 0.85; tHeadY = 0.45;
-        for (const lg of fx.legs) lg.rotation.x = mix(lg.rotation.x, 0.95, 0.14);
-      } else if (fx.wpIdx === 2 && fx.timer < 2.2) {
-        if (fx.timer < 0.8) { tDrop = 0.06; tTailY = Math.sin(elapsed * 11) * 0.32; tHeadZ = 0.08; }
-        else if (fx.timer < 1.5) {
-          const u = (fx.timer - 0.8) / 0.7;
-          pounceY = Math.sin(u * Math.PI) * 0.18;
-          for (const lg of fx.legs) lg.rotation.x = -0.55 * Math.sin(u * Math.PI);
-        }
-      } else {
-        tHeadZ = Math.sin(elapsed * 1.8) > 0.3 ? 0.28 : -0.18;
-        for (const lg of fx.legs) lg.rotation.x = mix(lg.rotation.x, 0, 0.16);
-      }
-      if (fx.timer > (fx.wpIdx === 1 ? 5.5 : 3.2)) { fx.timer = 0; fx.wpIdx = (fx.wpIdx + 1) % fx.waypoints.length; }
-    }
-    const gy = window.__westTerrainY ? window.__westTerrainY(fx.x, fx.z) : 3.85;
-    fx.g.position.set(fx.x, gy - tDrop + pounceY, fx.z);
-    fx.head.rotation.z = mix(fx.head.rotation.z, tHeadZ, 0.15);
-    fx.head.rotation.y = mix(fx.head.rotation.y, tHeadY, 0.15);
-    fx.tail.rotation.y = mix(fx.tail.rotation.y, tTailY, 0.18);
-  }
-}
-
 function frame(now) {
   if (Number.isFinite(now) && now === _rafLastNow) return;
   _rafLastNow = now;
@@ -276,7 +187,9 @@ function frame(now) {
   const shouldRender = _isStudioLoop ? true : (dirty || moved || !still);
   if (shouldRender && (now - lastRender > (_isStudioLoop ? 0 : (moved ? 11 : 25)))) {
     window.__HIKARI_FRAME_ID = (window.__HIKARI_FRAME_ID || 0) + 1;
-    const frameDt = lastRender > 0 ? Math.min(0.05, Math.max(0.001, (now - lastRender) * 0.001)) : 0.016;
+    const _rawFrameDt = lastRender > 0 ? Math.max(0.001, (now - lastRender) * 0.001) : 0.016;
+    const _interactDt = Math.min(0.35, _rawFrameDt);
+    const frameDt = Math.min(0.05, _rawFrameDt);
     const elapsed = still ? 3.85 : (now - started) / 1000;
     _lastElapsed = elapsed;
     if (typeof clockUniform !== 'undefined' && clockUniform) clockUniform.value = elapsed;
@@ -300,12 +213,11 @@ function frame(now) {
       try { RT.lifecycle.tickUpdaters(frameDt, { elapsed, still: false, playerPos }); } catch (err) { console.error('[HKRenderLoop] lifecycle tick error:', err); }
     }
     if (RT && RT.overviewInteract && typeof RT.overviewInteract.tick === 'function') {
-      try { RT.overviewInteract.tick(frameDt); } catch (err) { console.error('[HKRenderLoop] overviewInteract tick error:', err); }
+      try { RT.overviewInteract.tick(_interactDt); } catch (err) { console.error('[HKRenderLoop] overviewInteract tick error:', err); }
     }
     if (RT && RT.colliderRegistry && typeof RT.colliderRegistry.tick === 'function') {
       try { RT.colliderRegistry.tick(frameDt); } catch (err) { console.error('[HKRenderLoop] colliderRegistry tick error:', err); }
     }
-    if (typeof window.__westAnim !== 'undefined') _stepWestAnim(elapsed);
     if (typeof animators !== 'undefined' && Array.isArray(animators)) {
       for (let ai = 0; ai < animators.length; ai++) {
         try { animators[ai](elapsed); } catch (_e) {}

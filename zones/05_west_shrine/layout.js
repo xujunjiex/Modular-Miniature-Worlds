@@ -23,7 +23,7 @@
   const westScene = group(world, 0, 0, 0, '西侧里山神社ひかり稲荷');
   staticRoots.push(westScene);
   const westDynamic = group(world, 0, 0, 0, '西侧动态与生态');
-  const westAnim = { pinwheel: null, pinwheelBoost: 0, swayProps: [], bellGroup: null, bellSwing: 0, ginkgoLeaves: [], fireflies: [], fox: null, subFish: [] };
+  const westAnim = { pinwheel: null, pinwheelBoost: 0, swayProps: [], bellGroup: null, bellSwing: 0, ginkgoLeaves: [], fireflies: [], subFish: [] };
   window.__westAnim = westAnim;
 
   // ---------------------------------------------------------------------------
@@ -1487,15 +1487,28 @@ function westSlopeNormal(cx, cz, eps = 0.20) {
 
 zone05Adopt(westScene, HKProps.buildHeroTrees(westScene, {
   variant: 'ginkgo', x: -18.05, y: slopeGroundY(-18.05, -5.75, 0.58, 0.06), z: -5.75,
-  ry: 2.35, scale: 1.15, seed: 501, weathering: 0.50, name: '神社古银杏神木',
+  ry: 2.35, scale: 1.15, seed: 501, weathering: 0.42, name: '神社古银杏神木',
 }));
 zone05Adopt(westScene, HKProps.buildHeroTrees(westScene, {
   variant: 'deadTree', x: -18.55, y: slopeGroundY(-18.55, -2.85, 0.45, 0.06), z: -2.85,
-  ry: 0.60, scale: 0.72, seed: 503, weathering: 0.50, name: '西坡雷击古枯树',
+  ry: 0.60, scale: 0.72, seed: 503, weathering: 0.48, name: '西坡雷击古枯树',
 }));
 zone05Adopt(westScene, HKProps.buildHeroTrees(westScene, {
   variant: 'pine', x: -9.55, y: slopeGroundY(-9.55, -2.15, 0.48, 0.06), z: -2.15,
-  ry: -1.10, scale: 0.60, seed: 502, weathering: 0.50, name: '东侧山腰苍松',
+  ry: -1.10, scale: 0.60, seed: 502, weathering: 0.45, name: '东侧山腰苍松',
+}));
+// 山头主景树组合：红枫 / 古樱 / 赤松（树冠茂密饱满，天气风化 0.25~0.52；全山仅保留上方 1 棵枯树作点缀）
+zone05Adopt(westScene, HKProps.buildHeroTrees(westScene, {
+  variant: 'autumnMaple', x: -11.85, y: slopeGroundY(-11.85, -5.15, 0.52, 0.06), z: -5.15,
+  ry: 1.10, scale: 0.74, seed: 504, weathering: 0.42, name: '西坡秋日红枫',
+}));
+zone05Adopt(westScene, HKProps.buildHeroTrees(westScene, {
+  variant: 'sakura', x: -16.75, y: slopeGroundY(-16.75, 3.75, 0.50, 0.06), z: 3.75,
+  ry: 0.50, scale: 0.78, seed: 505, weathering: 0.40, name: '拜殿东侧古樱',
+}));
+zone05Adopt(westScene, HKProps.buildHeroTrees(westScene, {
+  variant: 'pine', x: -17.55, y: slopeGroundY(-17.55, 6.65, 0.50, 0.06), z: 6.65,
+  ry: 2.05, scale: 0.72, seed: 506, weathering: 0.44, name: '南坡苍翠赤松',
 }));
 
 // [Class 77 · 空间净空唯一事实来源] 共享实体设施禁区表，供所有程序化植被循环自动避让，彻底杜绝花草穿透手水舍/长椅/公告栏/踏步石
@@ -1983,42 +1996,7 @@ zone05Adopt(westScene, HKProps.buildRiverbankProps(westScene, {
   ry: Math.PI * 0.5 + 0.14, scale: 1.0, seed: 564, weathering: 0.65, name: '山坡倒伏长菌枯木',
 }));
 
-// ---------- 7. 高精度野生赤狐（分节大腿/膝/黑袜小腿/四爪 + 毛领 + 双层吻部 + 眼耳 + S形曲线大尾） ----------
-const foxM = {
-  coat:  toon(0xd66626, { paint: 'plain', noSnow: true }),
-  cream: toon(0xf3ece0, { paint: 'plain', noSnow: true }),
-  dark:  toon(0x2b2420, { paint: 'plain', noSnow: true }),
-  pink:  toon(0xe0968c, { paint: 'plain', noSnow: true }),
-};
-const foxG = group(westDynamic, -15.8, westTerrainY(-15.8, -1.2), -1.2);
-const foxTorso = ellipsoid(foxG, foxM.coat, 0, 0.28, 0, 0.13, 0.12, 0.29, smoothStone); outline(foxTorso, lineInk, 26);
-ellipsoid(foxG, foxM.cream, 0, 0.27, 0.20, 0.11, 0.11, 0.12, smoothStone); // 蓬松白胸毛领
-const foxHead = group(foxG, 0, 0.42, 0.27);
-ellipsoid(foxHead, foxM.coat,  0, 0, 0, 0.105, 0.095, 0.12, smoothStone);
-ellipsoid(foxHead, foxM.cream, 0, -0.025, 0.04, 0.115, 0.06, 0.08, smoothStone); // 白色双颊
-const foxSnout = mesh(new T.ConeGeometry(0.052, 0.14, 7), foxM.coat, foxHead); foxSnout.position.set(0, -0.02, 0.13); foxSnout.rotation.x = Math.PI * 0.5;
-ellipsoid(foxHead, foxM.dark, 0, -0.02, 0.20, 0.022, 0.018, 0.022, smoothStone); // 黑鼻头
-for (const ex of [-0.055, 0.055]) {
-  ellipsoid(foxHead, foxM.dark, ex, 0.025, 0.088, 0.016, 0.016, 0.012, smoothStone); // 眼珠
-  ellipsoid(foxHead, foxM.cream, ex + (ex > 0 ? -0.004 : 0.004), 0.03, 0.096, 0.006, 0.006, 0.004, smoothStone);
-  for (const wy of [-0.018, -0.028, -0.038]) line(foxHead, [[ex * 0.6, wy, 0.10], [ex * 2.1, wy - 0.006, 0.08]], lineInk);
-  const ear = mesh(new T.ConeGeometry(0.046, 0.12, 4), foxM.coat, foxHead); ear.position.set(ex * 1.15, 0.11, -0.02);
-  const innerEar = mesh(new T.ConeGeometry(0.026, 0.08, 4), foxM.pink, foxHead); innerEar.position.set(ex * 1.15, 0.10, -0.01);
-  const tip = mesh(new T.ConeGeometry(0.022, 0.045, 4), foxM.dark, foxHead); tip.position.set(ex * 1.15, 0.16, -0.02);
-}
-const foxTail = group(foxG, 0, 0.28, -0.24);
-taper(foxTail, foxM.coat,  [[0, 0, 0], [0, 0.06, -0.14], [0, 0.12, -0.28]], [0.05, 0.085, 0.07], { sides: 8 });
-taper(foxTail, foxM.cream, [[0, 0.12, -0.27], [0, 0.14, -0.37], [0, 0.12, -0.44]], [0.068, 0.055, 0.018], { sides: 8 });
-const foxLegs = [];
-for (const [lx, lz] of [[-0.075, 0.15], [0.075, 0.15], [-0.075, -0.15], [0.075, -0.15]]) {
-  const leg = group(foxG, lx, 0.25, lz);
-  cylinder(leg, foxM.coat, [0, 0, 0], [0, -0.11, lz > 0 ? -0.02 : 0.03], 0.036, 7); // 大腿
-  cylinder(leg, foxM.dark, [0, -0.11, lz > 0 ? -0.02 : 0.03], [0, -0.24, 0], 0.024, 7); // 黑袜小腿
-  ellipsoid(leg, foxM.dark, 0, -0.245, 0.02, 0.026, 0.016, 0.038, smoothStone); // 脚爪
-  foxLegs.push(leg);
-}
-westAnim.fox = { g: foxG, head: foxHead, tail: foxTail, legs: foxLegs, waypoints: [[-15.8, -1.2], [-17.0, -3.2], [-18.0, 1.1], [-13.6, -1.5], [-14.8, -0.4]], wpIdx: 0, x: -15.8, z: -1.2, timer: 0, petTimer: 0 };
-zone05ClickTarget('zone05_fox', { object: foxG, label: '轻轻抚摸野生赤狐', onClick: petFox });
+// [v3] 旧手写低模赤狐已彻底移除（高精 SDF 赤狐由 core/wildlife/wildlife_engine.js 统一驱动，含抚摸/祈福交互）
 
 // 飘落金黄银杏叶（16片） + 夜间萤火虫（10只）
 const leafDropMat = new T.MeshBasicMaterial({ color: 0xf2c84b, side: T.DoubleSide });
@@ -2036,15 +2014,55 @@ for (let i = 0; i < 10; i++) {
   westAnim.fireflies.push({ m: fm, bx: x, bz: z, by: fm.position.y, phase: i * 1.7 });
 }
 
+// [v3] 西山局部环境动画（风车/挂牌/铜铃/银杏叶/萤火虫/积水隧道小鱼）迁回本区，render_loop 不再保留重复 _stepWestAnim
+let _westAnimLastT = 0;
+animators.push((t) => {
+  const dt = Math.min(0.05, Math.max(0.001, t - _westAnimLastT));
+  _westAnimLastT = t;
+  westAnim.pinwheelBoost = Math.max(0, westAnim.pinwheelBoost - dt * 2.5);
+  if (westAnim.pinwheel) westAnim.pinwheel.rotation.z -= dt * (1.55 + westAnim.pinwheelBoost * 0.94);
+  for (const sp of westAnim.swayProps) {
+    if (!sp || !sp.obj || !sp.obj.rotation) continue;
+    const axis = sp.axis || 'z';
+    const base = Number.isFinite(sp.base) ? sp.base : (Number.isFinite(sp.baseZ) ? sp.baseZ : 0);
+    const amp = Number.isFinite(sp.amp) ? sp.amp : 0.08;
+    const spd = Number.isFinite(sp.spd) ? sp.spd : 2.2;
+    const phase = Number.isFinite(sp.phase) ? sp.phase : 0;
+    sp.obj.rotation[axis] = base + Math.sin(t * spd + phase) * amp;
+  }
+  if (westAnim.bellGroup) {
+    westAnim.bellSwing = Math.max(0, westAnim.bellSwing - dt * 0.75);
+    westAnim.bellGroup.rotation.x = Math.sin(t * 16) * 0.35 * westAnim.bellSwing;
+  }
+  const isNight = (typeof TimeSystem !== 'undefined') && (TimeSystem.hour >= 18.5 || TimeSystem.hour <= 5.5);
+  const isSnow = (typeof WeatherSystem !== 'undefined') && (WeatherSystem.current === 'snow' || WeatherSystem.current === 'snowAfter');
+  for (const gl of westAnim.ginkgoLeaves) {
+    gl.m.visible = !isSnow;
+    if (!isSnow) {
+      gl.m.position.y -= dt * (0.75 * gl.spd);
+      gl.m.position.x = gl.bx + Math.sin(t * 1.4 + gl.phase) * 0.55;
+      gl.m.rotation.set(t * gl.spd, t * 0.8 + gl.phase, Math.sin(t + gl.phase));
+      const floorY = (typeof window.__westTerrainY === 'function') ? window.__westTerrainY(gl.m.position.x, gl.m.position.z) : 3.8;
+      if (gl.m.position.y < floorY) gl.m.position.y = 8.4 + (gl.phase % 1.4);
+    }
+  }
+  for (const ff of westAnim.fireflies) {
+    ff.m.visible = isNight && !isSnow;
+    if (ff.m.visible) ff.m.position.set(
+      ff.bx + Math.sin(t * 0.9 + ff.phase) * 0.55,
+      ff.by + Math.sin(t * 1.6 + ff.phase * 1.3) * 0.28,
+      ff.bz + Math.cos(t * 0.8 + ff.phase) * 0.55
+    );
+  }
+  for (const sf of westAnim.subFish) {
+    sf.g.position.x = sf.bx + Math.sin(t * 0.65 + sf.phase) * 1.4;
+    sf.g.position.z = sf.bz + Math.cos(t * 0.45 + sf.phase) * 0.35;
+    sf.g.rotation.y = Math.cos(t * 0.65 + sf.phase) >= 0 ? 0 : Math.PI;
+  }
+});
+
 // 分区专属叙事/野生动物交互（所有 HKProps 公共资产：长椅入座 / 双筒望远镜 / 绘马架 / 压水井 / 地藏风车 / 便携物品等均由 HKWorldUnifier 统一接管，严禁分区重复硬编码！）
 function ringBell() { westAnim.bellSwing = 1.0; AudioEngine.impact('metal', 0.55); NarrativeCodex.unlock('shrineBell'); InteractionSystem.showToast('清脆的古铜铃声在里山间回荡，惊落了几片金黄银杏叶。'); }
-function petFox() {
-  if (!westAnim.fox) return;
-  westAnim.fox.petTimer = 3.2;
-  AudioEngine.impact('wood', 0.25);
-  NarrativeCodex.unlock('shrineBell');
-  InteractionSystem.showToast('野生赤狐竖起大耳朵，开心地甩起蓬松大尾巴轻蹭了蹭你。');
-}
 function checkBreachWall() { AudioEngine.impact('stone', 0.45); InteractionSystem.showToast('厚重的钢筋混凝土隔墙被巨榕主根硬生生撑裂炸开，锈蚀的「立入禁止」防爆门也脱轨倒在碎石堆旁。'); }
 function checkSubwaySign() { AudioEngine.impact('metal', 0.38); InteractionSystem.showToast('沾满泥浆的破损站牌「← 港南方面」斜插在碎石里——西行隧道早已在上方山腰滑坡时彻底塌方封死。'); }
 function checkSubwayCollapse() { AudioEngine.impact('metal', 0.48); InteractionSystem.showToast('山体滑坡压断了地铁顶板，整片泥石与青灰巨岩顺势砸落，将西延的第二节银绿电车车头半埋在积水与碎石中。'); }

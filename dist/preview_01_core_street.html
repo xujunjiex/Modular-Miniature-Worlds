@@ -7823,10 +7823,6 @@ g.fillRect(range(0, w), range(0, h), range(1, 7), range(1, 3));
 const extLeaves = foliageBuffer();
 const extBlossoms = foliageBuffer();
 const extGround = group(extRoot, 0, 0, 0, '核心老街扩展地层与切面');
-const roadPuddlePoly = [
-[7.60, 3.70], [9.40, 3.35], [11.80, 3.45], [13.55, 4.10], [14.20, 5.10],
-[13.45, 6.20], [10.80, 6.55], [8.20, 6.30], [7.60, 5.35]
-];
 function buildGuardrailUnit(parent, opts = {}) {
 const mapped = { ...opts };
 if (mapped.weathering == null) {
@@ -7919,7 +7915,6 @@ if (typeof stationSignTex !== 'undefined') window.stationSignTex = window.statio
 if (typeof extLeaves !== 'undefined') window.extLeaves = window.extLeaves === undefined ? extLeaves : window.extLeaves;
 if (typeof extBlossoms !== 'undefined') window.extBlossoms = window.extBlossoms === undefined ? extBlossoms : window.extBlossoms;
 if (typeof extGround !== 'undefined') window.extGround = window.extGround === undefined ? extGround : window.extGround;
-if (typeof roadPuddlePoly !== 'undefined') window.roadPuddlePoly = window.roadPuddlePoly === undefined ? roadPuddlePoly : window.roadPuddlePoly;
 if (typeof buildGuardrailUnit !== 'undefined') window.buildGuardrailUnit = window.buildGuardrailUnit === undefined ? buildGuardrailUnit : window.buildGuardrailUnit;
 if (typeof buildCutWall !== 'undefined') window.buildCutWall = window.buildCutWall === undefined ? buildCutWall : window.buildCutWall;
 if (typeof glowMushroomMat !== 'undefined') window.glowMushroomMat = window.glowMushroomMat === undefined ? glowMushroomMat : window.glowMushroomMat;
@@ -11154,15 +11149,9 @@ if (x >= -13.15 && x <= -10.70 && z >= 10.15 && z <= 13.65 && yRef >= 1.9) cands
 cands.push(window.__westTerrainY(x, z));
 }
 if (x > -7.2 && x < 19.4 && z > -7.2 && z < 17.9) {
-const inOrigWater = (x > 1.65 && x < 5.35 && z > 3.70 && z < 6.10);
 const onNorthSidewalk = (z >= 1.18 && z <= 2.08 && x > -7.2 && x < 14.55);
 const onSouthSidewalk = (z >= 7.18 && z <= 9.05 && x > -7.2 && x < 19.4);
-const pbdx = x - 7.75, pbdz = z - 4.75;
-const pblx = pbdx * 0.971338 - pbdz * 0.237703, pblz = pbdx * 0.237703 + pbdz * 0.971338;
-const onPlankBridge = (Math.abs(pblx) <= 1.32 && Math.abs(pblz) <= 0.44);
-if (onPlankBridge) cands.push(0.13);
-else if (inOrigWater) cands.push(-0.26);
-else if (onNorthSidewalk || onSouthSidewalk) cands.push(0.155);
+if (onNorthSidewalk || onSouthSidewalk) cands.push(0.155);
 else cands.push(0.08);
 }
 if (z > 7.75 && z < 18.0 && x > -19.3 && x < 19.4) cands.push(0.10);
@@ -11272,18 +11261,38 @@ let _hkBuilt = false, _hkCount = -1;
 let _rockBuilt = false;
 let _uiBound = false;
 let _tickAcc = 0;
+function _propNodeActive(node) {
+const ud = node && node.userData;
+if (!ud) return false;
+if (typeof ud.update === 'function' || typeof ud.__streetTick === 'function' || typeof ud.__tabletopExtraTick === 'function') return true;
+if (ud.electronic || ud.electronicInteract || ud.electronicFX) return true;
+if (Array.isArray(ud.interactables) && ud.interactables.length > 0) return true;
+if (ud.__hkDynamicBody || ud.__hkPhysBody || ud.hkPortable) return true;
+return false;
+}
+function _propHasAncestorActivity(pr) {
+let cur = pr;
+while (cur) {
+if (_propNodeActive(cur)) return true;
+cur = cur.parent;
+}
+return false;
+}
+function _syncPropMatrices(pr) {
+if (!pr) return;
+if (typeof pr.updateWorldMatrix === 'function') pr.updateWorldMatrix(true, true);
+else if (typeof pr.updateMatrixWorld === 'function') pr.updateMatrixWorld(true);
+}
 function _calcPropColSig(pr) {
 if (!pr) return '';
 const ud = pr.userData || {};
 if (!pr.parent || !pr.visible || ud.__hkHeld || ud.__hkSkipCollide) return 'HELD';
-if (typeof pr.updateMatrixWorld === 'function') pr.updateMatrixWorld(true);
+_syncPropMatrices(pr);
 const pe = pr.matrixWorld ? pr.matrixWorld.elements : null;
 const cols = Array.isArray(ud.colliders) ? ud.colliders : [];
 let sig = String(cols.length);
 if (pe) {
-sig += '@' + Math.round(pe[0]*500) + ',' + Math.round(pe[1]*500) + ',' + Math.round(pe[4]*500)
-+ ',' + Math.round(pe[5]*500) + ',' + Math.round(pe[8]*500) + ',' + Math.round(pe[10]*500)
-+ ',' + Math.round(pe[12]*500) + ',' + Math.round(pe[13]*500) + ',' + Math.round(pe[14]*500);
+for (let i = 0; i < 16; i++) sig += (i === 0 ? '@' : ',') + Math.round(pe[i] * 500);
 }
 const attached = (node, root) => {
 let cur = node;
@@ -11299,10 +11308,12 @@ if (!nd.parent || !attached(nd, pr) || (nd.userData && (nd.userData.__hkSkipColl
 if (nd.matrixWorld) {
 const e = nd.matrixWorld.elements;
 sig += '|' + Math.round(e[0]*500) + ',' + Math.round(e[1]*500) + ',' + Math.round(e[2]*500)
-+ ',' + Math.round(e[5]*500) + ',' + Math.round(e[6]*500) + ',' + Math.round(e[10]*500)
++ ',' + Math.round(e[4]*500) + ',' + Math.round(e[5]*500) + ',' + Math.round(e[6]*500)
++ ',' + Math.round(e[8]*500) + ',' + Math.round(e[9]*500) + ',' + Math.round(e[10]*500)
 + ',' + Math.round(e[12]*500) + ',' + Math.round(e[13]*500) + ',' + Math.round(e[14]*500);
 }
 }
+if (c.disabled) sig += 'D';
 }
 return sig;
 }
@@ -11313,7 +11324,8 @@ grpProps.add(dbg);
 const ud = (pr && pr.userData) || {};
 const cols = Array.isArray(ud.colliders) ? ud.colliders : [];
 const hasDyn = cols.some((c) => c && (c.node || c.bindTo || c.linkedInteractable)) || !!ud.hkPortable ||
-!!ud.__hkDynamicBody || !!ud.__hkPhysBody || (Array.isArray(ud.detachables) && ud.detachables.length > 0);
+!!ud.__hkDynamicBody || !!ud.__hkPhysBody || (Array.isArray(ud.detachables) && ud.detachables.length > 0) ||
+_propHasAncestorActivity(pr);
 return { dbg, sig: hasDyn ? _calcPropColSig(pr) : '', hasDyn };
 }
 function _disposeGroupChildren(g) {
@@ -13362,29 +13374,82 @@ if (!root || !root.userData) return;
 root.userData.__hkStaticCols = null;
 root.userData.__hkStaticColsCount = 0;
 root.userData.__hkStaticPosKey = '';
+root.userData.__hkStaticColsSig = '';
+root.userData.__hkDynamicCols = null;
+root.userData.__hkDynamicColsCount = 0;
+root.userData.__hkDynamicColsSig = '';
+root.userData.__hkStaticColsRef = null;
+root.userData.__hkDynamicColsRef = null;
 root.userData.__hkFrameColsId = -1;
 root.userData.__hkFrameCols = null;
 root.userData.__hkStaticTrigs = null;
 root.userData.__hkWorldColSpan = null;
+}
+function _nodeHasPropActivity(node) {
+const ud = node && node.userData;
+if (!ud) return false;
+if (typeof ud.update === 'function' || typeof ud.__streetTick === 'function' || typeof ud.__tabletopExtraTick === 'function') return true;
+if (ud.electronic || ud.electronicInteract || ud.electronicFX) return true;
+if (Array.isArray(ud.interactables) && ud.interactables.length > 0) return true;
+if (ud.__hkDynamicBody || ud.__hkPhysBody || ud.hkPortable) return true;
+return false;
+}
+function _hasAncestorPropActivity(root, includeSelf) {
+let cur = includeSelf ? root : (root && root.parent);
+while (cur) {
+if (_nodeHasPropActivity(cur)) return true;
+cur = cur.parent;
+}
+return false;
+}
+function _syncWorldMatrices(root) {
+if (!root) return;
+if (typeof root.updateWorldMatrix === 'function') {
+root.updateWorldMatrix(true, true);
+} else {
+root.updateMatrixWorld(true);
+}
+}
+function _colliderWorldSig(root, items) {
+const rootE = root.matrixWorld && root.matrixWorld.elements ? root.matrixWorld.elements : null;
+let sig = String(items.length);
+if (rootE) {
+for (let i = 0; i < 16; i++) sig += ',' + Math.round(rootE[i] * 1000);
+}
+for (let i = 0; i < items.length; i++) {
+const c = items[i];
+if (!c) continue;
+const nd = _colliderNode(c);
+if (nd && nd.matrixWorld) {
+const e = nd.matrixWorld.elements;
+sig += '|' + Math.round(e[0] * 1000) + ',' + Math.round(e[1] * 1000) + ',' + Math.round(e[2] * 1000)
++ ',' + Math.round(e[4] * 1000) + ',' + Math.round(e[5] * 1000) + ',' + Math.round(e[6] * 1000)
++ ',' + Math.round(e[8] * 1000) + ',' + Math.round(e[9] * 1000) + ',' + Math.round(e[10] * 1000)
++ ',' + Math.round(e[12] * 1000) + ',' + Math.round(e[13] * 1000) + ',' + Math.round(e[14] * 1000);
+}
+if (c.disabled) sig += 'D';
+}
+return sig;
 }
 function getWorldColliders(root, out = []) {
 if (!root || !root.visible || !root.parent || _isHeldOrSkipped(root)) return out;
 const { items } = computePropColliders(root);
 if (!items.length) return out;
 const ud = root.userData || (root.userData = {});
-const isDynamic = _propHasDynamicCollider(items) || !!ud.electronic || !!ud.electronicInteract || !!ud.__hkDynamicBody || !!ud.detachables;
-const frameId = window.__HIKARI_FRAME_ID || 0;
-if (!isDynamic && ud.__hkStaticCols && ud.__hkStaticColsCount === items.length && ud.__hkStaticPosKey === `${root.position.x.toFixed(3)},${root.position.y.toFixed(3)},${root.position.z.toFixed(3)},${root.rotation.y.toFixed(3)}`) {
+const isDynamic = _propHasDynamicCollider(items) || _nodeHasPropActivity(root) || _hasAncestorPropActivity(root, false) ||
+!!ud.electronic || !!ud.electronicInteract || !!ud.__hkDynamicBody || !!ud.detachables;
+_syncWorldMatrices(root);
+const sig = _colliderWorldSig(root, items);
+if (!isDynamic && ud.__hkStaticCols && ud.__hkStaticColsCount === items.length && ud.__hkStaticColsRef === items && ud.__hkStaticColsSig === sig) {
 const sc = ud.__hkStaticCols;
 for (let i = 0; i < sc.length; i++) out.push(sc[i]);
 return out;
 }
-if (isDynamic && ud.__hkFrameColsId === frameId && ud.__hkFrameColsCount === items.length && ud.__hkFrameCols) {
-const fc = ud.__hkFrameCols;
+if (isDynamic && ud.__hkDynamicCols && ud.__hkDynamicColsCount === items.length && ud.__hkDynamicColsRef === items && ud.__hkDynamicColsSig === sig) {
+const fc = ud.__hkDynamicCols;
 for (let i = 0; i < fc.length; i++) out.push(fc[i]);
 return out;
 }
-root.updateMatrixWorld(true);
 const alignNode = root.children.find((c) => c && c.name === '__hk_align') || root;
 const baseMat = alignNode.matrixWorld;
 const localOut = [];
@@ -13399,9 +13464,15 @@ if (wc) { localOut.push(wc); out.push(wc); }
 if (!isDynamic) {
 ud.__hkStaticCols = localOut;
 ud.__hkStaticColsCount = items.length;
+ud.__hkStaticColsRef = items;
+ud.__hkStaticColsSig = sig;
 ud.__hkStaticPosKey = `${root.position.x.toFixed(3)},${root.position.y.toFixed(3)},${root.position.z.toFixed(3)},${root.rotation.y.toFixed(3)}`;
 } else {
-ud.__hkFrameColsId = frameId;
+ud.__hkDynamicCols = localOut;
+ud.__hkDynamicColsCount = items.length;
+ud.__hkDynamicColsRef = items;
+ud.__hkDynamicColsSig = sig;
+ud.__hkFrameColsId = window.__HIKARI_FRAME_ID || 0;
 ud.__hkFrameColsCount = items.length;
 ud.__hkFrameCols = localOut;
 }
@@ -13679,6 +13750,9 @@ const srcCols = (childRoot.userData && Array.isArray(childRoot.userData.collider
 const prefix = opts.prefix || childRoot.name || 'sub';
 parentRoot.userData = parentRoot.userData || {};
 if (!Array.isArray(parentRoot.userData.colliders)) parentRoot.userData.colliders = [];
+if (childRoot.userData && childRoot.userData.__hkInheritedColliderParent === parentRoot) {
+return [];
+}
 const added = [];
 for (let i = 0; i < srcCols.length; i++) {
 const oc = srcCols[i];
@@ -13686,7 +13760,7 @@ if (!oc) continue;
 if (opts.skipTrigger && oc.kind === 'trigger') continue;
 const cloned = Object.assign({}, oc, {
 id: `${prefix}_${oc.id || i}`,
-node: oc.node || childRoot,
+node: oc.node || oc.bindTo || childRoot,
 });
 if (opts.isDynamicBody) {
 cloned.isDynamicBody = true;
@@ -13695,6 +13769,19 @@ if (opts.body) cloned._body = opts.body;
 parentRoot.userData.colliders.push(cloned);
 added.push(cloned);
 }
+childRoot.userData = childRoot.userData || {};
+childRoot.userData.__hkInheritedColliderParent = parentRoot;
+const globalRoots = (typeof window !== 'undefined' && Array.isArray(window.__HIKARI_PROP_COLLIDER_ROOTS))
+? window.__HIKARI_PROP_COLLIDER_ROOTS
+: null;
+if (globalRoots) {
+let idx = globalRoots.indexOf(childRoot);
+while (idx !== -1) {
+globalRoots.splice(idx, 1);
+idx = globalRoots.indexOf(childRoot);
+}
+}
+invalidateColliderCache(parentRoot);
 if (opts.inheritInteractables !== false && childRoot.userData && Array.isArray(childRoot.userData.interactables)) {
 for (const it of childRoot.userData.interactables) {
 if (it && it.node) {
@@ -13733,7 +13820,7 @@ if (!items.length) {
 dbg.userData.shapeStats = shapeStats;
 return dbg;
 }
-root.updateMatrixWorld(true);
+_syncWorldMatrices(root);
 const alignNode = root.children.find((c) => c && c.name === '__hk_align') || root;
 for (const c of items) {
 if (!c) continue;
@@ -15074,6 +15161,24 @@ formatPushOnlyLabel(name, extraSuffix = '') {
 return `[Q] ${qVerb}「${name}」${extraSuffix || ''}`;
 },
 };
+};
+api.tweenInteractable = function tweenInteractable(it, targetVal, opts) {
+if (!it || typeof it.setValue !== 'function') return null;
+const to = Number(targetVal);
+if (!Number.isFinite(to)) return null;
+const o = (typeof opts === 'number') ? { duration: opts } : Object.assign({}, opts || {});
+if (!Number.isFinite(o.duration)) {
+const isLid = it.id && String(it.id).toLowerCase().includes('lid');
+o.duration = isLid ? 0.65 : 0.50;
+}
+o.duration = Math.max(0.45, Math.min(0.65, o.duration));
+const OI = (typeof window !== 'undefined') ? window.HKOverviewInteract : null;
+if (OI && typeof OI.animateInteractable === 'function') {
+return OI.animateInteractable(it, to, o);
+}
+it._targetVal = to;
+try { it.setValue(to); } catch (_e) {}
+return null;
 };
 Object.defineProperty(api, 'buildById', {
 configurable: true,
@@ -18636,7 +18741,11 @@ const lever = new T.Mesh(new T.BoxGeometry(0.026, 0.007, 0.014), chromeMat);
 lever.position.set(-0.056, 0.214, 0);
 lever.rotation.z = 0.22;
 foodG.add(lever);
-root.userData.colliders = [HKP.colliderCylinder('cafe_thermos', [0, 0, 0], [0, 0.222, 0], 0.064)];
+root.userData.colliders = [
+HKP.colliderCylinder('cafe_thermos', [0, 0, 0], [0, 0.222, 0], 0.064),
+...HKP.colliderFromCurve(handleCurve, 0.013, { id: 'cafe_thermos_handle', segments: 3, kind: 'solid' }),
+{ id: 'cafe_thermos_spout', kind: 'solid', shape: 'obb', box: [0.044, 0.078, 0.172, 0.206, -0.016, 0.016] },
+];
 }
 HKP.snapToGround(root, 0);
 return HKP.finalizeProp(root, { dish: dishG, food: foodG }, 'atomic_food_drink/cafeDessertSet', seed, weathering);
@@ -19150,7 +19259,9 @@ bodyG.add(grp);
 const stalk = new T.Mesh(new T.CylinderGeometry(0.020, 0.016, 0.014, 16), ribMat);
 stalk.position.y = 0.007;
 stemG.add(stalk);
-root.userData.colliders = [HKP.colliderSphere('cabbage', [0, rBase * sy, 0], rBase * 1.15)];
+const _cabbCol = HKP.colliderSphere('cabbage', [0, rBase * sy, 0], rBase * 1.56);
+const _cabbStalk = HKP.colliderFromNode(stemG, { id: 'cabbage_stalk', kind: 'solid', pad: 0.002 });
+root.userData.colliders = _cabbStalk ? [_cabbCol, _cabbStalk] : [_cabbCol];
 } else if (variant === 'apple') {
 const variety = (opts.cultivar !== undefined && opts.cultivar !== null) ? (((opts.cultivar % 3) + 3) % 3) : Math.floor(rn() * 3);
 const hK = 0.90 + rn() * 0.20, rK = 0.92 + rn() * 0.16;
@@ -19267,7 +19378,16 @@ lf.castShadow = true;
 grp.add(lf);
 stemG.add(grp);
 }
-root.userData.colliders = [HKP.colliderCylinder('daikon', [0, 0, 0], [0, H + 0.085, 0], 0.042 * radK)];
+const _dkX = (t) => bendX * Math.sin(t * Math.PI);
+const _dkZ = (t) => bendZ * Math.sin(t * Math.PI);
+const _dkCols = [
+HKP.colliderCylinder('daikon_body_0', [_dkX(0.00), 0, _dkZ(0.00)], [_dkX(0.30), 0.30 * H, _dkZ(0.30)], 0.026 * radK),
+HKP.colliderCylinder('daikon_body_1', [_dkX(0.24), 0.24 * H, _dkZ(0.24)], [_dkX(0.66), 0.66 * H, _dkZ(0.66)], 0.038 * radK),
+HKP.colliderCylinder('daikon_body_2', [_dkX(0.60), 0.60 * H, _dkZ(0.60)], [_dkX(0.94), 0.94 * H, _dkZ(0.94)], 0.029 * radK),
+];
+const _dkLeaves = HKP.colliderFromNode(stemG, { id: 'daikon_leaves', kind: 'solid', pad: 0.002 });
+if (_dkLeaves) _dkCols.push(_dkLeaves);
+root.userData.colliders = _dkCols;
 } else if (variant === 'watermelon') {
 const R = 0.118 + rn() * 0.022;
 const elong = 1.00 + rn() * 0.18;
@@ -19318,7 +19438,10 @@ const cr = 0.008 * (1 - t * 0.35);
 curlPts.push(new T.Vector3(0.016 + t * 0.026 + Math.cos(ang) * cr, topY + 0.026 + Math.sin(ang) * cr, 0.006 + t * 0.016));
 }
 stemG.add(new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(curlPts), 20, 0.0016, 6, false), vineMat));
-root.userData.colliders = [HKP.colliderSphere('watermelon', [0, R * elong, 0], R * elong)];
+const _melonCols = [HKP.colliderSphere('watermelon', [0, R * elong, 0], R * elong)];
+const _melonStem = HKP.colliderFromNode(stemG, { id: 'watermelon_stem', kind: 'solid', pad: 0.002 });
+if (_melonStem) _melonCols.push(_melonStem);
+root.userData.colliders = _melonCols;
 } else if (variant === 'carrot') {
 const lenK = 0.85 + rn() * 0.30, radK = 0.88 + rn() * 0.24;
 const H = 0.195 * lenK;
@@ -19376,7 +19499,15 @@ lf.rotation.x = -Math.PI * 0.40 + (isWaste ? 0.22 : 0.12);
 grp.add(lf);
 stemG.add(grp);
 }
-root.userData.colliders = [HKP.colliderCylinder('carrot', [0, 0, 0], [0, H + 0.065, 0], 0.028 * radK)];
+const _crX = (t) => bendX * Math.sin(t * Math.PI);
+const _crCols = [
+HKP.colliderCylinder('carrot_body_0', [_crX(0.00), 0, 0], [_crX(0.34), 0.34 * H, 0], 0.017 * radK),
+HKP.colliderCylinder('carrot_body_1', [_crX(0.28), 0.28 * H, 0], [_crX(0.68), 0.68 * H, 0], 0.023 * radK),
+HKP.colliderCylinder('carrot_body_2', [_crX(0.62), 0.62 * H, 0], [_crX(0.95), 0.95 * H, 0], 0.027 * radK),
+];
+const _crLeaves = HKP.colliderFromNode(stemG, { id: 'carrot_greens', kind: 'solid', pad: 0.002 });
+if (_crLeaves) _crCols.push(_crLeaves);
+root.userData.colliders = _crCols;
 } else if (variant === 'eggplant') {
 const isRound = rn() < 0.25;
 const H = isRound ? 0.135 : (0.165 + rn() * 0.040);
@@ -19421,7 +19552,15 @@ new T.Vector3(-0.004, H + 0.020, 0),
 new T.Vector3(-0.016, H + 0.036, 0.004),
 ]);
 stemG.add(new T.Mesh(new T.TubeGeometry(stemCurve, 10, 0.0046, 8, false), calyxMat));
-root.userData.colliders = [HKP.colliderCylinder('eggplant', [0, 0, 0], [0, H + 0.036, 0], 0.035 * radK)];
+const _eggX = (t) => bend * Math.sin(t * Math.PI);
+const _eggCols = [
+HKP.colliderCylinder('eggplant_body_0', [_eggX(0.00), 0, 0], [_eggX(0.24), 0.24 * H, 0], 0.028 * radK),
+HKP.colliderCylinder('eggplant_body_1', [_eggX(0.18), 0.18 * H, 0], [_eggX(0.58), 0.58 * H, 0], 0.031 * radK),
+HKP.colliderCylinder('eggplant_body_2', [_eggX(0.52), 0.52 * H, 0], [_eggX(0.94), 0.94 * H, 0], 0.021 * radK),
+];
+const _eggCrown = HKP.colliderFromNode(stemG, { id: 'eggplant_crown', kind: 'solid', pad: 0.003 });
+if (_eggCrown) _eggCols.push(_eggCrown);
+root.userData.colliders = _eggCols;
 } else {
 const R = 0.092 + rn() * 0.018;
 const flat = 0.66 + rn() * 0.12;
@@ -19509,9 +19648,15 @@ const mGeo = new T.DodecahedronGeometry(mR, 1);
 mGeo.scale(1.2, 0.45, 1.1);
 const mMesh = new T.Mesh(mGeo, moldMat);
 const off = dentDir.clone().multiplyScalar(bRad * 0.68);
-mMesh.position.set(bCtr.x + off.x + (m - 0.5) * mR, bCtr.y + off.y + (m * 0.5) * mR, bCtr.z + off.z);
+const mpx = bCtr.x + off.x + (m - 0.5) * mR;
+const mpy = bCtr.y + off.y + (m * 0.5) * mR;
+const mpz = bCtr.z + off.z;
+mMesh.position.set(mpx, mpy, mpz);
 mMesh.lookAt(bCtr.x + dentDir.x * 2, bCtr.y + dentDir.y * 2, bCtr.z + dentDir.z * 2);
 bodyG.add(mMesh);
+if (variant === 'eggplant' && Array.isArray(root.userData.colliders)) {
+root.userData.colliders.push(HKP.colliderSphere(`eggplant_mold_${m}`, [mpx, mpy, mpz], mR * 1.28));
+}
 }
 stemG.scale.set(0.85, 0.68, 0.85);
 stemG.rotation.x += 0.38;
@@ -20239,6 +20384,8 @@ root.userData.colliders = [
 ...HKP.colliderHollowCylinder('trash_bin', 0, 0, 0.205, 0.248, 0, 0.62, { segments: 10, wallT: 0.022, node: bodyG }),
 HKP.colliderCylinder('bin_lid', [0, 0, 0], [0, 0.056, 0], 0.262, { node: lidG }),
 HKP.colliderCapsule('bin_lid_handle', [-0.06, 0.095, 0], [0.06, 0.095, 0], 0.015, { node: lidG }),
+...HKP.colliderFromCurve([[-0.232, 0.444, -0.05], [-0.275, 0.444, 0], [-0.232, 0.444, 0.05]], 0.010, { id: 'trash_bin_ear_l', segments: 2, node: detailG }),
+...HKP.colliderFromCurve([[ 0.232, 0.444, -0.05], [ 0.275, 0.444, 0], [ 0.232, 0.444, 0.05]], 0.010, { id: 'trash_bin_ear_r', segments: 2, node: detailG }),
 ];
 } else if (variant === 'trafficCone') {
 const bW = 0.36, bH = 0.042, holeR = 0.115;
@@ -20703,9 +20850,20 @@ cylinder(detailG, rimMat, [0, 0.36, 0], [Math.cos(a) * 0.46, 0.15, Math.sin(a) *
 cylinder(ug, rimMat, [0, -0.44, 0], [0, 0.42, 0], 0.007, 8);
 curve(ug, whiteHandle, [[0, -0.42, 0], [0, -0.52, 0], [0.05, -0.56, 0], [0.10, -0.51, 0]], 0.012, 8, 6);
 detailG.children.slice().forEach(c => ug.add(c));
+const _umbConeYs = [0.15, 0.205, 0.26, 0.315, 0.37];
+const _umbConeRs = [0.46, 0.3525, 0.245, 0.1375, 0.030];
+const _umbCanopyCols = [];
+for (let _ci = 0; _ci < 4; _ci++) {
+_umbCanopyCols.push(HKP.colliderCylinder(
+`umbrella_canopy_${_ci}`,
+[0, _umbConeYs[_ci], 0], [0, _umbConeYs[_ci + 1], 0], _umbConeRs[_ci],
+{ radiusBottom: _umbConeRs[_ci], radiusTop: _umbConeRs[_ci + 1], node: ug }
+));
+}
 root.userData.colliders = [
 HKP.colliderCapsule('umbrella_shaft', [0, -0.54, 0], [0, 0.42, 0], 0.018, { node: ug }),
-HKP.colliderCylinder('umbrella_canopy', [0, 0.15, 0], [0, 0.37, 0], 0.46, { radiusTop: 0.03, radiusBottom: 0.46, node: ug }),
+..._umbCanopyCols,
+...HKP.colliderFromCurve([[0, -0.42, 0], [0, -0.52, 0], [0.05, -0.56, 0], [0.10, -0.51, 0]], 0.014, { id: 'umbrella_handle', segments: 3, node: ug }),
 ];
 } else {
 cylinder(detailG, terraMat, [0, 0, 0], [0, 0.032, 0], 0.15, 18); // 接水盘
@@ -21116,6 +21274,8 @@ new T.Vector3(0.004, topY + 0.006, 0),
 ]);
 detailG.add(new T.Mesh(new T.TubeGeometry(loopCurve, 20, 0.0026, 8, false), clipMat));
 cols.push(HKP.colliderSphere('soap_body', [0, 0.042, 0], 0.052));
+const _soapHanger = HKP.colliderFromNode(detailG, { id: 'soap_net_hanger', kind: 'solid', pad: 0.002 });
+if (_soapHanger) cols.push(_soapHanger);
 }
 else if (variant === 'woodenMop') {
 const woodMat = makeCanvasMat(`hero_mop_wood_v2_${wTag}_${seed % 3}`, 128, 256, (g, w, h) => {
@@ -21137,6 +21297,7 @@ grd.addColorStop(0.55, isWaste ? '#4c463c' : '#e4dcc9');
 grd.addColorStop(1, isWaste ? '#29251f' : '#cfc5b0');
 g.fillStyle = grd; g.fillRect(0, 0, w, h);
 });
+let brokenG = null;
 if (!isWaste) {
 const handle = new T.Mesh(new T.CylinderGeometry(0.013, 0.014, 1.12, 16), woodMat);
 handle.position.set(0, 0.68, 0); handle.castShadow = true; mainG.add(handle);
@@ -21145,7 +21306,7 @@ grip.position.set(0, 1.245, 0); detailG.add(grip);
 const topSphere = new T.Mesh(new T.SphereGeometry(0.0145, 14, 10), capMat);
 topSphere.position.set(0, 1.282, 0); detailG.add(topSphere);
 } else {
-const brokenG = new T.Group();
+brokenG = new T.Group();
 brokenG.position.set(0.24, 0.015, 0.16);
 brokenG.rotation.set(0, 0.52, Math.PI * 0.5);
 const upperH = new T.Mesh(new T.CylinderGeometry(0.013, 0.0135, 0.52, 14), woodMat);
@@ -21198,10 +21359,17 @@ const mb = new T.Box3().setFromObject(mopHeadG);
 if (isFinite(mb.min.y)) mopHeadG.position.y -= mb.min.y;
 }
 mainG.add(mopHeadG);
+if (isWaste) {
+const headCol = HKP.colliderFromNode(mopHeadG, { id: 'mop_head', kind: 'solid', pad: 0.008 });
+if (headCol) cols.push(headCol);
+const brokenCol = brokenG ? HKP.colliderFromNode(brokenG, { id: 'mop_broken_handle', kind: 'solid', pad: 0.006 }) : null;
+if (brokenCol) cols.push(brokenCol);
+} else {
 cols.push(
-HKP.colliderCapsule('mop_handle', [0, 0.12, 0], [0, isWaste ? 0.68 : 1.29, 0], 0.022),
-{ id: 'mop_head', shape: 'obb', kind: 'solid', box: [-0.14, isWaste ? 0.48 : 0.14, 0, 0.11, -0.11, 0.14] }
+HKP.colliderCapsule('mop_handle', [0, 0.12, 0], [0, 1.29, 0], 0.022),
+HKP.colliderFromNode(mopHeadG, { id: 'mop_head', kind: 'solid', pad: 0.008 })
 );
+}
 }
 else if (variant === 'scrubBrush') {
 const woodMat = makeCanvasMat(`hero_brush_wood_v2_${wTag}`, 256, 128, (g, w, h) => {
@@ -27808,15 +27976,15 @@ const capG = group(parent, endPt.x, endPt.y, endPt.z);
 capG.quaternion.copy(q);
 const bore = mesh(new T.CylinderGeometry(r * 0.78, r * 0.78, 0.006, 8), darkMat, capG, false, false);
 bore.position.y = -0.002;
-const teeth = 4;
+const teeth = 3;
 for (let i = 0; i < teeth; i++) {
-const ang = (i / teeth) * TAU + rn() * 0.45;
-const th = 0.012 + rn() * 0.016;
-const tg = new T.BoxGeometry(r * 0.62, th, 0.005);
+const ang = (i / teeth) * TAU + rn() * 0.35;
+const th = 0.006 + rn() * 0.006;
+const tg = new T.BoxGeometry(r * 0.52, th, 0.004);
 const tm = mesh(tg, mat, capG, false, true);
-tm.position.set(Math.cos(ang) * r * 0.88, th * 0.35, Math.sin(ang) * r * 0.88);
+tm.position.set(Math.cos(ang) * r * 0.84, th * 0.35, Math.sin(ang) * r * 0.84);
 tm.rotation.y = -ang + Math.PI * 0.5;
-tm.rotation.x = (rn() - 0.35) * 0.45;
+tm.rotation.x = (rn() - 0.5) * 0.20;
 }
 }
 function _buildWaveBeamAlongCurve(curve3D, segs, twistFn, crushFn) {
@@ -28213,14 +28381,14 @@ const pStart = survRig.beamBracket.clone();
 const dirToMiss = new T.Vector3(-survRig.side, 0, 0);
 const stubLen = halfW * (1.05 + rn() * 0.25);
 const pOut = pStart.clone().addScaledVector(dirToMiss, -0.14);
-const pMid = pStart.clone().addScaledVector(dirToMiss, stubLen * 0.52).add(new T.Vector3(0, -0.10, -0.06));
-const pEnd = pStart.clone().addScaledVector(dirToMiss, stubLen).add(new T.Vector3(0, -0.34, -0.12));
-pEnd.y = Math.max(0.18, pEnd.y);
+const pMid = pStart.clone().addScaledVector(dirToMiss, stubLen * 0.52).add(new T.Vector3(0, -0.18, -0.05));
+const pEnd = pStart.clone().addScaledVector(dirToMiss, stubLen).add(new T.Vector3(0, 0, -0.10));
+pEnd.y = 0.148; // 波形板截面半高 0.142 => 末端底面贴地，绝无悬空纸片
 const cPts = survRig.side < 0 ? [pOut, pStart, pMid, pEnd] : [pEnd, pMid, pStart, pOut];
 const c3 = new T.CatmullRomCurve3(cPts);
 const geo = _buildWaveBeamAlongCurve(c3, 14,
-u => (survRig.side < 0 ? u : (1 - u)) * 0.36 * survRig.side,
-u => (survRig.side < 0 ? u : (1 - u)) * 0.45
+u => (survRig.side < 0 ? u : (1 - u)) * 0.18 * survRig.side,
+u => (survRig.side < 0 ? u : (1 - u)) * 0.26
 );
 mesh(geo, railMat, railsG, true, true);
 cylinder(railsG, baseSteel, [pOut.x, pOut.y - 0.135, pOut.z + 0.008], [pOut.x, pOut.y + 0.135, pOut.z + 0.008], 0.024, 10);
@@ -28230,26 +28398,20 @@ cylinder(fallenDebrisG, baseSteel, [fpA.x, fpA.y, fpA.z], [fpB.x, fpB.y, fpB.z],
 const fpDir = fpB.clone().sub(fpA).normalize();
 _addBrokenPipeCap(fallenDebrisG, baseRust, M.dark, fpA, fpDir.clone().negate(), postR, rn);
 ellipsoid(fallenDebrisG, baseSteel, fpB.x, fpB.y, fpB.z, postR * 1.06, 0.022, postR * 1.06, smoothStone);
-const remG = group(fallenDebrisG, missRig.sx - missRig.side * 0.12, 0, 0.24);
-const rCurve = new T.CatmullRomCurve3([new T.Vector3(-0.24, 0, 0), new T.Vector3(0, 0, 0.03), new T.Vector3(0.24, 0, -0.02)]);
-const rMesh = mesh(_buildWaveBeamAlongCurve(rCurve, 8, () => Math.PI * 0.5, () => 0.35), railMatAlt, remG, true, true);
-rMesh.rotation.y = (rn() - 0.5) * 0.5;
-HKP.snapToGround(remG, 0);
 _pushCurveRibbonObbs(gCols, 'beam_cantilever', c3, 0, 1, 0.145, 0.048, 'solid', 4);
 gCols.push(HKP.colliderCapsule('fallen_post_debris', fpA, fpB, postR + 0.008));
-const remCol = HKP.colliderFromNode(remG, { id: 'fallen_wave_remnant', kind: 'solid' });
-if (remCol) gCols.push(remCol);
 } else if (brokenMid) {
 const splitU = 0.42 + rn() * 0.16;
 const pSplit = pL.clone().lerp(pR, splitU);
 const pLOut = pL.clone().addScaledVector(extDirL, 0.14);
 const pROut = pR.clone().addScaledVector(extDirR, 0.14);
-const pLEnd = pSplit.clone().add(new T.Vector3(-0.10, -0.19, -0.26));
-const pREnd = pSplit.clone().add(new T.Vector3( 0.11, -0.13, -0.17));
-const cL = new T.CatmullRomCurve3([pLOut, pL, pL.clone().lerp(pLEnd, 0.52).add(new T.Vector3(0, -0.02, -0.05)), pLEnd]);
-const cR = new T.CatmullRomCurve3([pREnd, pR.clone().lerp(pREnd, 0.52).add(new T.Vector3(0, -0.01, -0.03)), pR, pROut]);
-mesh(_buildWaveBeamAlongCurve(cL, 12, u => -u * u * 0.58, u => u * u * 0.65), railMat, railsG, true, true);
-mesh(_buildWaveBeamAlongCurve(cR, 12, u => (1 - u) * (1 - u) * 0.48, u => (1 - u) * (1 - u) * 0.60), railMatAlt, railsG, true, true);
+const pLEnd = pSplit.clone().add(new T.Vector3(-0.10, 0, -0.20));
+const pREnd = pSplit.clone().add(new T.Vector3( 0.11, 0, -0.15));
+pLEnd.y = 0.148; pREnd.y = 0.148;
+const cL = new T.CatmullRomCurve3([pLOut, pL, pL.clone().lerp(pLEnd, 0.52).add(new T.Vector3(0, -0.05, -0.04)), pLEnd]);
+const cR = new T.CatmullRomCurve3([pREnd, pR.clone().lerp(pREnd, 0.52).add(new T.Vector3(0, -0.05, -0.03)), pR, pROut]);
+mesh(_buildWaveBeamAlongCurve(cL, 12, u => -u * u * 0.20, u => u * u * 0.32), railMat, railsG, true, true);
+mesh(_buildWaveBeamAlongCurve(cR, 12, u => (1 - u) * (1 - u) * 0.18, u => (1 - u) * (1 - u) * 0.30), railMatAlt, railsG, true, true);
 for (const ep of [pLOut, pROut]) {
 cylinder(railsG, baseSteel, [ep.x, ep.y - 0.14, ep.z], [ep.x, ep.y + 0.14, ep.z], 0.036, 10);
 }
@@ -28274,11 +28436,11 @@ const c3 = new T.CatmullRomCurve3([pLOut, pL, pMid, pR, pROut]);
 const geo = _buildWaveBeamAlongCurve(c3, 20,
 u => {
 const d = Math.exp(-Math.pow((u - hitU) * 5.2, 2));
-return d * (tier >= 2 ? 0.32 : 0.05);
+return d * (tier >= 2 ? 0.16 : 0.035);
 },
 u => {
 const d = Math.exp(-Math.pow((u - hitU) * 5.5, 2));
-return d * (t2Mode === 0 ? 0.55 : (tier >= 3 ? 0.45 : 0.0));
+return d * (t2Mode === 0 ? 0.34 : (tier >= 3 ? 0.26 : 0.0));
 }
 );
 mesh(geo, railMat, railsG, true, true);
@@ -28308,6 +28470,8 @@ if (tier >= 2) delG.rotation.z += (rn() - 0.5) * 0.22;
 cylinder(delG, baseSteel, [0, -0.02, 0], [0, 0.06, 0], 0.010, 6);
 const disc = cylinder(delG, refAmberMat, [0, 0.06, 0.010], [0, 0.06, 0.026], 0.032, 12);
 disc.rotation.x = Math.PI * 0.5;
+const delCol = HKP.colliderFromNode(delG, { id: 'post_reflector', kind: 'solid', pad: 0.003 });
+if (delCol) gCols.push(delCol);
 }
 } else {
 const topL = getClamp(rigL, 'topClamp');
@@ -28346,10 +28510,10 @@ const sMid = survRig.midClamp.clone();
 const dirX = -survRig.side;
 const stubLen = halfW * (1.28 + rn() * 0.28);
 const bendZ = (rn() < 0.5 ? 1 : -1) * (0.08 + rn() * 0.12);
-const mEnd = new T.Vector3(sMid.x + dirX * stubLen, 0.026, bendZ);
-const tEnd = new T.Vector3(sTop.x + dirX * (stubLen * 0.96), Math.max(0.24, sTop.y - 0.42), bendZ * 1.15);
-const cTop = new T.CatmullRomCurve3([sTop, sTop.clone().lerp(tEnd, 0.48).add(new T.Vector3(0, 0.06, bendZ * 0.25)), tEnd]);
-const cMid = new T.CatmullRomCurve3([sMid, sMid.clone().lerp(mEnd, 0.48).add(new T.Vector3(0, 0.05, bendZ * 0.20)), mEnd]);
+const mEnd = new T.Vector3(sMid.x + dirX * stubLen, 0.024, bendZ);
+const tEnd = new T.Vector3(sTop.x + dirX * (stubLen * 0.96), 0.034, bendZ * 1.15);
+const cTop = new T.CatmullRomCurve3([sTop, sTop.clone().lerp(tEnd, 0.48).add(new T.Vector3(0, -0.04, bendZ * 0.25)), tEnd]);
+const cMid = new T.CatmullRomCurve3([sMid, sMid.clone().lerp(mEnd, 0.48).add(new T.Vector3(0, -0.02, bendZ * 0.20)), mEnd]);
 mesh(new T.TubeGeometry(cTop, 14, 0.027, 8, false), railMat, railsG, true, true);
 mesh(new T.TubeGeometry(cMid, 14, 0.021, 8, false), railMat, railsG, true, true);
 _addBrokenPipeCap(railsG, baseRust, M.dark, tEnd, cTop.getTangent(1), 0.027, rn);
@@ -28371,14 +28535,15 @@ const splitU = 0.40 + rn() * 0.20;
 const midTopBase = topL.clone().lerp(topR, splitU);
 const midMidBase = midL.clone().lerp(midR, splitU);
 const hitDirZ = rn() < 0.5 ? -1 : 1;
-const tLEnd = midTopBase.clone().add(new T.Vector3(-0.06, -0.15 - rn() * 0.07, hitDirZ * (0.14 + rn() * 0.06)));
-const tREnd = midTopBase.clone().add(new T.Vector3( 0.07, -0.11 - rn() * 0.06, hitDirZ * (0.11 + rn() * 0.06)));
-const mLEnd = midMidBase.clone().add(new T.Vector3(-0.07, -0.09 - rn() * 0.05, hitDirZ * (0.10 + rn() * 0.05)));
-const mREnd = midMidBase.clone().add(new T.Vector3( 0.08, -0.07 - rn() * 0.04, hitDirZ * (0.08 + rn() * 0.04)));
-const cTopL = new T.CatmullRomCurve3([topL, topL.clone().lerp(tLEnd, 0.52).add(new T.Vector3(0, 0.025, hitDirZ * 0.02)), tLEnd]);
-const cTopR = new T.CatmullRomCurve3([topR, topR.clone().lerp(tREnd, 0.52).add(new T.Vector3(0, 0.02,  hitDirZ * 0.02)), tREnd]);
-const cMidL = new T.CatmullRomCurve3([midL, midL.clone().lerp(mLEnd, 0.52).add(new T.Vector3(0, 0.015, hitDirZ * 0.015)), mLEnd]);
-const cMidR = new T.CatmullRomCurve3([midR, midR.clone().lerp(mREnd, 0.52).add(new T.Vector3(0, 0.01,  hitDirZ * 0.015)), mREnd]);
+const tLEnd = midTopBase.clone().add(new T.Vector3(-0.06, 0, hitDirZ * (0.10 + rn() * 0.04)));
+const tREnd = midTopBase.clone().add(new T.Vector3( 0.07, 0, hitDirZ * (0.08 + rn() * 0.04)));
+const mLEnd = midMidBase.clone().add(new T.Vector3(-0.07, 0, hitDirZ * (0.08 + rn() * 0.04)));
+const mREnd = midMidBase.clone().add(new T.Vector3( 0.08, 0, hitDirZ * (0.06 + rn() * 0.03)));
+tLEnd.y = 0.034; tREnd.y = 0.034; mLEnd.y = 0.024; mREnd.y = 0.024;
+const cTopL = new T.CatmullRomCurve3([topL, topL.clone().lerp(tLEnd, 0.52).add(new T.Vector3(0, -0.05, hitDirZ * 0.02)), tLEnd]);
+const cTopR = new T.CatmullRomCurve3([topR, topR.clone().lerp(tREnd, 0.52).add(new T.Vector3(0, -0.05, hitDirZ * 0.02)), tREnd]);
+const cMidL = new T.CatmullRomCurve3([midL, midL.clone().lerp(mLEnd, 0.52).add(new T.Vector3(0, -0.025, hitDirZ * 0.015)), mLEnd]);
+const cMidR = new T.CatmullRomCurve3([midR, midR.clone().lerp(mREnd, 0.52).add(new T.Vector3(0, -0.025, hitDirZ * 0.015)), mREnd]);
 mesh(new T.TubeGeometry(cTopL, 12, 0.027, 8, false), railMat, railsG, true, true);
 mesh(new T.TubeGeometry(cTopR, 12, 0.027, 8, false), railMatAlt, railsG, true, true);
 mesh(new T.TubeGeometry(cMidL, 10, 0.021, 8, false), railMat, railsG, true, true);
@@ -29153,6 +29318,10 @@ cfCols.push(HKP.colliderCylinder('post_end_stump', [px, curbH, 0], [px, curbH + 
 cfCols.push(HKP.colliderCapsule('post_end_collapsed', postBases[i], postTops[i], postR + 0.010));
 } else {
 cfCols.push(HKP.colliderCylinder(`post_${i}`, postBases[i], postTops[i], postR + 0.008));
+}
+if (!(dMode === 'sideCollapse' && i === spans)) {
+const tp = postTops[i];
+cfCols.push(HKP.colliderSphere(`post_cap_${i}`, [tp.x, tp.y + 0.015, tp.z], postR * 1.12 + 0.008));
 }
 }
 for (let i = 0; i < spans; i++) {
@@ -30068,7 +30237,7 @@ vmGlowMat.opacity = 0; vmLight.intensity = 0;
 }
 });
 root.userData.colliders = [
-{ id: 'cabinet', kind: 'solid', shape: 'obb', box: [-W * 0.5, W * 0.5, 0.0, H + footH, -D * 0.5, D * 0.5] },
+{ id: 'cabinet', kind: 'solid', shape: 'obb', box: [-W * 0.5 - 0.016, W * 0.5 + 0.016, 0.0, H + footH, -D * 0.5 - 0.020, D * 0.5 + 0.020] },
 ];
 HKP.snapToGround(root, 0);
 return HKP.finalizeProp(root, { body: bodyG, displayWindow: winG, drinks: drinksG, panel: panelG, flap: flapG, feet: feetG, dispensedCan: dropCanG }, 'street_municipal/vendingMachine', seed, weathering);
@@ -30210,12 +30379,13 @@ fhp.position.set(-0.02, 1.05, 0.131);
 }
 // ==================== 显式精雕碰撞体（街角标志设施 v3.2 · 圆柱/胶囊/球体/OBB 精准贴合） ====================
 if (variant === 'convexMirror') {
+const _mirrorCol = HKP.colliderFromNode(mirrorHeadG, { id: 'mirror_disc', kind: 'solid', pad: 0.002 });
 root.userData.colliders = [
 HKP.colliderCylinder('base', [0, 0, 0], [0, 0.225, 0], 0.164),
 HKP.colliderCylinder('post', [0, 0.20, 0], [0, 2.535, 0], 0.052),
 HKP.colliderCapsule('arm', [0, 2.26, 0], [0, 2.26, 0.215], 0.026),
 HKP.colliderCapsule('strut', [0, 2.105, 0], [0, 2.22, 0.195], 0.018),
-HKP.colliderCylinder('mirror_disc', [0, 0, -0.032], [0, 0, 0.088], 0.330, { node: mirrorHeadG }),
+...(_mirrorCol ? [_mirrorCol] : [HKP.colliderCylinder('mirror_disc', [0, 0, -0.032], [0, 0, 0.088], 0.360, { node: mirrorHeadG })]),
 { id: 'note_sign', kind: 'solid', shape: 'obb', box: [-0.145, 0.145, 1.748, 1.892, 0.045, 0.072] },
 ];
 } else if (variant === 'postBoxRound') {
@@ -30677,31 +30847,37 @@ const ironRimMat = HKP.makeWeatheredMat(0x5c626a, { seed: 505, weathering, style
 const concMat = HKP.makeWeatheredMat(0x98968e, { seed: 502, weathering, style: 'concrete' });
 const darkMat = HKP.makeWeatheredMat(0x1f2226, { seed: 503, weathering, style: 'metal', noSnow: true });
 if (variant === 'manholeRound') {
+const SHAFT_BOTTOM = -0.18;
+const RIM_TOP = 0.012;
+const COVER_H = 0.014;
+const COVER_R = 0.324;
 const collarPts = [
-new T.Vector2(0.415, 0.000),
-new T.Vector2(0.415, 0.118),
-new T.Vector2(0.378, 0.136),
-new T.Vector2(0.378, 0.162),
-new T.Vector2(0.332, 0.162),
-new T.Vector2(0.332, 0.136), // 井盖承口台阶
-new T.Vector2(0.294, 0.136),
-new T.Vector2(0.294, 0.012), // 真中空内井壁
+new T.Vector2(0.415, SHAFT_BOTTOM),
+new T.Vector2(0.415, 0.002),
+new T.Vector2(0.422, 0.008),
+new T.Vector2(0.408, RIM_TOP),
+new T.Vector2(0.388, RIM_TOP),
+new T.Vector2(0.350, 0.007), // 井盖承口微凹台阶
+new T.Vector2(0.336, 0.000),
+new T.Vector2(0.296, 0.000),
+new T.Vector2(0.294, SHAFT_BOTTOM), // 真中空内井壁直达路面下 -0.18m
 ];
 const collarGeo = new T.LatheGeometry(collarPts, 32);
 mesh(collarGeo, ironRimMat, frameG, true, true);
 const pitFloorMat = new T.MeshStandardMaterial({ color: 0x0b0e12, roughness: 0.96, metalness: 0.05 });
-const pitFloor = mesh(new T.CircleGeometry(0.298, 28), pitFloorMat, frameG, false, true);
+const pitFloor = mesh(new T.CircleGeometry(0.297, 28), pitFloorMat, frameG, false, true);
 pitFloor.rotation.x = -Math.PI * 0.5;
-pitFloor.position.y = 0.012;
+pitFloor.position.y = SHAFT_BOTTOM + 0.008;
 const rungMat = HKP.makeWeatheredMat(0x6e7680, { seed: 507, weathering, style: 'metal', noSnow: true });
-for (const ry of [0.052, 0.104]) {
+for (const sx of [-0.11, 0.11]) {
+cylinder(frameG, rungMat, [sx, SHAFT_BOTTOM + 0.02, -0.250], [sx, 0.004, -0.250], 0.007, 8);
+}
+for (const ry of [-0.045, -0.105, -0.155]) {
 cylinder(frameG, rungMat, [-0.11, ry, -0.245], [0.11, ry, -0.245], 0.009, 8);
-cylinder(frameG, rungMat, [-0.11, ry, -0.290], [-0.11, ry, -0.245], 0.008, 6);
-cylinder(frameG, rungMat, [ 0.11, ry, -0.290], [ 0.11, ry, -0.245], 0.008, 6);
 }
 for (let i = 0; i < 8; i++) {
 const a = (i / 8) * TAU;
-const ear = box(frameG, ironMat, Math.cos(a) * 0.354, 0.156, Math.sin(a) * 0.354, 0.046, 0.014, 0.024, false);
+const ear = box(frameG, ironMat, Math.cos(a) * 0.354, RIM_TOP - 0.004, Math.sin(a) * 0.354, 0.046, 0.010, 0.024, false);
 ear.rotation.y = -a;
 }
 const mhMat = HKP.makePrintMat(`manhole_${wQ}_${seed % 17}`, 256, 256, (g, w, h) => {
@@ -30727,13 +30903,13 @@ g.fillStyle = tier >= 2 ? `rgba(124,68,36,${0.12 + weathering * 0.22})` : `rgba(
 g.beginPath(); g.arc(sx, sy, sr, 0, TAU); g.fill();
 }
 });
-const coverGeo = new T.CylinderGeometry(0.324, 0.328, 0.026, 28);
+const coverGeo = new T.CylinderGeometry(COVER_R, COVER_R + 0.002, COVER_H, 28);
 const coverMesh = mesh(coverGeo, [ironMat, mhMat, ironMat], coverG, true, true);
-coverMesh.position.y = 0.149; // 底面严密坐落在 y=0.136 承口台阶，顶面精确在 y=0.162 与井圈平齐！
-const ring = torus(coverG, ironRimMat, 0, 0.161, 0, 0.314, 0.008, 28);
+coverMesh.position.y = COVER_H * 0.5; // 底面 y=0，顶面 y=0.014，与 12mm 井沿齐平微显
+const ring = torus(coverG, ironRimMat, 0, COVER_H - 0.0018, 0, COVER_R - 0.010, 0.0020, 28);
 ring.rotation.x = Math.PI * 0.5;
 for (const kx of [-0.265, 0.265]) {
-box(coverG, darkMat, kx, 0.164, 0, 0.028, 0.006, 0.016, false);
+box(coverG, darkMat, kx, COVER_H - 0.0005, 0, 0.028, 0.0025, 0.016, false);
 }
 const setLidOpen = (t) => {
 const v = Math.max(0, Math.min(1, t));
@@ -30750,7 +30926,7 @@ coverG.rotation.set(0, 0, -0.14 * (1 - ease));
 } else {
 const k = (v - 0.72) / 0.28;
 const ease = k * k * (3 - 2 * k);
-coverG.position.set(0.86, 0.16 * (1 - ease) - 0.136 * ease, 0);
+coverG.position.set(0.86, 0.16 * (1 - ease), 0);
 coverG.rotation.set(0, 0, 0);
 }
 };
@@ -30761,9 +30937,9 @@ id: 'lid', label: '铸铁井盖',
 story: '沉重的「光坂」昭和铸铁井盖，拿开后可以望见井筒内部的镀锌钢爬梯（可按 G 扔掉，或对准井口按 E 盖回）。',
 node: coverG, parentNode: root,
 restPos: [0, 0, 0], restRot: [0, 0, 0],
-returnNode: frameG, returnOffsetY: 0.14, returnRadius: 0.44,
+returnNode: frameG, returnOffsetY: COVER_H * 0.5, returnRadius: 0.44,
 detached: false,
-physOpts: { hx: 0.32, hy: 0.03, hz: 0.32, cy: 0.14, r: 0.33, mass: 2.0, matType: 'metal', buoyant: false, restEuler: [0, 0], restHy: 0.002, pivotOffsetY: -0.136 }
+physOpts: { hx: COVER_R, hy: COVER_H * 0.5, hz: COVER_R, cy: COVER_H * 0.5, r: COVER_R + 0.006, mass: 2.0, matType: 'metal', buoyant: false, restEuler: [0, 0], restHy: 0.002, pivotOffsetY: 0 }
 }];
 root.userData.setOpen = (t = 0) => itLid.setValue(t);
 itLid.setValue(opts.openAmount ?? 0);
@@ -30791,24 +30967,27 @@ box(detailG, grateMat, 0, railY - 0.004, 0, holeL - 0.036, 0.008, 0.010, false);
 // ==================== 显式精雕碰撞体（路面井盖与排水件 v3.2 · 真中空井圈 + 可拆卸移动井盖圆柱！） ====================
 if (variant === 'manholeRound') {
 const rsCols = [];
-const ringN = 10, rMid = 0.356, segW = 0.228, segT = 0.105;
+const ringN = 10, rMid = 0.356, segW = 0.230, segT = 0.126;
+const ringBottom = -0.18, ringTop = 0.012;
+const ringCY = (ringTop + ringBottom) * 0.5;
 for (let i = 0; i < ringN; i++) {
 const a = (i / ringN) * TAU;
 rsCols.push({
 id: `collar_rim_${i}`, kind: 'hollow_wall', shape: 'obb',
-center: [Math.cos(a) * rMid, 0.081, Math.sin(a) * rMid],
-size: [segT, 0.162, segW],
+center: [Math.cos(a) * rMid, ringCY, Math.sin(a) * rMid],
+size: [segT, ringTop - ringBottom, segW],
 rot: [0, -a, 0],
 });
 }
-rsCols.push(HKP.colliderCylinder('manhole_lid', [0, 0.136, 0], [0, 0.166, 0], 0.328, { kind: 'climbable', node: coverG }));
+rsCols.push(HKP.colliderCylinder('manhole_lid', [0, 0, 0], [0, 0.014, 0], 0.328, { kind: 'climbable', node: coverG }));
 root.userData.colliders = rsCols;
+root.userData.allowSubGround = true;
 } else {
 root.userData.colliders = [
 { id: 'drain_grate', kind: 'climbable', shape: 'obb', box: [-0.53, 0.53, 0.0, 0.064, -0.21, 0.21] },
 ];
-}
 HKP.snapToGround(root, 0);
+}
 return HKP.finalizeProp(root, { frame: frameG, cover: coverG, detail: detailG }, 'street_municipal/roadSurfaceProps', seed, weathering);
 }
 // ==================== 9. 日式街角交通信号灯（trafficSignal · v2.0 精修版：4态随机贴图 + 4独立拆件 + 电子交互 + 3D碰撞体） ====================
@@ -31057,6 +31236,7 @@ const footing = mesh(new T.CylinderGeometry(0.24, 0.29, FOOTING_H, 8), tier >= 2
 footing.position.y = FOOTING_H * 0.5;
 outline(footing, lineInk, 30);
 cylinder(poleG, clampMat, [0, FOOTING_H - 0.01, 0], [0, FOOTING_H + 0.012, 0], 0.19, 12);
+const poleRubbleCols = [];
 if (tier >= 2) {
 const rubbleCnt = tier >= 3 ? 6 : 3;
 for (let r = 0; r < rubbleCnt; r++) {
@@ -31065,6 +31245,8 @@ const dist = 0.28 + rnd() * 0.16;
 const rw = 0.045 + rnd() * 0.045, rh = 0.024 + rnd() * 0.025, rd = 0.04 + rnd() * 0.04;
 const chunk = box(poleG, r % 2 === 0 ? M.concrete : M.concrete, Math.cos(ang) * dist, rh * 0.5, Math.sin(ang) * dist, rw, rh, rd, true);
 chunk.rotation.y = rnd() * TAU;
+const rcol = HKP.colliderFromNode(chunk, { id: `ts_rubble_${r}`, kind: 'solid', pad: 0.002 });
+if (rcol) poleRubbleCols.push(rcol);
 }
 }
 cylinder(poleTiltG, clampMat, [0, -0.025, 0], [0, 0.055, 0], 0.165, 12);
@@ -31529,14 +31711,7 @@ const colliders = [
 { type: 'box',      tag: 'branch', center: [0, 0, 0], size: [1.28, HEAD_H, 0.23], bindTo: mainHeadShell },
 ...visorHoods.map(h => ({ type: 'cylinder', tag: 'branch', a: [0, 0.02, 0], b: [0, 0.02, 0.21], radius: 0.148, radialSegs: 14, bindTo: h })),
 ];
-if (tier >= 3) {
-colliders.push(
-{ type: 'box', tag: 'trunk', center: [0.30, 0.024, 0.14], size: [0.09, 0.048, 0.09] },
-{ type: 'box', tag: 'trunk', center: [-0.26, 0.020, -0.18], size: [0.08, 0.040, 0.08] },
-{ type: 'box', tag: 'trunk', center: [0.07, 0.02, -0.39], size: [0.10, 0.05, 0.09] },
-{ type: 'box', tag: 'trunk', center: [0.41, 0.02, -0.13], size: [0.10, 0.05, 0.09] }
-);
-}
+for (const rc of poleRubbleCols) colliders.push(rc);
 if (fallenVisor) {
 colliders.push({ type: 'cylinder', tag: 'pickup', a: [0, 0.02, 0], b: [0, 0.02, 0.21], radius: 0.148, radialSegs: 14, bindTo: fallenVisor });
 }
@@ -32200,12 +32375,15 @@ const st = stations[themeIdx];
 const darkGranite = HKP.makeWeatheredMat(isWaste ? 0x4b4a46 : 0x5c5e60, { seed: seed + 14, weathering: wMat, style: 'stone' });
 const darkBodyMat = HKP.makeWeatheredMat(isWaste ? 0x3b3835 : 0x2a3138, { seed: seed + 15, weathering: wMat, style: 'metal' });
 makeRoundedPanel(frameG, darkGranite, 0, 0.07, 0, 0.72, 0.14, 0.44, 0.03, 0.008);
+const _spRubbleCols = [];
 if (isWaste) {
 for (let i = 0; i < 3; i++) {
 const r = new T.Mesh(new T.DodecahedronGeometry(0.032 + rn() * 0.016, 0), darkGranite);
 r.scale.set(1.2, 0.55, 0.9);
 r.position.set(tiltDir * (0.34 + i * 0.08), 0.024, 0.18 + (i % 2) * 0.08);
 r.castShadow = true; frameG.add(r);
+const rc = HKP.colliderFromNode(r, { id: `sp_rubble_${i}`, kind: 'solid', pad: 0.002 });
+if (rc) _spRubbleCols.push(rc);
 }
 }
 const pylonPiv = new T.Group();
@@ -32281,10 +32459,14 @@ sparkLight.position.set(0.11, 1.98, 0.15);
 panelPiv.add(sparkLight);
 }
 }
+const _pylonCol = HKP.colliderFromNode(pylonPiv, { id: 'sp_monolith', kind: 'solid', pad: 0.003 });
 cols.push(
-{ id: 'sp_plinth', kind: 'solid', shape: 'obb', box: [-0.36, 0.36, 0, 0.14, -0.22, 0.22] },
+{ id: 'sp_plinth', kind: 'solid', shape: 'obb', box: [-0.36, 0.36, 0, 0.14, -0.23, 0.23] },
+..._spRubbleCols,
+...(_pylonCol ? [_pylonCol] : [
 { id: 'sp_monolith', kind: 'solid', shape: 'obb', box: [-0.32, 0.32, 0.0, 2.45, -0.14, 0.14], node: pylonPiv },
-{ id: 'sp_rail', kind: 'solid', shape: 'obb', box: [-0.36, 0.36, 0.02, 0.50, 0.15, 0.22], node: railMesh }
+{ id: 'sp_rail', kind: 'solid', shape: 'obb', box: [-0.36, 0.36, 0.02, 0.50, 0.15, 0.22], node: railMesh },
+])
 );
 }
 // ========================================================================
@@ -32409,11 +32591,14 @@ makeBox(doorPiv, steelMat, 0.18, -0.215, 0, 0.36, 0.014, 0.014, false, false);
 makeBox(doorPiv, steelMat, 0.005, 0, 0, 0.014, 0.44, 0.014, false, false);
 makeBox(doorPiv, steelMat, 0.355, 0, 0, 0.014, 0.44, 0.014, false, false);
 polePiv.add(doorPiv);
+const _bsDoorCol = HKP.colliderFromNode(doorPiv, { id: 'bs_door', kind: 'solid', pad: 0.002 });
 cols.push(
 HKP.colliderCylinder('bs_base', [0, 0, 0], [0, 0.15, 0], 0.25),
 HKP.colliderCapsule('bs_pole', [0, 0, 0], [0, 1.60, 0], 0.036, { node: polePiv }),
 HKP.colliderCylinder('bs_disc', [0, 0, -0.024], [0, 0, 0.024], 0.262, { node: discG }),
-{ id: 'bs_case', kind: 'solid', shape: 'obb', box: [-0.20, 0.20, caseY - 0.24, caseY + 0.24, 0.035, 0.115], node: polePiv }
+HKP.colliderSphere('bs_finial', [0, 0.298, 0], 0.035, { node: discG }),
+{ id: 'bs_case', kind: 'solid', shape: 'obb', box: [-0.20, 0.20, caseY - 0.24, caseY + 0.24, 0.035, 0.115], node: polePiv },
+...(_bsDoorCol ? [_bsDoorCol] : [])
 );
 }
 // ========================================================================
@@ -32480,7 +32665,8 @@ sparkLight.position.set(cx + lx + 0.045, 0.30 + 0.035, 0.29);
 signPiv.add(sparkLight);
 }
 }
-cols.push({ id: 'cs_body', kind: 'solid', shape: 'obb', box: [cx - 1.16, cx + 1.16, -0.30, 0.35, 0.0, 0.22], node: signPiv });
+const _csCol = HKP.colliderFromNode(signPiv, { id: 'cs_body', kind: 'solid', pad: 0.003 });
+cols.push(_csCol || { id: 'cs_body', kind: 'solid', shape: 'obb', box: [cx - 1.16, cx + 1.16, -0.30, 0.35, 0.0, 0.32], node: signPiv });
 }
 // ========================================================================
 // ========================================================================
@@ -32552,9 +32738,11 @@ sparkLight.position.set(cx + lx + 0.035, 0.255 - 0.016, 0.28);
 sfPiv.add(sparkLight);
 }
 }
+const _sfBodyCol = HKP.colliderFromNode(sfPiv, { id: 'sf_body', kind: 'solid', pad: 0.003 });
+const _sfHoodCol = HKP.colliderFromNode(hood, { id: 'sf_hood', kind: 'solid', pad: 0.003 });
 cols.push(
-{ id: 'sf_body', kind: 'solid', shape: 'obb', box: [cx - 1.20, cx + 1.20, -0.31, 0.31, 0.0, 0.16], node: sfPiv },
-{ id: 'sf_hood', kind: 'solid', shape: 'obb', box: [-1.25, 1.25, -0.03, 0.03, -0.18, 0.18], node: hood }
+_sfBodyCol || { id: 'sf_body', kind: 'solid', shape: 'obb', box: [cx - 1.20, cx + 1.20, -0.31, 0.31, 0.0, 0.20], node: sfPiv },
+_sfHoodCol || { id: 'sf_hood', kind: 'solid', shape: 'obb', box: [-1.25, 1.25, -0.03, 0.03, -0.20, 0.20], node: hood }
 );
 }
 // ========================================================================
@@ -35188,7 +35376,8 @@ pBulbMat.emissiveIntensity = 0; plSpot.intensity = 0; pInnerMat.emissiveIntensit
 colliders.push(
 HKP.colliderCylinder('pendant_canopy', [0, -0.044, 0], [0, 0, 0], 0.068, { radiusBottom: 0.024 }),
 HKP.colliderCylinder('pendant_neck', [0, -0.555, 0], [0, -0.475, 0], 0.032, { node: hangPivot }),
-HKP.colliderCylinder('pendant_shade', [0, -0.642, 0], [0, -0.545, 0], 0.046, { radiusBottom: 0.234, node: hangPivot })
+HKP.colliderCylinder('pendant_shade', [0, -0.642, 0], [0, -0.545, 0], 0.046, { radiusBottom: 0.234, node: hangPivot }),
+HKP.colliderSphere('pendant_bulb', [0, -0.632, 0], 0.045, { node: hangPivot })
 );
 if (!opts.noWallSwitch) {
 colliders.push({ id: 'wall_switch_box', shape: 'obb', kind: 'solid', node: swBoxG, center: [0, 0, 0.010], size: [0.082, 0.122, 0.048] });
@@ -35291,11 +35480,11 @@ const tvLight = new T.SpotLight(0x88c8ff, 0, 3.0, Math.PI * 0.42, 0.90, 2.0);
 tvLight.position.set(-0.06, 0.26, 0.24);
 tvLight.target = tvLightTarget;
 tvRig.add(tvLight);
-let tvT = 0, tvSlap = 0, tvTick = 0;
+let tvT = 0, tvSlap = 0, tvTick = 0, tvKnobTarget = 0;
 HKP.attachElectronicFX(root, {
 id: 'crtTV', label: 'CRT 电视电源/拍打修屏',
 onTrigger(api) {
-chKnobs[0].rotation.z += 0.55;
+tvKnobTarget += 0.55;
 if (!isDirty) {
 if (api.state === 'on') { api.state = 'idle'; drawTvFrame('off'); api.statusText = '关闭电视'; api.audioHint = 'tv_power_off'; }
 else { api.state = 'on'; drawTvFrame('testcard'); api.statusText = '开机播放（4:3 曲面彩条测试卡 + 柔和屏光）'; api.audioHint = 'tv_hum_on'; }
@@ -35305,9 +35494,10 @@ else if (api.clickCount === 2) { api.state = 'slapfix'; tvT = 2.5; tvSlap = 0.30
 else { api.state = 'dead'; tvSlap = 0.24; drawTvFrame('off'); api.statusText = '显像管彻底报废，拍打仅引发整机发闷震动'; api.audioHint = 'tv_dead_thud'; }
 }
 },
-onReset() { drawTvFrame('off'); tvScreenMat.emissiveIntensity = 0; ledMat.emissiveIntensity = 0; tvLight.intensity = 0; tvRig.rotation.z = 0; tvT = 0; tvSlap = 0; },
+onReset() { drawTvFrame('off'); tvScreenMat.emissiveIntensity = 0; ledMat.emissiveIntensity = 0; tvLight.intensity = 0; tvRig.rotation.z = 0; tvT = 0; tvSlap = 0; tvKnobTarget = 0; chKnobs[0].rotation.z = 0; },
 onUpdate(dt, api) {
 tvTick += dt;
+chKnobs[0].rotation.z += (tvKnobTarget - chKnobs[0].rotation.z) * Math.min(1, dt * 12);
 if (tvSlap > 0) { tvSlap = Math.max(0, tvSlap - dt); tvRig.rotation.z = Math.sin(tvSlap * 44) * 0.042 * (tvSlap / 0.30); }
 else { tvRig.rotation.z = 0; }
 if (api.state === 'on') {
@@ -36175,6 +36365,8 @@ colliders.push(
 }
 _ifBindColliders(root, colliders);
 _ifTag(root, { body: bodyG, lid: lidG, keys: keysG, pedals: pedG, score: scoreG, stool: stoolG });
+keysG.traverse((o) => { if (o.isMesh) o.userData.interactTag = 'play'; });
+lidG.traverse((o) => { if (o.isMesh) o.userData.interactTag = 'lid'; });
 let playTimer = 0;
 let lidOpen = false;
 let targetLidAngle = baseLidAngle;
@@ -36480,6 +36672,7 @@ const mists = [];
 for (let i = 0; i < 12; i++) {
 const m = new T.Mesh(mistGeo, mistMat);
 m.visible = false;
+m.position.set(0, 0.68, 0); // 预置冷气初始高度，避免隐藏雾气球把整柜 snapToGround 抬离地面 5.5cm
 fxG.add(m);
 m.raycast = () => {};
 mists.push({ mesh: m, life: 0, maxLife: 1.4, vx: 0, vy: 0, vz: 0 });
@@ -36491,26 +36684,42 @@ root.userData.composedOf = [
 'HKProps.buildBottlesAndCans (波子汽水 / 易拉罐汽水 / 冰镇罐装咖啡)',
 ];
 const cfCols = [
-{ type: 'box', tag: 'trunk', center: [0, 0.10, 0], size: [1.22, 0.14, 0.64] },
-{ type: 'box', tag: 'trunk', center: [-0.59, 0.44, 0], size: [0.06, 0.64, 0.66] },
-{ type: 'box', tag: 'trunk', center: [ 0.59, 0.44, 0], size: [0.06, 0.64, 0.66] },
-{ type: 'box', tag: 'trunk', center: [0, 0.44, -0.30], size: [1.24, 0.64, 0.06] },
-{ type: 'box', tag: 'trunk', center: [0, 0.44,  0.30], size: [1.24, 0.64, 0.06] },
-{ type: 'box', tag: 'bough', center: [-0.265, 0.45, 0], size: [0.48, 0.018, 0.48] },
-{ type: 'box', tag: 'bough', center: [ tier >= 3 ? 0.25 : 0.265, tier >= 3 ? 0.22 : 0.45, tier >= 3 ? 0.01 : 0], size: [0.48, 0.018, 0.48] },
-{ type: 'box', tag: 'branch', center: [0, 0, 0], size: [0.58, 0.042, 0.56], bindTo: lidLG },
-{ type: 'box', tag: 'branch', center: [0, 0, 0], size: [0.58, 0.042, 0.56], bindTo: lidRG },
-];
+...HKP.colliderHollowBox('freezer_body', -0.62, 0.62, 0.0, 0.772, -0.365, 0.365, { wallT: 0.055, bottomT: 0.14 }),
+HKP.colliderFromNode(lidLG, { id: 'freezer_lid_l', kind: 'door' }),
+HKP.colliderFromNode(lidRG, { id: 'freezer_lid_r', kind: 'door' }),
+].filter(Boolean);
 root.userData.pickupables = [];
 _ifBindColliders(root, cfCols);
 _ifTag(root, { body: bodyG, inner: innerG, lidLeft: lidLG, lidRight: lidRG, fx: fxG });
+lidLG.traverse((o) => { if (o.isMesh) o.userData.interactTag = 'left'; });
+lidRG.traverse((o) => { if (o.isMesh) o.userData.interactTag = 'right'; });
 let powerOn = tier < 3;
 let leftOpen = tier >= 2;
 let rightOpen = false;
-let targetLX = restLeftX;
-let targetRX = restRightX;
 let localT = 0;
 let mistAcc = 0;
+const _lidClosedX = -0.282;
+const _lidOpenLeftX = 0.14;
+const _lidOpenRightX = -0.14;
+const _initLeftRatio = Math.max(0, Math.min(1, (restLeftX - _lidClosedX) / (_lidOpenLeftX - _lidClosedX)));
+const itFreezerLidLeft = {
+id: 'freezerLidLeft', label: '左玻璃盖', value: _initLeftRatio,
+setValue(v) {
+const cl = Math.max(0, Math.min(1, Number(v) || 0));
+this.value = cl;
+lidLG.position.x = _lidClosedX + (_lidOpenLeftX - _lidClosedX) * cl;
+},
+};
+const itFreezerLidRight = {
+id: 'freezerLidRight', label: '右玻璃盖', value: 0,
+setValue(v) {
+const cl = Math.max(0, Math.min(1, Number(v) || 0));
+this.value = cl;
+lidRG.position.x = restRightX + (_lidOpenRightX - restRightX) * cl;
+},
+};
+itFreezerLidLeft.setValue(_initLeftRatio);
+itFreezerLidRight.setValue(0);
 function syncPowerVisuals() {
 swRocker.rotation.x = powerOn ? -0.28 : 0.28;
 if (!powerOn) {
@@ -36563,11 +36772,11 @@ syncPowerVisuals();
 api.statusText = powerOn ? '电源已接通：指示灯点亮，柜内冷光与冷气雾气恢复' : '电源已断开：柜内灯光与制冷雾气已关闭';
 } else if (tag === 'right') {
 rightOpen = !rightOpen;
-targetRX = rightOpen ? -0.14 : restRightX;
+HKP.tweenInteractable(itFreezerLidRight, rightOpen ? 1 : 0, { duration: 0.55 });
 api.statusText = rightOpen ? '右玻璃盖已滑开，露出右篮冰镇饮料' : '右玻璃盖已推合';
 } else {
 leftOpen = !leftOpen;
-targetLX = leftOpen ? 0.14 : -0.282;
+HKP.tweenInteractable(itFreezerLidLeft, leftOpen ? 1 : 0, { duration: 0.55 });
 api.statusText = leftOpen ? '左玻璃盖已滑开，露出左篮昭和冷饮' : '左玻璃盖已推合';
 }
 },
@@ -36576,17 +36785,13 @@ powerOn = tier < 3;
 syncPowerVisuals();
 leftOpen = tier >= 2;
 rightOpen = false;
-targetLX = restLeftX;
-targetRX = restRightX;
-lidLG.position.x = restLeftX;
-lidRG.position.x = restRightX;
+itFreezerLidLeft.setValue(_initLeftRatio);
+itFreezerLidRight.setValue(0);
 mists.forEach(p => { p.life = 0; p.mesh.visible = false; });
 },
 onUpdate(dt) {
 const cdt = Math.min(dt, 0.05);
 localT += cdt;
-lidLG.position.x += (targetLX - lidLG.position.x) * Math.min(1, cdt * 6.5);
-lidRG.position.x += (targetRX - lidRG.position.x) * Math.min(1, cdt * 6.5);
 if (powerOn && tier === 2) {
 ledMat.color.setHex(Math.sin(localT * 7.5) > -0.2 ? 0xf5a623 : 0x5c3e12);
 }
@@ -36619,7 +36824,7 @@ p.mesh.scale.setScalar(Math.max(0.01, s));
 });
 if (!Array.isArray(root.userData.colliders)) {
 root.userData.colliders = [
-...HKP.colliderHollowBox('freezer_body', -0.62, 0.62, 0.0, 0.76, -0.34, 0.34, { wallT: 0.055, bottomT: 0.12 }),
+...HKP.colliderHollowBox('freezer_body', -0.62, 0.62, 0.0, 0.772, -0.365, 0.365, { wallT: 0.055, bottomT: 0.14 }),
 HKP.colliderFromNode(lidLG, { id: 'freezer_lid_l', kind: 'door' }),
 HKP.colliderFromNode(lidRG, { id: 'freezer_lid_r', kind: 'door' }),
 ].filter(Boolean);
@@ -36778,7 +36983,8 @@ for (const lx of [-0.375, 0.375]) {
 box(frameG, brassMat, lx, TOP_Y - 0.014, 0, 0.026, 0.022, 0.048);
 }
 const lampBarMat = new T.MeshBasicMaterial({ color: tier >= 3 ? 0x4a453c : 0xffe4a8 });
-box(frameG, lampBarMat, 0, TOP_Y - 0.018, 0, 0.70, 0.010, 0.024);
+const lampBarMesh = box(frameG, lampBarMat, 0, TOP_Y - 0.018, 0, 0.70, 0.010, 0.024);
+lampBarMesh.userData.interactTag = 'light';
 const SHELF_Y = BASE_TOP + 0.165;
 for (const sx of [-0.33, 0.33]) for (const sz of [-0.16, -0.02]) {
 cylinder(shelvesG, brassMat, [sx, BASE_TOP, sz], [sx, SHELF_Y, sz], 0.008, 6);
@@ -36900,11 +37106,19 @@ const leftPlane = mesh(new T.PlaneGeometry(0.41, H - 0.02), clearGlass, glassG, 
 leftPlane.rotation.y = Math.PI / 2; leftPlane.position.set(-0.39, BASE_TOP + H * 0.5, 0);
 const rightPlane = mesh(new T.PlaneGeometry(0.41, H - 0.02), clearGlass, glassG, false, false);
 rightPlane.rotation.y = Math.PI / 2; rightPlane.position.set(0.39, BASE_TOP + H * 0.5, 0);
-const backLeft = mesh(new T.PlaneGeometry(0.39, H - 0.03), clearGlass, glassG, false, false);
-backLeft.position.set(-0.19, BASE_TOP + H * 0.5, -0.205);
-const slideDoor = group(glassG, 0.19, BASE_TOP + H * 0.5, -0.215);
+const BACK_Y = BASE_TOP + H * 0.5;
+const backLeftG = group(glassG, -0.19, BACK_Y, -0.205, 'cs_back_left');
+mesh(new T.PlaneGeometry(0.39, H - 0.03), clearGlass, backLeftG, false, false);
+box(backLeftG, brassMat, -0.195, 0, 0, 0.012, H - 0.026, 0.016); // 固定左边框
+box(backLeftG, brassMat,  0.195, 0, 0, 0.012, H - 0.026, 0.016); // 固定中梃（固定玻璃右框）
+box(backLeftG, brassMat, 0, -(H - 0.03) * 0.5, 0, 0.402, 0.012, 0.016); // 固定下框
+box(backLeftG, brassMat, 0,  (H - 0.03) * 0.5, 0, 0.402, 0.012, 0.016); // 固定上框
+const slideDoor = group(glassG, 0.19, BACK_Y, -0.223, 'cs_slide_door');
 mesh(new T.PlaneGeometry(0.39, H - 0.03), clearGlass, slideDoor, false, false);
-box(slideDoor, brassMat, 0.19, 0, 0, 0.012, H - 0.028, 0.012); // 门边细铜梃
+box(slideDoor, brassMat, -0.195, 0, 0, 0.012, H - 0.026, 0.016); // 推拉门左铜梃
+box(slideDoor, brassMat,  0.195, 0, 0, 0.012, H - 0.026, 0.016); // 推拉门右铜梃
+box(slideDoor, brassMat, 0, -(H - 0.03) * 0.5, 0, 0.402, 0.012, 0.016); // 推拉门下框
+box(slideDoor, brassMat, 0,  (H - 0.03) * 0.5, 0, 0.402, 0.012, 0.016); // 推拉门上框
 box(slideDoor, brassMat, 0.172, 0, -0.010, 0.016, 0.068, 0.008); // 贴边黄铜拉手
 const { sprite: caseGlow, mat: caseGlowMat } = _slGlowSprite(0xffd68c, 0.95);
 caseGlow.position.set(0, BASE_TOP + 0.24, 0.02);
@@ -36917,6 +37131,7 @@ colliders.push({ id: 'cs_top_roof', kind: 'climbable', shape: 'obb', center: [0,
 colliders.push({ id: 'cs_mid_shelf', kind: 'hollow_wall', shape: 'obb', center: [0, SHELF_Y, -0.09], size: [0.72, 0.024, 0.18] });
 colliders.push({ id: 'cs_front_glass', kind: 'hollow_wall', shape: 'obb', center: [0, BASE_TOP + H * 0.5, 0.21], size: [0.78, H - 0.02, 0.022] });
 colliders.push(
+{ id: 'cs_back_left', kind: 'hollow_wall', shape: 'obb', node: backLeftG, box: [-0.201, 0.201, -(H - 0.03) * 0.5 - 0.006, (H - 0.03) * 0.5 + 0.006, -0.010, 0.010] },
 { id: 'cs_slide_door', kind: 'door', shape: 'obb', center: [0, 0, 0], size: [0.40, H - 0.02, 0.028], node: slideDoor, linkedInteractable: 'slideDoor' },
 { type: 'cylinder', tag: 'pickup', a: [0, 0, 0], b: [0, 0.16, 0], radius: 0.072, radialSegs: 12, bindTo: pudG },
 { type: 'box',      tag: 'pickup', center: [0, 0.06, 0], size: [0.16, 0.12, 0.16], bindTo: cakeG },
@@ -36931,9 +37146,10 @@ root.userData.pickupables = [
 { id: 'cafe_cup_1', label: '哈密瓜苏打', mesh: _cupGroups[1], partKey: 'desserts', action: 'pickup', supportedActions: ['pickup', 'inspect', 'return'] },
 ];
 _slTag(slideDoor, 'door'); // ONLY rear sliding door is tagged 'door'; front/side/top glass & frame NEVER trigger rear door or light!
-let doorOpen = tier >= 3;
+let doorValue = tier >= 3 ? 1 : 0;
 let lightOn = tier <= 2;
 let localT = 0;
+const _applySlideDoorX = (cl) => { slideDoor.position.x = 0.19 - cl * 0.33; };
 const itSlideDoor = {
 id: 'slideDoor',
 label: '后侧推拉玻璃门',
@@ -36941,14 +37157,15 @@ type: 'slide',
 axis: 'x',
 range: [0, -0.33],
 node: slideDoor,
-value: doorOpen ? 1 : 0,
+value: doorValue,
 setValue(v) {
-const cl = Math.max(0, Math.min(1, v));
+const cl = Math.max(0, Math.min(1, Number(v) || 0));
 this.value = cl;
-doorOpen = cl > 0.35;
-slideDoor.position.x = 0.19 - cl * 0.33;
+doorValue = cl;
+_applySlideDoorX(cl);
 },
 };
+_applySlideDoorX(doorValue);
 root.userData.interactables = [itSlideDoor];
 root.userData.setOpen = (t = 0) => itSlideDoor.setValue(t);
 root.userData.slideDoorNode = slideDoor;
@@ -36972,17 +37189,18 @@ api.lightOn = lightOn;
 api.statusText = lightOn ? '展示柜暖黄展示灯已点亮' : '展示柜暖灯已关闭';
 return;
 }
-doorOpen = !doorOpen;
-itSlideDoor.value = doorOpen ? 1 : 0;
-api.statusText = doorOpen ? '后侧推拉玻璃门已滑开，可取放昭和甜品' : '后侧推拉玻璃门已合拢';
+const nextDoor = doorValue > 0.5 ? 0 : 1;
+HKP.tweenInteractable(itSlideDoor, nextDoor, { duration: 0.55 });
+api.statusText = nextDoor > 0.5 ? '后侧推拉玻璃门已滑开，可取放昭和甜品' : '后侧推拉玻璃门已合拢';
 },
-onReset(api) { doorOpen = tier >= 3; itSlideDoor.setValue(doorOpen ? 1 : 0); lightOn = tier <= 2; api.lightOn = lightOn; api.statusText = '已复位'; },
+onReset(api) { itSlideDoor.setValue(tier >= 3 ? 1 : 0); lightOn = tier <= 2; api.lightOn = lightOn; api.statusText = '已复位'; },
 onUpdate(dt, api) {
 if (api) api.lightOn = (lightOn && tier < 3);
 const cdt = Math.min(0.05, Math.max(0.001, dt || 0.016));
 localT += cdt;
-const targetX = doorOpen ? -0.14 : 0.19;
+const targetX = 0.19 - doorValue * 0.33;
 slideDoor.position.x += (targetX - slideDoor.position.x) * Math.min(1, cdt * 7.5);
+if (Math.abs(targetX - slideDoor.position.x) < 0.0001) slideDoor.position.x = targetX;
 if (lightOn && tier < 3) {
 const flick = tier === 2 ? (Math.sin(localT * 19) > -0.6 ? 0.34 : 0.08) : 0.46;
 caseGlowMat.opacity = flick;
@@ -37322,20 +37540,20 @@ HKP.attachElectronicFX(root, {
 id: 'breakerPower', label: '主断路器合闸测试',
 quickButtons: [{ label: '⚡ 主断路器合闸测试', tag: 'breakerPower' }],
 onTrigger(api) {
-if (itBrkDoor.value < 0.5) itBrkDoor.setValue(0.85);
+if (itBrkDoor.value < 0.5) HKP.tweenInteractable(itBrkDoor, 0.85, { duration: 0.55 });
 if (tier <= 1) {
-if (api.state === 'on') { api.state = 'idle'; itMainSw.setValue(0); api.statusText = '已拉闸断电'; api.audioHint = 'breaker_off'; }
-else { api.state = 'on'; itMainSw.setValue(1); api.statusText = '合闸通电（绿色电源指示灯常亮）'; api.audioHint = 'breaker_on_ok'; }
+if (api.state === 'on') { api.state = 'idle'; HKP.tweenInteractable(itMainSw, 0, { duration: 0.45 }); api.statusText = '已拉闸断电'; api.audioHint = 'breaker_off'; }
+else { api.state = 'on'; HKP.tweenInteractable(itMainSw, 1, { duration: 0.45 }); api.statusText = '合闸通电（绿色电源指示灯常亮）'; api.audioHint = 'breaker_on_ok'; }
 } else if (tier === 2) {
-if (api.state === 'flicker') { api.state = 'idle'; itMainSw.setValue(0); api.statusText = '已拉闸断电'; api.audioHint = 'breaker_off'; }
-else { api.state = 'flicker'; itMainSw.setValue(1); bbSpark.burst(0.75); api.statusText = 'T2 接触不良：红绿灯交替闪烁伴微弱火花'; api.audioHint = 'breaker_arc_flicker'; }
+if (api.state === 'flicker') { api.state = 'idle'; HKP.tweenInteractable(itMainSw, 0, { duration: 0.45 }); api.statusText = '已拉闸断电'; api.audioHint = 'breaker_off'; }
+else { api.state = 'flicker'; HKP.tweenInteractable(itMainSw, 1, { duration: 0.45 }); bbSpark.burst(0.75); api.statusText = 'T2 接触不良：红绿灯交替闪烁伴微弱火花'; api.audioHint = 'breaker_arc_flicker'; }
 } else {
 if (api.clickCount <= 3) {
-api.state = 'tripping'; bbTripT = 0.42; itMainSw.setValue(1); bbSpark.burst(1.25);
+api.state = 'tripping'; bbTripT = 0.42; HKP.tweenInteractable(itMainSw, 1, { duration: 0.45 }); bbSpark.burst(1.25);
 api.statusText = `T3 线路短路（${api.clickCount}/3 次）：合闸爆火花并自动弹回跳闸！`;
 api.audioHint = 'breaker_short_trip';
 } else {
-api.state = 'blown'; itMainSw.setValue(itMainSw.value > 0.5 ? 0 : 1);
+api.state = 'blown'; HKP.tweenInteractable(itMainSw, itMainSw.value > 0.5 ? 0 : 1, { duration: 0.45 });
 api.statusText = '主保险已彻底熔断：再合闸无火花仅空扳机械动作';
 api.audioHint = 'breaker_dry_clack';
 }
@@ -37349,7 +37567,7 @@ else if (api.state === 'flicker') { const f = Math.sin(bbT * 24) > 0; bbGrnLed.e
 else if (api.state === 'tripping') {
 bbTripT -= dt;
 bbRedLed.emissiveIntensity = 2.0;
-if (bbTripT <= 0) { itMainSw.setValue(0); bbRedLed.emissiveIntensity = 0; api.state = 'tripped'; }
+if (bbTripT <= 0) { HKP.tweenInteractable(itMainSw, 0, { duration: 0.45 }); bbRedLed.emissiveIntensity = 0; api.state = 'tripped'; }
 } else { bbGrnLed.emissiveIntensity = 0; bbRedLed.emissiveIntensity = 0; }
 }
 });
@@ -37458,7 +37676,7 @@ initialState: tier <= 1 ? 'spinning' : (tier === 2 ? 'stutter' : 'dead'),
 initialStatus: tier <= 1 ? '正常通电计量（铝盘匀速旋转）' : (tier === 2 ? 'T2 铝盘卡滞慢转（点击敲击可加速）' : 'T3 断电停表（铝盘静止）'),
 onTrigger(api) {
 mbTap = 0.22;
-if (itMtrDoor.value < 0.4) itMtrDoor.setValue(0.85);
+if (itMtrDoor.value < 0.4) HKP.tweenInteractable(itMtrDoor, 0.85, { duration: 0.55 });
 if (tier <= 1) { mbBoost = 2.0; api.statusText = '负载波动：铝盘短暂提速计量'; api.audioHint = 'meter_hum_tap'; }
 else if (tier === 2) { mbBoost = 2.6; api.statusText = `敲击表箱（第 ${api.clickCount} 次）：卡滞铝盘顺转数圈后再次变慢`; api.audioHint = 'meter_tap_spin'; }
 else { api.statusText = `T3 断电停表：敲击仅表箱微震，铝盘静止（第 ${api.clickCount} 次）`; api.audioHint = 'meter_dead_knock'; }
@@ -39318,7 +39536,7 @@ if (propId === 'produceItems') return _composeOnTables(packId, propId, parent, o
 }
 if (packId === 'containers_debris') {
 if (propId === 'cratesAndBoxes') return _composeOnGround(packId, propId, parent, opts, origBuildById, ['woodCrate', 'beerCrate', 'cardboardBox', 'produceCrate', 'jerryCan', 'milkBox'], 3, 0.52, '箱筐仓储展陈组');
-if (propId === 'utilityBins') return _composeOnGround(packId, propId, parent, opts, origBuildById, ['trashBin', 'trafficCone', 'hollowBucket', 'streetBin', 'polyBin', 'oilDrum'], 3, 0.56, '街角垃圾桶与锥桶展陈组');
+if (propId === 'utilityBins') return _composeOnGround(packId, propId, parent, opts, origBuildById, ['trafficCone', 'streetBin', 'trashBin', 'hollowBucket', 'oilDrum', 'polyBin'], 3, 0.88, '街角垃圾桶与锥桶展陈组');
 if (propId === 'cellarStorageItems') return _composeOnGround(packId, propId, parent, opts, origBuildById, ['standingBarrel', 'horizontalBarrel', 'burlapSack'], 3, 0.56, '酒窖木桶与麻袋展陈组');
 if (propId === 'cleaningAndPaper') return _composeOnGround(packId, propId, parent, opts, origBuildById, ['soapNet', 'woodenMop', 'scrubBrush', 'newspaper', 'paperWad', 'cardboardPile'], 3, 0.52, '清扫工具与废纸展陈组');
 if (propId === 'debrisScatter') return _composeOnGround(packId, propId, parent, opts, origBuildById, ['bookStack', 'umbrella', 'pottedPlant', 'tire', 'fireExtinguisher', 'mailLetter'], 3, 0.52, '街角生活散件展陈组');
@@ -39332,7 +39550,10 @@ const root = HKP.createPropRoot(parent, opts, 'prop_debrisScatter_fireExtinguish
 const extG = buildFireExtinguisherMeshP2(w);
 root.add(extG);
 root.userData.colliders = root.userData.colliders || [];
-root.userData.colliders.push({ id: 'ext_body', kind: 'solid', shape: 'cylinder', p0: [0, 0, 0], p1: [0, 0.435, 0], radius: 0.058 });
+root.userData.colliders.push(
+{ id: 'ext_body', kind: 'solid', shape: 'cylinder', p0: [0, 0, 0], p1: [0, 0.435, 0], radius: 0.058 },
+{ id: 'ext_handle', kind: 'solid', shape: 'obb', node: extG, box: [-0.086, 0.102, 0.342, 0.412, -0.028, 0.028] }
+);
 root.userData.hkPortable = true;
 return HKP.finalizeProp(root, { main: extG }, 'containers_debris/debrisScatter', seed, w);
 }
@@ -39348,7 +39569,7 @@ root.userData.hkPortable = true;
 return HKP.finalizeProp(root, { main: envG }, 'containers_debris/debrisScatter', seed, w);
 }
 function _groundVisibleFlush(root, skip) {
-if (!root || skip) return;
+if (!root || skip || (root.userData && root.userData.allowSubGround)) return;
 const prevU = root.userData.update;
 let done = false;
 root.userData.update = function (dt, t, ctx) {
@@ -39402,10 +39623,12 @@ sl.intensity = maxI * Math.max(0, (nm - 0.15) / 0.85) * flicker;
 };
 return sl;
 }
-function _shiftCollidersY(colliders, dy) {
+function _shiftCollidersY(colliders, dy, root) {
 if (!Array.isArray(colliders) || Math.abs(dy) < 1e-6) return;
 for (const c of colliders) {
 if (!c) continue;
+const nd = c.node || c.bindTo;
+if (nd && nd !== root) continue;
 if (Array.isArray(c.center) && c.center.length >= 2) c.center[1] += dy;
 if (Array.isArray(c.p0) && c.p0.length >= 2) c.p0[1] += dy;
 if (Array.isArray(c.p1) && c.p1.length >= 2) c.p1[1] += dy;
@@ -39413,6 +39636,7 @@ if (Array.isArray(c.bottom) && c.bottom.length >= 2) c.bottom[1] += dy;
 if (Array.isArray(c.top) && c.top.length >= 2) c.top[1] += dy;
 if (Array.isArray(c.min) && c.min.length >= 2) c.min[1] += dy;
 if (Array.isArray(c.max) && c.max.length >= 2) c.max[1] += dy;
+if (Array.isArray(c.box) && c.box.length === 6) { c.box[2] += dy; c.box[3] += dy; }
 }
 }
 function _snapRootExact(root, opts) {
@@ -39439,7 +39663,7 @@ if (hasMesh && isFinite(box.min.y)) {
 const dy = -box.min.y;
 if (Math.abs(dy) > 0.0005) {
 for (const ch of root.children) ch.position.y += dy;
-_shiftCollidersY(root.userData && root.userData.colliders, dy);
+_shiftCollidersY(root.userData && root.userData.colliders, dy, root);
 }
 }
 root.position.set(savedX, targetY, savedZ);
@@ -40753,23 +40977,12 @@ const ground = group(world, 0, 0, 0, '街道与地层');
 staticRoots.push(ground);
 const edge = 7.25;
 const footprint = [[-edge,-edge],[edge,-edge],[edge,edge],[-edge,edge]];
-const pondOutline = [
-  [3.33,2.71],[3.63,2.98],[3.76,3.28],[4.19,3.38],[4.69,3.58],[4.86,3.89],
-  [5.29,4.14],[5.46,4.61],[5.37,4.99],[5.12,5.32],[5.33,5.78],[5.08,6.23],
-  [4.62,6.42],[4.39,6.68],[3.78,6.72],[3.43,6.54],[3.04,6.61],[2.59,6.82],
-  [2.13,6.60],[1.82,6.23],[1.71,5.84],[1.48,5.55],[1.42,5.32],[1.06,5.04],
-  [1.04,4.71],[1.31,4.46],[1.51,4.25],[1.58,3.88],[1.95,3.66],[2.35,3.57],
-  [2.76,3.38],[3.26,3.32],[3.30,2.99],
-];
-const street = [[-edge,3.16],[3.17,3.16],[3.17,-edge],[edge,-edge],[edge,edge],[-edge,edge]];
-const shopFootprint = [[-6.17,-6.25],[1.56,-6.25],[1.56,1.28],[-6.17,1.28]];
-const streamPath = [
-  [1.47,1.04],[1.85,1.44],[2.22,1.56],[2.29,1.94],[2.75,1.92],[3.04,2.17],
-  [3.06,2.44],[3.32,2.71],[3.69,2.91],[3.60,3.21],[3.32,3.34],[3.21,2.98],
-  [2.94,2.80],[2.82,2.51],[2.62,2.36],[2.24,2.38],[2.02,1.98],[1.92,1.75],[1.63,1.63],[1.38,1.28],
-];
-const erodedTerrain=[...streamPath.slice(0,9),...pondOutline.slice(2,32),...streamPath.slice(11)];
-const erodedRoad=[[3.19,2.57],[3.33,2.71],...pondOutline.slice(1,32),[3.19,3.09]];
+// [Class A 修复] 主路中央绿色大水坑 + 裂隙水沟 + 跨坑木板桥已按用户要求彻底移除：
+// 仅保留 1 区后院室内的合法景观积水（indoorWater）与地下溶洞暗池（cavePoolPoly），主路恢复完整平整路面。
+const pondOutline = [];
+const streamPath = [];
+const erodedTerrain = [];
+const erodedRoad = [];
 
 const contour = [];
 for (let side=0; side<4; side++) {
@@ -40800,13 +41013,8 @@ edgeWalls(ground,M.base,earthCut,contourAt(.058,.055),earthHeight,-1.46);
 edgeWalls(ground,M.base,contourAt(.058,0),bottomCut,-1.46,-1.58);
 underside(ground,M.base,bottomCut,-1.58);
 
-surface(ground,M.earth,footprint,.020,[erodedTerrain]);
-surface(ground,M.asphalt,street,.055,[erodedRoad]);
-edgeWalls(ground,M.riverbed,pondOutline,pondOutline,.047,-.43,signedArea(pondOutline)>0);
-surface(ground,M.riverbed,pondOutline,-.43);
-const littleChannel=[...streamPath.slice(0,9),...streamPath.slice(11)];
-edgeWalls(ground,M.broken,littleChannel,littleChannel,.11,-.25,signedArea(littleChannel)>0);
-surface(ground,M.riverbed,littleChannel,-.25);
+surface(ground,M.earth,footprint,.020);
+surface(ground,M.asphalt,street,.055);
 for (let i=0; i<440; i++) {
   const side = i%4, a=footprint[side], b=footprint[(side+1)%4];
   const f=range(.012,.988);
@@ -40942,23 +41150,7 @@ zone01Adopt(ground, HKProps.buildRoadSurfaceProps(ground, {
   seed: 120, weathering: 0.68, openAmount: 0.88, name: '被顶开的井盖',
 }));
 
-for (let i=0; i<pondOutline.length; i++) {
-  const p=pondOutline[i], q=pondOutline[(i+1)%pondOutline.length];
-  const stones= 1+Math.floor(V(p[0],0,p[1]).distanceTo(V(q[0],0,q[1]))*5);
-  for (let j=0;j<stones;j++) {
-    const f=j/stones, size=range(.061,.21);
-    const x=mix(p[0],q[0],f)+range(-.076,.077), z=mix(p[1],q[1],f)+range(-.085,.085);
-    cobble(ground,x,range(-.045,.055),z,size,pick(rockColors),range(.40,.79),size>.13);
-  }
-}
-for (let i=0;i<153;i++) {
-  const x=range(1.0,5.5), z=range(3.34,6.82);
-  if (!inPolygon(x,z,pondOutline)) continue;
-  cobble(ground,x,-.38+range(0,.045),z,range(.036,.171),pick(rockColors),.48,true);
-}
-for (const [x,z,r] of [[1.6,4.15,.34],[5.28,5.18,.26],[3.72,3.31,.36],[4.63,6.52,.23],[2.52,6.75,.22]]) {
-  cobble(ground,x,.025,z,r,pick(rockColors),.74,true);
-}
+// 主路大水坑岸石与坑底卵石已随水坑彻底移除（保持路面平整无空洞）
 
 
 // A three-storey concrete shop-house photographed through its collapsed corner.
@@ -41562,7 +41754,7 @@ zone01Adopt(streetObjects, HKProps.buildDebrisScatter(streetObjects, {
 }));
 
 zone01Adopt(streetObjects, HKProps.buildBicycle(streetObjects, {
-  x: 2.90, y: 0.055, z: -1.24, ry: 0.26, variant: 'mamachari', seed: 114, weathering: 0.62, name: '旧自行车',
+  x: 4.35, y: 0.055, z: -1.35, ry: 0.10, variant: 'mamachari', seed: 114, weathering: 0.62, name: '旧自行车',
 }));
 
 // [HKProps v3.0] 公交站牌（damageMode: leaning，与 #6 站牌 headDamage 样式去重）
@@ -41872,70 +42064,11 @@ for(const [x,y,z,scale] of [
 // Thin runnels and the deeper pool share painted refraction and moving caustics.
 // 共享 effects 容器与 waterSurface 着色器已抽取至 core/engine/scene_helpers.js（顶部别名复用）
 
-// [SOURCE_SLICE L7523..L8044]
-waterSurface(pondOutline,-.106,'pond');
+// 主路大水坑与裂隙水沟已移除：仅保留室内合法积水（indoorWater）与地下溶洞暗池（cavePoolPoly）
 waterSurface(indoorWater,.371,'interior');
-waterSurface(streamPath,0,'stream');
-
-const runoff=group(ground,0,0,0,'裂隙中的水流');
-for(const [x,y,z] of [[1.58,.327,1.15],[1.85,.198,1.49],[2.12,.154,1.81],[2.52,.15,2.13],[2.85,.108,2.43],[3.27,.063,2.69]]) {
-  cobble(runoff,x-.104,y,z+.03,range(.062,.111),pick(rockColors),.54,true);
-  cobble(runoff,x+.108,y,z-.07,range(.058,.10),pick(rockColors),.55,true);
-}
-
-const fishColors=[toon(0xeeb269),toon(0xe5d7a5),toon(0xcd7857),toon(0xdedb9f)];
-function fish(i,cx,cz,rx,rz,pace) {
-  const g=moving(effects,cx,-.209,cz);
-  g.scale.setScalar(i===0?1.15:.86);
-  ellipsoid(g,fishColors[i],0,0,0,.148,.048,.057);
-  ellipsoid(g,M.cream,.008,-.018,.004,.110,.030,.051);
-  ellipsoid(g,M.dark,.100,.014,.040,.012,.010,.007,smoothStone);
-  ellipsoid(g,M.dark,.100,.014,-.040,.012,.010,.007,smoothStone);
-  const fin=toon(i%2?0xb69f62:0xc08050,{side:T.DoubleSide});
-  mesh(arbitraryGeometry([-.061,.033,0,.035,.034,0,-.042,.088,.004,.023,-.014,.039,-.098,-.024,.083,-.07,.011,.035,.023,-.014,-.039,-.098,-.024,-.083,-.07,.011,-.035]),fin,g,false,false);
-  const tail=group(g,-.132,0,0);
-  mesh(arbitraryGeometry([.018,0,0,-.098,.062,.007,-.071,.005,.014,.018,0,0,-.070,.005,.014,-.106,-.066,.006]),fin,tail,false);
-  const pfState = { ang: i * 1.59, act: 'cruise_swim', timer: 1.5 + i * 0.7, spdMul: 1.0, jumpT: -1, lastT: 0 };
-  animators.push(t=>{
-    const dt = Math.min(0.05, Math.max(0.001, t - pfState.lastT));
-    pfState.lastT = t;
-    pfState.timer -= dt;
-    if (pfState.timer <= 0) {
-      const r = Math.random();
-      if (r < 0.55) { pfState.act = 'cruise_swim'; pfState.timer = 2.4 + Math.random() * 2.5; }
-      else if (r < 0.78) { pfState.act = 'hover_pause'; pfState.timer = 1.1 + Math.random() * 1.2; }
-      else if (r < 0.94) { pfState.act = 'burst_dart'; pfState.timer = 0.85 + Math.random() * 0.6; }
-      else { pfState.act = 'surface_breach'; pfState.timer = 0.85; pfState.jumpT = 0; }
-    }
-    const tgtMul = pfState.act === 'hover_pause' ? 0.08 : (pfState.act === 'burst_dart' ? 2.35 : 1.0);
-    pfState.spdMul = mix(pfState.spdMul, tgtMul, Math.min(1, dt * 6));
-    pfState.ang += dt * pace * pfState.spdMul;
-    const a = pfState.ang;
-    let jumpY = 0, jumpPitch = 0;
-    if (pfState.jumpT >= 0) {
-      pfState.jumpT += dt / 0.75;
-      if (pfState.jumpT >= 1) pfState.jumpT = -1;
-      else {
-        jumpY = Math.sin(pfState.jumpT * Math.PI) * 0.14;
-        jumpPitch = Math.cos(pfState.jumpT * Math.PI) * 0.45;
-      }
-    }
-    g.position.set(cx+Math.cos(a)*rx+.052*Math.sin(a*2.5), -.224+.016*Math.sin(a*2.3)+jumpY, cz+Math.sin(a)*rz);
-    g.rotation.y = Math.atan2(-Math.cos(a)*rz,-Math.sin(a)*rx);
-    g.rotation.z = .08*Math.cos(a*3) + jumpPitch * Math.sign(pace);
-    const tFreq = pfState.act === 'burst_dart' ? 15.0 : (pfState.act === 'hover_pause' ? 3.2 : 7.8);
-    tail.rotation.y = (pfState.act === 'hover_pause' ? 0.22 : 0.44) * Math.sin(t * tFreq + i * 2.0);
-  });
-}
-fish(0,3.51,4.68,1.13,.64,.43);
-fish(1,3.37,5.20,1.0,.66,-.37);
-fish(2,3.12,4.83,.93,.79,.50);
-fish(3,3.59,5.32,.79,.62,-.47);
 
 const dropsMaterial=new T.MeshPhongMaterial({color:0xb6e9d7,shininess:95, specular:0xfff1c9,transparent:true,opacity:.64});
 for (const [x,top,z,floor,period,offset] of [
-  [4.82,2.91,4.83,-.105,6.37,2.13],
-  [2.34,2.11,5.78,-.105,6.89,4.31],
   [.43,2.36,-.54,.372,6.0,1.4],
   [5.49,4.104,-4.36,.063,8.2,3.8],
   [-5.04,4.795,1.05,2.68,6.7,5.2],
@@ -42101,197 +42234,7 @@ linen(-5.40,4.55,1.021,.72,1.26,.10,.36,0);
 linen(-5.83,4.67,-2.11,.59,1.14,Math.PI/2,1.6,0);
 linen(4.60,4.91,-4.16,.48,.68,-.08,1.94,1);
 
-// Insects, and a sparrow that rests on the sagging line between flights.
-const insects = group(effects,0,0,0,'昆虫与小鸟');
-const inkWing=toon(0x69513d,{side:T.DoubleSide});
-const insectBody=toon(0x45463c);
-const wingColors=[toon(0xea9c49,{side:T.DoubleSide}),toon(0xc393bd,{side:T.DoubleSide}),toon(0xf5d388,{side:T.DoubleSide})];
-const wingSpots=[toon(0xffdf91,{side:T.DoubleSide}),toon(0xead1da,{side:T.DoubleSide}),toon(0xf5eed3,{side:T.DoubleSide})];
-const butterflyOutline=[[.04,.016],[.12,.048],[.179,.121],[.171,.187],[.136,.216],[.072,.201],[.036,.169],[-.016,.204],[-.104,.184],[-.132,.135],[-.112,.088],[-.058,.054],[-.035,.008]];
-function butterfly(index,center){
-  const g=moving(insects,...center);
-  const scale=index===0?1.11:.77;
-  g.scale.setScalar(scale);
-  ellipsoid(g,insectBody,0,0,0,.077,.015,.017,smoothStone);
-  const wings=[];
-  for(const side of [-1,1]) {
-    const wing=group(g,0,0,0);
-    surface(wing,inkWing,butterflyOutline.map(([x,z])=>[x,z*side]),0,[],false);
-    surface(wing,wingColors[index],butterflyOutline.map(([x,z])=>[x*.84,z*side*.87]),.002,[],false);
-    for(const [x,z,s] of [[.091,.157,.027],[.125,.123,.019],[-.076,.136,.023],[-.093,.109,.014]]) {
-      surface(wing,wingSpots[index],organicOutline(x,side*z,s,s*.60,8,.06),.004);
-    }
-    wings.push(wing);
-  }
-  for(const side of [-1,1]) {
-    curve(g,insectBody,[[.057,.006,side*.009],[.071,.016,side*.02],[.094,.023,side*.032]],.0023,7,4);
-  }
-  const phase=range(0,TAU);
-  const bfState = { p: phase, resting: false, timer: 2.5 + index * 1.1, lastT: 0, wingMix: 1 };
-  animators.push(t=>{
-    const dt = Math.min(0.05, Math.max(0.001, t - bfState.lastT));
-    bfState.lastT = t;
-    bfState.timer -= dt;
-    if (bfState.timer <= 0) {
-      bfState.resting = !bfState.resting;
-      bfState.timer = bfState.resting ? (2.2 + Math.random() * 1.8) : (4.5 + Math.random() * 4.0);
-    }
-    bfState.wingMix = mix(bfState.wingMix, bfState.resting ? 0 : 1, Math.min(1, dt * 6));
-    if (!bfState.resting) bfState.p += dt * (.68 + index * .15);
-    const p = bfState.p;
-    const tgtY = center[1] + Math.cos(p*1.13)*.28 + Math.sin(p*2.16)*.104 - (bfState.resting ? 0.16 : 0);
-    g.position.x = center[0]+Math.sin(p)*.69+Math.sin(p*1.48)*.21;
-    g.position.y = mix(g.position.y, tgtY, Math.min(1, dt * 5));
-    g.position.z = center[2]+Math.cos(p*.81)*.58+Math.cos(p*2)*.113;
-    g.rotation.y = Math.atan2(.81*Math.sin(p*.81),.94*Math.cos(p));
-    g.rotation.z = bfState.resting ? 0.04 : .18*Math.sin(p*1.59);
-    const flyW = .47 + .66 * Math.sin(t * 16.4 + phase);
-    const restW = .58 + .42 * Math.sin(t * 2.2 + phase); // 停落花草尖缓缓开合双翅！
-    const wAng = mix(restW, flyW, bfState.wingMix);
-    for(let i=0;i<2;i++) wings[i].rotation.x=(i?1:-1)*wAng;
-  });
-}
-butterfly(0,[-1.23,1.21,2.80]);
-butterfly(1,[5.18,.91,5.84]);
-butterfly(2,[-4.50,2.04,4.77]);
-
-const dragon=moving(insects,3.58,.48,4.44);
-const dragonTint=toon(0x478b77);
-ellipsoid(dragon,dragonTint,.023,0,0,.139,.017,.017);
-ellipsoid(dragon,M.dark,.113,.013,0,.033,.023,.022,smoothStone);
-const translucentWing = new T.MeshPhongMaterial({color:0xc4e8d9,shininess:96,specular:0xfff9cd,side:T.DoubleSide,transparent:true,opacity:.62,depthWrite:false});
-const dragonWings=[];
-for(const sign of [-1,1]) {
-  const g=group(dragon,.033,.005,0);
-  surface(g,translucentWing,[[0,0],[.035,sign*.072],[.074,sign*.175],[.047,sign*.231],[.016,sign*.202],[-.012,sign*.093]],.001);
-  surface(g,translucentWing,[[-.027,0],[-.027,sign*.11],[-.047,sign*.205],[-.080,sign*.181],[-.076,sign*.091]],.002);
-  line(g,[[.005,.003,0],[.039,.003,sign*.139],[.049,.003,sign*.218]],glassInk);
-  dragonWings.push(g);
-}
-const drState = { a: 1.9, b: 0, hover: false, timer: 3.2, lastT: 0 };
-animators.push(t=>{
-  const dt = Math.min(0.05, Math.max(0.001, t - drState.lastT));
-  drState.lastT = t;
-  drState.timer -= dt;
-  if (drState.timer <= 0) {
-    drState.hover = !drState.hover;
-    drState.timer = drState.hover ? (1.2 + Math.random() * 1.1) : (3.5 + Math.random() * 3.0);
-  }
-  const spd = drState.hover ? 0.06 : 1.0;
-  drState.a += dt * .76 * spd;
-  drState.b += dt * .95;
-  const a = drState.a, b = drState.b;
-  dragon.position.set(3.36+1.22*Math.cos(a)+.14*Math.sin(b*1.81), .62+.25*Math.cos(b)*(drState.hover?0.25:1), 4.98+1.04*Math.sin(a));
-  dragon.rotation.y=Math.atan2(-Math.cos(a),-Math.sin(a));
-  dragon.rotation.z=(drState.hover ? 0.03 : .17)*Math.cos(b*2);
-  for(let i=0;i<2;i++) dragonWings[i].rotation.x=(i?1:-1)*(.23+.38*Math.sin(t*38));
-});
-
-const bird=moving(insects,0,0,0);
-bird.scale.setScalar(1.08);
-const feather=toon(0x887356,{side:T.DoubleSide}), stripeFeather=toon(0x574c41,{side:T.DoubleSide});
-const birdBreast=toon(0xe7ce9d);
-ellipsoid(bird,feather,0,0,0,.153,.086,.078);
-ellipsoid(bird,birdBreast,.040,-.031,.001,.109,.069,.067);
-const head=group(bird,.117,.057,0);
-ellipsoid(head,feather,0,0,0,.074,.069,.063);
-for(const sign of [-1,1]) {
-  ellipsoid(head,birdBreast,.017,-.017,sign*.049,.041,.033,.012);
-  ellipsoid(head,M.dark,.031,.017,sign*.054,.010,.010,.008,smoothStone);
-}
-const beak=mesh(new T.ConeGeometry(.022,.059,7),M.oak,head);
-beak.position.set(.082,-.005,0);
-beak.rotation.z=-Math.PI/2;
-surface(bird,stripeFeather,[[-.09,-.045],[-.28,-.063],[-.247,-.011],[-.277,.053],[-.092,.039]],.009);
-const birdWings=[];
-for(const sign of [-1,1]) {
-  const wing=group(bird,-.04,.017,sign*.042);
-  surface(wing,feather,[[.096,0],[.049,sign*.145],[.004,sign*.282],[-.051,sign*.378],[-.087,sign*.404],[-.115,sign*.326],
-    [-.139,sign*.324],[-.15,sign*.273],[-.153,sign*.22],[-.15,sign*.157],[-.164,sign*.097],[-.136,0]],.007);
-  surface(wing,stripeFeather,[[-.033,sign*.266],[-.052,sign*.375],[-.087,sign*.404],[-.116,sign*.316],[-.142,sign*.318],[-.147,sign*.243]],.009);
-  birdWings.push(wing);
-}
-const feet=group(bird,.030,-.035,0);
-for(const z of [-.031,.032]){
-  curve(feet,M.rust,[[.007,-.009,z],[.012,-.056,z],[-.009,-.074,z],[.034,-.070,z]],.0075,8,5);
-}
-const perch=wirePath.getPoint(.703).add(V(.016,.110,0));
-const arrivals=new T.CatmullRomCurve3([V(-6.63,5.30,6.34),V(-4.69,4.96,5.89),V(-1.14,4.62,4.64),V(1.13,3.82,3.51),perch]);
-const departures=new T.CatmullRomCurve3([perch,V(3.87,3.72,1.34),V(5.53,4.42,-.92),V(6.74,5.18,-4.74)]);
-const heroBirdState = { scared: false, scareT: 0, startPos: perch.clone(), lastT: 0 };
-window.__heroBird = {
-  bird,
-  perch,
-  get isPerched() { return bird.visible && !heroBirdState.scared && bird.position.distanceTo(perch) < 0.45; },
-  scare(reason = 'click') {
-    if (!bird.visible || heroBirdState.scared) return false;
-    heroBirdState.scared = true;
-    heroBirdState.scareT = 0;
-    heroBirdState.startPos.copy(bird.position);
-    if (typeof AudioEngine !== 'undefined') { AudioEngine.birdChirp(bird.position); AudioEngine.birdFlap(bird.position); }
-    if (typeof InteractionSystem !== 'undefined') {
-      InteractionSystem.showToast(
-        reason === 'zap'
-          ? '⚡ 电流窜过电线！机警的大麻雀提前振翅高飞，灵巧躲过了电击！'
-          : '停在电线上的大麻雀被惊动，「啾！」地一声展翅掠过街角飞向高空！',
-        2800
-      );
-    }
-    return true;
-  }
-};
-animators.push(t=>{
-  const dtB = Math.min(0.05, Math.max(0.001, t - heroBirdState.lastT));
-  heroBirdState.lastT = t;
-  if (heroBirdState.scared) {
-    heroBirdState.scareT += dtB;
-    const f = heroBirdState.scareT / 3.4;
-    if (f >= 1) {
-      heroBirdState.scared = false;
-      bird.visible = false;
-    } else {
-      bird.visible = true;
-      feet.visible = false;
-      const u = clamp(f, 0, 1);
-      const p = departures.getPointAt(u);
-      const tangent = departures.getTangentAt(u);
-      bird.position.copy(p).add(V(0, Math.sin(u * Math.PI) * 1.45, 0));
-      bird.rotation.set(0, Math.atan2(-tangent.z, tangent.x), 0.24 + Math.asin(clamp(tangent.y, -0.9, 0.9)) * 0.58);
-      head.rotation.y = 0;
-      for(let i=0;i<2;i++){
-        const wing=birdWings[i], side=i?1:-1;
-        wing.rotation.x=side*(.42 + .82*Math.sin(t*24.0));
-        wing.rotation.y=side*(.08 + Math.sin(t*24.0+.4)*.16);
-        wing.scale.setScalar(1);
-      }
-    }
-    return;
-  }
-  const age=(t+1.39)%34.7;
-  bird.visible=age<15.9;
-  if(!bird.visible) return;
-  const perched=age>3.8 && age<12.3;
-  feet.visible=perched || age>3.43 && age<3.8;
-  if(perched) {
-    bird.position.copy(perch);
-    bird.rotation.set(.05,.62,.108+Math.sin(t*.94)*.036);
-    head.rotation.y=.44*Math.sin(t*.93);
-  } else {
-    const path=age<=3.8?arrivals:departures;
-    const u=age<=3.8?clamp(age/3.8,0,1):clamp((age-12.3)/3.6,0,1);
-    const tangent=path.getTangentAt(u);
-    bird.position.copy(path.getPointAt(u));
-    bird.rotation.set(0,Math.atan2(-tangent.z,tangent.x),.19+Math.asin(tangent.y)*.58);
-    head.rotation.y=0;
-  }
-  for(let i=0;i<2;i++){
-    const wing=birdWings[i], side=i?1:-1;
-    wing.rotation.x=side*(perched ? 1.33 : .42 + .76*Math.sin(t*17.8));
-    wing.rotation.y=side*(perched ? .75 : .08+Math.sin(t*17.8+.4)*.16);
-    wing.scale.setScalar(perched?.51:1);
-  }
-});
-
+// [v3] 旧手写低模蝴蝶/蜻蜓/电线大麻雀已彻底移除（高精 v3 物种由 wildlife_engine.js 统一驱动）
 
 // [SOURCE_SLICE L8098..L8413]
 // ============================================================================
@@ -42446,71 +42389,9 @@ for (let i = 0; i < rockAnchors.length; i++) {
   }
 }
 
-// 7) 洞穴活体生物：绕中央根盘游动的 3 条发光小鱼 + 趴在西北湿石顶的蓝斑蝾螈 + 洞顶 3 只小蝙蝠
-const caveFishes = [];
-const fishMat = new T.MeshBasicMaterial({ color: 0xc2fff4 });
-for (let f = 0; f < 3; f++) {
-  const fg = moving(effects, -3.8, -4.16, -4.2);
-  ellipsoid(fg, fishMat, 0, 0, 0, 0.12, 0.042, 0.036, smoothStone);
-  const tail = mesh(new T.ConeGeometry(0.042, 0.09, 4), fishMat, fg);
-  tail.position.set(-0.14, 0, 0);
-  tail.rotation.z = -Math.PI / 2;
-  caveFishes.push({ g: fg, tail, cx: hubX, cz: hubZ, rx: 1.55 + f * 0.34, rz: 1.45 + f * 0.28, spd: 0.42 + f * 0.12, ph: f * 2.1 });
-}
+// [v3] 洞穴手写低模鱼群/蝾螈/蝙蝠已彻底移除（高精 v3 物种由 wildlife_engine.js 统一驱动，仅保留蝾螈落点锚点）
 const [sx, sy, sz] = rockAnchors[1];
-const salamander = moving(effects, sx, sy - 0.01, sz);
-salamander.rotation.y = 0.72;
-const salaMat = toon(0x3a647a);
-ellipsoid(salamander, salaMat, 0, 0.04, 0, 0.15, 0.045, 0.055, smoothStone);
-ellipsoid(salamander, salaMat, 0.15, 0.05, 0, 0.065, 0.038, 0.048, smoothStone);
-for (const [bx, bz] of [[-0.04, 0.03], [0.05, -0.02], [0.01, 0.025]]) ellipsoid(salamander, glowMushroomMat, bx, 0.075, bz, 0.016, 0.012, 0.016, smoothStone);
-const salaTail = group(salamander, -0.13, 0.035, 0);
-curve(salaTail, salaMat, [[0, 0, 0], [-0.11, 0, 0.03], [-0.22, -0.01, -0.02]], 0.022, 8, 5);
-const salaGillM = toon(0xa83e48);
-for (const side of [-1, 1]) {
-  for (let g = 0; g < 3; g++) {
-    cylinder(salamander, salaGillM, [0.10 - g * 0.014, 0.052, side * 0.042], [0.08 - g * 0.02, 0.068 + g * 0.008, side * 0.085], 0.006, 4);
-  }
-  for (const lx of [0.065, -0.075]) {
-    cylinder(salamander, salaMat, [lx, 0.032, side * 0.045], [lx + 0.015, 0.015, side * 0.095], 0.011, 5);
-    cylinder(salamander, salaMat, [lx + 0.015, 0.015, side * 0.095], [lx + 0.032, 0.004, side * 0.118], 0.008, 5);
-  }
-}
-salamander.userData.baseY = sy - 0.01;
-salamander.userData.diveT = 0;
-const caveBats = [];
-for (const [bx, by, bz] of [[-5.6, -1.62, -4.6], [-2.3, -1.64, -5.7], [-4.4, -1.62, -1.9]]) {
-  const bg = moving(effects, bx, by, bz);
-  ellipsoid(bg, M.dark, 0, -0.12, 0, 0.055, 0.09, 0.048, smoothStone);
-  box(bg, M.dark, -0.05, -0.10, 0, 0.07, 0.11, 0.02);
-  box(bg, M.dark,  0.05, -0.10, 0, 0.07, 0.11, 0.02);
-  caveBats.push({ g: bg, ph: bx * 1.7 });
-}
-const caveWildlife = { fishPanic: 0, batPanic: 0, lastT: 0 };
-animators.push((t) => {
-  const dt = Math.min(0.05, Math.max(0.001, t - caveWildlife.lastT));
-  caveWildlife.lastT = t;
-  caveWildlife.fishPanic = Math.max(0, caveWildlife.fishPanic - dt * 0.65);
-  caveWildlife.batPanic  = Math.max(0, caveWildlife.batPanic  - dt * 0.75);
-  const spdMul = 1.0 + caveWildlife.fishPanic * 2.8;
-  for (const cf of caveFishes) {
-    cf.ph += dt * cf.spd * spdMul;
-    const a = cf.ph;
-    const radMul = 1.0 + caveWildlife.fishPanic * 0.18;
-    const x = cf.cx + Math.cos(a) * cf.rx * radMul, z = cf.cz + Math.sin(a) * cf.rz * radMul;
-    const dx = -Math.sin(a) * cf.rx, dz = Math.cos(a) * cf.rz;
-    cf.g.position.set(x, -4.16 + Math.sin(t * 2.2 + cf.rx) * 0.015, z);
-    cf.g.rotation.y = Math.atan2(-dz, dx);
-    cf.tail.rotation.y = Math.sin(t * (9.5 + caveWildlife.fishPanic * 14) + cf.rx) * 0.38;
-  }
-  salaTail.rotation.y = Math.sin(t * (1.8 + caveWildlife.fishPanic * 3.0)) * 0.28;
-  salamander.rotation.y = 0.72 + Math.sin(t * 0.45) * 0.16;
-  for (const cb of caveBats) {
-    const stretch = Math.max(0, Math.sin(t * 0.55 + cb.ph * 2.1) - 0.72) * 1.4;
-    cb.g.rotation.z = Math.sin(t * (1.3 + caveWildlife.batPanic * 9.0) + cb.ph) * (0.08 + caveWildlife.batPanic * 0.36);
-    cb.g.scale.x = 1.0 + stretch * 0.28;
-  }
-});
+window.__caveSalaAnchor = { x: sx, y: sy - 0.01, z: sz };
 const caveLight = new T.PointLight(0x64f0da, 2.2, 11.5, 1.5);
 caveLight.position.set(-3.6, -2.75, -4.4);
 scene.add(caveLight);
@@ -42520,114 +42401,7 @@ scene.add(caveLight);
 // ----------------------------------------------------------------------------
 // 6. 动态生灵（车顶晒太阳三花猫 & 水畔点水白鹭）+ 额外丁达尔光束 + 夏夜萤火虫
 // ----------------------------------------------------------------------------
-// 6A. 高精度昭和猫咪通用建模器（分节躯干+四爪+尖耳粉内耳+胡须+眼鼻+动态尾巴+抚摸拱背蹭头动画！）
-const catPinkMat = toon(0xe89ca2, { noSnow: true });
-function buildDetailedCat(x, y, z, yaw, style = 'calico') {
-  const root = moving(effects, x, y, z);
-  root.rotation.y = yaw;
-  const baseM = style === 'calico' ? EM.egretWhite : EM.catOrange;
-  const patch1 = style === 'calico' ? EM.catOrange : M.cream;
-  const patch2 = style === 'calico' ? EM.catDark : M.oak;
-  const bodyG = group(root, 0, 0, 0);
-  // 雕塑感弓背躯干、胸毛与臀部
-  ellipsoid(bodyG, baseM, 0.0, 0.12, 0, 0.19, 0.10, 0.115, smoothStone);
-  ellipsoid(bodyG, baseM, 0.12, 0.145, 0, 0.10, 0.095, 0.095, smoothStone); // 胸脯
-  ellipsoid(bodyG, baseM, -0.11, 0.115, 0, 0.11, 0.095, 0.105, smoothStone); // 后胯
-  // 斑纹（三花斑 / 橘猫条纹）
-  ellipsoid(bodyG, patch1, -0.04, 0.155, 0.055, 0.095, 0.065, 0.072, smoothStone);
-  ellipsoid(bodyG, patch2,  0.05, 0.155, -0.048, 0.085, 0.062, 0.068, smoothStone);
-  if (style === 'ginger') ellipsoid(bodyG, M.cream, 0.14, 0.11, 0, 0.075, 0.065, 0.07, smoothStone);
-  // 四条收拢的小腿与圆润白爪
-  for (const [lx, lz] of [[0.13, -0.055], [0.13, 0.055], [-0.12, -0.065], [-0.12, 0.065]]) {
-    cylinder(bodyG, baseM, [lx, 0.03, lz], [lx, 0.10, lz], 0.026, 7);
-    ellipsoid(bodyG, EM.egretWhite, lx + 0.025, 0.026, lz, 0.036, 0.022, 0.028, smoothStone);
-  }
-  // 精细猫头（圆脸、吻部、粉鼻、杏眼、双耳含粉耳廓、细胡须）
-  const head = group(bodyG, 0.21, 0.21, 0);
-  ellipsoid(head, baseM, 0, 0, 0, 0.088, 0.078, 0.084, smoothStone);
-  ellipsoid(head, EM.egretWhite, 0.068, -0.018, 0, 0.038, 0.028, 0.042, smoothStone); // 嘴套
-  ellipsoid(head, catPinkMat, 0.096, -0.008, 0, 0.014, 0.010, 0.014, smoothStone);   // 粉鼻头
-  if (style === 'calico') ellipsoid(head, patch1, -0.01, 0.035, 0.038, 0.052, 0.042, 0.045, smoothStone);
-  for (const ez of [-0.044, 0.044]) {
-    ellipsoid(head, M.dark, 0.066, 0.016, ez * 0.78, 0.014, 0.018, 0.012, smoothStone); // 杏眼
-    const ear = mesh(new T.ConeGeometry(0.030, 0.072, 5), ez > 0 ? patch1 : patch2, head);
-    ear.position.set(-0.005, 0.078, ez); ear.rotation.x = ez * 3.2;
-    const inEar = mesh(new T.ConeGeometry(0.017, 0.046, 4), catPinkMat, head);
-    inEar.position.set(0.004, 0.072, ez * 0.96); inEar.rotation.x = ez * 3.2;
-    // 胡须
-    for (const wy of [-0.012, -0.024]) line(head, [[0.075, wy, ez * 0.6], [0.065, wy - 0.008, ez * 2.1]], lineInk);
-  }
-  // 优雅弯曲猫尾
-  // 右前爪独立舔毛枢轴（用于 groom_paw 抬爪洗脸）
-  const pawLiftG = group(bodyG, 0.14, 0.10, 0.06);
-  ellipsoid(pawLiftG, EM.egretWhite, 0.02, 0, 0, 0.026, 0.022, 0.024, smoothStone);
-  pawLiftG.visible = false;
-  const tail = group(bodyG, -0.19, 0.12, 0);
-  curve(tail, style === 'calico' ? EM.catDark : EM.catOrange, [[0, 0, 0], [-0.09, 0.05, 0.04], [-0.15, 0.14, 0.08], [-0.12, 0.21, 0.05]], 0.021, 10, 6);
-  const ctrl = { root, bodyG, head, tail, petTimer: 0, voiceIdx: 0, act: 'sit_tail', actTimer: 3.0 + Math.abs(x), lastT: 0 };
-  animators.push((t) => {
-    const dt = Math.min(0.05, Math.max(0.001, t - ctrl.lastT));
-    ctrl.lastT = t;
-    let tSx = 1, tSy = 1, tSz = 1, tRz = 0, tY = 0;
-    let tHeadRz = 0, tHeadRy = 0, tHeadRx = 0, tTailRz = 0, tTailRy = 0;
-    if (ctrl.petTimer > 0) {
-      ctrl.petTimer = Math.max(0, ctrl.petTimer - dt);
-      pawLiftG.visible = false;
-      const p = Math.sin(ctrl.petTimer * 9.0);
-      tSx = 0.95; tSy = 1.14 + Math.abs(p) * 0.06;
-      tHeadRz = 0.22 + p * 0.24; tHeadRy = Math.sin(ctrl.petTimer * 6.0) * 0.35;
-      tTailRz = 0.32 + Math.sin(ctrl.petTimer * 14.0) * 0.28; tTailRy = Math.sin(ctrl.petTimer * 10.0) * 0.45;
-    } else {
-      ctrl.actTimer -= dt;
-      if (ctrl.actTimer <= 0) {
-        const r = Math.random();
-        if (r < 0.35) { ctrl.act = 'sit_tail'; ctrl.actTimer = 3.2 + Math.random() * 2.5; }
-        else if (r < 0.60) { ctrl.act = 'groom_paw'; ctrl.actTimer = 2.6 + Math.random() * 1.4; }
-        else if (r < 0.85) { ctrl.act = 'curl_sleep'; ctrl.actTimer = 4.0 + Math.random() * 3.0; }
-        else { ctrl.act = 'stretch_bow'; ctrl.actTimer = 2.0; }
-      }
-      if (ctrl.act === 'groom_paw') {
-        pawLiftG.visible = true;
-        const lk = Math.sin(t * 9.0 + x);
-        pawLiftG.position.set(0.16, 0.22 + lk * 0.035, 0.03);
-        tHeadRz = -0.32 + lk * 0.14; tHeadRy = 0.28;
-        tTailRy = Math.sin(t * 1.2 + x) * 0.15;
-      } else if (ctrl.act === 'stretch_bow') {
-        pawLiftG.visible = false;
-        tSx = 1.18; tSy = 0.86; tSz = 0.94; tRz = -0.22; tY = -0.02;
-        tHeadRz = 0.26; tTailRz = 0.55; tTailRy = Math.sin(t * 2.5) * 0.12;
-      } else if (ctrl.act === 'curl_sleep') {
-        pawLiftG.visible = false;
-        tSx = 1.06; tSy = 0.78 + Math.sin(t * 1.6 + x) * 0.025; tSz = 1.14; tY = -0.035;
-        tHeadRz = -0.24; tHeadRy = 0.48; tTailRy = 0.75; tTailRz = -0.18;
-      } else {
-        pawLiftG.visible = false;
-        tSy = 1 + Math.sin(t * 1.8 + x) * 0.03;
-        tHeadRz = Math.sin(t * 0.7 + z) * 0.08;
-        tHeadRy = Math.sin(t * 0.5 + x) * 0.16;
-        tTailRy = Math.sin(t * 1.35 + x) * 0.34;
-      }
-    }
-    const sm = Math.min(1, dt * 6.5);
-    bodyG.scale.x = mix(bodyG.scale.x, tSx, sm);
-    bodyG.scale.y = mix(bodyG.scale.y, tSy, sm);
-    bodyG.scale.z = mix(bodyG.scale.z, tSz, sm);
-    bodyG.rotation.z = mix(bodyG.rotation.z, tRz, sm);
-    bodyG.position.y = mix(bodyG.position.y, tY, sm);
-    head.rotation.z = mix(head.rotation.z, tHeadRz, sm);
-    head.rotation.y = mix(head.rotation.y, tHeadRy, sm);
-    head.rotation.x = mix(head.rotation.x, tHeadRx, sm);
-    tail.rotation.z = mix(tail.rotation.z, tTailRz, sm);
-    tail.rotation.y = mix(tail.rotation.y, tTailRy, sm);
-  });
-  return ctrl;
-}
-const calicoCtrl = buildDetailedCat(-4.40, 1.43, 5.02, 0.45, 'calico');
-const calicoCat = calicoCtrl.root;
-
-// 6B. [已归位至 02_east_shops] 东侧积水马路白鹭 (egret / egretAI)
-// 6C. [已归位至 02_east_shops / 04_south_park_subway] 书店屋顶与地铁楼梯井丁达尔光束
-
+// 6A/6B. 旧手写低模三花猫 / 白鹭已彻底移除（高精 v3 猫、白鹭由 wildlife_engine.js 统一驱动）
 // 6D. 夏夜大规模萤火虫与发光生物孢子粒子系统（165 只覆盖全街区、公园、电车、地铁与两大地下秘境！）
 const fireflyCount = 165;
 const ffPos = [], ffSeed = [], ffColorMix = [];
@@ -42726,12 +42500,8 @@ zone01Adopt(streetObjects, HKProps.buildUtilityBins(streetObjects, {
 
 // ----------------------------------------------------------------------------
 // Explicit minimal window.* bridges consumed by wildlife_engine.js / render_loop.js / zone 06
+// (legacy animal meshes removed; cave salamander anchor exported above as window.__caveSalaAnchor)
 // ----------------------------------------------------------------------------
-window.salamander = salamander;
-window.salaTail = salaTail;
-window.caveFishes = caveFishes;
-window.caveBats = caveBats;
-window.calicoCat = calicoCat;
 })();
 // === [SLOT:TARGET_ZONE_END:01_core_street] ===
 </script>
@@ -46045,7 +45815,7 @@ const ex = (x - curPnd.cx) / (curPnd.swim.rx + m), ez = (z - curPnd.cz) / (curPn
 if (ex * ex + ez * ez < 1.0) return false;
 }
 if (curPnd && curPnd.poly && HK.Motion.insidePoly(x, z, curPnd.poly)) return false;
-if (typeof roadPuddlePoly !== 'undefined' && Array.isArray(roadPuddlePoly) && HK.Motion.insidePoly(x, z, roadPuddlePoly)) return false;
+if (z <= -15.35 && (getNorthWaterY() - _sampleWildlifeGroundY(x, z)) > 0.04) return false;
 if (x < sb.x0 || x > sb.x1 || z < sb.z0 || z > sb.z1) return false;
 if (!_isTerrainSlopeWalkable(x, z, undefined, 0.48)) return false;
 return !isPointOccupied(x, z, agent, margin === undefined ? 0.34 : margin);
@@ -46261,7 +46031,8 @@ const netDisp = Math.hypot(nx - prevX, nz - prevZ);
 const maxSafeDisp = Math.max(stepDist * 1.65 + 0.03, 0.14);
 const nextGroundY = _sampleWildlifeGroundY(nx, nz);
 let emergencyBlocked = false;
-if (netDisp > maxSafeDisp || Math.abs(nextGroundY - _agentGroundY) > 0.48) {
+const _landEnteredRiver = (!ignoreStaticPool && nz <= -15.35 && (getNorthWaterY() - nextGroundY) > 0.04);
+if (_landEnteredRiver || netDisp > maxSafeDisp || Math.abs(nextGroundY - _agentGroundY) > 0.48) {
 nx = prevX;
 nz = prevZ;
 emergencyBlocked = true;
@@ -46297,34 +46068,12 @@ return 0.0;
 // ============================================================================
 /* ========== /src/kit/solvers.js ========== */
 try {
-if (typeof calicoCat !== 'undefined' && calicoCat) calicoCat.visible = false;
-if (typeof egret !== 'undefined' && egret) egret.visible = false;
-if (typeof salamander !== 'undefined' && salamander) salamander.visible = false;
-if (typeof caveBats !== 'undefined' && Array.isArray(caveBats)) {
-for (const cb of caveBats) if (cb && cb.g) cb.g.visible = false;
-}
-if (typeof caveFishes !== 'undefined' && Array.isArray(caveFishes)) {
-for (const cf of caveFishes) if (cf && cf.g) cf.g.visible = false;
-}
-if (typeof window.__heroBird !== 'undefined' && window.__heroBird && window.__heroBird.bird) {
-window.__heroBird.bird.visible = false;
-}
 if (typeof WildlifeSystem !== 'undefined' && WildlifeSystem) {
 if (WildlifeSystem.gingerCat) WildlifeSystem.gingerCat.visible = false;
 if (WildlifeSystem.flockRoot) WildlifeSystem.flockRoot.visible = false;
 if (Array.isArray(WildlifeSystem.sparrows)) {
 for (const sp of WildlifeSystem.sparrows) if (sp && sp.g) sp.g.visible = false;
 }
-}
-if (window.__westAnim && window.__westAnim.fox && window.__westAnim.fox.g) {
-window.__westAnim.fox.g.visible = false;
-}
-if (window.__legacyNorthAnimals) {
-const ln = window.__legacyNorthAnimals;
-if (ln.kfG) ln.kfG.visible = false;
-if (ln.egretG) ln.egretG.visible = false;
-if (Array.isArray(ln.duckFleet)) for (const d of ln.duckFleet) if (d && d.g) d.g.visible = false;
-if (Array.isArray(ln.riverFish)) for (const f of ln.riverFish) if (f && f.g) f.g.visible = false;
 }
 } catch (e) { console.warn('[WildlifeV3] Legacy hide notice:', e); }
 const EnvState = {
@@ -46391,9 +46140,10 @@ const getRiverBedY = (x, z) => {
 const raw = (typeof northApi.riverBedY === 'function' ? northApi.riverBedY(x, z) : -3.65);
 return (typeof window.__riverStoneSurfaceY === 'function') ? window.__riverStoneSurfaceY(x, z, raw) : raw;
 };
-const salaPos = (typeof salamander !== 'undefined' && salamander)
-? [salamander.position.x, (salamander.userData.baseY !== undefined ? salamander.userData.baseY : salamander.position.y), salamander.position.z]
-: [-4.6, -3.72, -4.8];
+const caveSalaAnchor = window.__caveSalaAnchor;
+const salaPos = (caveSalaAnchor && Number.isFinite(caveSalaAnchor.x))
+? [caveSalaAnchor.x, caveSalaAnchor.y, caveSalaAnchor.z]
+: [-5.25, -4.009, -5.15];
 function groundYAt(x, z) {
 if (z <= -15.35) {
 if (x < -5.88 && typeof window.__nwBankY === 'function') return window.__nwBankY(x, z);
@@ -46439,7 +46189,6 @@ STATIC_OBSTACLES.push(
 { x: -5.25, z: 4.95, r: 0.78 }, { x: -4.40, z: 5.00, r: 0.86 }, { x: -3.65, z: 5.05, r: 0.75 },
 { x: -2.15, z: 3.92, r: 0.56 }, { x: -1.60, z: 3.96, r: 0.62 }, { x: -1.05, z: 4.02, r: 0.56 },
 { x:  0.25, z: 2.85, r: 0.85 }, { x: -0.95, z: 2.85, r: 0.55 }, { x: -6.45, z: 3.12, r: 0.55 },
-{ x:  2.45, z: 4.95, r: 1.55 },
 { x: -6.15, z: 8.45, r: 0.78 },
 { x: -6.30, z: 9.15, r: 0.55 }, { x: -5.45, z: 9.15, r: 0.55 }, { x: -4.60, z: 9.15, r: 0.55 }, { x: -3.95, z: 9.15, r: 0.45 },
 { x: -0.15, z: 9.15, r: 0.52 }, { x:  0.70, z: 9.15, r: 0.55 }, { x:  1.55, z: 9.15, r: 0.55 }, { x:  2.40, z: 9.15, r: 0.55 },
@@ -49431,7 +49180,7 @@ _tUseX = st.x + Math.sin(_turn) * 1.1; _tUseZ = st.z + Math.cos(_turn) * 1.1;
 const res = steerAndResolveMove(agent, _tUseX, _tUseZ, dt * _spd, dt, true);   // 涉禽：不受池塘禁区限制
 const _wSurf = (ctx.water && typeof ctx.water.surfaceY === 'function') ? ctx.water.surfaceY() : ctx.poolY;
 const _nxtBed = (typeof pondDepthAt === 'function') ? pondDepthAt(res.x, res.z) : _wSurf;
-if ((_wSurf - _nxtBed) > 0.36) {
+if ((_wSurf - _nxtBed) > 0.34) {
 const nxt = pickFreeWaypoint(wps, agent, st.wpIdx);
 st.wpIdx = nxt.idx; st.tx = nxt.x; st.tz = nxt.z;
 st._avoid = false; st._avoiding = false;
@@ -49590,7 +49339,9 @@ egret.updateMatrixWorld(true);
 const tmpV = (_tmpV_egret || (_tmpV_egret = new T.Vector3()));   // 每帧 new 会进 GC，复用同一个
 eLegs[0].tip.getWorldPosition(tmpV); let minY = tmpV.y;
 if (act !== 'one_leg_rest') { eLegs[1].tip.getWorldPosition(tmpV); if (tmpV.y < minY) minY = tmpV.y; }
-const _egGnd = (typeof pondDepthAt === 'function') ? Math.max(ctx.poolY - 0.34, pondDepthAt(st.x, st.z)) : 0;
+const _egGnd = (typeof pondDepthAt === 'function')
+? pondDepthAt(st.x, st.z)
+: (typeof groundYAt === 'function' ? groundYAt(st.x, st.z) : ctx.poolY);
 st.gndY = mix(st.gndY === undefined ? _egGnd : st.gndY, _egGnd, Math.min(1, dt * 14));
 bodyRoot.position.y = p.bY - minY + st.gndY + 0.002;
 st.baseY = bodyRoot.position.y;
@@ -53296,94 +53047,6 @@ brushDrop: { x: 0, y: 0, z: 0, w: 0 },
 if (RT.envDirector && typeof RT.envDirector.publishFrame === 'function') RT.envDirector.publishFrame(snap);
 else if (RT.uniformBus && typeof RT.uniformBus.publish === 'function') RT.uniformBus.publish(snap);
 }
-function _stepWestAnim(elapsed) {
-const wa = window.__westAnim;
-if (!wa) return;
-wa.pinwheelBoost = Math.max(0, wa.pinwheelBoost - 0.04);
-if (wa.pinwheel) wa.pinwheel.rotation.z -= (0.025 + wa.pinwheelBoost * 0.015);
-for (const sp of wa.swayProps) {
-if (!sp || !sp.obj || !sp.obj.rotation) continue;
-const axis = sp.axis || 'z';
-const base = Number.isFinite(sp.base) ? sp.base : (Number.isFinite(sp.baseZ) ? sp.baseZ : 0);
-const amp = Number.isFinite(sp.amp) ? sp.amp : 0.08;
-const spd = Number.isFinite(sp.spd) ? sp.spd : 2.2;
-const phase = Number.isFinite(sp.phase) ? sp.phase : 0;
-sp.obj.rotation[axis] = base + Math.sin(elapsed * spd + phase) * amp;
-}
-if (wa.bellGroup) { wa.bellSwing = Math.max(0, wa.bellSwing - 0.012); wa.bellGroup.rotation.x = Math.sin(elapsed * 16) * 0.35 * wa.bellSwing; }
-const isNight = (typeof TimeSystem !== 'undefined') && (TimeSystem.hour >= 18.5 || TimeSystem.hour <= 5.5);
-const isSnow = (typeof WeatherSystem !== 'undefined') && (WeatherSystem.current === 'snow' || WeatherSystem.current === 'snowAfter');
-for (const gl of wa.ginkgoLeaves) {
-gl.m.visible = !isSnow;
-if (!isSnow) {
-gl.m.position.y -= 0.012 * gl.spd;
-gl.m.position.x = gl.bx + Math.sin(elapsed * 1.4 + gl.phase) * 0.55;
-gl.m.rotation.set(elapsed * gl.spd, elapsed * 0.8 + gl.phase, Math.sin(elapsed + gl.phase));
-if (gl.m.position.y < (window.__westTerrainY ? window.__westTerrainY(gl.m.position.x, gl.m.position.z) : 3.8)) gl.m.position.y = 8.4 + (gl.phase % 1.4);
-}
-}
-for (const ff of wa.fireflies) {
-ff.m.visible = isNight && !isSnow;
-if (ff.m.visible) ff.m.position.set(ff.bx + Math.sin(elapsed * 0.9 + ff.phase) * 0.55, ff.by + Math.sin(elapsed * 1.6 + ff.phase * 1.3) * 0.28, ff.bz + Math.cos(elapsed * 0.8 + ff.phase) * 0.55);
-}
-for (const sf of wa.subFish) {
-sf.g.position.x = sf.bx + Math.sin(elapsed * 0.65 + sf.phase) * 1.4;
-sf.g.position.z = sf.bz + Math.cos(elapsed * 0.45 + sf.phase) * 0.35;
-sf.g.rotation.y = Math.cos(elapsed * 0.65 + sf.phase) >= 0 ? 0 : Math.PI;
-}
-if (typeof salamander !== 'undefined' && salamander && salamander.userData && salamander.userData.baseY !== undefined) {
-if (salamander.userData.diveT > 0) {
-salamander.userData.diveT = Math.max(0, salamander.userData.diveT - 0.016);
-const dip = Math.sin(clamp(salamander.userData.diveT / 2.4, 0, 1) * Math.PI);
-salamander.position.y = salamander.userData.baseY - dip * 0.26;
-} else {
-salamander.position.y = salamander.userData.baseY;
-}
-if (typeof salaTail !== 'undefined' && salaTail) salaTail.rotation.y = Math.sin(elapsed * 3.8) * 0.28;
-}
-if (typeof egretNeck !== 'undefined' && typeof egretAI !== 'undefined' && egretAI && egretAI.state === 'idle') {
-const peck = Math.max(0, Math.sin(elapsed * 1.1) - 0.82) * 4.5;
-egretNeck.rotation.z = -peck * 0.65;
-}
-if (wa.fox) {
-const fx = wa.fox, shelter = isNight || isSnow, tgt = shelter ? [-14.6, -3.0] : fx.waypoints[fx.wpIdx];
-const dx = tgt[0] - fx.x, dz = tgt[1] - fx.z, dist = Math.hypot(dx, dz);
-let tDrop = 0, tHeadZ = 0, tHeadY = Math.sin(elapsed * 1.2) * 0.22, tTailY = Math.sin(elapsed * 2.4) * 0.22, pounceY = 0;
-if (fx.petTimer > 0) {
-fx.petTimer = Math.max(0, fx.petTimer - 0.016);
-tTailY = Math.sin(elapsed * 14) * 0.58;
-tHeadZ = Math.sin(elapsed * 6) * 0.24;
-for (const lg of fx.legs) lg.rotation.x = mix(lg.rotation.x, 0, 0.2);
-} else if (dist > 0.14) {
-const spd = shelter ? 0.045 : 0.022;
-fx.x += (dx / dist) * spd; fx.z += (dz / dist) * spd; fx.g.rotation.y = Math.atan2(dx, dz);
-for (let li = 0; li < fx.legs.length; li++) fx.legs[li].rotation.x = Math.sin(elapsed * 8.5 + li * Math.PI * 0.5) * 0.42;
-tTailY = Math.sin(elapsed * 3.4) * 0.28;
-} else if (!shelter) {
-fx.timer += 0.016;
-if (fx.wpIdx === 1 && fx.timer < 5.0) {
-tDrop = 0.11; tTailY = 0.85; tHeadY = 0.45;
-for (const lg of fx.legs) lg.rotation.x = mix(lg.rotation.x, 0.95, 0.14);
-} else if (fx.wpIdx === 2 && fx.timer < 2.2) {
-if (fx.timer < 0.8) { tDrop = 0.06; tTailY = Math.sin(elapsed * 11) * 0.32; tHeadZ = 0.08; }
-else if (fx.timer < 1.5) {
-const u = (fx.timer - 0.8) / 0.7;
-pounceY = Math.sin(u * Math.PI) * 0.18;
-for (const lg of fx.legs) lg.rotation.x = -0.55 * Math.sin(u * Math.PI);
-}
-} else {
-tHeadZ = Math.sin(elapsed * 1.8) > 0.3 ? 0.28 : -0.18;
-for (const lg of fx.legs) lg.rotation.x = mix(lg.rotation.x, 0, 0.16);
-}
-if (fx.timer > (fx.wpIdx === 1 ? 5.5 : 3.2)) { fx.timer = 0; fx.wpIdx = (fx.wpIdx + 1) % fx.waypoints.length; }
-}
-const gy = window.__westTerrainY ? window.__westTerrainY(fx.x, fx.z) : 3.85;
-fx.g.position.set(fx.x, gy - tDrop + pounceY, fx.z);
-fx.head.rotation.z = mix(fx.head.rotation.z, tHeadZ, 0.15);
-fx.head.rotation.y = mix(fx.head.rotation.y, tHeadY, 0.15);
-fx.tail.rotation.y = mix(fx.tail.rotation.y, tTailY, 0.18);
-}
-}
 function frame(now) {
 if (Number.isFinite(now) && now === _rafLastNow) return;
 _rafLastNow = now;
@@ -53408,7 +53071,9 @@ try { studioNeedsRender = !!window.__hkStudioTick(now); } catch (err) { console.
 const shouldRender = _isStudioLoop ? true : (dirty || moved || !still);
 if (shouldRender && (now - lastRender > (_isStudioLoop ? 0 : (moved ? 11 : 25)))) {
 window.__HIKARI_FRAME_ID = (window.__HIKARI_FRAME_ID || 0) + 1;
-const frameDt = lastRender > 0 ? Math.min(0.05, Math.max(0.001, (now - lastRender) * 0.001)) : 0.016;
+const _rawFrameDt = lastRender > 0 ? Math.max(0.001, (now - lastRender) * 0.001) : 0.016;
+const _interactDt = Math.min(0.35, _rawFrameDt);
+const frameDt = Math.min(0.05, _rawFrameDt);
 const elapsed = still ? 3.85 : (now - started) / 1000;
 _lastElapsed = elapsed;
 if (typeof clockUniform !== 'undefined' && clockUniform) clockUniform.value = elapsed;
@@ -53428,12 +53093,11 @@ const playerPos = (typeof controls !== 'undefined' && controls && controls.targe
 try { RT.lifecycle.tickUpdaters(frameDt, { elapsed, still: false, playerPos }); } catch (err) { console.error('[HKRenderLoop] lifecycle tick error:', err); }
 }
 if (RT && RT.overviewInteract && typeof RT.overviewInteract.tick === 'function') {
-try { RT.overviewInteract.tick(frameDt); } catch (err) { console.error('[HKRenderLoop] overviewInteract tick error:', err); }
+try { RT.overviewInteract.tick(_interactDt); } catch (err) { console.error('[HKRenderLoop] overviewInteract tick error:', err); }
 }
 if (RT && RT.colliderRegistry && typeof RT.colliderRegistry.tick === 'function') {
 try { RT.colliderRegistry.tick(frameDt); } catch (err) { console.error('[HKRenderLoop] colliderRegistry tick error:', err); }
 }
-if (typeof window.__westAnim !== 'undefined') _stepWestAnim(elapsed);
 if (typeof animators !== 'undefined' && Array.isArray(animators)) {
 for (let ai = 0; ai < animators.length; ai++) {
 try { animators[ai](elapsed); } catch (_e) {}
@@ -53455,6 +53119,6 @@ _scheduleFrame();
 }
 window.HKRenderLoop.start();
 </script>
-<!-- HIKARI_READONLY_SHA256: 4e11a50fd44e51408e74ee376e072c0af6b8262dc3027b731890f8fe56599538 -->
+<!-- HIKARI_READONLY_SHA256: 82b73cb4c79cd8a908667801c09e98da459f81132022a4181c278b2fe5a21359 -->
 </body>
 </html>

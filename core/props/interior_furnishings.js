@@ -2100,11 +2100,11 @@
       tvLight.target = tvLightTarget;
       tvRig.add(tvLight);
 
-      let tvT = 0, tvSlap = 0, tvTick = 0;
+      let tvT = 0, tvSlap = 0, tvTick = 0, tvKnobTarget = 0;
       HKP.attachElectronicFX(root, {
         id: 'crtTV', label: 'CRT 电视电源/拍打修屏',
         onTrigger(api) {
-          chKnobs[0].rotation.z += 0.55;
+          tvKnobTarget += 0.55;
           if (!isDirty) {
             if (api.state === 'on') { api.state = 'idle'; drawTvFrame('off'); api.statusText = '关闭电视'; api.audioHint = 'tv_power_off'; }
             else { api.state = 'on'; drawTvFrame('testcard'); api.statusText = '开机播放（4:3 曲面彩条测试卡 + 柔和屏光）'; api.audioHint = 'tv_hum_on'; }
@@ -2114,9 +2114,10 @@
             else { api.state = 'dead'; tvSlap = 0.24; drawTvFrame('off'); api.statusText = '显像管彻底报废，拍打仅引发整机发闷震动'; api.audioHint = 'tv_dead_thud'; }
           }
         },
-        onReset() { drawTvFrame('off'); tvScreenMat.emissiveIntensity = 0; ledMat.emissiveIntensity = 0; tvLight.intensity = 0; tvRig.rotation.z = 0; tvT = 0; tvSlap = 0; },
+        onReset() { drawTvFrame('off'); tvScreenMat.emissiveIntensity = 0; ledMat.emissiveIntensity = 0; tvLight.intensity = 0; tvRig.rotation.z = 0; tvT = 0; tvSlap = 0; tvKnobTarget = 0; chKnobs[0].rotation.z = 0; },
         onUpdate(dt, api) {
           tvTick += dt;
+          chKnobs[0].rotation.z += (tvKnobTarget - chKnobs[0].rotation.z) * Math.min(1, dt * 12);
           if (tvSlap > 0) { tvSlap = Math.max(0, tvSlap - dt); tvRig.rotation.z = Math.sin(tvSlap * 44) * 0.042 * (tvSlap / 0.30); }
           else { tvRig.rotation.z = 0; }
           if (api.state === 'on') {
@@ -3087,6 +3088,8 @@
     }
     _ifBindColliders(root, colliders);
     _ifTag(root, { body: bodyG, lid: lidG, keys: keysG, pedals: pedG, score: scoreG, stool: stoolG });
+    keysG.traverse((o) => { if (o.isMesh) o.userData.interactTag = 'play'; });
+    lidG.traverse((o) => { if (o.isMesh) o.userData.interactTag = 'lid'; });
 
     let playTimer = 0;
     let lidOpen = false;
@@ -3468,15 +3471,38 @@
     _ifBindColliders(root, cfCols);
 
     _ifTag(root, { body: bodyG, inner: innerG, lidLeft: lidLG, lidRight: lidRG, fx: fxG });
+    lidLG.traverse((o) => { if (o.isMesh) o.userData.interactTag = 'left'; });
+    lidRG.traverse((o) => { if (o.isMesh) o.userData.interactTag = 'right'; });
 
     // 交互：推开左盖 / 推开右盖 / 电源总开关（控制指示灯 + 内部冷光 + 冷气白雾）
     let powerOn = tier < 3;
     let leftOpen = tier >= 2;
     let rightOpen = false;
-    let targetLX = restLeftX;
-    let targetRX = restRightX;
     let localT = 0;
     let mistAcc = 0;
+    // 左右玻璃盖统一走 HKOverviewInteract 平滑三次缓动队列（Class A 防瞬移）
+    const _lidClosedX = -0.282;
+    const _lidOpenLeftX = 0.14;
+    const _lidOpenRightX = -0.14;
+    const _initLeftRatio = Math.max(0, Math.min(1, (restLeftX - _lidClosedX) / (_lidOpenLeftX - _lidClosedX)));
+    const itFreezerLidLeft = {
+      id: 'freezerLidLeft', label: '左玻璃盖', value: _initLeftRatio,
+      setValue(v) {
+        const cl = Math.max(0, Math.min(1, Number(v) || 0));
+        this.value = cl;
+        lidLG.position.x = _lidClosedX + (_lidOpenLeftX - _lidClosedX) * cl;
+      },
+    };
+    const itFreezerLidRight = {
+      id: 'freezerLidRight', label: '右玻璃盖', value: 0,
+      setValue(v) {
+        const cl = Math.max(0, Math.min(1, Number(v) || 0));
+        this.value = cl;
+        lidRG.position.x = restRightX + (_lidOpenRightX - restRightX) * cl;
+      },
+    };
+    itFreezerLidLeft.setValue(_initLeftRatio);
+    itFreezerLidRight.setValue(0);
 
     function syncPowerVisuals() {
       swRocker.rotation.x = powerOn ? -0.28 : 0.28;
@@ -3534,11 +3560,11 @@
           api.statusText = powerOn ? '电源已接通：指示灯点亮，柜内冷光与冷气雾气恢复' : '电源已断开：柜内灯光与制冷雾气已关闭';
         } else if (tag === 'right') {
           rightOpen = !rightOpen;
-          targetRX = rightOpen ? -0.14 : restRightX;
+          HKP.tweenInteractable(itFreezerLidRight, rightOpen ? 1 : 0, { duration: 0.55 });
           api.statusText = rightOpen ? '右玻璃盖已滑开，露出右篮冰镇饮料' : '右玻璃盖已推合';
         } else {
           leftOpen = !leftOpen;
-          targetLX = leftOpen ? 0.14 : -0.282;
+          HKP.tweenInteractable(itFreezerLidLeft, leftOpen ? 1 : 0, { duration: 0.55 });
           api.statusText = leftOpen ? '左玻璃盖已滑开，露出左篮昭和冷饮' : '左玻璃盖已推合';
         }
       },
@@ -3547,17 +3573,13 @@
         syncPowerVisuals();
         leftOpen = tier >= 2;
         rightOpen = false;
-        targetLX = restLeftX;
-        targetRX = restRightX;
-        lidLG.position.x = restLeftX;
-        lidRG.position.x = restRightX;
+        itFreezerLidLeft.setValue(_initLeftRatio);
+        itFreezerLidRight.setValue(0);
         mists.forEach(p => { p.life = 0; p.mesh.visible = false; });
       },
       onUpdate(dt) {
         const cdt = Math.min(dt, 0.05);
         localT += cdt;
-        lidLG.position.x += (targetLX - lidLG.position.x) * Math.min(1, cdt * 6.5);
-        lidRG.position.x += (targetRX - lidRG.position.x) * Math.min(1, cdt * 6.5);
 
         // T2 通电时琥珀灯微闪烁；断电时保持暗灭
         if (powerOn && tier === 2) {
@@ -3772,7 +3794,8 @@
       box(frameG, brassMat, lx, TOP_Y - 0.014, 0, 0.026, 0.022, 0.048);
     }
     const lampBarMat = new T.MeshBasicMaterial({ color: tier >= 3 ? 0x4a453c : 0xffe4a8 });
-    box(frameG, lampBarMat, 0, TOP_Y - 0.018, 0, 0.70, 0.010, 0.024);
+    const lampBarMesh = box(frameG, lampBarMat, 0, TOP_Y - 0.018, 0, 0.70, 0.010, 0.024);
+    lampBarMesh.userData.interactTag = 'light';
 
     // 3) shelvesG: 内部中层阶梯木框玻璃架 + 四角黄铜支腿（视觉实体清晰、绝不疑似悬空）
     const SHELF_Y = BASE_TOP + 0.165;
@@ -4005,7 +4028,7 @@
           return;
         }
         const nextDoor = doorValue > 0.5 ? 0 : 1;
-        itSlideDoor.setValue(nextDoor);
+        HKP.tweenInteractable(itSlideDoor, nextDoor, { duration: 0.55 });
         api.statusText = nextDoor > 0.5 ? '后侧推拉玻璃门已滑开，可取放昭和甜品' : '后侧推拉玻璃门已合拢';
       },
       onReset(api) { itSlideDoor.setValue(tier >= 3 ? 1 : 0); lightOn = tier <= 2; api.lightOn = lightOn; api.statusText = '已复位'; },

@@ -3627,7 +3627,7 @@
       if (ex * ex + ez * ez < 1.0) return false;
     }
     if (curPnd && curPnd.poly && HK.Motion.insidePoly(x, z, curPnd.poly)) return false;
-    if (typeof roadPuddlePoly !== 'undefined' && Array.isArray(roadPuddlePoly) && HK.Motion.insidePoly(x, z, roadPuddlePoly)) return false;
+    if (z <= -15.35 && (getNorthWaterY() - _sampleWildlifeGroundY(x, z)) > 0.04) return false;
     if (x < sb.x0 || x > sb.x1 || z < sb.z0 || z > sb.z1) return false;
     if (!_isTerrainSlopeWalkable(x, z, undefined, 0.48)) return false;
     return !isPointOccupied(x, z, agent, margin === undefined ? 0.34 : margin);
@@ -3862,7 +3862,9 @@
     const maxSafeDisp = Math.max(stepDist * 1.65 + 0.03, 0.14);
     const nextGroundY = _sampleWildlifeGroundY(nx, nz);
     let emergencyBlocked = false;
-    if (netDisp > maxSafeDisp || Math.abs(nextGroundY - _agentGroundY) > 0.48) {
+    // 陆地动物（猫/狐狸/兔子等）严禁踏入河道水面/深水区；白鹭涉禽以 ignoreStaticPool=true 走涉水分支
+    const _landEnteredRiver = (!ignoreStaticPool && nz <= -15.35 && (getNorthWaterY() - nextGroundY) > 0.04);
+    if (_landEnteredRiver || netDisp > maxSafeDisp || Math.abs(nextGroundY - _agentGroundY) > 0.48) {
       nx = prevX;
       nz = prevZ;
       emergencyBlocked = true;
@@ -3907,36 +3909,14 @@
 
 /* ========== /src/kit/solvers.js ========== */
 
-  // 2) 隐藏主场景旧版低模动物（保留变量与音频/编年史兼容，无重复穿模）
+  // 2) 各分区旧版手写低模动物已彻底移除；仅保留旧 WildlifeSystem 空壳隐藏兼容
   try {
-    if (typeof calicoCat !== 'undefined' && calicoCat) calicoCat.visible = false;
-    if (typeof egret !== 'undefined' && egret) egret.visible = false;
-    if (typeof salamander !== 'undefined' && salamander) salamander.visible = false;
-    if (typeof caveBats !== 'undefined' && Array.isArray(caveBats)) {
-      for (const cb of caveBats) if (cb && cb.g) cb.g.visible = false;
-    }
-    if (typeof caveFishes !== 'undefined' && Array.isArray(caveFishes)) {
-      for (const cf of caveFishes) if (cf && cf.g) cf.g.visible = false;
-    }
-    if (typeof window.__heroBird !== 'undefined' && window.__heroBird && window.__heroBird.bird) {
-      window.__heroBird.bird.visible = false;
-    }
     if (typeof WildlifeSystem !== 'undefined' && WildlifeSystem) {
       if (WildlifeSystem.gingerCat) WildlifeSystem.gingerCat.visible = false;
       if (WildlifeSystem.flockRoot) WildlifeSystem.flockRoot.visible = false;
       if (Array.isArray(WildlifeSystem.sparrows)) {
         for (const sp of WildlifeSystem.sparrows) if (sp && sp.g) sp.g.visible = false;
       }
-    }
-    if (window.__westAnim && window.__westAnim.fox && window.__westAnim.fox.g) {
-      window.__westAnim.fox.g.visible = false;
-    }
-    if (window.__legacyNorthAnimals) {
-      const ln = window.__legacyNorthAnimals;
-      if (ln.kfG) ln.kfG.visible = false;
-      if (ln.egretG) ln.egretG.visible = false;
-      if (Array.isArray(ln.duckFleet)) for (const d of ln.duckFleet) if (d && d.g) d.g.visible = false;
-      if (Array.isArray(ln.riverFish)) for (const f of ln.riverFish) if (f && f.g) f.g.visible = false;
     }
   } catch (e) { console.warn('[WildlifeV3] Legacy hide notice:', e); }
 
@@ -4009,10 +3989,11 @@
     return (typeof window.__riverStoneSurfaceY === 'function') ? window.__riverStoneSurfaceY(x, z, raw) : raw;
   };
 
-  // 洞穴蝾螈锚点（直接读取主场景地下溶洞湿石顶）
-  const salaPos = (typeof salamander !== 'undefined' && salamander)
-    ? [salamander.position.x, (salamander.userData.baseY !== undefined ? salamander.userData.baseY : salamander.position.y), salamander.position.z]
-    : [-4.6, -3.72, -4.8];
+  // 洞穴蝾螈锚点（直接读取主场景地下溶洞湿石顶，旧手写蝾螈网格移除后改读显式锚点）
+  const caveSalaAnchor = window.__caveSalaAnchor;
+  const salaPos = (caveSalaAnchor && Number.isFinite(caveSalaAnchor.x))
+    ? [caveSalaAnchor.x, caveSalaAnchor.y, caveSalaAnchor.z]
+    : [-5.25, -4.009, -5.15];
 
   // 主场景真实地形高程查询（v3.6 统一动物与玩家地面物理高程，彻底杜绝室内/人行道陷地！）
   function groundYAt(x, z) {
@@ -4069,8 +4050,6 @@
     { x: -2.15, z: 3.92, r: 0.56 }, { x: -1.60, z: 3.96, r: 0.62 }, { x: -1.05, z: 4.02, r: 0.56 },
     // 商店前花坛与红邮筒/路灯柱
     { x:  0.25, z: 2.85, r: 0.85 }, { x: -0.95, z: 2.85, r: 0.55 }, { x: -6.45, z: 3.12, r: 0.55 },
-    // 陨石水坑（避免猫直接踩进深水坑）
-    { x:  2.45, z: 4.95, r: 1.55 },
     // 昭和公用电话亭 (x: -6.15, z: 8.45)
     { x: -6.15, z: 8.45, r: 0.78 },
     // 西南口袋公园北侧矮围墙（仅留出中间破墙通道 x: -3.55..-0.55 供猫自然进出！）
@@ -7544,7 +7523,7 @@ var __egret_exports = (function (ctx, scene, EnvState, animators, StudioVFX, sho
           // 涉禽水深约束：若下一步踏入深度 > 0.36m 的深水区，原地平滑改换沙洲浅滩路点，绝不来回拉扯颤抖
           const _wSurf = (ctx.water && typeof ctx.water.surfaceY === 'function') ? ctx.water.surfaceY() : ctx.poolY;
           const _nxtBed = (typeof pondDepthAt === 'function') ? pondDepthAt(res.x, res.z) : _wSurf;
-          if ((_wSurf - _nxtBed) > 0.36) {
+          if ((_wSurf - _nxtBed) > 0.34) {
             const nxt = pickFreeWaypoint(wps, agent, st.wpIdx);
             st.wpIdx = nxt.idx; st.tx = nxt.x; st.tz = nxt.z;
             st._avoid = false; st._avoiding = false;
@@ -7720,7 +7699,10 @@ if (auto) {
       const tmpV = (_tmpV_egret || (_tmpV_egret = new T.Vector3()));   // 每帧 new 会进 GC，复用同一个
       eLegs[0].tip.getWorldPosition(tmpV); let minY = tmpV.y;
       if (act !== 'one_leg_rest') { eLegs[1].tip.getWorldPosition(tmpV); if (tmpV.y < minY) minY = tmpV.y; }
-      const _egGnd = (typeof pondDepthAt === 'function') ? Math.max(ctx.poolY - 0.34, pondDepthAt(st.x, st.z)) : 0;
+      // 白鹭只允许在浅水河床涉水或站在岸上：脚底始终踩真实地形/水底高程，绝不用水面高度悬空托底
+      const _egGnd = (typeof pondDepthAt === 'function')
+        ? pondDepthAt(st.x, st.z)
+        : (typeof groundYAt === 'function' ? groundYAt(st.x, st.z) : ctx.poolY);
       st.gndY = mix(st.gndY === undefined ? _egGnd : st.gndY, _egGnd, Math.min(1, dt * 14));
       bodyRoot.position.y = p.bY - minY + st.gndY + 0.002;
       // 记下「站立基准高度」（含当前岸坡高程），起飞/降落都从这儿衔接
