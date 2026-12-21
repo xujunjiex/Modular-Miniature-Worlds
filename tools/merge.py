@@ -110,6 +110,8 @@ def sync_world_manifest() -> dict:
             "color": m.get("color", "#a8c69f"),
             "status": m.get("status", "committed"),
             "spawnPoint": m.get("spawnPoint"),
+            "wildlifeSpawns": m.get("wildlifeSpawns", []),
+            "wildlifeConfig": m.get("wildlifeConfig"),
         })
     manifest["zones"] = synced
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

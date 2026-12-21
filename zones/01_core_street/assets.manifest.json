@@ -374,6 +374,7 @@
     "榕树与绿植",
     "水、阳光和微风",
     "裂隙中的水流",
+    "东南积水池与裂隙水沟",
     "藤蔓与旧电线",
     "昆虫与小鸟",
     "街区精细扩展",
@@ -384,7 +385,8 @@
   "wildlife": [
     "洞穴发光小鱼",
     "蓝斑蝾螈",
-    "洞穴小蝙蝠"
+    "洞穴小蝙蝠",
+    "池塘锦鲤"
   ],
   "sharedPropsUsed": [
     {
@@ -400,8 +402,36 @@
       "instances": 1
     },
     {
+      "propSource": "street_municipal/newsKiosk",
+      "instances": 1
+    },
+    {
+      "propSource": "street_municipal/streetLandmarks",
+      "instances": 7
+    },
+    {
       "propSource": "vehicles_mobility/bicycle",
       "instances": 1
+    },
+    {
+      "propSource": "vehicles_mobility/vintageCar",
+      "instances": 1
+    },
+    {
+      "propSource": "interior_furnishings/oldPiano",
+      "instances": 1
+    },
+    {
+      "propSource": "foliage_erosion/wallVinesAndIvy",
+      "instances": 19
+    },
+    {
+      "propSource": "foliage_erosion/groundFlora",
+      "instances": 46
+    },
+    {
+      "propSource": "foliage_erosion/riverbankProps",
+      "instances": 8
     }
   ]
 }

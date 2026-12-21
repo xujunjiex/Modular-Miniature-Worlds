@@ -1,7 +1,7 @@
 {
   "schemaVersion": "3.1",
-  "libraryName": "光坂町公共可复用资产库（HKProps v3.1 · 12 独立包 / 66 族 / 201 变体）",
-  "updatedAt": "2026-12-13",
+  "libraryName": "光坂町公共可复用资产库（HKProps v3.1 · 12 独立包 / 68 族 / 208 变体）",
+  "updatedAt": "2026-12-20",
   "specRefs": [
     "docs/specs/00_GLOBAL_SPEC.md",
     "docs/specs/01_SPECIAL_WATER_SPEC.md",
@@ -260,12 +260,13 @@
           "fnName": "buildWallVinesAndIvy",
           "fn": "HKProps.buildWallVinesAndIvy(parent, opts)",
           "mountType": "wall",
-          "label": "攀墙与悬垂藤蔓类",
+          "label": "攀墙与悬垂藤蔓类（含花簇垂藤）",
           "variants": [
             "wallClimber",
             "hangingCurtain",
             "cornerWrap",
-            "witheredLattice"
+            "witheredLattice",
+            "blossomCascade"
           ],
           "parts": [
             "stems",
@@ -279,13 +280,14 @@
           "fnName": "buildGroundFlora",
           "fn": "HKProps.buildGroundFlora(parent, opts)",
           "mountType": "ground",
-          "label": "地表植被类（灌木 / 蕨类 / 野草 / 蒲公英 / 青苔）",
+          "label": "地表植被类（灌木 / 蕨类 / 野草 / 蒲公英 / 青苔 / 野花丛）",
           "variants": [
             "wildShrub",
             "fern",
             "grassTuft",
             "dandelion",
-            "moss"
+            "moss",
+            "wildflowerMeadow"
           ],
           "parts": [
             "stems",
@@ -338,12 +340,20 @@
           "fnName": "buildRiverbankProps",
           "fn": "HKProps.buildRiverbankProps(parent, opts)",
           "mountType": "ground",
-          "label": "水岸自然小件（漂流木 / 芦苇丛 / 芒草丛 / 野蔷薇灌木）",
+          "variantMountTypes": {
+            "driftwood": "ground",
+            "reedClump": "ground",
+            "susukiClump": "ground",
+            "wildRoseBush": "ground",
+            "lilyPadCluster": "water"
+          },
+          "label": "水岸自然小件（漂流木 / 芦苇丛 / 芒草丛 / 野蔷薇灌木 / 睡莲叶簇）",
           "variants": [
             "driftwood",
             "reedClump",
             "susukiClump",
-            "wildRoseBush"
+            "wildRoseBush",
+            "lilyPadCluster"
           ],
           "parts": [
             "body",
@@ -352,9 +362,9 @@
         },
         {
           "id": "landscapeRocks",
+          "fnName": "buildLandscapeRocks",
           "fn": "HKProps.buildLandscapeRocks(parent, opts)",
           "mountType": "ground",
-          "fnName": "buildLandscapeRocks",
           "label": "自然景观岩石（青苔巨石 / 塌方棱角巨岩）",
           "variants": [
             "mossBoulder",
@@ -471,12 +481,14 @@
           "fnName": "buildStreetLandmarks",
           "fn": "HKProps.buildStreetLandmarks(parent, opts)",
           "mountType": "ground",
-          "label": "街角标志设施（凸面镜 / 邮筒 / 消火栓）",
+          "label": "街角标志设施（凸面镜 / 邮筒 / 消火栓 / 防撞柱 / 街边花坛）",
           "variants": [
             "convexMirror",
             "postBoxRound",
             "postBoxSquare",
-            "fireHydrant"
+            "fireHydrant",
+            "roadBollard",
+            "streetPlanter"
           ],
           "parts": [
             "base",
@@ -565,6 +577,22 @@
             "frame",
             "panel"
           ]
+        },
+        {
+          "id": "newsKiosk",
+          "fnName": "buildNewsKiosk",
+          "fn": "HKProps.buildNewsKiosk(parent, opts)",
+          "mountType": "ground",
+          "label": "昭和街角报刊亭",
+          "variants": [
+            "standard"
+          ],
+          "parts": [
+            "body",
+            "awning",
+            "magazines",
+            "foliage"
+          ]
         }
       ],
       "usesAssets": [
@@ -641,6 +669,24 @@
             "bed",
             "wheels",
             "handle"
+          ]
+        },
+        {
+          "id": "vintageCar",
+          "fnName": "buildVintageCar",
+          "fn": "HKProps.buildVintageCar(parent, opts)",
+          "mountType": "ground",
+          "label": "昭和复古旧轿车（完整/废土双变体）",
+          "variants": [
+            "sedan",
+            "sedanWasteland"
+          ],
+          "parts": [
+            "body",
+            "cabin",
+            "wheels",
+            "roofGarden",
+            "details"
           ]
         }
       ],

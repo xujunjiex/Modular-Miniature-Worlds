@@ -114,22 +114,29 @@
     strip(eastShopsGround, M.yellow, x, z, w, l, rot);
   }
 
-  // 东侧建筑人行道地砖与路缘石（x: 7.25..14.4, z: -7.25..2.0）
-  for (let i = 0; i < 13; i++) {
-    const cb = rounded(eastShopsGround, pick(tileColors), 7.55 + i * 0.54, 0.125, 1.92, 0.50, range(0.17, 0.22), 0.24, 0.022);
+  // 东侧建筑人行道地砖与路缘石（x: 7.25..14.60, z: -7.25..2.0；覆盖东角垃圾桶与送奶箱足底）
+  for (let i = 0; i < 14; i++) {
+    const cx = Math.min(14.52, 7.55 + i * 0.54);
+    const cb = rounded(eastShopsGround, pick(tileColors), cx, 0.125, 1.92, 0.50, range(0.17, 0.22), 0.24, 0.022);
     cb.rotation.y = range(-0.04, 0.04);
   }
-  for (let ix = 0; ix < 13; ix++) {
+  for (let ix = 0; ix < 14; ix++) {
     for (let iz = 0; iz < 17; iz++) {
       const x = 7.55 + ix * 0.52, z = -6.85 + iz * 0.52;
-      if ((x > 7.8 && x < 13.7 && z > -6.2 && z < 1.2) || random() < 0.10) continue;
-      box(eastShopsGround, pick(tileColors), x, 0.095, z, 0.49, range(0.095, 0.145), 0.49);
+      const underRubble = (Math.hypot(x - 7.66, z - 0.46) < 0.72) || (Math.hypot(x - 7.52, z + 0.08) < 0.72) || (Math.hypot(x - 8.12, z - 1.06) < 0.72);
+      const underProp = underRubble || (Math.hypot(x - 14.08, z - 1.42) < 0.55) || (Math.hypot(x - 7.58, z + 1.12) < 0.55) || (Math.hypot(x - 13.76, z + 0.75) < 0.55) || (Math.hypot(x - 13.68, z + 2.30) < 0.55);
+      if ((x > 7.8 && x < 13.7 && z > -6.2 && z < 1.2) || (!underProp && random() < 0.10)) continue;
+      const th = underProp ? 0.12 : range(0.095, 0.145);
+      const ty = underProp ? 0.08 : 0.095; // underProp/underRubble 顶面严格对齐 y = 0.140m，杜绝道具/碎石悬空或穿砖
+      box(eastShopsGround, pick(tileColors), x, ty, z, 0.49, th, 0.49);
     }
   }
+  // 东角垃圾桶底座齐平砖块（trashBinPad：顶面精确 y = 0.140m，确保 0.000m 贴地误差）
+  box(eastShopsGround, tileColors[0], 14.08, 0.08, 1.42, 0.56, 0.12, 0.56);
   // [v3.2 公共资产还原] 2 段临街微损护栏（平行沥青路面、无跨路缘/无扭曲破断，精确贴沥青地面 y=0.055）
   zone02Adopt(eastShopsGround, HKProps.buildGuardrail(eastShopsGround, { variant: 'standard', damageMode: 'dent',     x:  8.65, y: 0.055, z: 2.46, ry:  0.02, seed: 201, weathering: 0.46 }));
   zone02Adopt(eastShopsGround, HKProps.buildGuardrail(eastShopsGround, { variant: 'standard', damageMode: 'lean',     x: 11.45, y: 0.055, z: 2.46, ry: -0.02, seed: 202, weathering: 0.50 }));
-  // 临街人行道昭和细节：店门旁可掀盖送奶箱 + 东角可开盖铁皮垃圾桶（精确贴人行道砖面 y=0.14）
+  // 临街人行道昭和细节：店门旁可掀盖送奶箱 + 东角可开盖铁皮垃圾桶（精确贴实心砖面 y=0.14）
   zone02Adopt(eastShopsGround, HKProps.buildCratesAndBoxes(eastShopsGround, { variant: 'milkBox',  x:  7.58, y: 0.14, z: -1.12, ry: -Math.PI / 2, seed: 203, weathering: 0.65 }));
   zone02Adopt(eastShopsGround, HKProps.buildUtilityBins(eastShopsGround,    { variant: 'trashBin', x: 14.08, y: 0.14, z:  1.42, ry: -0.25,       seed: 204, weathering: 0.76 }));
   // 北缘切面（为东侧书店地下室 x: 7.95..13.55 敞开剖面！）
@@ -137,10 +144,10 @@
   buildCutWall(13.55, -7.25, 7.95, -7.25, 0.04, -0.88, 10, eastShopsGround);
   buildCutWall(7.95, -7.25, 7.25, -7.25, 0.04, -4.75, 4, eastShopsGround);
   box(eastShopsGround, M.base, 11.025, -4.58, 0.0, 7.55, 0.35, 14.50);
-  // #2 深层实心岩土（南半街区 x: 7.25..14.80, z: 1.06..7.25 + 地下室西/东两侧隔土）
-  box(eastShopsGround, M.soil, 11.025, -2.99, 4.155, 7.55, 2.82, 6.19);
-  box(eastShopsGround, M.soil,  7.580, -2.99, -3.05, 0.66, 2.82, 8.20);
-  box(eastShopsGround, M.soil, 14.185, -2.99, -3.05, 1.23, 2.82, 8.20);
+  // #2 深层实心岩土（Class R 修复：顶面升至 y=+0.02 与地表齐平，彻底消除 1.60m 浮空断层；同时保持北侧地下室敞开剖面）
+  box(eastShopsGround, M.soil, 11.025, -2.19, 4.155, 7.55, 4.42, 6.19);
+  box(eastShopsGround, M.soil,  7.580, -2.19, -3.05, 0.66, 4.42, 8.20);
+  box(eastShopsGround, M.soil, 14.185, -2.19, -3.05, 1.23, 4.42, 8.20);
 })();
 
 // ----------------------------------------------------------------------------
@@ -187,21 +194,24 @@ function buildEastStair(yStart, yEnd, zStart, sx = 12.90) {
   const dy = (yEnd - yStart) / n;
   const dz = -STAIR_SPEC.stepD;
   const zEnd = zStart + n * dz;
-  // 连贯实体阶梯（每级向下咬合至前一级底面，杜绝任何缝隙！）
+  // 连贯实体阶梯（零共面分离：踏步本体严禁与踏板顶面/斜梁内壁/邻级侧面共面，根除 Z-Fighting 闪烁）
+  const treadH = 0.032;
   for (let i = 0; i < n; i++) {
     const yTop = yStart + (i + 1) * dy;
-    const stepThick = dy * 1.42;
+    const stepThick = Math.max(0.08, dy * 1.32 - treadH);
     const sz = zStart + (i + 0.5) * dz;
-    box(eastBldg, EM.darkWood, sx, yTop - stepThick * 0.5, sz, w, stepThick, STAIR_SPEC.stepD + 0.02);
-    // 浅色木质踏面防滑板（略突出 1.5cm）
-    box(eastBldg, EM.trimWood, sx, yTop - 0.018, sz + 0.01, w + 0.01, 0.036, STAIR_SPEC.stepD + 0.035);
+    const bodyW = w - 0.008 - (i % 2) * 0.003;
+    // 踏步本体顶面严格落于 yTop - treadH，与上方浅色踏板零重叠零缝隙
+    box(eastBldg, EM.darkWood, sx, yTop - treadH - stepThick * 0.5, sz, bodyW, stepThick, STAIR_SPEC.stepD + 0.016);
+    // 浅色木质踏面防滑板（位于 [yTop - treadH, yTop]，宽度内收于斜梁之内）
+    box(eastBldg, EM.trimWood, sx, yTop - treadH * 0.5, sz + 0.010, w - 0.002, treadH, STAIR_SPEC.stepD + 0.024);
   }
-  // 两侧贯通木质斜梁（Stringer，彻底封闭阶梯侧面与底部）
+  // 两侧贯通木质斜梁（内壁位于 sx ± (w*0.5 + 0.002)，严格包在踏步外侧零切入）
   const runZ = Math.abs(zEnd - zStart), riseY = yEnd - yStart;
   const diagLen = Math.hypot(runZ, riseY);
   const slopeAng = Math.atan2(riseY, runZ);
   for (const side of [-1, 1]) {
-    const str = box(eastBldg, EM.darkWood, sx + side * (w * 0.5 + 0.025), (yStart + yEnd) * 0.5 - 0.08, (zStart + zEnd) * 0.5, 0.055, 0.24, diagLen + 0.12, true);
+    const str = box(eastBldg, EM.darkWood, sx + side * (w * 0.5 + 0.028), (yStart + yEnd) * 0.5 - 0.08, (zStart + zEnd) * 0.5, 0.052, 0.24, diagLen + 0.12, true);
     str.rotation.x = slopeAng;
   }
   // 左侧纤细木扶手与落于踏面上的细立柱（绝不刺穿楼板！）
@@ -269,24 +279,28 @@ for (let ly = -4.02; ly <= 0.45; ly += 0.32) {
   cylinder(eastBldg, M.steel, [13.34, ly, -5.32], [13.34, ly, -4.88], 0.015, 6);
 }
 
-// 外墙（严格止于檐口 y = 6.10，所有窗户均为真开洞镂空！）
+// 外墙（严格止于檐口 y = 6.10，纳入 HKCutaway 可在模块化工具栏一键隐藏查看室内！）
+const eastOuterCutawayG = group(eastBldg, 0, 0, 0, '二区书店北东外墙隔板');
 // 北墙（背立面 z = -6.08）：1F 实墙，2F/3F 在 x=9.4 与 x=12.1 真开 4 扇透光窗洞！
-box(eastBldg, EM.stucco, 10.75, 1.40, -6.08, 5.88, 2.16, 0.24, true); // 1F 背墙 y: 0.32..2.48
+box(eastOuterCutawayG, EM.stucco, 10.75, 1.40, -6.08, 5.88, 2.16, 0.24, true); // 1F 背墙 y: 0.32..2.48
 for (const [yBot, yTop, winY, winH] of [[2.48, 4.38, 3.45, 1.22], [4.38, 6.10, 5.18, 1.22]]) {
   const wBot = winY - winH * 0.5, wTop = winY + winH * 0.5;
   // 窗台下墙与窗洞上过梁
-  box(eastBldg, EM.stucco, 10.75, (yBot + wBot) * 0.5, -6.08, 5.88, wBot - yBot, 0.24, true);
-  box(eastBldg, EM.stucco, 10.75, (wTop + yTop) * 0.5, -6.08, 5.88, yTop - wTop, 0.24, true);
+  box(eastOuterCutawayG, EM.stucco, 10.75, (yBot + wBot) * 0.5, -6.08, 5.88, wBot - yBot, 0.24, true);
+  box(eastOuterCutawayG, EM.stucco, 10.75, (wTop + yTop) * 0.5, -6.08, 5.88, yTop - wTop, 0.24, true);
   // 三个实体窗间墙垛（留出 x=8.725..10.075 和 x=11.425..12.775 两个真窗洞！）
   for (const [x0, x1] of [[7.81, 8.725], [10.075, 11.425], [12.775, 13.69]]) {
-    box(eastBldg, EM.stucco, (x0 + x1) * 0.5, winY, -6.08, x1 - x0, winH, 0.24, true);
+    box(eastOuterCutawayG, EM.stucco, (x0 + x1) * 0.5, winY, -6.08, x1 - x0, winH, 0.24, true);
   }
   for (const wx of [9.4, 12.1]) {
-    completeWindow(eastBldg, wx, winY, -6.06, 1.35, winH, Math.floor(wx * 3 + winY * 7));
+    completeWindow(eastOuterCutawayG, wx, winY, -6.06, 1.35, winH, Math.floor(wx * 3 + winY * 7));
   }
 }
 // 东墙（x = 13.56）
-box(eastBldg, EM.stucco, 13.56, 3.20, -2.55, 0.24, 5.80, 7.20, true);
+box(eastOuterCutawayG, EM.stucco, 13.56, 3.20, -2.55, 0.24, 5.80, 7.20, true);
+if (window.HKCutaway && typeof window.HKCutaway.register === 'function') {
+  window.HKCutaway.register(eastOuterCutawayG, { group: 'exterior', zoneId: '02_east_shops', label: '二区书店北东外墙隔板' });
+}
 // 已按要求移除书店外墙红砖贴图，保留纯混凝土碎裂质感
 // 西墙（临街 x = 7.92）：1F 在 z=-3.72..-1.88 真开大橱窗，南端靠近弹坑直接锯齿状碎裂豁口+密集外露钢筋（与老楼断墙工艺一致！）
 box(eastBldg, EM.stucco, 7.92, 0.58, -3.52, 0.24, 0.54, 5.26, true);  // 1F 橱窗下矮墙（南端至 z=-0.89 处被炸碎！）
@@ -325,15 +339,16 @@ box(eastBldg, EM.stucco, 7.92, 1.54, -4.94, 0.24, 1.38, 2.44, true);  // 1F 橱�
     const dx = (i % 3 - 1) * 0.08;
     curve(eastBldg, M.rust, [[rx, ry, rz], [rx + dx * 0.5, ry + dy * 0.4, rz + dz * 0.55], [rx + dx, ry + dy, rz + dz]], 0.015, 6, 4);
   }
-  // 豁口下方散落的崩塌混凝土碎块与折断墙垛
-  for (const [rx, rz, sx, sy, sz, mat] of [
-    [7.62, 0.55, 0.42, 0.22, 0.36, M.broken],   [7.32, 0.92, 0.34, 0.16, 0.28, M.concrete],
-    [7.86, -0.15, 0.38, 0.20, 0.32, M.broken],  [7.48, 0.12, 0.28, 0.14, 0.24, M.slab],
-    [8.22, 0.72, 0.44, 0.24, 0.34, M.broken],   [8.58, 1.08, 0.32, 0.15, 0.26, M.concrete],
-    [7.95, 1.24, 0.36, 0.18, 0.28, M.broken],   [7.18, 0.42, 0.24, 0.12, 0.22, M.slab],
+  // 豁口下方散落的崩塌碎石堆（改用 HKProps.buildLandscapeRocks('rubbleStone') 贴地自然碎岩，彻底替代斜插地砖的裸 box 方块）
+  for (const [rx, rz, sc, ry, sd] of [
+    [7.66,  0.46, 0.44, 0.42, 241],
+    [7.52, -0.08, 0.36, 1.85, 242],
+    [8.12,  1.06, 0.40, 2.90, 243],
   ]) {
-    const rb = box(eastBldg, mat, rx, 0.09 + sy * 0.42, rz, sx, sy, sz, true);
-    rb.rotation.set(rx * 0.7, rz * 1.9, (rx + rz) * 0.5);
+    zone02Adopt(eastBldg, HKProps.buildLandscapeRocks(eastBldg, {
+      variant: 'rubbleStone', x: rx, y: 0.14, z: rz, ry,
+      scale: sc, seed: sd, weathering: 0.84, name: '豁口崩塌碎岩',
+    }));
   }
 })();
 box(eastBldg, EM.stucco, 7.92, 3.30, -4.02, 0.24, 2.16, 4.28, true);  // 2F 北段完好墙 z: -6.16..-1.88
@@ -345,12 +360,12 @@ const wWin = group(eastBldg, 7.92, 1.54, -2.80);
 wWin.rotation.y = -Math.PI / 2;
 completeWindow(wWin, 0, 0, 0, 1.82, 1.36, 1);
 
-// 木构焦糖色腰线横梁与招牌「純喫茶 ひかり」（腰梁静态盒已在上方 zone02RegisterShellBox 登记）
+// 木构焦糖色腰线横梁与招牌「古書 ほたる堂」（腰梁静态盒已在上方 zone02RegisterShellBox 登记）
 box(eastBldg, EM.trimWood, 10.75, 2.48, 0.95, 5.80, 0.14, 0.16);
-// [HKProps SSOT] 临街「純喫茶 ひかり」木构横匾与双鹅颈灯改由 buildRetroSignboard('cafeSign') 原版壁挂资产构建
+// [HKProps SSOT] 临街「古書 ほたる堂」木构横匾：启用废土损坏态 (weathering>=0.5) + 夜晚偶发接触不良微闪 + 坏灯端蓝白电火花
 zone02Adopt(eastBldg, HKProps.buildRetroSignboard(eastBldg, {
   variant: 'cafeSign', x: 7.80, y: 2.17, z: -0.65, ry: -Math.PI / 2,
-  seed: 298, weathering: 0.42, name: '純喫茶ひかり招牌',
+  seed: 298, weathering: 0.72, ambientFlicker: true, name: '古書ほたる堂招牌',
 }));
 
 // 步行天桥东端断口衔接（与原步行天桥 x=5.88, z=-5.45..-4.05, y=4.38 精准对齐！）
@@ -462,14 +477,14 @@ box(eastBldg, M.concrete, 12.90, 6.32, -6.12, 1.65, 0.28, 0.16, true);
   zone02Adopt(nwG, HKProps.buildPipesAndValves(nwG, { variant: 'wallMeterBox', x: 10.78, y: 1.62, z: -6.20, ry: Math.PI, seed: 206, weathering: 0.78 }));
   zone02Adopt(nwG, HKProps.buildAcOutdoorUnit(nwG,  { variant: 'wallBracket',  x: 13.02, y: 1.72, z: -6.20, ry: Math.PI, seed: 207, weathering: 0.85 }));
 
-  // 6) 零悬空攀墙藤蔓（改用统一资产库 buildWallVinesAndIvy 原版攀墙/转角藤蔓）
+  // 6) 零悬空零穿墙攀墙藤蔓（根部落地 y=0.14 贴人行道，东北角外贴 x=13.68 杜绝插入混凝土实墙）
   zone02Adopt(nwG, HKProps.buildWallVinesAndIvy(nwG, {
-    variant: 'wallClimber', x: 8.35, y: 0.32, z: -6.20, ry: Math.PI,
+    variant: 'wallClimber', x: 8.35, y: 0.14, z: -6.20, ry: Math.PI,
     scale: 0.78, seed: 73, weathering: 0.74, name: '北墙攀墙藤蔓',
   }));
   zone02Adopt(nwG, HKProps.buildWallVinesAndIvy(nwG, {
-    variant: 'cornerWrap', x: 13.28, y: 0.32, z: -6.20, ry: Math.PI,
-    scale: 0.62, seed: 89, weathering: 0.78, name: '空调支架转角攀藤',
+    variant: 'cornerWrap', x: 13.68, y: 0.14, z: -6.20, ry: Math.PI,
+    scale: 0.66, seed: 89, weathering: 0.78, name: '东北墙角外贴攀藤',
   }));
 })();
 box(eastBldg, M.concrete, 13.64, 6.32, -4.20, 0.16, 0.28, 4.00, true);
@@ -654,8 +669,8 @@ zone02Adopt(eastBldg, HKProps.buildWallVinesAndIvy(eastBldg, {
   scale: 0.92, seed: 147, weathering: 0.70, name: '书店西墙垂藤',
 }));
 zone02Adopt(eastBldg, HKProps.buildWallVinesAndIvy(eastBldg, {
-  variant: 'wallClimber', x: 13.68, y: 2.50, z: -2.30, ry: Math.PI / 2,
-  scale: 0.86, seed: 148, weathering: 0.76, name: '书店东墙攀藤',
+  variant: 'wallClimber', x: 13.68, y: 0.14, z: -2.30, ry: Math.PI / 2,
+  scale: 1.05, seed: 148, weathering: 0.76, name: '书店东墙落地攀藤',
 }));
 // 店内外低模蕨类迁移为 HKProps.buildGroundFlora 标准蕨类/苔藓
 for (const [idx, [fx, fy, fz, fs, fv]] of [
@@ -672,12 +687,13 @@ for (const [idx, [fx, fy, fz, fs, fv]] of [
 // 2B. [归位至 #2] 北东地下秘境 2：純喫茶&旧书店秘密地下室 (x: 7.95..13.55, z: -7.25..1.10)
 // ============================================================================
 const baseG = group(extRoot, 0, 0, 0, '书店与纯喫茶秘密地下室');
+const baseCutawayG = group(baseG, 0, 0, 0, '二区地下室围墙与顶板隔板');
 // 1) 顶板（留出楼梯后方活板门洞）、纵横深木顶梁与走线老管道
-box(baseG, M.cold, 10.18, -0.84, -3.05, 4.48, 0.24, 8.40, true);
-box(baseG, M.cold, 12.90, -0.84, -6.42, 1.30, 0.24, 1.68, true);
-box(baseG, M.cold, 12.90, -0.84, -1.74, 1.30, 0.24, 5.76, true);
-for (const bz of [-6.2, -4.0, -1.8, 0.4]) box(baseG, EM.darkWood, 10.75, -1.04, bz, 5.45, 0.20, 0.22, true);
-for (const bx of [9.45, 11.95]) box(baseG, EM.darkWood, bx, -1.04, -3.05, 0.20, 0.18, 8.20);
+box(baseCutawayG, M.cold, 10.18, -0.84, -3.05, 4.48, 0.24, 8.40, true);
+box(baseCutawayG, M.cold, 12.90, -0.84, -6.42, 1.30, 0.24, 1.68, true);
+box(baseCutawayG, M.cold, 12.90, -0.84, -1.74, 1.30, 0.24, 5.76, true);
+for (const bz of [-6.2, -4.0, -1.8, 0.4]) box(baseCutawayG, EM.darkWood, 10.75, -1.04, bz, 5.45, 0.20, 0.22, true);
+for (const bx of [9.45, 11.95]) box(baseCutawayG, EM.darkWood, bx, -1.04, -3.05, 0.20, 0.18, 8.20);
 cylinder(baseG, M.rust, [8.20, -1.20, -6.8], [8.20, -1.20, 0.9], 0.042, 6);
 cylinder(baseG, M.steel, [8.40, -1.20, -6.8], [8.40, -1.20, 0.9], 0.028, 6);
 
@@ -693,16 +709,19 @@ for (const [px, pz] of [[12.15, -5.05], [12.15, -3.35]]) {
   for (let i = 0; i < 4; i++) box(baseG, EM.trimWood, px, -4.19, pz - 0.36 + i * 0.24, 1.48, 0.05, 0.18);
 }
 
-// 3) 东/南/西三面围墙 + 半高核桃木护墙板（腰壁）+ 破砖/入侵树根/常春藤/蕨类与荧光小蘑菇
-box(baseG, EM.stucco, 13.52, -2.58, -3.05, 0.22, 3.32, 8.40, true);
-box(baseG, EM.stucco, 10.75, -2.58,  1.06, 5.65, 3.32, 0.22, true);
-box(baseG, M.concrete, 8.02, -2.58, -3.05, 0.22, 3.32, 8.40, true);
-box(baseG, EM.darkWood, 10.75, -3.62,  0.92, 5.38, 1.20, 0.06);
-box(baseG, EM.trimWood, 10.75, -3.01,  0.90, 5.42, 0.07, 0.09);
-box(baseG, EM.darkWood, 13.38, -3.62, -3.05, 0.06, 1.20, 8.15);
-box(baseG, EM.trimWood, 13.36, -3.01, -3.05, 0.09, 0.07, 8.18);
-box(baseG, EM.darkWood,  8.16, -3.62, -3.05, 0.06, 1.20, 8.15);
-box(baseG, EM.trimWood,  8.18, -3.01, -3.05, 0.09, 0.07, 8.18);
+// 3) 东/南/西三面围墙 + 半高核桃木护墙板（腰壁）纳入 HKCutaway 可一键隐藏查看地下室
+box(baseCutawayG, EM.stucco, 13.52, -2.58, -3.05, 0.22, 3.32, 8.40, true);
+box(baseCutawayG, EM.stucco, 10.75, -2.58,  1.06, 5.65, 3.32, 0.22, true);
+box(baseCutawayG, M.concrete, 8.02, -2.58, -3.05, 0.22, 3.32, 8.40, true);
+box(baseCutawayG, EM.darkWood, 10.75, -3.62,  0.92, 5.38, 1.20, 0.06);
+box(baseCutawayG, EM.trimWood, 10.75, -3.01,  0.90, 5.42, 0.07, 0.09);
+box(baseCutawayG, EM.darkWood, 13.38, -3.62, -3.05, 0.06, 1.20, 8.15);
+box(baseCutawayG, EM.trimWood, 13.36, -3.01, -3.05, 0.09, 0.07, 8.18);
+box(baseCutawayG, EM.darkWood,  8.16, -3.62, -3.05, 0.06, 1.20, 8.15);
+box(baseCutawayG, EM.trimWood,  8.18, -3.01, -3.05, 0.09, 0.07, 8.18);
+if (window.HKCutaway && typeof window.HKCutaway.register === 'function') {
+  window.HKCutaway.register(baseCutawayG, { group: 'basement', zoneId: '02_east_shops', label: '二区地下室围墙与顶板隔板' });
+}
 brickReveal(baseG, 8.16, -2.25, -5.55, 0.68, 0.92, Math.PI / 2);
 brickReveal(baseG, 8.16, -3.45, -4.15, 0.52, 0.65, Math.PI / 2);
 brickReveal(baseG, 10.25, -1.65, 0.92, 0.62, 0.48, Math.PI);
@@ -774,9 +793,9 @@ zone02Adopt(baseG, HKProps.buildCratesAndBoxes(baseG, { variant: 'cardboardBox',
 // 6) 西侧古书修复书房（HKProps 书架 + 带台虎钳双抽屉工作台 + 银行家绿罩台灯 + 真空管收音机 + 靠背木椅！）
 zone02Adopt(baseG, HKProps.buildShelvingAndStorage(baseG, { variant: 'bookshelf', x: 8.36, y: -4.22, z: -2.15, ry: Math.PI / 2, seed: 240, weathering: 0.60 }));
 const workBench = zone02Adopt(baseG, HKProps.buildTablesAndDesks(baseG, { variant: 'workBench', x: 9.75, y: -4.22, z: -4.55, ry: 0, seed: 241, weathering: 0.55 })).root;
-// 工作台桌面顶高度 y = -4.22 + 0.95 = -3.27，精准放置台灯与复古收音机（0 悬空！）
-zone02Adopt(baseG, HKProps.buildRetroAppliances(baseG, { variant: 'bankerLamp', x: 10.22, y: -3.27, z: -4.42, ry: -0.35, seed: 242, weathering: 0.25 }));
-zone02Adopt(baseG, HKProps.buildRetroAppliances(baseG, { variant: 'woodRadio',  x:  9.28, y: -3.27, z: -4.72, ry:  0.22, seed: 243, weathering: 0.35 }));
+// 工作台实测桌面顶面：H(0.84) + slabT/2(0.026) = 0.866 -> 世界 y = -4.22 + 0.866 = -3.354（收音机避让左侧蓝色台虎钳，0 悬空！）
+zone02Adopt(baseG, HKProps.buildRetroAppliances(baseG, { variant: 'bankerLamp', x: 10.22, y: -3.354, z: -4.46, ry: -0.35, seed: 242, weathering: 0.25 }));
+zone02Adopt(baseG, HKProps.buildRetroAppliances(baseG, { variant: 'woodRadio',  x:  9.48, y: -3.354, z: -4.64, ry:  0.22, seed: 243, weathering: 0.35 }));
 zone02Adopt(baseG, HKProps.buildSeating(baseG, { variant: 'woodChair', x: 9.75, y: -4.22, z: -3.72, ry: Math.PI + 0.22, seed: 244, weathering: 0.58 }));
 // 工作台旁散落旧课本堆（HKProps.buildCampusStationery 原版书本，逐层叠放）
 for (let i = 0; i < 3; i++) {
@@ -787,16 +806,109 @@ for (let i = 0; i < 3; i++) {
   }));
 }
 
-// 7) 双盏搪瓷绿罩吊灯（HKProps pendantLamp，贴地下室顶板 y=-0.96）+ 生物微光补光
+// 7) 双盏搪瓷绿罩吊灯（HKProps pendantLamp，贴地下室顶板 y=-0.96）+ 冷青生物微光主导照明（显式高优先级防 GPU 灯光池挤出）
 zone02Adopt(baseG, HKProps.buildRetroAppliances(baseG, { variant: 'pendantLamp', noWallSwitch: true, x:  9.75, y: -0.96, z: -4.45, ry: 0, seed: 245, weathering: 0.30 }));
 zone02Adopt(baseG, HKProps.buildRetroAppliances(baseG, { variant: 'pendantLamp', noWallSwitch: true, x: 11.95, y: -0.96, z: -3.65, ry: 0, seed: 246, weathering: 0.80 }));
-const basementLight = new T.PointLight(0x7ef5d8, 0.8, 10.5, 1.5);
-basementLight.position.set(9.1, -3.15, -4.85);
+const basementLight = new T.PointLight(0x62f0da, 1.45, 4.6, 2.0);
+basementLight.position.set(9.85, -2.85, -4.45);
+basementLight.userData = Object.assign(basementLight.userData || {}, { lightPriority: 3, lightProfile: 'bio_mushroom' });
 window.HKRuntime.zoneAssembly.registerZoneLight(baseG, basementLight, { zoneId: '02_east_shops' });
+// 北侧圆形涵管洞口内冷青水反光补光（半径收紧至 3.2m，只照亮洞口内石阶/酒桶，不穿透外墙）
+const basementCulvertGlow = new T.PointLight(0x50d8c8, 0.68, 3.2, 2.0);
+basementCulvertGlow.position.set(11.40, -2.45, -6.25);
+basementCulvertGlow.userData = Object.assign(basementCulvertGlow.userData || {}, { lightPriority: 2, lightProfile: 'bio_mushroom' });
+window.HKRuntime.zoneAssembly.registerZoneLight(baseG, basementCulvertGlow, { zoneId: '02_east_shops' });
 
-// 2C. 旧手写低模白鹭已彻底移除（高精 v3 白鹭由 core/wildlife/wildlife_engine.js 统一驱动）+ 书店破屋顶光束
-if (typeof lightShaft === 'function') {
-  lightShaft({ top: [9.0, 7.6, -2.5], low: [10.8, 2.55, -2.0], r: [0.16, 0.62], power: 0.34 }, 6);
+// 7B) 地下室独立水位淹没体（兼容单区预览；完整世界若由六区接管 __hkBasementWaterOwner 则自动隐藏防双层闪烁）
+(function buildZone02BasementFloodWater() {
+  const culFloorY = -2.95;
+  const z2FloodU = {
+    uTime: typeof clockUniform !== 'undefined' ? clockUniform : { value: 0 },
+    uNightK: typeof globalNightK !== 'undefined' ? globalNightK : { value: 0 },
+  };
+  const z2WaterMat = new T.ShaderMaterial({
+    transparent: true, depthWrite: false, side: T.DoubleSide,
+    uniforms: z2FloodU,
+    vertexShader: `varying vec3 vW; void main(){ vec4 wp = modelMatrix * vec4(position, 1.0); vW = wp.xyz; gl_Position = projectionMatrix * viewMatrix * wp; }`,
+    fragmentShader: `
+      uniform float uTime, uNightK;
+      varying vec3 vW;
+      void main() {
+        vec2 p = vW.xz;
+        float caustic = smoothstep(0.64, 0.88, sin(p.x * 2.5 + uTime * 1.1) * cos(p.y * 2.2 - uTime * 0.9) * 0.5 + 0.5);
+        vec3 baseCol = mix(vec3(0.20, 0.52, 0.58), vec3(0.08, 0.28, 0.34), uNightK);
+        vec3 glintCol = mix(vec3(0.76, 0.96, 0.94), vec3(0.30, 0.68, 0.76), uNightK);
+        vec3 col = mix(baseCol, glintCol, caustic * 0.26);
+        gl_FragColor = vec4(col, 0.62);
+      }
+    `,
+  });
+  const z2BasementWater = mesh(new T.PlaneGeometry(5.52, 8.20), z2WaterMat, baseG, false, false);
+  z2BasementWater.name = 'zone02_basement_water';
+  z2BasementWater.rotation.x = -Math.PI / 2;
+  z2BasementWater.position.set(10.75, -4.21, -3.15);
+  z2BasementWater.visible = false;
+  if (!window.__hkBasementWaterOwner) window.__hkBasementWaterOwner = '02_east_shops';
+  let _curZ2WaterY = -999;
+  const syncZ2BasementWater = () => {
+    if (window.__hkBasementWaterOwner && window.__hkBasementWaterOwner !== '02_east_shops') {
+      z2BasementWater.visible = false;
+      _curZ2WaterY = (typeof window.__hkBasementWaterY === 'number') ? window.__hkBasementWaterY : -999;
+      return;
+    }
+    let riverY = -2.15;
+    if (window.WorldState && typeof window.WorldState.waterY === 'number' && Number.isFinite(window.WorldState.waterY)) {
+      riverY = window.WorldState.waterY;
+    } else if (typeof window.__hkRiverWaterY === 'number' && Number.isFinite(window.__hkRiverWaterY)) {
+      riverY = window.__hkRiverWaterY;
+    } else if (typeof document !== 'undefined') {
+      const sl = document.getElementById('waterLevelSlider');
+      if (sl && Number.isFinite(parseFloat(sl.value))) riverY = parseFloat(sl.value);
+    }
+    const u = Math.max(0, Math.min(1, (riverY - culFloorY) / (-1.70 - culFloorY)));
+    const floodK = u * u * (3 - 2 * u);
+    const baseWaterY = -4.21 + (Math.min(riverY, -1.80) - (-4.21)) * floodK;
+    z2BasementWater.position.y = baseWaterY;
+    z2BasementWater.visible = floodK > 0.01;
+    _curZ2WaterY = floodK > 0.01 ? baseWaterY : -999;
+    window.__hkBasementWaterY = _curZ2WaterY;
+  };
+  syncZ2BasementWater();
+  const _z2WaterQuery = (wx, wz) => {
+    if (wx < 7.95 || wx > 13.55 || wz < -7.25 || wz > 1.10) return null;
+    const wy = (typeof window.__hkBasementWaterY === 'number') ? window.__hkBasementWaterY : _curZ2WaterY;
+    if (!(wy > -4.20)) return null;
+    return {
+      waterY: wy,
+      ceilingY: -1.08,
+      bounds: { minX: 8.28, maxX: 13.22, minZ: -6.92, maxZ: 0.78 },
+    };
+  };
+  if (window.HKRuntime && window.HKRuntime.waterField && typeof window.HKRuntime.waterField.registerZone === 'function') {
+    window.HKRuntime.waterField.registerZone('zone02_basement', _z2WaterQuery);
+  } else if (window.HKRuntime && window.HKRuntime.buoyancy && typeof window.HKRuntime.buoyancy.registerWaterVolume === 'function') {
+    window.HKRuntime.buoyancy.registerWaterVolume('zone02_basement', _z2WaterQuery);
+  }
+  if (typeof animators !== 'undefined' && Array.isArray(animators)) {
+    animators.push(syncZ2BasementWater);
+  }
+})();
+
+// 7C) 涵管洞口地下室浮动按钮已按要求移除，改由模块化工具栏统一开关「🧱 隐藏隔板」(HKCutaway / 快捷键 H) 透看全部室内与地下室
+
+// 2C. 全局光效引擎：纯 3D Shadow-Map 40步体积丁达尔（严格屋顶人字坡裁切，零2D假光片、零悬空、天空区 ΔRGB=0）
+if (window.HKLightingFX && typeof window.HKLightingFX.addVolumetricZone === 'function') {
+  window.HKLightingFX.addVolumetricZone({
+    id: 'zone02_bookstore_roof',
+    parent: effects,
+    bounds: { min: [8.05, 2.55, -5.98], max: [13.38, 6.96, -1.15] },
+    roofClip: { ridgeZ: -3.60, ridgeY: 6.96, slope: 0.328 },
+    density: 0.94,
+    striation: 0.55,
+    heightFalloff: 0.24,
+    power: 0.88,
+    angleWindow: { minElevDeg: 20, maxElevDeg: 70 },
+  });
 }
 
 // 2D. [从 06 区归位] 书店地下室精修北墙（涵管洞口）、掉落防水盖与3级潮湿石阶 (当 06 区共同加载时生效)
@@ -806,16 +918,20 @@ if (window.HikarizakaZoneAPI && typeof window.HikarizakaZoneAPI.onPostCoreReady 
     if (!WP) return;
     const culX = 11.40, culR = 0.625, culFloorY = -2.95, culCenterY = culFloorY + culR;
     const bnG = group(baseG, 0, 0, 0, '地下室北墙与涵管入口细节');
+    const bnWallCutawayG = group(bnG, 0, 0, 0, '二区地下室北侧涵管隔板');
     const wSh = new T.Shape();
     wSh.moveTo(7.95, -4.25); wSh.lineTo(13.55, -4.25);
     wSh.lineTo(13.55, -0.88); wSh.lineTo(7.95, -0.88); wSh.closePath();
     const hole = new T.Path(); hole.absarc(culX, culCenterY, culR, 0, TAU, true); wSh.holes.push(hole);
     const wGeo = new T.ExtrudeGeometry(wSh, { depth: 0.22, bevelEnabled: false, curveSegments: 24 });
-    const wMesh = mesh(wGeo, M.concrete, bnG, true, true);
+    const wMesh = mesh(wGeo, M.concrete, bnWallCutawayG, true, true);
     wMesh.position.set(0, 0, -7.36);
     outline(wMesh, lineInk, 28);
-    for (const px of [8.12, 10.05, 13.38]) box(bnG, M.slab, px, -2.56, -7.10, 0.26, 3.36, 0.16, true);
-    box(bnG, M.slab, 10.75, -1.00, -7.08, 5.56, 0.22, 0.18, true);
+    for (const px of [8.12, 10.05, 13.38]) box(bnWallCutawayG, M.slab, px, -2.56, -7.10, 0.26, 3.36, 0.16, true);
+    box(bnWallCutawayG, M.slab, 10.75, -1.00, -7.08, 5.56, 0.22, 0.18, true);
+    if (window.HKCutaway && typeof window.HKCutaway.register === 'function') {
+      window.HKCutaway.register(bnWallCutawayG, { group: 'basement', zoneId: '02_east_shops', label: '二区地下室北侧涵管隔板' });
+    }
     box(bnG, WP.stoneMoss, 9.10, -3.72, -7.12, 2.25, 1.05, 0.04);
     box(bnG, WP.stoneMoss, 12.82, -3.72, -7.12, 1.35, 1.05, 0.04);
     cylinder(bnG, WP.rustMetal, [8.15, -1.55, -7.05], [13.35, -1.55, -7.05], 0.048, 8);
@@ -852,4 +968,47 @@ if (window.HikarizakaZoneAPI && typeof window.HikarizakaZoneAPI.onPostCoreReady 
     }
   });
 }
+
+// ----------------------------------------------------------------------------
+// 2E. 二区克制版夜景生物荧光（0 PointLight：4 丛潮湿墙角幽蓝荧光菌菇 + 14 只慢飞萤火虫）
+// ----------------------------------------------------------------------------
+(function buildZone02NightBio() {
+  // 1F 深腹阴湿暗角与地下室梦幻幽蓝青绿荧光菌菇（朝室内定向宽角 SpotLight，3.8–4.5m 照亮半间屋子，外墙背面 0 漏光）
+  const z2InteriorBounds = { minX: 8.18, maxX: 13.32, minZ: -7.08, maxZ: 0.25 };
+  const bioSpots = [
+    { variant: 'cluster', x: 13.05, y:  0.34, z: -4.85, ry: -2.25, scale: 0.56, seed: 262, distance: 4.2, maxIntensity: 1.75, inwardDir: [-0.86, -0.34, 0.38], wallSafeBounds: z2InteriorBounds, name: '二区1F楼梯深腹阴湿墙角荧光菌菇' },
+    { variant: 'cluster', x:  8.26, y:  0.34, z: -5.20, ry:  0.72, scale: 0.52, seed: 263, distance: 4.0, maxIntensity: 1.65, inwardDir: [ 0.86, -0.34, 0.38], wallSafeBounds: z2InteriorBounds, name: '二区1F西北后墙深暗角荧光菌菇' },
+    { variant: 'cluster', x: 10.85, y: -4.22, z: -5.25, ry:  0.85, scale: 0.68, seed: 264, distance: 4.5, maxIntensity: 2.05, inwardDir: [ 0.00, -0.45, 0.89], wallSafeBounds: z2InteriorBounds, name: '二区地下室潮苔墙根荧光菌菇' },
+  ];
+  for (const s of bioSpots) {
+    zone02Adopt(eastBldg, HKProps.buildBioMushrooms(eastBldg, {
+      mode: 'bio', variant: s.variant,
+      x: s.x, y: s.y, z: s.z, ry: s.ry, scale: s.scale,
+      distance: s.distance, maxIntensity: s.maxIntensity, inwardDir: s.inwardDir,
+      wallSafeBounds: s.wallSafeBounds,
+      seed: s.seed, weathering: 0.64, name: s.name,
+    }));
+  }
+
+  // 14 只慢飞夏夜萤火虫（Class U 统一资产库 HKProps.buildFireflySwarm：集中于 1F/2F/3F 背月深室内暗角，2F/3F 仅靠萤火虫柔和勾勒）
+  const z2FfAnchors = [
+    [8.85, 1.45, -4.45, 0.08], [10.45, 1.65, -4.20, 0.00], [12.35, 1.55, -3.65, 0.16],
+    [9.40, 1.55, -2.55, 0.05], [11.50, 1.75, -2.80, 0.12],
+    [8.85, 3.25, -4.65, 0.08], [10.35, 3.35, -4.10, 0.05], [11.65, 3.15, -3.20, 0.18],
+    [9.25, 3.10, -2.45, 0.10], [12.55, 3.05, -2.85, 0.20],
+    [8.95, 5.05, -4.40, 0.05], [10.55, 5.15, -4.25, 0.12], [11.45, 4.95, -3.15, 0.15],
+    [9.65, 4.85, -2.65, 0.08],
+  ];
+  zone02Adopt(eastBldg, HKProps.buildFireflySwarm(eastBldg, {
+    variant: 'ruinCorner',
+    anchors: z2FfAnchors,
+    lightOffsets: [
+      [9.65, 3.25, -3.45, 1.00],
+      [9.85, 5.05, -3.65, 0.95],
+    ],
+    lightPriority: 2,
+    seed: 271,
+    name: '二区书店深室内夏夜萤火虫群',
+  }));
+})();
 })();

@@ -673,6 +673,11 @@
 
     root.userData.colliders = cbCols;
     HKP.snapToGround(root, 0);
+    if (typeof HKP.setBuoyancy === 'function') {
+      if (variant === 'woodCrate') HKP.setBuoyancy(root, { seed, buoyancyClass: 'hollow_float', draft: 0.14, bobAmp: 0.026, tiltAmp: 0.22, driftAmp: 0.10, freq: 1.42, maxRise: 2.35, height: 0.42, radius: 0.28 });
+      else if (variant === 'beerCrate') HKP.setBuoyancy(root, { seed, buoyancyClass: 'hollow_float', draft: 0.16, bobAmp: 0.022, tiltAmp: 0.20, driftAmp: 0.09, freq: 1.38, maxRise: 2.35, height: 0.38, radius: 0.26 });
+      else if (variant === 'cardboardBox') HKP.setBuoyancy(root, { seed, buoyancyClass: 'hollow_float', draft: 0.10, bobAmp: 0.030, tiltAmp: 0.26, driftAmp: 0.13, freq: 1.62, maxRise: 2.35, height: 0.36, radius: 0.24 });
+    }
     return HKP.finalizeProp(root, { frame: frameG, body: bodyG, lid: lidG, contents: contentsG }, 'containers_debris/cratesAndBoxes', seed, weathering);
   }
 
@@ -1639,15 +1644,27 @@
       const pose = (v === 'lyingFlat' || v === 'standingOpen')
         ? v
         : (opts.pose || ((Math.abs(Math.floor(seed)) % 2 === 0) ? 'lyingFlat' : 'standingOpen'));
-      return HKP.buildCoffeeBurlapSack(parent, Object.assign({}, opts, { variant: pose }));
+      const out = HKP.buildCoffeeBurlapSack(parent, Object.assign({}, opts, { variant: pose }));
+      if (out && out.root && typeof HKP.setBuoyancy === 'function') {
+        HKP.setBuoyancy(out.root, { seed, enabled: false, buoyancyClass: 'heavy_sink' });
+      }
+      return out;
     }
     if (v === 'standingBarrel') {
       const bv = (opts.hasSpigot === true) ? 'spigotBarrel'
         : (opts.hasSpigot === false) ? 'plainBarrel'
         : ((Math.abs(Math.floor(seed)) % 2 === 0) ? 'spigotBarrel' : 'plainBarrel');
-      return HKP.buildCellarOakBarrel(parent, Object.assign({}, opts, { variant: bv }));
+      const out = HKP.buildCellarOakBarrel(parent, Object.assign({}, opts, { variant: bv }));
+      if (out && out.root && typeof HKP.setBuoyancy === 'function') {
+        HKP.setBuoyancy(out.root, { seed, buoyancyClass: 'hollow_float', draft: 0.34, bobAmp: 0.026, tiltAmp: 0.24, driftAmp: 0.11, freq: 1.25, maxRise: 2.35, height: 0.80, radius: 0.34 });
+      }
+      return out;
     }
-    return HKP.buildCellarOakBarrel(parent, opts);
+    const out = HKP.buildCellarOakBarrel(parent, opts);
+    if (out && out.root && typeof HKP.setBuoyancy === 'function') {
+      HKP.setBuoyancy(out.root, { seed, buoyancyClass: 'hollow_float', draft: 0.32, bobAmp: 0.026, tiltAmp: 0.24, driftAmp: 0.11, freq: 1.25, maxRise: 2.35, height: 0.80, radius: 0.34 });
+    }
+    return out;
   };
 
   HKP.buildCleaningAndPaper = function buildCleaningAndPaper(parent, opts = {}) {
@@ -2304,6 +2321,9 @@
     }
     root.userData.colliders = cols;
     HKP.snapToGround(root, 0);
+    if (typeof HKP.setBuoyancy === 'function' && (variant === 'newspaper' || variant === 'paperWad' || variant === 'cardboardPile')) {
+      HKP.setBuoyancy(root, { seed, buoyancyClass: 'light_surface', draft: 0.014, bobAmp: 0.018, tiltAmp: 0.18, driftAmp: 0.14, freq: 1.72, maxRise: 2.35, height: 0.08, radius: 0.20 });
+    }
     return HKP.finalizeProp(root, { main: mainG, detail: detailG }, 'containers_debris/cleaningAndPaper', seed, weathering);
   }
 

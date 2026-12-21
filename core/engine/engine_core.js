@@ -77,6 +77,21 @@ camera.updateProjectionMatrix();
 camera.lookAt(initialTarget);
 
 const renderer = new T.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'high-performance' });
+window.__HK_SHADER_ERRORS = window.__HK_SHADER_ERRORS || [];
+if (renderer && renderer.debug) {
+  renderer.debug.checkShaderErrors = true;
+  renderer.debug.onShaderError = function (gl, program, vertexShader, fragmentShader) {
+    const vLog = (gl && vertexShader) ? (gl.getShaderInfoLog(vertexShader) || '') : '';
+    const fLog = (gl && fragmentShader) ? (gl.getShaderInfoLog(fragmentShader) || '') : '';
+    const pLog = (gl && program) ? (gl.getProgramInfoLog(program) || '') : '';
+    const msg = `[WebGLShaderError] ${[pLog, vLog, fLog].filter(Boolean).join(' | ').slice(0, 400)}`;
+    if (window.__HK_SHADER_ERRORS.length < 30) window.__HK_SHADER_ERRORS.push(msg);
+    if (Array.isArray(window.__HK_LOOP_ERRORS) && window.__HK_LOOP_ERRORS.length < 50) {
+      window.__HK_LOOP_ERRORS.push(msg);
+    }
+    console.error(msg);
+  };
+}
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.65));
 renderer.setClearColor(0x000000, 0);
 renderer.outputColorSpace = T.SRGBColorSpace;
@@ -84,7 +99,8 @@ renderer.toneMapping = T.NeutralToneMapping;
 renderer.toneMappingExposure = 1.04;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = T.PCFShadowMap;
-renderer.shadowMap.autoUpdate = _isStudioStage;
+// Class Q: 始终开启 shadowMap.autoUpdate，保证动态小动物/摇曳植被与连续日光矩阵逐帧原子同步，杜绝冻结跳闪
+renderer.shadowMap.autoUpdate = true;
 renderer.domElement.setAttribute('aria-label', viewport.getAttribute('aria-label'));
 renderer.domElement.setAttribute('role', 'img');
 viewport.appendChild(renderer.domElement);
@@ -139,6 +155,7 @@ function applyHKSnowV2Shader(shader, isFoliage = false, extraFragCommon = '', ex
   shader.uniforms.uSnowCover = globalSnowUniform;
   shader.uniforms.uWetness = globalWeatherUniforms.uWetness;
   shader.uniforms.uSnowParams = isFoliage ? HK_SNOW_FOLIAGE_PARAMS : HK_SNOW_SOLID_PARAMS;
+  shader.uniforms.uNightMix = globalWeatherUniforms.uNightMix;
   if (!shader.vertexShader.includes('varying vec3 vWorldPos;')) {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWorldNorm;\nvarying vec3 vWorldPos;')
@@ -156,24 +173,21 @@ vec4 hkWp = vec4(transformed, 1.0);
 vWorldPos = (modelMatrix * hkWp).xyz;`);
   }
   if (!shader.fragmentShader.includes('float hkSnowNoise')) {
+    const _declSnow  = shader.fragmentShader.includes('uniform float uSnowCover;') ? '' : 'uniform float uSnowCover;\n';
+    const _declWet   = shader.fragmentShader.includes('uniform float uWetness;') ? '' : 'uniform float uWetness;\n';
+    const _declPar   = shader.fragmentShader.includes('uniform vec3 uSnowParams;') ? '' : 'uniform vec3 uSnowParams;\n';
+    const _declNight = (shader.fragmentShader.includes('uniform float uNightMix;') || (extraFragCommon && extraFragCommon.includes('uniform float uNightMix;'))) ? '' : 'uniform float uNightMix;\n';
+    const _declWN    = shader.fragmentShader.includes('varying vec3 vWorldNorm;') ? '' : 'varying vec3 vWorldNorm;\n';
+    const _declWP    = shader.fragmentShader.includes('varying vec3 vWorldPos;') ? '' : 'varying vec3 vWorldPos;\n';
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
-uniform float uSnowCover;
-uniform float uWetness;
-uniform vec3 uSnowParams;
-varying vec3 vWorldNorm;
-varying vec3 vWorldPos;
-${extraFragCommon}
+${_declSnow}${_declWet}${_declPar}${_declNight}${_declWN}${_declWP}${extraFragCommon}
 float hkSnowNoise(vec3 p) {
   float n1 = sin(p.x * 4.6 + sin(p.z * 4.1 + p.y * 2.4)) * cos(p.z * 4.9 - cos(p.x * 3.8));
   float n2 = sin(p.x * 15.2 + p.z * 13.4 + p.y * 7.5) * cos(p.z * 14.8 - p.x * 12.6);
   return (n1 * 0.62 + n2 * 0.38) * 0.5 + 0.5;
 }
-float hkSnowSparkle(vec3 p) {
-  vec3 q = floor(p * 42.0);
-  float h = fract(sin(dot(q, vec3(127.1, 311.7, 74.7))) * 43758.5453);
-  return step(0.974, h);
-}`)
+`)
       .replace('#include <color_fragment>', `#include <color_fragment>
 ${extraColorChunk}
 float hkSnAmt = 0.0;
@@ -195,10 +209,6 @@ if (uSnowCover > 0.01) {
   outgoingLight *= mix(vec3(1.0), vec3(0.91, 0.97, 1.07), hkSnAmt * 0.62);
   float hkShadowBand = (1.0 - smoothstep(0.18, 0.72, hkLum)) * smoothstep(0.02, 0.22, hkLum);
   outgoingLight += vec3(0.032, 0.068, 0.145) * hkSnAmt * hkShadowBand;
-  if (uSnowCover > 0.15 && hkSnAmt > 0.45 && hkLum > 0.32) {
-    float hkGlint = hkSnowSparkle(vWorldPos) * smoothstep(0.32, 0.85, hkLum);
-    outgoingLight += vec3(0.20, 0.29, 0.42) * hkGlint * hkSnAmt * uSnowCover;
-  }
 }
 #include <opaque_fragment>`);
   }
@@ -206,13 +216,16 @@ if (uSnowCover > 0.01) {
 sun.shadow.mapSize.set(2048, 2048);
 sun.shadow.normalBias = .045;
 sun.shadow.bias = -.00013;
-sun.shadow.radius = 2;
+sun.shadow.radius = 1.2;
 sun.castShadow = true;
-const sky = new T.HemisphereLight(0xeffdff, 0x89aba3, 1.55);
-const bounce = new T.DirectionalLight(0xbceaf4, .55);
+const sky = new T.HemisphereLight(0xeffdff, 0x89aba3, 1.05);
+const bounce = new T.DirectionalLight(0xbceaf4, .32);
 bounce.position.set(9, 8, -7);
-const roomGlow = _isStudioStage ? null : new T.PointLight(0xffe2b0, 7.5, 5.5, 1.5);
-if (roomGlow) roomGlow.position.set(-.65, 2.05, -.15);
+const roomGlow = _isStudioStage ? null : new T.PointLight(0xffd494, 1.55, 4.2, 2.0);
+if (roomGlow) {
+  roomGlow.position.set(-.65, 2.05, -.15);
+  roomGlow.userData.lightPriority = 2;
+}
 scene.add(sky, sun, sun.target, bounce);
 if (roomGlow) scene.add(roomGlow);
 
@@ -229,7 +242,7 @@ if (_isStudioStage && typeof window.WorldState === 'undefined') {
   };
 }
 
-const toonRamp = new T.DataTexture(new Uint8Array([73, 99, 143, 189, 226, 255]), 6, 1, T.RedFormat);
+const toonRamp = new T.DataTexture(new Uint8Array([44, 78, 128, 180, 222, 255]), 6, 1, T.RedFormat);
 toonRamp.minFilter = toonRamp.magFilter = T.NearestFilter;
 toonRamp.needsUpdate = true;
 
@@ -279,28 +292,41 @@ function toon(color, options = {}) {
   const paintModeVal = _PAINT_MODE_ID[paint] || 0;
   const windAmpVal = Number(wind) || 0;
   const noSnowVal = noSnow ? 1.0 : 0.0;
+  material.userData.__toonOpts = { paint, wind: windAmpVal, side, noSnow: !!noSnow };
   material.customProgramCacheKey = () => 'paint_unified_v1';
   if (_tKey) _toonMatCache.set(_tKey, material);
   material.onBeforeCompile = (program) => {
     program.uniforms.uTime = clockUniform;
     program.uniforms.uSnowCover = snowCoverUniform;
     program.uniforms.uWetness = wetnessUniform;
+    program.uniforms.uNightMix = globalNightK;
+    program.uniforms.uRainLevel = globalWeatherUniforms.uRainLevel;
     program.uniforms.uPaintMode = { value: paintModeVal };
     program.uniforms.uWindAmp = { value: windAmpVal };
+    program.uniforms.uWindDir = globalWeatherUniforms.uWindDir;
+    program.uniforms.uWindStrength = globalWeatherUniforms.uWindStrength;
     program.uniforms.uNoSnow = { value: noSnowVal };
     program.uniforms.uUseWorldShelters = { value: USE_WORLD_SHELTERS };
     program.vertexShader = program.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vSite;\nvarying vec3 vWorldN;\nuniform float uTime;\nuniform float uWindAmp;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vSite;\nvarying vec3 vWorldN;\nuniform float uTime;\nuniform float uWindAmp;\nuniform vec2 uWindDir;\nuniform float uWindStrength;')
       .replace('#include <begin_vertex>', `
         #include <begin_vertex>
         vSite = (modelMatrix * vec4(transformed, 1.0)).xyz;
         vWorldN = normalize(mat3(modelMatrix) * objectNormal);
         if (uWindAmp > 0.0001) {
-          float sway = sin(uTime * .96 + vSite.x * .93 + vSite.z * .74)
-                     + .45 * sin(uTime * 1.56 + vSite.y * 1.16 - vSite.z * .79);
+          float wStr = 0.65 + max(0.0, uWindStrength) * 1.15;
+          float travel = dot(vSite.xz, uWindDir) * 0.62;
+          float branchHash = fract(sin(dot(floor(vSite * 1.35), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+          float fMul = 0.84 + branchHash * 0.32;
+          float pOff = branchHash * 6.28318;
+          float sway = sin(uTime * (.95 * fMul) - travel + pOff)
+                     + .42 * sin(uTime * (1.62 * fMul) - travel * 0.55 + vSite.y * 0.95);
+          float crossF = sin(uTime * (1.35 * fMul) + pOff * 1.3 + vSite.y * 1.1) * 0.24;
           float windWeight = uWindAmp > 0.04 ? smoothstep(6.4, 10.4, vSite.y) : smoothstep(0.0, .9, position.y + .16);
-          transformed.x += sway * uWindAmp * (.20 + .80 * windWeight);
-          transformed.z += sway * (uWindAmp * .53) * (.20 + .80 * windWeight);
+          float amp = uWindAmp * wStr * (.20 + .80 * windWeight);
+          vec2 wOff = uWindDir * (sway * amp) + vec2(-uWindDir.y, uWindDir.x) * (crossF * amp);
+          transformed.x += wOff.x;
+          transformed.z += wOff.y;
         }
       `);
     const unifiedTreatment = `
@@ -333,7 +359,7 @@ function toon(color, options = {}) {
       }
     `;
     const unifiedSnow = `
-      if (uNoSnow < 0.5) {
+      if (uNoSnow < 0.5 && (uSnowCover > 0.001 || uWetness > 0.001)) {
         float sAbove = smoothstep(-0.22, -0.02, vSite.y);
         float inOrigRoof = uUseWorldShelters * smoothstep(-5.75, -5.25, vSite.x) * (1.0 - smoothstep(0.95, 1.45, vSite.x))
                          * smoothstep(-5.85, -5.35, vSite.z) * (1.0 - smoothstep(0.55, 1.05, vSite.z))
@@ -358,30 +384,41 @@ function toon(color, options = {}) {
       }
     `;
     const unifiedFinish = `
-      if ((uPaintMode > 0.5 && uPaintMode < 3.5) || (uPaintMode > 5.5 && uPaintMode < 6.5)) {
-        vec3 projected = vec3(vSite.x + vSite.y*.41, 2.0, vSite.z - vSite.y*.50);
-        projected.xz += .08*vec2(sin(uTime*.76 + vSite.z), cos(uTime*.63 + vSite.x));
-        float leafPatch = paintNoise(projected*1.59) + .30*paintNoise(projected*5.7);
-        float underTree = 1.0-smoothstep(3.6, 7.5, length((vSite.xz-vec2(-1.45,-.4))*vec2(1.0,.77)));
-        float dapple = smoothstep(.72,.75,leafPatch) * underTree;
-        outgoingLight += diffuseColor.rgb * vec3(.25,.189,.078) * dapple * (1.0-smoothstep(6.4,8.0,vSite.y));
-        float bounceArea = exp(-.47 * dot(vSite.xz-vec2(-.8,-.92), vSite.xz-vec2(-.8,-.92)));
-        bounceArea *= smoothstep(.34,1.3,vSite.y)*(1.0-smoothstep(2.45,2.78,vSite.y));
-        float lace = waterLace(vSite.xz*1.86 + vec2(vSite.y * 1.25,-vSite.y*.61), uTime);
-        outgoingLight += vec3(.29,.54,.39) * bounceArea * (.052 + lace*.47);
+      if (uUseWorldShelters > 0.5 && ((uPaintMode > 0.5 && uPaintMode < 3.5) || (uPaintMode > 5.5 && uPaintMode < 6.5))) {
+        // 白昼阳光树影斑驳：仅在白天晴朗时显现，深夜与雨天严格衰减归零，彻底杜绝夜间建筑黄绿迷彩块！
+        float daySunK = clamp(1.0 - uNightMix * 1.15, 0.0, 1.0) * clamp(1.0 - uRainLevel * 0.75, 0.0, 1.0);
+        float underTree = 1.0 - smoothstep(3.6, 7.5, length((vSite.xz - vec2(-1.45, -.4)) * vec2(1.0, .77)));
+        if (daySunK > 0.01 && underTree > 0.001 && vSite.y < 8.0) {
+          vec3 projected = vec3(vSite.x + vSite.y*.41, 2.0, vSite.z - vSite.y*.50);
+          projected.xz += .08*vec2(sin(uTime*.76 + vSite.z), cos(uTime*.63 + vSite.x));
+          float leafPatch = paintNoise(projected*1.59) + .30*paintNoise(projected*5.7);
+          float dapple = smoothstep(.72,.75,leafPatch) * underTree;
+          outgoingLight += diffuseColor.rgb * vec3(.25,.189,.078) * dapple * daySunK * (1.0-smoothstep(6.4,8.0,vSite.y));
+        }
+        vec2 hkBncD = vSite.xz - vec2(-.8, -.92);
+        float hkBncD2 = dot(hkBncD, hkBncD);
+        if (hkBncD2 < 10.0 && vSite.y > 0.34 && vSite.y < 2.78) {
+          float bounceArea = exp(-.47 * hkBncD2) * smoothstep(.34,1.3,vSite.y)*(1.0-smoothstep(2.45,2.78,vSite.y));
+          float lace = waterLace(vSite.xz*1.86 + vec2(vSite.y * 1.25,-vSite.y*.61), uTime);
+          outgoingLight += vec3(.29,.54,.39) * bounceArea * (.052 + lace*.47) * mix(1.0, 0.22, uNightMix);
+        }
       } else if (uPaintMode > 6.5) {
         float rim = pow(1.0-abs(dot(normalize(vViewPosition), normal)), 2.35);
         float translucent = (.65 + .35 * sin(vSite.x*2.4 + vSite.z*2.0));
-        outgoingLight += diffuseColor.rgb * vec3(.38,.47,.15) * (.10 + rim*.35) * translucent;
+        vec3 dayLeafRim = diffuseColor.rgb * vec3(.38,.47,.15) * (.10 + rim*.35) * translucent;
+        vec3 nightLeafRim = vec3(.07,.14,.26) * (0.04 + rim * 0.42) * translucent;
+        outgoingLight += mix(dayLeafRim, nightLeafRim, uNightMix);
       }
-      if (uNoSnow < 0.5 && uSnowCover > 0.15) {
-        float spH = grainHash(floor(vSite * 38.0));
-        float spGlint = smoothstep(0.965, 1.0, spH) * smoothstep(0.52, 0.82, vWorldN.y) * smoothstep(-0.20, 0.0, vSite.y);
-        outgoingLight += vec3(0.26, 0.34, 0.46) * spGlint * uSnowCover;
+      // 干净克制湿滑雨夜路面/地砖微反光（纯低频非周期积水掩膜 + 菲涅尔天光漫反射，绝不使用 sin*cos 棋盘格！）
+      if (uWetness > 0.02 && uSnowCover < 0.35 && vWorldN.y > 0.65 && (uPaintMode > 1.5 && uPaintMode < 3.5)) {
+        float wetF = pow(1.0 - clamp(abs(dot(normalize(vViewPosition), normalize(normal))), 0.0, 1.0), 2.8);
+        float puddleMask = smoothstep(0.36, 0.74, paintNoise(vSite * vec3(0.42, 0.08, 0.42) + 1.9));
+        vec3 skySheen = mix(vec3(0.28, 0.38, 0.48), vec3(0.14, 0.28, 0.50), uNightMix);
+        outgoingLight += skySheen * uWetness * (0.025 + wetF * (0.18 + 0.22 * uNightMix) * (0.35 + 0.65 * puddleMask));
       }
     `;
     program.fragmentShader = program.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldN;\nuniform float uSnowCover;\nuniform float uWetness;\nuniform float uPaintMode;\nuniform float uNoSnow;\nuniform float uUseWorldShelters;\n' + paintFunctions)
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldN;\nuniform float uSnowCover;\nuniform float uWetness;\nuniform float uNightMix;\nuniform float uRainLevel;\nuniform float uPaintMode;\nuniform float uNoSnow;\nuniform float uUseWorldShelters;\n' + paintFunctions)
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + unifiedTreatment + unifiedSnow)
       .replace('#include <opaque_fragment>', unifiedFinish + '\n#include <opaque_fragment>');
   };
@@ -427,6 +464,7 @@ const rockColors = [0x9ba291, 0xb5ab91, 0x778f83, 0xb4a388, 0xd1c09a, 0x667766].
 const lineInk = new T.LineBasicMaterial({ color: 0x384843, transparent: true, opacity: .36, depthWrite:false });
 const glassInk = new T.LineBasicMaterial({ color: 0xd3fff0, transparent: true, opacity: .63, depthWrite:false });
 const crackInk = new T.LineBasicMaterial({ color: 0x4b5950, transparent: true, opacity: .72, depthWrite:false });
+window.HKInkMaterials = { lineInk, glassInk, crackInk };
 
 const cube = new T.BoxGeometry(1, 1, 1);
 const pebbleShape = new T.IcosahedronGeometry(1, 0);
@@ -736,7 +774,7 @@ function imageTexture(width, height, draw) {
 }
 
 function plaque(parent, width, height, x, y, z, texture, transparent = false) {
-  const material = new T.MeshBasicMaterial({ map: texture, transparent, depthWrite: !transparent, side: T.DoubleSide, toneMapped: false });
+  const material = new T.MeshLambertMaterial({ map: texture, transparent, depthWrite: !transparent, side: T.DoubleSide });
   const plane = mesh(new T.PlaneGeometry(width, height), material, parent, false, false);
   plane.position.set(x, y, z);
   return plane;

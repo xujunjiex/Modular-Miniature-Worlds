@@ -4,3 +4,6 @@ __pycache__/
 Thumbs.db
 *.tmp
 *.log
+
+# regenerable handoff bundles (tools/pack_handoff.py)
+dist/handoff_*.zip

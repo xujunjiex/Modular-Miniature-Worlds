@@ -2006,15 +2006,23 @@ for (let i = 0; i < 16; i++) {
   lm.position.set(x, westTerrainY(x, z) + 5.8 - (i % 5) * 0.8, z);
   westAnim.ginkgoLeaves.push({ m: lm, bx: x, bz: z, phase: i * 1.3, spd: 0.45 + (i % 4) * 0.12 });
 }
-const westFireflyMat = new T.MeshBasicMaterial({ color: 0xffe484, transparent: true, opacity: 0.85 });
-for (let i = 0; i < 10; i++) {
-  const fm = mesh(new T.SphereGeometry(0.036, 6, 5), westFireflyMat, westDynamic, false, false);
-  const x = -17.5 + (i * 0.85) % 6.2, z = -5.5 + (i * 1.45) % 9.5;
-  fm.position.set(x, westTerrainY(x, z) + 0.9 + (i % 3) * 0.5, z);
-  westAnim.fireflies.push({ m: fm, bx: x, bz: z, by: fm.position.y, phase: i * 1.7 });
+// Class U 统一资产库：西山夏夜萤火虫群（粒子 + firefly_swarm 实光原子绑定）
+const westFfAnchors = [];
+for (let i = 0; i < 14; i++) {
+  const x = -17.5 + (i * 0.85) % 6.2;
+  const z = -5.5 + (i * 1.45) % 9.5;
+  westFfAnchors.push([x, westTerrainY(x, z) + 0.9 + (i % 3) * 0.5, z, 0.05]);
 }
+zone05Adopt(westDynamic, HKProps.buildFireflySwarm(westDynamic, {
+  variant: 'meadow',
+  anchors: westFfAnchors,
+  lightOffsets: [[-14.5, westTerrainY(-14.5, -1.2) + 1.35, -1.2, 0.95]],
+  lightPriority: 1,
+  seed: 551,
+  name: '西山里山夏夜萤火虫群',
+}));
 
-// [v3] 西山局部环境动画（风车/挂牌/铜铃/银杏叶/萤火虫/积水隧道小鱼）迁回本区，render_loop 不再保留重复 _stepWestAnim
+// [v3] 西山局部环境动画（风车/挂牌/铜铃/银杏叶/积水隧道小鱼）迁回本区，render_loop 不再保留重复 _stepWestAnim
 let _westAnimLastT = 0;
 animators.push((t) => {
   const dt = Math.min(0.05, Math.max(0.001, t - _westAnimLastT));
@@ -2034,7 +2042,6 @@ animators.push((t) => {
     westAnim.bellSwing = Math.max(0, westAnim.bellSwing - dt * 0.75);
     westAnim.bellGroup.rotation.x = Math.sin(t * 16) * 0.35 * westAnim.bellSwing;
   }
-  const isNight = (typeof TimeSystem !== 'undefined') && (TimeSystem.hour >= 18.5 || TimeSystem.hour <= 5.5);
   const isSnow = (typeof WeatherSystem !== 'undefined') && (WeatherSystem.current === 'snow' || WeatherSystem.current === 'snowAfter');
   for (const gl of westAnim.ginkgoLeaves) {
     gl.m.visible = !isSnow;
@@ -2045,14 +2052,6 @@ animators.push((t) => {
       const floorY = (typeof window.__westTerrainY === 'function') ? window.__westTerrainY(gl.m.position.x, gl.m.position.z) : 3.8;
       if (gl.m.position.y < floorY) gl.m.position.y = 8.4 + (gl.phase % 1.4);
     }
-  }
-  for (const ff of westAnim.fireflies) {
-    ff.m.visible = isNight && !isSnow;
-    if (ff.m.visible) ff.m.position.set(
-      ff.bx + Math.sin(t * 0.9 + ff.phase) * 0.55,
-      ff.by + Math.sin(t * 1.6 + ff.phase * 1.3) * 0.28,
-      ff.bz + Math.cos(t * 0.8 + ff.phase) * 0.55
-    );
   }
   for (const sf of westAnim.subFish) {
     sf.g.position.x = sf.bx + Math.sin(t * 0.65 + sf.phase) * 1.4;

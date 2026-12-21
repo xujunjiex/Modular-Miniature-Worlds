@@ -2412,14 +2412,41 @@ const EM = {
   //     接入全局「🌊 河道水位」：空桶/酒杯/酒瓶箱随水位淹没浮起漂离，退水后搁浅散落，需手动捡回原位！
   // ==========================================================================
 
+  // Texture memoization for procedural pack helpers (avoids regenerating hundreds of identical
+  // Canvas2D textures at boot and enables batchStatic() to merge repeated prop instances).
+  const _helperTexCache = new Map();
+  function _memoTex(tag, fn) {
+    return function memoizedHelperTex(seed, ...rest) {
+      const seedSlot = window.HIKARI_PROP_STUDIO_MODE ? (Number(seed) || 0) : ((Math.abs(Number(seed) || 0) | 0) % 2);
+      const key = `${tag}|${seedSlot}|${rest.join('|')}`;
+      if (_helperTexCache.has(key)) return _helperTexCache.get(key);
+      const tex = fn(seedSlot, ...rest);
+      if (_helperTexCache.size < 1024) _helperTexCache.set(key, tex);
+      return tex;
+    };
+  }
+
   HKP.buildMilkBottle = buildMilkBottle;
   HKP.buildCellarOakBarrel = buildCellarOakBarrel;
   HKP.buildCoffeeBurlapSack = buildCoffeeBurlapSack;
   window._HKPackHelpers = {
     _wbRng,
-    _psRng, _psMetalTex, _psSteelSlideTex, _psWoodTex, _psStoneTex, _psLeafyVine, _psBindColliders, _psTag,
-    _slRng, _slMetalTex, _slWoodTex, _slLacquerTex, _slStoneTex, _slLeafyVine, _slGlowSprite, _slBindColliders, _slTag,
-    _iwRng, _iwPlankTex, _iwMetalTex, _iwBindColliders, _iwTag,
+    _psRng,
+    _psMetalTex: _memoTex('psM', _psMetalTex),
+    _psSteelSlideTex: _memoTex('psS', _psSteelSlideTex),
+    _psWoodTex: _memoTex('psW', _psWoodTex),
+    _psStoneTex: _memoTex('psSt', _psStoneTex),
+    _psLeafyVine, _psBindColliders, _psTag,
+    _slRng,
+    _slMetalTex: _memoTex('slM', _slMetalTex),
+    _slWoodTex: _memoTex('slW', _slWoodTex),
+    _slLacquerTex: _memoTex('slL', _slLacquerTex),
+    _slStoneTex: _memoTex('slSt', _slStoneTex),
+    _slLeafyVine, _slGlowSprite, _slBindColliders, _slTag,
+    _iwRng,
+    _iwPlankTex: _memoTex('iwP', _iwPlankTex),
+    _iwMetalTex: _memoTex('iwM', _iwMetalTex),
+    _iwBindColliders, _iwTag,
     _aRng, _toonMat, buildMilkBottle,
     _createBarrelMeshRig, buildCellarOakBarrel, _COFFEE_ORIGINS, _createSculptedBurlapSack, buildCoffeeBurlapSack,
   };

@@ -180,8 +180,9 @@
   function _isSkippedNode(obj) {
     if (!obj) return true;
     if (obj.isSprite || obj.isPoints || obj.isLine || obj.isLineSegments) return true;
+    const allowTransHit = !!(obj.userData && obj.userData.allowTransparentRaycast) || !!_findRegisteredByObject(obj);
     const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
-    if (mat && mat.transparent && mat.depthWrite === false && (mat.opacity === undefined || mat.opacity < 0.25)) return true;
+    if (!allowTransHit && mat && mat.transparent && mat.depthWrite === false && (mat.opacity === undefined || mat.opacity < 0.25)) return true;
     let cur = obj;
     while (cur) {
       if (cur.visible === false) return true;
@@ -381,7 +382,9 @@
     }
     if (cls.kind === 'electronic') {
       const ctx = { hitObject, point: hit && hit.point };
-      return _invokeElectronic(cls.target, ctx, cls.root);
+      const ok = _invokeElectronic(cls.target, ctx, cls.root);
+      if (ok && window.__syncElectronicUI) { try { window.__syncElectronicUI(); } catch (_e) {} }
+      return ok;
     }
     if (cls.kind === 'registered') {
       const t = cls.target;
@@ -519,7 +522,7 @@
     if (!_downActive) return;
     _downActive = false;
     if (e.button !== 0) return;
-    if (window.__hkBinocularActive) return;
+    if (window.__hkBinocularActive || window.__HK_MODULAR_EDIT_ACTIVE) return;
     const dx = e.clientX - _downX, dy = e.clientY - _downY;
     if (dx * dx + dy * dy > 36) return; // drag, not a click
     const hit = _raycastAtClientXY(e.clientX, e.clientY, false);
@@ -531,7 +534,7 @@
   }
 
   function _onPointerMove(e) {
-    if (window.__hkBinocularActive) { _hideTip(); return; }
+    if (window.__hkBinocularActive || window.__HK_MODULAR_EDIT_ACTIVE) { _hideTip(); return; }
     if (_downActive && (Math.abs(e.clientX - _downX) > 6 || Math.abs(e.clientY - _downY) > 6)) {
       // dragging orbit: hide hover tooltip while moving camera
       _hideTip();

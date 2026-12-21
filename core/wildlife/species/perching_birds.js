@@ -757,9 +757,8 @@ var __sparrow_flock_exports = (function (ctx, scene, EnvState, animators, Studio
           sub: 'perched', timer: 2.2 + idx * 1.1, vy: 0, bounced: false, flyT: 0, waitDelay: 0,
           fallStart: V(),
           leaveT: 0, goneEp: false, leaveDelays: null, returnHold: 0, flapPh: idx * 2.13,
-          // 恶劣天气 / 入夜离场：三只朝各自略微不同的方向**飞出舞台**（8~10m 外、抬升 4m）。
-          // 旧版只飞 3.4m、升 1.7m，k>0.94 隐藏时人还在画面里 → 看着像「半路凭空消失」。
-          away: createDeparture({ dx: 7.6 + idx * 1.3, dy: 4.2, dz: -4.6 - idx * 1.5, outRate: 0.55, inRate: 0.45 }),
+          // 恶劣天气 / 入夜离场：三只朝各自略微不同的方向**彻底飞出默认正交视锥**（14.5~18m 外、抬升 6.4m，k=0.92~0.94 严格位于 |ndc|>1.15）。
+          away: createDeparture({ dx: 14.5 + idx * 1.8, dy: 6.4, dz: -8.6 - idx * 1.8, outRate: 0.48, inRate: 0.42 }),
           pose: { bY: 0, bRx: 0, bRz: 0, sx: 1, sy: 1, sz: 1, nRx: 0, hRx: 0, hRy: 0, hRz: 0, tRx: 0, wFold: 1, wFlap: 0, wWhip: 0 }
         }
       };
@@ -790,25 +789,27 @@ var __sparrow_flock_exports = (function (ctx, scene, EnvState, animators, Studio
     function triggerZapOne(targetIdx = 0) {
       const m = members[clamp(targetIdx, 0, members.length - 1)];
       if (!m || m.st.sub !== 'perched') return;
-      const p = m.sg.position; StudioVFX.spawnElectricSparks(p.x, p.y, p.z, 14);
-      m.st.action = 'zapped_fall'; m.st.sub = 'zapping'; m.st.clipT = 0; m.st.vy = 0.85 + Math.random() * 0.2; m.st.bounced = false;
-      showToast(`⚡ 电弧击中电线！第 ${targetIdx + 1} 号小麻雀炸翅坠地冒金星，同伴在旁淡定围观！`);
+      const p = m.sg.position; StudioVFX.spawnElectricSparks(p.x, p.y, p.z, 18);
+      m.st.action = 'zapped_fall'; m.st.sub = 'zapping'; m.st.clipT = 0; m.st.vy = 1.15 + Math.random() * 0.25; m.st.bounced = false;
+      showToast(`⚡ 电弧击中电线！第 ${targetIdx + 1} 号小麻雀炸翅坠地冒金星，其余同伴受惊四散飞起！`);
     }
-    function triggerScatterOne(targetIdx = 0) {
+    function triggerScatterOne(targetIdx = 0, delaySec = 0, silent = false) {
       const m = members[clamp(targetIdx, 0, members.length - 1)];
       if (!m || m.st.sub !== 'perched') return;
-      m.st.sub = 'flying'; m.st.flyT = 0; m.st.clipT = 0;
+      m.st.sub = 'flying'; m.st.flyT = -Math.max(0, Number(delaySec) || 0); m.st.clipT = 0;
       m.st.flyYaw = m.sg.rotation.y;   // 起飞那帧从**当前**朝向接上，别从 initYaw 硬跳过去
-      showToast(`第 ${targetIdx + 1} 号小麻雀受惊独自扑翅绕飞，另外两只留在电线上张望！`);
+      if (!silent) showToast(`第 ${targetIdx + 1} 号小麻雀受惊扑翅绕飞！`);
     }
     function triggerZapClosest(hitPt) {
-      let bestIdx = 0, bestD = 999;
+      let bestIdx = -1, bestD = 999;
       for (let i = 0; i < members.length; i++) {
         if (members[i].st.sub !== 'perched') continue;
         const d = hitPt ? members[i].sg.position.distanceTo(hitPt) : i;
         if (d < bestD) { bestD = d; bestIdx = i; }
       }
+      if (bestIdx < 0) return false;
       triggerZapOne(bestIdx);
+      return true;
     }
     let lastT = 0;
     animators.push((t) => {
@@ -856,7 +857,8 @@ var __sparrow_flock_exports = (function (ctx, scene, EnvState, animators, Studio
         // 第三参是速度闸门：每只的速率再抖 0.79~1.16 倍，同向飞行也不会像编队。
         if (canLeaveNow) st.away.update(dt, wantLeave, 0.82 + spDesync.freqK(i) * 0.30);
         const awayK = st.away.k;
-        if (canLeaveNow && (wantLeave || awayK > 0.02)) {
+        const farFromHome = sg.position.distanceTo(home) > 0.015;
+        if (canLeaveNow && (wantLeave || awayK > 0.02 || (st.sub === 'leaving' && farFromHome))) {
           if (st.sub !== 'leaving') { st.sub = 'leaving'; st.clipT = 0; }
           // 以**真实渲染朝向**为基准算闸门：惊吓绕飞分支只写 sg.rotation、不写 st.bodyYaw，
           // 不同步的话第一帧会误以为「已经朝着目标」，带着错朝向位移（审计里就是一帧倒飞）。
@@ -874,7 +876,7 @@ var __sparrow_flock_exports = (function (ctx, scene, EnvState, animators, Studio
             spGate = Math.max(0, Math.cos(HK.Face.wrapAngle(wantYaw - st.bodyYaw)));
             st.bodyYaw = HK.Face.turnYaw(st.bodyYaw, wantYaw, 8.0, dt);
           }
-          const stepLen = Math.min(distT, 4.2 * dt) * spGate;
+          const stepLen = Math.min(distT, 5.6 * dt) * spGate;
           sg.position.x += Math.sin(st.bodyYaw) * stepLen;
           sg.position.z += Math.cos(st.bodyYaw) * stepLen;
           sg.position.y = mix(sg.position.y, py, Math.min(1, dt * (wantLeave ? 14 : 3.2)));
@@ -915,10 +917,17 @@ var __sparrow_flock_exports = (function (ctx, scene, EnvState, animators, Studio
           // 离场/回场分支已经给出完整姿态与位移，这里不覆盖
         } else if (st.sub === 'zapping') {
           st.clipT += dt;
-          sg.position.copy(home); sg.rotation.set(0, st.bodyYaw, Math.sin(t * 55 + i) * 0.32);
-          wFold = 0.0; wFlap = 0.55; wWhip = 0.15;
-          avMode = { eye: 'squint', beakOpen: 0.32, suppressSaccade: true };
-          if (st.clipT >= 0.55) { st.sub = 'falling'; st.clipT = 0; }
+          // 触电瞬间立刻离线上弹抽搐 + 蓬毛炸翅（0.32s 后直接翻滚坠地，不再在电弧闪光期间钉死原地）
+          const joltY = 0.065 + Math.abs(Math.sin(t * 52 + i * 1.7)) * 0.065;
+          const joltX = Math.sin(t * 68 + i * 2.3) * 0.028;
+          const joltZ = Math.cos(t * 61 + i * 1.1) * 0.024;
+          sg.position.set(home.x + joltX, home.y + joltY, home.z + joltZ);
+          sg.rotation.set(-0.28 + Math.sin(t * 58) * 0.18, st.bodyYaw + Math.sin(t * 44) * 0.24, Math.sin(t * 64 + i) * 0.48);
+          sx = 1.24; sy = 1.22; sz = 1.24;
+          bRx = -0.32; hRz = Math.sin(t * 72) * 0.52; tRx = -0.42;
+          wFold = 0.0; wFlap = 0.72 + Math.sin(t * 62) * 0.24; wWhip = 0.28;
+          avMode = { eye: 'squint', beakOpen: 0.38, suppressSaccade: true };
+          if (st.clipT >= 0.32) { st.sub = 'falling'; st.clipT = 0; }
         } else if (st.sub === 'falling') {
           st.clipT += dt;
           m.dizzyRing.visible = false;
@@ -1222,6 +1231,13 @@ var __sparrow_flock_exports = (function (ctx, scene, EnvState, animators, Studio
         if (best >= 0) pickIdx = best;
       }
       triggerZapOne(pickIdx);
+      // 同一根通电架空线上的其余停线小麻雀错峰 0.05~0.14s 惊飞四散，杜绝留在火花里毫无反应
+      let scatterOrd = 0;
+      for (const k of cand) {
+        if (k === pickIdx) continue;
+        triggerScatterOne(k, 0.05 + scatterOrd * 0.07, true);
+        scatterOrd++;
+      }
       return pickIdx;
     }
     return {
@@ -1284,10 +1300,12 @@ var __hero_bird_exports = (function (ctx, scene, EnvState, animators, StudioVFX,
       goneEp: false, leaveDelay: 1.65, returnHold: 0, flapK: 1.0,
       // 恶劣天气 / 入夜也和三只同伴一样离场；比同伴（0/0.55/1.1s）再晚 1.65s 最后走。
       // 位移放大到 7m 外、抬升 3.9m：k>0.94 隐藏时已经飞出舞台，不会「半路消失」。
-      away: createDeparture({ dx: -7.0, dy: 3.9, dz: -5.2, outRate: 0.52, inRate: 0.45 }),
+      away: createDeparture({ dx: -13.5, dy: 6.2, dz: -9.2, outRate: 0.46, inRate: 0.42 }),
       pose: { bY: 0, bRx: 0, bRz: 0, sx: 1, sy: 1, sz: 1, nRx: 0, hRx: 0, hRy: 0, hRz: 0, tRx: 0, wFold: 1, wFlap: 0, wWhip: 0 }
     };
     function triggerHeroScare(isZap = false) {
+      // 正在执行躲电动作时不因连点或冒泡点击被重置回电线
+      if (st.scareT >= 0 && st.scareType === 'electric_dodge') return;
       st.scareT = 0; st.scareType = isZap ? 'electric_dodge' : 'scatter_fly'; st.sparked = false;
       st.flyYaw = bird.rotation.y;   // 起手从**当前**真实朝向接上，别从写死的 0.35 硬跳过去
       showToast(isZap ? '⚡ 主角大麻雀呆毛一竖预判电流，垂直急升灵巧躲过电击！' : '主角大麻雀振翅掠过街角，刹翼轻落回电线！');
@@ -1319,7 +1337,9 @@ var __hero_bird_exports = (function (ctx, scene, EnvState, animators, StudioVFX,
         || (!heroGone && heroCanLeave && st.returnHold > 0 && st.away.k > 0.02);
       if (heroCanLeave) st.away.update(dt, heroWantLeave, st.flapK);
       const heroAwayK = st.away.k;
-      const heroLeaving = heroCanLeave && (heroWantLeave || heroAwayK > 0.02);
+      const heroFarFromPt = bird.position.distanceTo(pt) > 0.015;
+      if (heroWantLeave || heroAwayK > 0.02) st.isLeaving = true;
+      const heroLeaving = heroCanLeave && (heroWantLeave || heroAwayK > 0.02 || (st.isLeaving && heroFarFromPt));
 
       if (heroLeaving) {
         // 同群体离场：惊吓分支只写 bird.rotation，这里先同步真实朝向再算闸门
@@ -1335,7 +1355,7 @@ var __hero_bird_exports = (function (ctx, scene, EnvState, animators, StudioVFX,
           st.bodyYaw = HK.Face.turnYaw(st.bodyYaw, wantYaw, 8.0, dt);
         }
         // 同群体离场：水平位移沿当前朝向（构造上不倒飞），竖直单独平滑收尾
-        const hStep = Math.min(distT, 4.2 * dt) * hGate;
+        const hStep = Math.min(distT, 5.6 * dt) * hGate;
         bird.position.x += Math.sin(st.bodyYaw) * hStep;
         bird.position.z += Math.cos(st.bodyYaw) * hStep;
         bird.position.y = mix(bird.position.y, py, Math.min(1, dt * (heroWantLeave ? 14 : 3.2)));
@@ -1345,11 +1365,12 @@ var __hero_bird_exports = (function (ctx, scene, EnvState, animators, StudioVFX,
         wFlap = -asymWing(bf / TAU, 0.35) * 0.80 + 0.06; wWhip = -asymWing(bf / TAU - 0.15, 0.35) * 0.34;
         avMode = { suppressSaccade: true };
         bird.visible = st.away.visible();
-        if (!heroWantLeave && heroAwayK <= 0.02 && bird.position.distanceTo(pt) < 0.012) {
+        if (!heroWantLeave && heroAwayK <= 0.02 && bird.position.distanceTo(pt) < 0.015) {
           // 同群体：吸附那一帧的朝向跟着吸附方向，下一帧再转回 0.35（否则会假报倒飞）
           const hdx = pt.x - bird.position.x, hdz = pt.z - bird.position.z;
           if (Math.hypot(hdx, hdz) > 0.002) { const hy = Math.atan2(hdx, hdz); st.bodyYaw = hy; bird.rotation.set(0.02, hy, 0); }
           bird.visible = true; bird.position.copy(pt);
+          st.isLeaving = false;
           st.leaveT = 0;
         }
       } else if (st.scareT >= 0) {

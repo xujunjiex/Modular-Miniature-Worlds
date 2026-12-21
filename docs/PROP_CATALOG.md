@@ -1,6 +1,6 @@
 # 光坂町静态公共资产速查目录（PROP_CATALOG）
 
-> 自动生成自 `core/props/manifest.json`（**12 包 / 66 族 / 201 变体**）。
+> 自动生成自 `core/props/manifest.json`（**12 包 / 73 族 / 219 变体**）。
 > **选型阶段只读本表，严禁全文读取 `core/props/*.js` 源码！** 仅在需要修改某包或新增损坏变体时，再打开对应的单个 `.js` 文件。
 > 通用调用：`const { root, parts } = HKProps.<fnName>(zoneRoot, { variant, x, y, z, ry, scale, seed, weathering });`
 > 使用某包资产后，必须在 `zones/<id>/zone.meta.json` 的 `propPacks` 中声明该包 ID。
@@ -37,6 +37,9 @@ _光坂町默认常驻画风基因：攀墙/悬垂藤蔓、地表草蕨灌木、
 | `heroTrees` | `buildHeroTrees` | `ground` | `ginkgo`, `pine`, `deadTree`, `sakura`, `autumnMaple` | 英雄树种（古银杏 / 苍松 / 枯死老树 / 老樱树 / 红枫） |
 | `riverbankProps` | `buildRiverbankProps` | `ground` | `driftwood`, `reedClump`, `susukiClump`, `wildRoseBush` | 水岸自然小件（漂流木 / 芦苇丛 / 芒草丛 / 野蔷薇灌木） |
 | `landscapeRocks` | `buildLandscapeRocks` | `ground` | `mossBoulder`, `landslideRock`, `rubbleStone` | 自然景观岩石（青苔巨石 / 塌方棱角巨岩） |
+| `aquaticFlora` | `buildAquaticFlora` | `water` | `lilyPadCluster`, `pondReeds` | 水坑睡莲与浅水草簇 |
+| `blossomVine` | `buildBlossomVine` | `wall` | `facadeBlossom`, `wireDrape`, `bridgeHang` | 高饱和花簇攀墙 / 电线垂藤 |
+| `wildflowerPatch` | `buildWildflowerPatch` | `ground` | `daisyPatch`, `pinkWildflower`, `goldWildflower`, `lushFern` | 昭和野花丛与饱满蕨簇（白雏菊 / 粉野花 / 金花 / 蕨类） |
 
 ## `street_municipal` — 市政街具包 (`core/props/street_municipal.js`)
 _室外道路高频标配：管状护栏、木钢长椅、铁丝网围栏、断电路灯/站牌/警示牌_
@@ -53,6 +56,9 @@ _室外道路高频标配：管状护栏、木钢长椅、铁丝网围栏、断�
 | `roadSurfaceProps` | `buildRoadSurfaceProps` | `ground` | `manholeRound`, `drainGrate` | 路面井盖与排水件 |
 | `trafficSignal` | `buildTrafficSignal` | `ground` | `standard` | 日式街角交通信号灯（精修版） |
 | `retroSignboard` | `buildRetroSignboard` | `ground` | `kissaNeon`, `kawamatsuriPoster`, `subwayPylon`, `busStop`, `cafeSign`, `storefront` | 主场景昭和招牌与站牌组（6 款原版） |
+| `newsKiosk` | `buildNewsKiosk` | `ground` | `overgrown`, `standard` | 昭和街角报刊亭（藤蔓吞没 / 标准） |
+| `concretePlanter` | `buildConcretePlanter` | `ground` | `longBox`, `narrowBox`, `wideBox` | 混凝土街边花坛（长条 / 窄长 / 宽长） |
+| `roadBollard` | `buildRoadBollard` | `ground` | `rustedPost`, `straightPost` | 路边警示防撞柱（倾斜锈蚀 / 直立） |
 
 ## `vehicles_mobility` — 载具与移动器械包 (`core/props/vehicles_mobility.js`)
 _昭和街角、商店街与工地高频载具：4 款通勤自行车、超市手推车/提篮、平板/独轮手推车_
@@ -62,6 +68,7 @@ _昭和街角、商店街与工地高频载具：4 款通勤自行车、超市�
 | `bicycle` | `buildBicycle` | `ground` | `mamachari`, `roadClassic`, `deliveryBike`, `kidsBike` | 昭和通勤旧自行车（4 款） |
 | `shoppingCart` | `buildShoppingCart` | `ground` | `cartStandard`, `handBasket`, `basketStack` | 超市金属手推车 / 手提篮 |
 | `handTruck` | `buildHandTruck` | `ground` | `flatCart`, `sackTruck`, `wheelbarrow` | 杂货 / 工地手推车（3 款） |
+| `vintageCar` | `buildVintageCar` | `ground` | `sedanBuried`, `sedanRust` | 昭和复古旧轿车（半埋生态车顶 / 锈蚀停放） |
 
 ## `interior_furnishings` — 室内家具与昭和旧物包 (`core/props/interior_furnishings.js`)
 _教室、喫茶店、和室与杂货店全套室内件：5 款桌案柜台、6 款椅凳沙发、5 款柜架、8 款断电昭和旧家电_

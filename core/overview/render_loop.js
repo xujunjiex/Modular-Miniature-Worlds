@@ -22,6 +22,64 @@ if (window.HKColliderRegistry && typeof window.HKColliderRegistry.syncScene === 
   try { window.HKColliderRegistry.syncScene((typeof scene !== 'undefined') ? scene : null); } catch (err) { console.error('[HKRenderLoop] collider sync error:', err); }
 }
 const _isStudioBoot = !!(window.HIKARI_STAGE_CONFIG && window.HIKARI_STAGE_CONFIG.kind === 'studio');
+// Local dev: snapshot every HKProps root's exact world Box3 BEFORE batchStatic merges static meshes away,
+// so Single-Zone Modular Asset Edit Mode can highlight & click-select every static AND interactive asset in 3D!
+if (!_isStudioBoot && window.HIKARI_LOCAL_DEV && typeof world !== 'undefined' && world && typeof T !== 'undefined' && T.Box3) {
+  try {
+    world.updateMatrixWorld(true);
+    const _propSnaps = [];
+    const _tmpBox = new T.Box3();
+    const _packLabelMap = new Map();
+    if (window.HKProps && typeof window.HKProps.listPacks === 'function') {
+      const _pks = window.HKProps.listPacks();
+      for (let pi = 0; pi < _pks.length; pi++) {
+        const pk = _pks[pi];
+        for (let ii = 0; ii < (pk.items || []).length; ii++) {
+          const it = pk.items[ii];
+          _packLabelMap.set(`${pk.id}/${it.id}`, { label: it.label || it.id, packLabel: pk.label || pk.id });
+        }
+      }
+    }
+    const _walkSnap = (node) => {
+      if (!node || node.visible === false) return;
+      const ud = node.userData || {};
+      const ps = ud.propSource;
+      if (ps && typeof ps === 'string' && ps.includes('/')) {
+        _tmpBox.setFromObject(node);
+        if (!_tmpBox.isEmpty()) {
+          const sx = _tmpBox.max.x - _tmpBox.min.x;
+          const sy = _tmpBox.max.y - _tmpBox.min.y;
+          const sz = _tmpBox.max.z - _tmpBox.min.z;
+          if (sx > 0.01 && sy > 0.01 && sz > 0.01 && sx < 45 && sz < 45) {
+            const parts = ps.split('/');
+            const info = _packLabelMap.get(ps);
+            _propSnaps.push({
+              idx: _propSnaps.length,
+              propSource: ps,
+              packId: parts[0],
+              propId: parts[1],
+              variant: ud.variant || ud.hkVariant || 'default',
+              label: (info && info.label) || ud.label || parts[1],
+              packLabel: (info && info.packLabel) || parts[0],
+              zoneId: ud.__hikariZoneId || null,
+              min: [+_tmpBox.min.x.toFixed(3), +_tmpBox.min.y.toFixed(3), +_tmpBox.min.z.toFixed(3)],
+              max: [+_tmpBox.max.x.toFixed(3), +_tmpBox.max.y.toFixed(3), +_tmpBox.max.z.toFixed(3)],
+            });
+          }
+        }
+        return; // do not descend into child meshes of an already captured prop root
+      }
+      const ch = node.children;
+      if (ch && ch.length) {
+        for (let i = 0; i < ch.length; i++) _walkSnap(ch[i]);
+      }
+    };
+    _walkSnap(world);
+    window.__HK_SCENE_PROP_INSTANCES = _propSnaps;
+  } catch (err) {
+    console.warn('[HKRenderLoop] prop instance snapshot warning:', err);
+  }
+}
 if (typeof batchStatic === 'function') {
   if (!_isStudioBoot && typeof world !== 'undefined' && world && world.children && world.children.length > 0) {
     batchStatic([world]);
@@ -29,10 +87,24 @@ if (typeof batchStatic === 'function') {
     batchStatic(staticRoots);
   }
 }
+// Pre-initialize the fixed GPU light pool BEFORE the very first renderer.render()
+// so Frame 1 compiles shaders with constant NUM_POINT_LIGHTS / NUM_SPOT_LIGHTS (zero recompile stalls!).
+if (!_isStudioBoot && window.HKLightBudgetGovernor && typeof window.HKLightBudgetGovernor.collectLocalLights === 'function' && typeof scene !== 'undefined') {
+  try { window.HKLightBudgetGovernor.collectLocalLights(scene); } catch (_e) {}
+}
 
 let dirty = true;
 let pixelRatio = 1;
 const _isStudioLoop = !!(window.HIKARI_STAGE_CONFIG && window.HIKARI_STAGE_CONFIG.kind === 'studio');
+const _isIntegratedGPU = (() => {
+  try {
+    const gl = renderer && typeof renderer.getContext === 'function' ? renderer.getContext() : null;
+    if (!gl) return false;
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    const ren = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : String(gl.getParameter(gl.RENDERER) || '');
+    return /Intel|UHD|Iris|HD Graphics|SwiftShader|llvmpipe|Software/i.test(ren);
+  } catch (_e) { return false; }
+})();
 
 function resize() {
   if (_isStudioLoop && typeof window.__hkStudioResize === 'function') {
@@ -56,7 +128,9 @@ function resize() {
     camera.bottom = -visible * .5;
   }
   camera.updateProjectionMatrix();
-  pixelRatio = Math.min(window.devicePixelRatio || 1, _isStudioLoop ? 1.75 : 1.25, Math.sqrt((_isStudioLoop ? 3100000 : 1850000) / (width * height)));
+  const maxDpr = _isStudioLoop ? (_isIntegratedGPU ? 1.35 : 1.75) : (_isIntegratedGPU ? 1.0 : 1.25);
+  const pxBudget = _isStudioLoop ? (_isIntegratedGPU ? 2200000 : 3100000) : (_isIntegratedGPU ? 1350000 : 1850000);
+  pixelRatio = Math.min(window.devicePixelRatio || 1, maxDpr, Math.sqrt(pxBudget / (width * height)));
   renderer.setPixelRatio(pixelRatio);
   renderer.setSize(width, height, false);
   dirty = true;
@@ -138,7 +212,7 @@ function _publishEnvironmentSnapshot(elapsed) {
   const snap = {
     time: elapsed,
     windStrength: (ws && ws.windStrength != null) ? ws.windStrength : 0.15,
-    windDir: (wu && wu.uWindDir && wu.uWindDir.value) ? { x: wu.uWindDir.value.x, y: wu.uWindDir.value.y } : { x: 0.92, y: 0.39 },
+    windDir: (ws && ws.windDir) ? { x: ws.windDir.x, y: ws.windDir.y } : ((wu && wu.uWindDir && wu.uWindDir.value) ? { x: wu.uWindDir.value.x, y: wu.uWindDir.value.y } : { x: 0.92, y: 0.39 }),
     rainLevel: (ws && ws.rainLevel != null) ? ws.rainLevel : 0.0,
     wetness: (ws && ws.wetness != null) ? ws.wetness : (typeof wetnessUniform !== 'undefined' && wetnessUniform ? wetnessUniform.value : 0.0),
     snowCover: (ws && ws.snowDepth != null) ? ws.snowDepth : (typeof snowCoverUniform !== 'undefined' && snowCoverUniform ? snowCoverUniform.value : 0.0),
@@ -184,44 +258,68 @@ function frame(now) {
     try { studioNeedsRender = !!window.__hkStudioTick(now); } catch (err) { console.error('[HKRenderLoop] studio tick error:', err); }
   }
 
-  const shouldRender = _isStudioLoop ? true : (dirty || moved || !still);
+  const _tsLoop = (typeof TimeSystem !== 'undefined' && TimeSystem) || window.TimeSystem || (window.Hikarizaka && window.Hikarizaka.TimeSystem);
+  const _timeFastFwd = !!(_tsLoop && _tsLoop.isFastForwarding);
+  const shouldRender = _isStudioLoop ? true : (dirty || moved || _timeFastFwd || !still);
   if (shouldRender && (now - lastRender > (_isStudioLoop ? 0 : (moved ? 11 : 25)))) {
     window.__HIKARI_FRAME_ID = (window.__HIKARI_FRAME_ID || 0) + 1;
     const _rawFrameDt = lastRender > 0 ? Math.max(0.001, (now - lastRender) * 0.001) : 0.016;
     const _interactDt = Math.min(0.35, _rawFrameDt);
     const frameDt = Math.min(0.05, _rawFrameDt);
-    const elapsed = still ? 3.85 : (now - started) / 1000;
+    const _paused = !!window.__HK_MODULAR_EDIT_PAUSED;
+    const elapsed = (still || _paused) ? (_lastElapsed || 3.85) : (now - started) / 1000;
     _lastElapsed = elapsed;
     if (typeof clockUniform !== 'undefined' && clockUniform) clockUniform.value = elapsed;
 
-    // ---- world environment (time -> lighting, weather -> state targets) ----
-    if (!_isStudioLoop) {
-      if (typeof TimeSystem !== 'undefined' && TimeSystem && typeof TimeSystem.tick === 'function') {
-        try { TimeSystem.tick(frameDt); } catch (err) { console.error('[HKRenderLoop] TimeSystem error:', err); }
+    const _recordLoopError = (tag, err) => {
+      console.error(`[HKRenderLoop] ${tag} error:`, err);
+      if (!Array.isArray(window.__HK_LOOP_ERRORS)) window.__HK_LOOP_ERRORS = [];
+      if (window.__HK_LOOP_ERRORS.length < 50) {
+        window.__HK_LOOP_ERRORS.push(`${tag}: ${err && err.message ? err.message : String(err)}`);
       }
-      if (typeof WeatherSystem !== 'undefined' && WeatherSystem && typeof WeatherSystem.tick === 'function') {
-        try { WeatherSystem.tick(frameDt, elapsed); } catch (err) { console.error('[HKRenderLoop] WeatherSystem error:', err); }
+    };
+
+    // ---- world environment (time -> lighting, weather -> state targets) ----
+    if (!_isStudioLoop && !_paused) {
+      const _TS = (typeof TimeSystem !== 'undefined' && TimeSystem) || window.TimeSystem || (window.Hikarizaka && window.Hikarizaka.TimeSystem);
+      const _WS = (typeof WeatherSystem !== 'undefined' && WeatherSystem) || window.WeatherSystem || (window.Hikarizaka && window.Hikarizaka.WeatherSystem);
+      if (_TS && typeof _TS.tick === 'function') {
+        try { _TS.tick(frameDt); } catch (err) { _recordLoopError('TimeSystem', err); }
+      }
+      if (_WS && typeof _WS.tick === 'function') {
+        try { _WS.tick(frameDt, elapsed); } catch (err) { _recordLoopError('WeatherSystem', err); }
       }
     }
     _publishEnvironmentSnapshot(elapsed);
 
     // ---- prop lifecycle / interactions / colliders / animators ----
-    if (RT && RT.lifecycle && typeof RT.lifecycle.tickUpdaters === 'function') {
-      const playerPos = (typeof controls !== 'undefined' && controls && controls.target)
-        ? { x: controls.target.x, y: controls.target.y, z: controls.target.z }
-        : null;
-      try { RT.lifecycle.tickUpdaters(frameDt, { elapsed, still: false, playerPos }); } catch (err) { console.error('[HKRenderLoop] lifecycle tick error:', err); }
-    }
-    if (RT && RT.overviewInteract && typeof RT.overviewInteract.tick === 'function') {
-      try { RT.overviewInteract.tick(_interactDt); } catch (err) { console.error('[HKRenderLoop] overviewInteract tick error:', err); }
+    if (!_paused) {
+      if (RT && RT.lifecycle && typeof RT.lifecycle.tickUpdaters === 'function') {
+        const playerPos = (typeof controls !== 'undefined' && controls && controls.target)
+          ? { x: controls.target.x, y: controls.target.y, z: controls.target.z }
+          : null;
+        try { RT.lifecycle.tickUpdaters(frameDt, { elapsed, still: false, playerPos }); } catch (err) { _recordLoopError('lifecycle', err); }
+      }
+      if (RT && RT.overviewInteract && typeof RT.overviewInteract.tick === 'function') {
+        try { RT.overviewInteract.tick(_interactDt); } catch (err) { _recordLoopError('overviewInteract', err); }
+      }
+      if (typeof animators !== 'undefined' && Array.isArray(animators)) {
+        for (let ai = 0; ai < animators.length; ai++) {
+          try { animators[ai](elapsed); } catch (err) { _recordLoopError(`animator[${ai}]`, err); }
+        }
+      }
+      if (RT && RT.buoyancy && typeof RT.buoyancy.tick === 'function') {
+        try { RT.buoyancy.tick(elapsed); } catch (err) { _recordLoopError('buoyancy', err); }
+      }
+      if (window.HKLightingFX && typeof window.HKLightingFX.tick === 'function') {
+        try { window.HKLightingFX.tick(frameDt, elapsed); } catch (err) { _recordLoopError('HKLightingFX', err); }
+      }
     }
     if (RT && RT.colliderRegistry && typeof RT.colliderRegistry.tick === 'function') {
-      try { RT.colliderRegistry.tick(frameDt); } catch (err) { console.error('[HKRenderLoop] colliderRegistry tick error:', err); }
+      try { RT.colliderRegistry.tick(frameDt); } catch (err) { _recordLoopError('colliderRegistry', err); }
     }
-    if (typeof animators !== 'undefined' && Array.isArray(animators)) {
-      for (let ai = 0; ai < animators.length; ai++) {
-        try { animators[ai](elapsed); } catch (_e) {}
-      }
+    if (window.HKModularEdit && typeof window.HKModularEdit.tick === 'function') {
+      try { window.HKModularEdit.tick(now * 0.001); } catch (_e) {}
     }
     if (typeof viewScale !== 'undefined' && viewScale && viewScale.value != null) {
       const vh = (typeof viewport !== 'undefined' && viewport) ? viewport.clientHeight : 400;

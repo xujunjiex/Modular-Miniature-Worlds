@@ -87,10 +87,17 @@
 
   function _setColorValue(target, input) {
     if (!target || input == null) return;
+    if (typeof input === 'number' && Number.isFinite(input)) {
+      if (typeof target.setHex === 'function') { target.setHex(input); return; }
+      if (typeof target.set === 'function') { target.set(input); return; }
+    }
+    if (typeof input === 'object' && input.isColor && typeof target.copy === 'function') {
+      target.copy(input);
+      return;
+    }
     const rgb = _colorRGB(input);
     if (!rgb) return;
     if (typeof target.setRGB === 'function') target.setRGB(rgb.r, rgb.g, rgb.b);
-    else if (typeof target.set === 'function' && typeof input === 'number') target.set(input);
     else if (typeof target.copy === 'function' && input && typeof input === 'object' && typeof input.r === 'number') target.copy(input);
   }
 
@@ -241,4 +248,149 @@
     getState,
     getPublishCount,
   };
+
+  // Global modular cutaway / partition hider (window.HKCutaway / HKRuntime.cutaway)
+  // Registered exterior walls, basement culvert slabs, or ceiling baffles are marked
+  // userData.noBatch = true so batchStatic never merges them away, allowing instant
+  // one-click / hotkey ('H') interior inspection in modular dev mode.
+  const _cutawayEntries = [];
+  const _cutawayListeners = new Set();
+  let _cutawayHidden = false;
+
+  function _markNoBatchRecursive(obj, id) {
+    if (!obj || typeof obj !== 'object') return;
+    obj.userData = obj.userData || {};
+    obj.userData.noBatch = true;
+    obj.userData.hkCutawayId = id;
+    if (typeof obj.traverse === 'function') {
+      obj.traverse(function (child) {
+        if (!child) return;
+        child.userData = child.userData || {};
+        child.userData.noBatch = true;
+        child.userData.hkCutawayId = id;
+      });
+    }
+  }
+
+  function _applyVisibilityRecursive(obj, visible) {
+    if (!obj || typeof obj !== 'object') return;
+    obj.visible = visible;
+    if (typeof obj.traverse === 'function') {
+      obj.traverse(function (child) {
+        if (!child) return;
+        child.visible = visible;
+        child.userData = child.userData || {};
+        child.userData.noBatch = true;
+      });
+    }
+  }
+
+  function _refreshCutawayRender() {
+    try {
+      if (global.world && typeof global.world.updateMatrixWorld === 'function') {
+        global.world.updateMatrixWorld(true);
+      }
+      if (global.renderer && global.renderer.shadowMap) {
+        global.renderer.shadowMap.needsUpdate = true;
+      }
+      if (typeof global.__markSceneDirty === 'function') {
+        global.__markSceneDirty();
+      }
+    } catch (_) {}
+  }
+
+  const HKCutaway = {
+    register(idOrObj, objOrMeta, maybeMeta) {
+      let key;
+      let objOrList;
+      let meta;
+      if (typeof idOrObj === 'string') {
+        key = idOrObj || ('cutaway_' + _cutawayEntries.length);
+        objOrList = objOrMeta;
+        meta = maybeMeta || {};
+      } else {
+        objOrList = idOrObj;
+        meta = (objOrMeta && typeof objOrMeta === 'object' && !objOrMeta.isObject3D && !Array.isArray(objOrMeta)) ? objOrMeta : {};
+        key = String((meta && (meta.id || meta.label)) || (objOrList && objOrList.name) || ('cutaway_' + _cutawayEntries.length));
+      }
+      const list = Array.isArray(objOrList) ? objOrList.filter(Boolean) : (objOrList ? [objOrList] : []);
+      if (!list.length) return null;
+      list.forEach(function (obj) {
+        _markNoBatchRecursive(obj, key);
+        _applyVisibilityRecursive(obj, !_cutawayHidden);
+      });
+      const existingIdx = _cutawayEntries.findIndex(function (e) { return e.id === key; });
+      const entry = {
+        id: key,
+        label: (meta && meta.label) || key,
+        group: (meta && meta.group) || 'exterior',
+        zone: (meta && (meta.zoneId || meta.zone)) || '',
+        objects: list,
+      };
+      if (existingIdx >= 0) {
+        _cutawayEntries[existingIdx] = entry;
+      } else {
+        _cutawayEntries.push(entry);
+      }
+      _cutawayListeners.forEach(function (fn) {
+        try { fn(_cutawayHidden, _cutawayEntries.length); } catch (_) {}
+      });
+      return entry;
+    },
+    setHidden(hidden) {
+      const next = !!hidden;
+      _cutawayHidden = next;
+      _cutawayEntries.forEach(function (entry) {
+        entry.objects.forEach(function (obj) {
+          if (obj) _applyVisibilityRecursive(obj, !next);
+        });
+      });
+      _refreshCutawayRender();
+      _cutawayListeners.forEach(function (fn) {
+        try { fn(_cutawayHidden, _cutawayEntries.length); } catch (_) {}
+      });
+      return _cutawayHidden;
+    },
+    toggle() {
+      return HKCutaway.setHidden(!_cutawayHidden);
+    },
+    isHidden() {
+      return _cutawayHidden;
+    },
+    getCount() {
+      return _cutawayEntries.length;
+    },
+    list() {
+      return _cutawayEntries.map(function (e) {
+        return { id: e.id, label: e.label, zone: e.zone, count: e.objects.length };
+      });
+    },
+    onChange(fn) {
+      if (typeof fn === 'function') _cutawayListeners.add(fn);
+      return function () { _cutawayListeners.delete(fn); };
+    },
+  };
+
+  HKRuntime.cutaway = HKCutaway;
+  global.HKCutaway = HKCutaway;
+
+  // Live-dev hot-bootstrap: if an already-running dev_server.py cached the old runtime_manifest
+  // before lighting_fx.js was added, synchronously load /core/engine/lighting_fx.js so Ctrl+Shift+R
+  // activates HKLightingFX immediately even without restarting dev_server.py.
+  if (
+    typeof window !== 'undefined' &&
+    !window.HKLightingFX &&
+    typeof XMLHttpRequest !== 'undefined' &&
+    window.location &&
+    /^https?:$/.test(window.location.protocol)
+  ) {
+    try {
+      const xhr = new XMLHttpRequest();
+      xhr.open('GET', '/core/engine/lighting_fx.js?hot=' + Date.now(), false);
+      xhr.send(null);
+      if (xhr.status >= 200 && xhr.status < 300 && xhr.responseText) {
+        (0, eval)(xhr.responseText);
+      }
+    } catch (_e) {}
+  }
 })(typeof window !== 'undefined' ? window : globalThis);

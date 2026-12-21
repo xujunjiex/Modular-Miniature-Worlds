@@ -93,7 +93,7 @@
       const g = gate === undefined ? 1 : gate;
       st.k = mix(st.k, want ? 1 : 0, Math.min(1, dt * (want ? outRate : inRate) * g));
       st.returning = !want && st.k > 0.02;
-      if (st.k > 0.94) st.hidden = true; else if (st.k < 0.10) st.hidden = false;
+      if (st.k > 0.94) st.hidden = true; else if (st.k < 0.92) st.hidden = false;
       return st.k;
     };
     st.offset = (k) => [dx * k, dy * (0.6 * k + 0.4 * Math.sin(k * Math.PI * 0.5)), dz * k];
@@ -109,11 +109,68 @@
     return (typeof window.__riverStoneSurfaceY === 'function') ? window.__riverStoneSurfaceY(x, z, raw) : raw;
   };
 
-  // 洞穴蝾螈锚点（直接读取主场景地下溶洞湿石顶，旧手写蝾螈网格移除后改读显式锚点）
+  // 从各激活区的 zone.meta.json (wildlifeConfig) 动态聚合动物出生坐标、巡逻点、水域范围与静态障碍物
+  // （彻底解耦核心与区块坐标：修改任意区的 zone.meta.json 即可独立移动该区动物，无需碰 world_adapter.js）
+  function _collectZoneWildlifeConfig() {
+    const agg = { anchors: {}, ground: {}, air: {}, pond: null, obstacles: [] };
+    const ctxZones = (window.WORLD_CONTEXT && Array.isArray(window.WORLD_CONTEXT.zones)) ? window.WORLD_CONTEXT.zones : [];
+    const manZones = (window.HIKARI_WORLD_MANIFEST && Array.isArray(window.HIKARI_WORLD_MANIFEST.zones)) ? window.HIKARI_WORLD_MANIFEST.zones : [];
+    const allZones = ctxZones.length ? ctxZones : manZones;
+    const activeSet = (window.WORLD_CONTEXT && Array.isArray(window.WORLD_CONTEXT.activeZoneIds) && window.WORLD_CONTEXT.activeZoneIds.length)
+      ? new Set(window.WORLD_CONTEXT.activeZoneIds)
+      : null;
+
+    const applyCfg = (cfg, includeObstacles) => {
+      if (!cfg || typeof cfg !== 'object') return;
+      if (cfg.anchors && typeof cfg.anchors === 'object') {
+        for (const [k, v] of Object.entries(cfg.anchors)) {
+          if (v && typeof v === 'object') agg.anchors[k] = Object.assign({}, v);
+        }
+      }
+      if (cfg.ground && typeof cfg.ground === 'object') {
+        for (const [k, v] of Object.entries(cfg.ground)) {
+          if (v && typeof v === 'object') agg.ground[k] = Object.assign({}, v);
+        }
+      }
+      if (cfg.air && typeof cfg.air === 'object') {
+        for (const [k, v] of Object.entries(cfg.air)) {
+          if (v && typeof v === 'object') agg.air[k] = Object.assign({}, v);
+        }
+      }
+      if (cfg.pond && typeof cfg.pond === 'object') {
+        agg.pond = Object.assign({}, agg.pond || {}, cfg.pond);
+      }
+      if (includeObstacles && Array.isArray(cfg.obstacles)) {
+        for (let i = 0; i < cfg.obstacles.length; i++) {
+          const ob = cfg.obstacles[i];
+          if (ob && typeof ob.x === 'number' && typeof ob.z === 'number') agg.obstacles.push(ob);
+        }
+      }
+    };
+
+    // 先聚合全图区配置作为跨边界参考，再用当前激活区覆写并仅注入激活区的静态障碍物
+    for (let i = 0; i < allZones.length; i++) {
+      const z = allZones[i];
+      if (!z || !z.wildlifeConfig) continue;
+      if (!activeSet || !activeSet.has(z.id)) applyCfg(z.wildlifeConfig, !activeSet);
+    }
+    if (activeSet) {
+      for (let i = 0; i < allZones.length; i++) {
+        const z = allZones[i];
+        if (!z || !z.wildlifeConfig || !activeSet.has(z.id)) continue;
+        applyCfg(z.wildlifeConfig, true);
+      }
+    }
+    return agg;
+  }
+  const _zoneWL = _collectZoneWildlifeConfig();
+
+  // 洞穴蝾螈锚点（优先读取运行时湿石顶锚点，其次读取所在区 zone.meta.json 的 wildlifeConfig）
+  const _cfgSala = _zoneWL.anchors['pond.salamander'];
   const caveSalaAnchor = window.__caveSalaAnchor;
   const salaPos = (caveSalaAnchor && Number.isFinite(caveSalaAnchor.x))
     ? [caveSalaAnchor.x, caveSalaAnchor.y, caveSalaAnchor.z]
-    : [-5.25, -4.009, -5.15];
+    : (_cfgSala ? [_cfgSala.x, _cfgSala.y, _cfgSala.z] : [0, 0, 0]);
 
   // 主场景真实地形高程查询（v3.6 统一动物与玩家地面物理高程，彻底杜绝室内/人行道陷地！）
   function groundYAt(x, z) {
@@ -159,31 +216,29 @@
   }
   globalThis.pondDepthAt = pondDepthAt;
 
-  // 北侧河道动态水体适配器（完整驱动绿头鸭、幼年小黄鸭、白鹭、鱼群、锦鲤、蜻蜓）
-  const POND_CX = 2.2, POND_CZ = -23.8;
-  const POND_SWIM = { rx: 5.4, rz: 3.1 };
-  // [v73] 全量注册西南街区 + 口袋公园静态障碍物，彻底杜绝三花猫/橘猫穿车、穿招牌、穿花坛、穿公园矮墙！
-  STATIC_OBSTACLES.push(
-    // 旧红车本体 + 车后废旧轮胎堆 (x: -5.65..-3.25, z: 4.15..5.80)
-    { x: -5.25, z: 4.95, r: 0.78 }, { x: -4.40, z: 5.00, r: 0.86 }, { x: -3.65, z: 5.05, r: 0.75 },
-    // 倒地「喫茶 KISSA」霓虹招牌 (x: -1.68, z: 3.96)
-    { x: -2.15, z: 3.92, r: 0.56 }, { x: -1.60, z: 3.96, r: 0.62 }, { x: -1.05, z: 4.02, r: 0.56 },
-    // 商店前花坛与红邮筒/路灯柱
-    { x:  0.25, z: 2.85, r: 0.85 }, { x: -0.95, z: 2.85, r: 0.55 }, { x: -6.45, z: 3.12, r: 0.55 },
-    // 昭和公用电话亭 (x: -6.15, z: 8.45)
-    { x: -6.15, z: 8.45, r: 0.78 },
-    // 西南口袋公园北侧矮围墙（仅留出中间破墙通道 x: -3.55..-0.55 供猫自然进出！）
-    { x: -6.30, z: 9.15, r: 0.55 }, { x: -5.45, z: 9.15, r: 0.55 }, { x: -4.60, z: 9.15, r: 0.55 }, { x: -3.95, z: 9.15, r: 0.45 },
-    { x: -0.15, z: 9.15, r: 0.52 }, { x:  0.70, z: 9.15, r: 0.55 }, { x:  1.55, z: 9.15, r: 0.55 }, { x:  2.40, z: 9.15, r: 0.55 },
-    // 西南口袋公园内全部设施：滑梯、沙坑、秋千架柱、完好长椅、侧翻长椅、倾倒路灯、枯死老树、倒塌残墙
-    { x: -5.30, z: 12.60, r: 0.78 }, { x: -4.35, z: 12.65, r: 0.78 }, { x: -3.45, z: 12.80, r: 0.65 },
-    { x: -2.20, z: 11.40, r: 1.48 },
-    { x: -0.68, z: 14.20, r: 0.55 }, { x:  1.95, z: 14.80, r: 0.55 },
-    { x:  1.20, z: 10.60, r: 0.65 }, { x: -3.15, z: 15.85, r: 0.82 },
-    { x: -5.95, z: 14.35, r: 0.55 }, { x: -4.85, z: 14.55, r: 0.55 }, { x: -4.15, z: 14.65, r: 0.48 },
-    { x: -5.55, z: 16.25, r: 0.92 }, { x: -6.65, z: 15.35, r: 0.75 }
-  );
-  // 统一把北岸河滩全部障碍物（42河石 + 5沙洲大石 + 枯木 + 6木桩 + 船/轮胎/路牌/桥墩/护岸墙）注入 HK.Collide
+  // 动态水体适配器（水域参数完全由所在区 zone.meta.json 的 wildlifeConfig.pond 驱动，零硬编码区坐标）
+  const _pondCfg = _zoneWL.pond || {};
+  const POND_CX = Number.isFinite(_pondCfg.cx) ? _pondCfg.cx : 0;
+  const POND_CZ = Number.isFinite(_pondCfg.cz) ? _pondCfg.cz : 0;
+  const POND_SWIM = _pondCfg.swim || { rx: 4.0, rz: 2.5 };
+  const POND_BED_Y = Number.isFinite(_pondCfg.bedY) ? _pondCfg.bedY : -3.65;
+  const POND_LAND_Y = Number.isFinite(_pondCfg.landY) ? _pondCfg.landY : 0.004;
+  const WATER_Z_MAX = Number.isFinite(_pondCfg.waterZMax) ? _pondCfg.waterZMax : 9999;
+  const RIVER_X = (_pondCfg.riverBounds && _pondCfg.riverBounds.x) || [POND_CX - 6, POND_CX + 6];
+  const RIVER_Z = (_pondCfg.riverBounds && _pondCfg.riverBounds.z) || [POND_CZ - 5, POND_CZ + 5];
+  const CLAMP_X = (_pondCfg.clampBounds && _pondCfg.clampBounds.x) || RIVER_X;
+  const CLAMP_Z = (_pondCfg.clampBounds && _pondCfg.clampBounds.z) || RIVER_Z;
+  const TARGET_X = (_pondCfg.waterTargetRange && _pondCfg.waterTargetRange.x) || [POND_CX - POND_SWIM.rx, POND_CX + POND_SWIM.rx];
+  const TARGET_Z = (_pondCfg.waterTargetRange && _pondCfg.waterTargetRange.z) || [POND_CZ - POND_SWIM.rz, POND_CZ + POND_SWIM.rz];
+  const LAND_SPOTS = Array.isArray(_pondCfg.landSpots) && _pondCfg.landSpots.length ? _pondCfg.landSpots : [[POND_CX, POND_CZ - POND_SWIM.rz]];
+  const DUCK_SPAWNS = Array.isArray(_pondCfg.duckSpawns) && _pondCfg.duckSpawns.length ? _pondCfg.duckSpawns : [[POND_CX, POND_CZ], [POND_CX - 0.8, POND_CZ - 0.5]];
+  const DUCK_SHORES = Array.isArray(_pondCfg.duckShores) && _pondCfg.duckShores.length ? _pondCfg.duckShores : LAND_SPOTS;
+  const DUCK_SLEEPS = Array.isArray(_pondCfg.duckSleeps) && _pondCfg.duckSleeps.length ? _pondCfg.duckSleeps : DUCK_SHORES;
+  const REED_PERCHES_CFG = Array.isArray(_pondCfg.reedPerches) ? _pondCfg.reedPerches : [];
+
+  // 注入当前激活区在 zone.meta.json (wildlifeConfig.obstacles) 中声明的静态障碍物
+  for (let i = 0; i < _zoneWL.obstacles.length; i++) STATIC_OBSTACLES.push(_zoneWL.obstacles[i]);
+  // 统一把北岸河滩全部障碍物注入 HK.Collide
   if (typeof HK !== 'undefined' && HK.Collide && typeof HK.Collide.registerBoxes === 'function') {
     if (Array.isArray(window.__northObstacles)) HK.Collide.registerBoxes(window.__northObstacles);
     // [Static Overview] Static authored boxes are synced to HK.Collide through the unified HKColliderRegistry
@@ -202,131 +257,117 @@
   };
   const water = {
     surfaceY: () => getNorthWaterY(),
-    bedY: () => -3.65,
+    bedY: () => POND_BED_Y,
     isLowWater: (x, z) => {
       if (typeof x === 'number' && typeof z === 'number') {
         return (getNorthWaterY() - groundYAt(x, z)) < 0.14;
       }
-      return (getNorthWaterY() - (-3.65)) <= 0.72;
+      return (getNorthWaterY() - POND_BED_Y) <= 0.72;
     },
     depthAt: (x, z) => getNorthWaterY() - groundYAt(x, z),
     hasDryShore: true,
     floatY: () => getNorthWaterY() - 0.025,
     landY: (x, z) => Math.max(getNorthWaterY() - 0.025, groundYAt(x, z) + 0.004),
-    isWater: (x, z) => (z <= -15.35) && (getNorthWaterY() - groundYAt(x, z) >= 0.14),
-    // [v63] 放宽西侧包络至 -14.80，支持鸭群夜晚游至西岸石阶旁缓坡草岸（图2 红圈1）安稳上岸入睡
+    isWater: (x, z) => (z <= WATER_Z_MAX) && (getNorthWaterY() - groundYAt(x, z) >= 0.14),
     clampRiverArea: (x, z) => {
-      let cx = clamp(x, -16.60, 11.80);
-      let cz = clamp(z, -30.15, -19.65);
+      let cx = clamp(x, RIVER_X[0], RIVER_X[1]);
+      let cz = clamp(z, RIVER_Z[0], RIVER_Z[1]);
       if (groundYAt(cx, cz) > -0.75) {
         cx = mix(cx, POND_CX, 0.08);
         cz = mix(cz, POND_CZ, 0.08);
       }
       return [cx, cz];
     },
-    clampWater: (x, z) => [clamp(x, -16.60, 11.80), clamp(z, -29.85, -19.65)],
-    clampLand: (x, z) => [clamp(x, -16.60, 11.80), clamp(z, -29.85, -19.65)],
+    clampWater: (x, z) => [clamp(x, CLAMP_X[0], CLAMP_X[1]), clamp(z, CLAMP_Z[0], CLAMP_Z[1])],
+    clampLand: (x, z) => [clamp(x, CLAMP_X[0], CLAMP_X[1]), clamp(z, CLAMP_Z[0], CLAMP_Z[1])],
     pickWaterTarget: (rng) => {
       const rfn = rng || Math.random;
       for (let tries = 0; tries < 14; tries++) {
-        const cx = mix(-4.10, 9.80, rfn());
-        const cz = mix(-27.40, -20.15, rfn());
+        const cx = mix(TARGET_X[0], TARGET_X[1], rfn());
+        const cz = mix(TARGET_Z[0], TARGET_Z[1], rfn());
         if ((getNorthWaterY() - groundYAt(cx, cz)) >= 0.32 && _isRiverClear(cx, cz, 0.36)) return [cx, cz];
       }
       return [POND_CX + (rfn() - 0.5) * 2.0, POND_CZ + (rfn() - 0.5) * 1.4];
     },
     pickLandTarget: (rng) => {
       const rfn = rng || Math.random;
-      // 沙洲南侧开阔干滩与无障碍浅滩取样（避免跨枯木来回穿行引发抖动）
-      const spots = [[-1.25, -28.35], [-0.85, -28.35], [-0.45, -28.28], [0.25, -28.20], [0.75, -28.45], [-1.45, -28.25]];
       for (let tries = 0; tries < 10; tries++) {
-        const s = spots[Math.floor(rfn() * spots.length)];
+        const s = LAND_SPOTS[Math.floor(rfn() * LAND_SPOTS.length)];
         const cx = s[0] + (rfn() - 0.5) * 0.24;
         const cz = s[1] + (rfn() - 0.5) * 0.18;
         if ((getNorthWaterY() - groundYAt(cx, cz)) <= 0.20 && _isRiverClear(cx, cz, 0.30)) return [cx, cz];
       }
-      return [-0.95, -28.35];
+      const fb = LAND_SPOTS[0];
+      return [fb[0], fb[1]];
     },
-    spawn: (i) => i === 0 ? [1.8, -23.4] : [0.9, -24.1],
-    shore: (i) => i === 0 ? [-1.25, -28.55] : [-0.62, -28.52],
+    spawn: (i) => DUCK_SPAWNS[i % DUCK_SPAWNS.length],
+    shore: (i) => DUCK_SHORES[i % DUCK_SHORES.length],
     home: V(POND_CX, 0, POND_CZ),
     normalDepth: () => 1.35,
     pickTarget: (rng) => water.pickWaterTarget(rng),
     spawnSwimRipple: (x, z, scale) => {
       if (_worldRipples) _worldRipples.spawn(x, z, scale);
     },
-    // [v63] 夜晚休息点迁至西岸石阶码头右侧、两块大河石之间的缓坡草岸（图2 红圈1）
-    sleep: (i) => i === 0 ? [-15.10, -21.58] : [-14.32, -21.62],
+    sleep: (i) => DUCK_SLEEPS[i % DUCK_SLEEPS.length],
   };
   const _worldRipples = (W.kit && typeof W.kit.createWaterRipplePool === 'function')
     ? W.kit.createWaterRipplePool(wildlifeRoot, () => getNorthWaterY(), null)
     : null;
   if (_worldRipples) animators.push((t) => _worldRipples.update(t));
 
-  // 主场景全图真实生态坐标清单（完整覆写 HKSceneMap.MAP 的全部标准锚点）
+  // 从各区 zone.meta.json (wildlifeConfig) 解析动态锚点（支持 waterOffset / riverBed / terrainY 实时贴合）
   const baseMap = HKSceneMap.MAP;
-  const foxY = (typeof window.__westTerrainY === 'function' ? window.__westTerrainY(-15.8, -1.2) : 3.85);
-  const egretY = getRiverBedY(0.75, -29.15);
   const wireMid = (typeof wirePath !== 'undefined' && wirePath) ? wirePath.getPointAt(0.5) : V(0, 4.2, 2.0);
-  const mainAnchors = Object.assign({}, baseMap.anchors || {}, {
-    'pond.splash':     { x: -3.45, y: getNorthWaterY(), z: -25.10 },
-    'pond.fishSchool': { x: 5.20,  y: getNorthWaterY() - 0.45, z: -23.20 },
-    'pond.riverFish':  { x: -0.60, y: getNorthWaterY() - 0.25, z: -23.40 },
-    'pond.dragonfly':  { x: -0.45, y: getNorthWaterY() + 0.40, z: -27.20 },
-    'pond.perch':      (window.__kfPostTopWorld ? { x: window.__kfPostTopWorld.x, y: window.__kfPostTopWorld.y, z: window.__kfPostTopWorld.z } : { x: -5.35, y: -3.65 + 2.45, z: -25.80 }),
-    'pond.egretBank':  { x: 0.75,  y: egretY, z: -29.15, yaw: -2.4 },
-    'pond.salamander': { x: salaPos[0], y: salaPos[1], z: salaPos[2], yaw: 0.5 },
-    'pond.butterfly':  { x: -2.65, y: 0.12, z: 13.55 },
-    'garden.foxPost':  { x: -15.8, y: foxY, z: -1.20 },
-    'garden.catPatch': { x: -4.40, y: 1.43, z: 5.02 },
-    'garden.rabbitRun':{ x: 21.05, y: 0.088, z: 8.35 },
-    'cave.batRoost':   { x: -4.40, y: -1.62, z: -3.90 },
-    'wire.roost':      { x: wireMid.x, y: wireMid.y, z: wireMid.z },
-    'sky.swallow':     { x: -2.00, y: 11.50, z: -6.00 },
-    'sky.swallowB':    { x: -2.00, y: 11.50, z: -6.00 },
-    'hutch.home':      { x: 21.05, y: 0.72, z: 8.35 },
-    'hutch.door':      { x: 22.10, y: 0.08, z: 8.35 },
-    'shelter.eave':    { x: -4.15, y: 1.43, z: 4.65 },
-    'shelter.pavilion':{ x: -5.25, y: 0.12, z: 12.20 },
-    'cave.fish':       { x: -3.80, y: -4.16, z: -4.20 },
-    'koi.home':        { x: 2.60,  y: getNorthWaterY() - 0.42, z: -22.20 }
-  });
+  const resolvedAnchors = {};
+  for (const [key, spec] of Object.entries(_zoneWL.anchors)) {
+    if (!spec || typeof spec !== 'object') continue;
+    const ax = Number(spec.x) || 0;
+    const az = Number(spec.z) || 0;
+    let ay = Number.isFinite(spec.y) ? spec.y : 0;
+    if (typeof spec.waterOffset === 'number') {
+      ay = getNorthWaterY() + spec.waterOffset;
+    } else if (spec.riverBed) {
+      ay = getRiverBedY(ax, az);
+    } else if (spec.terrainY === 'west' && typeof window.__westTerrainY === 'function') {
+      ay = window.__westTerrainY(ax, az);
+    }
+    const entry = { x: ax, y: ay, z: az };
+    if (typeof spec.yaw === 'number') entry.yaw = spec.yaw;
+    resolvedAnchors[key] = entry;
+  }
+  // 运行时实时地标锚点优先（如翠鸟栖木顶、溶洞湿石顶、电线中点）
+  if (window.__kfPostTopWorld) {
+    resolvedAnchors['pond.perch'] = { x: window.__kfPostTopWorld.x, y: window.__kfPostTopWorld.y, z: window.__kfPostTopWorld.z };
+  }
+  if (caveSalaAnchor && Number.isFinite(caveSalaAnchor.x)) {
+    resolvedAnchors['pond.salamander'] = Object.assign({}, resolvedAnchors['pond.salamander'] || { yaw: 0.5 }, { x: salaPos[0], y: salaPos[1], z: salaPos[2] });
+  }
+  resolvedAnchors['wire.roost'] = { x: wireMid.x, y: wireMid.y, z: wireMid.z };
+
+  const mainAnchors = Object.assign({}, baseMap.anchors || {}, resolvedAnchors);
+  const resolvedGround = Object.assign({}, baseMap.ground || {}, _zoneWL.ground);
+  if (caveSalaAnchor && Number.isFinite(caveSalaAnchor.x)) {
+    resolvedGround.salamander = Object.assign({}, resolvedGround.salamander || {}, { home: [salaPos[0], salaPos[2]] });
+  }
+  const resolvedAir = Object.assign({}, baseMap.air, { scale: 1.5 });
+  for (const [k, v] of Object.entries(_zoneWL.air)) {
+    resolvedAir[k] = Object.assign({}, baseMap.air && baseMap.air[k] ? baseMap.air[k] : {}, v);
+  }
+
   const mainMap = Object.assign({}, baseMap, {
     stage: { cx: 4.0, cz: -8.0, w: 56.0, d: 52.0, hw: 28.0, hd: 26.0, topY: 0.002 },
     pond: Object.assign({}, baseMap.pond, {
-      cx: POND_CX, cz: POND_CZ, scale: 1.4,
-      bedY: -3.65, levelY: getNorthWaterY(), landY: 0.004,
+      cx: POND_CX, cz: POND_CZ, scale: Number.isFinite(_pondCfg.scale) ? _pondCfg.scale : 1.4,
+      bedY: POND_BED_Y, levelY: getNorthWaterY(), landY: POND_LAND_Y,
       centroid: [POND_CX, POND_CZ],
       swim: POND_SWIM,
       reeds: {
-        perches: (window.__sandbarPerches ? window.__sandbarPerches.map(p => [p.x, p.y, p.z]) : [[-1.12, -1.96, -29.06], [-0.18, -1.98, -28.75], [-0.40, -1.73, -29.80]])
+        perches: (window.__sandbarPerches ? window.__sandbarPerches.map(p => [p.x, p.y, p.z]) : REED_PERCHES_CFG)
       },
-      reedPerches: (window.__sandbarPerches ? window.__sandbarPerches.map(p => ({ x: p.x, y: p.y, z: p.z })) : [
-        { x: -1.12, y: -1.96, z: -29.06 },
-        { x: -0.18, y: -1.98, z: -28.75 },
-        { x: -0.40, y: -1.73, z: -29.80 }
-      ])
+      reedPerches: (window.__sandbarPerches ? window.__sandbarPerches.map(p => ({ x: p.x, y: p.y, z: p.z })) : REED_PERCHES_CFG.map(p => ({ x: p[0], y: p[1], z: p[2] })))
     }),
-    ground: {
-      rabbitA: { home: [22.95, 7.65], exit: [23.45, 7.35], wps: [[22.95, 7.65], [24.30, 6.20], [23.40, 4.40], [25.60, 7.80]] },
-      rabbitB: { home: [24.45, 5.20], exit: [23.85, 8.35], wps: [[24.45, 5.20], [26.80, 4.80], [25.20, 2.20], [27.50, 7.40]] },
-      rabbitC: { home: [25.85, 9.10], exit: [23.55, 9.25], wps: [[25.85, 9.10], [28.40, 8.60], [27.20, 11.40], [29.40, 6.40]] },
-      catCalico: { home: [-2.65, 5.35] },
-      catGinger: { home: [ 9.85, 2.85] },
-      fox: {
-        home: [-14.6, 0.65],
-        yaw: 0.65,
-        wps: [[-14.6, 0.65], [-13.4, 1.35], [-15.6, 0.35], [-14.3, -0.55]]
-      },
-      egret: { home: [0.75, -29.15] },
-      salamander: { home: [salaPos[0], salaPos[2]] }
-    },
-    air: Object.assign({}, baseMap.air, {
-      scale: 1.5,
-      egret: Object.assign({}, baseMap.air.egret, { radius: 3.2, rise: 2.8 }),
-      bat: Object.assign({}, baseMap.air.bat, { radius: 1.6, rise: 0.45 }),
-      swallow: Object.assign({}, baseMap.air.swallow, { cx: -2.0, cy: 11.5, cz: -6.0, rx: 14.0, rz: 10.0 })
-    }),
+    ground: resolvedGround,
+    air: resolvedAir,
     anchors: mainAnchors
   });
 
@@ -493,24 +534,45 @@
     }
   });
 
-  // 桥接主场景电线电击事件 -> 小麻雀群触电坠落 + 大麻雀飞离
+  // 桥接主场景电线电击事件 -> 小麻雀群触电坠落 + 同伴惊飞 + 大麻雀飞离
   const spFlock = entities.find(e => e.id === 'sparrow_wire_flock');
   const spHero  = entities.find(e => e.id === 'sparrow_hero');
-  if (typeof WildlifeSystem !== 'undefined' && WildlifeSystem && spFlock) {
-    const _origStun = WildlifeSystem.stunSparrows;
-    WildlifeSystem.stunSparrows = function (zapPos) {
-      if (zapPos) StudioVFX.spawnElectricSparks(zapPos.x, zapPos.y, zapPos.z, 22);
-      if (spFlock.zapNearest) spFlock.zapNearest(zapPos);
-      if (spHero && spHero.onWireZap) spHero.onWireZap();
+  const _wlSys = (window.Hikarizaka && window.Hikarizaka.WildlifeSystem) || window.WildlifeSystem || (typeof WildlifeSystem !== 'undefined' ? WildlifeSystem : null);
+  if (_wlSys && (spFlock || spHero)) {
+    const _origStun = _wlSys.stunSparrows;
+    _wlSys.stunSparrows = function (zapPos) {
+      if (zapPos) {
+        StudioVFX.spawnElectricSparks(zapPos.x, zapPos.y, zapPos.z, 26);
+        StudioVFX.spawnElectricSparks(zapPos.x - 0.42, zapPos.y + 0.05, zapPos.z, 14);
+        StudioVFX.spawnElectricSparks(zapPos.x + 0.42, zapPos.y - 0.04, zapPos.z, 14);
+      }
+      const pickedIdx = (spFlock && spFlock.zapNearest ? spFlock.zapNearest(zapPos) : -1);
+      const flockHit = (typeof pickedIdx === 'number' && pickedIdx >= 0);
+      let heroHit = false;
+      if (spHero && spHero.onWireZap) {
+        spHero.onWireZap();
+        heroHit = true;
+      }
       if (typeof _origStun === 'function') { try { _origStun(zapPos); } catch (_) {} }
+      return flockHit || heroHit;
     };
+    window.WildlifeSystem = _wlSys;
+    if (window.Hikarizaka) window.Hikarizaka.WildlifeSystem = _wlSys;
   }
 
-  // 接入主场景帧循环
+  // 接入主场景帧循环（逐动物异常隔离，防止单个物种报错拖垮电线麻雀状态机）
+  const _loggedAnimErr = new Set();
   _MAIN_ANIMATORS.push((t) => {
     syncEnvState();
     for (let i = 0; i < animators.length; i++) {
-      animators[i](t);
+      try {
+        animators[i](t);
+      } catch (err) {
+        if (!_loggedAnimErr.has(i)) {
+          _loggedAnimErr.add(i);
+          console.error('[WildlifeV3] animator[' + i + '] error:', err);
+        }
+      }
     }
   });
 
@@ -534,6 +596,7 @@
 
   window.__HIKARI_WILDLIFE_V3__ = {
     entities, wildlifeRoot, EnvState, water, mainMap, hitMeshes, dynamicAgents, HK, STATIC_OBSTACLES, HKAnimalCtx,
+    internalAnimators: animators,
   };
   if (window.HikarizakaZoneAPI) window.HikarizakaZoneAPI._notifyWildlifeReady(window.__HIKARI_WILDLIFE_V3__);
 })(T, scene, animators);

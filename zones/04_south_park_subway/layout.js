@@ -761,8 +761,17 @@ for (const [rx, rz] of [[-5.3, 12.4], [-1.7, 12.4], [2.2, 12.4], [-3.2, 9.6], [-
 }
 zone04Adopt(subwayG, HKProps.buildGroundFlora(subwayG, { variant: 'fern', x: -4.8, y: -3.35, z: 12.9, ry: 0.35, scale: 0.56, seed: 562, weathering: 0.72 }));
 zone04Adopt(subwayG, HKProps.buildGroundFlora(subwayG, { variant: 'fern', x:  1.9, y: -3.35, z: 12.8, ry: -0.85, scale: 0.52, seed: 563, weathering: 0.70 }));
-if (typeof lightShaft === 'function') {
-  lightShaft({ top: [5.4, 2.4, 9.6], low: [7.6, -3.25, 10.2], r: [0.22, 0.75], power: 0.30 }, 7);
+// Phase 2 全局光效引擎：地铁出入口体积丁达尔（sun.shadow.map 真实遮挡裁剪）
+if (window.HKLightingFX && typeof window.HKLightingFX.addVolumetricZone === 'function') {
+  window.HKLightingFX.addVolumetricZone({
+    id: 'zone04_subway_shaft',
+    parent: subwayG,
+    bounds: { min: [3.20, -3.25, 8.00], max: [8.80, 2.50, 13.80] },
+    density: 0.66,
+    striation: 0.65,
+    heightFalloff: 0.30,
+    power: 0.38,
+  });
 }
 
 // ----------------------------------------------------------------------------

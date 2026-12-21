@@ -2050,6 +2050,9 @@
     }
 
     HKP.bindColliders(root, colliders);
+    if (variant === 'schoolTextbook' && typeof HKP.setBuoyancy === 'function') {
+      HKP.setBuoyancy(root, { seed, buoyancyClass: 'light_surface', draft: 0.018, bobAmp: 0.018, tiltAmp: 0.18, driftAmp: 0.12, freq: 1.65, maxRise: 2.35, height: 0.05, radius: 0.18 });
+    }
     _slTag(root, 'campusStationery', variant, tier, { seed, weathering, portable: true });
     return HKP.finalizeProp(root, { body: bodyG, detail: detailG }, 'station_campus/campusStationery', seed, weathering);
   }

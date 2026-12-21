@@ -864,10 +864,847 @@
     return HKP.finalizeProp(root, { frame: frameG, bed: bedG, wheels: wheelsG, handle: handleG }, 'vehicles_mobility/handTruck', seed, weathering);
   }
 
+  // ==================== 4. 昭和复古经典轿车（vintageCar · 严格共面参数化架构 · 双独立状态 sedan / sedanWasteland） ====================
+  function buildVintageCar(parent, opts = {}) {
+    const seed = opts.seed ?? 104;
+    const rawVariant = opts.variant || 'sedan';
+    const isWasteland = rawVariant === 'sedanWasteland' || rawVariant === 'sedanBuried' || rawVariant === 'wasteland';
+    const weathering = opts.weathering ?? (isWasteland ? 0.86 : 0.16);
+    const wQ = HKP.quantizeWeathering(weathering);
+    const rn = HKP.makeRng(seed * 577 + 31);
+    const roofGarden = opts.roofGarden !== undefined ? opts.roofGarden : isWasteland;
+    const isBuried = opts.buried !== undefined ? opts.buried : isWasteland;
+
+    // 唯一参数化装配表：所有轮拱、内衬、柱体、玻璃、车顶、保险杠、轮胎均由此表严格推导，杜绝穿模与悬空
+    const SPEC = {
+      lenHalf: 1.61,          // 车长 3.22m
+      halfW: 0.72,            // 车体主半宽（含 1.4cm 倒角后外表面 z = ±0.734）
+      bevelT: 0.014,
+      bevelS: 0.012,
+      sillY: 0.21,            // 门槛底线（完整高于地面）
+      beltY: 0.675,           // 腰线高度
+      wheelX: 0.96,           // 前后轮轴 X
+      archY: 0.270,           // 轮拱圆心高度（与完整轮胎圆心同高）
+      archR: 0.335,           // 倒角后净轮拱半径（拱顶 0.605，低于腰线 7cm）
+      fenderDepth: 0.180,     // 两侧翼子板挤出厚度 z ∈ ±[0.540 .. 0.720]
+      wheelZ: 0.625,          // 车轮中心 Z（外胎面 0.6975，内收于翼子板内 3.6cm）
+      tireR: 0.270,           // 完整充气轮胎外半径
+      tireW: 0.145,           // 胎面宽
+      hoodHingeX: 0.58,       // 引擎盖铰链 X
+      hoodLen: 0.99,          // 引擎盖长度（覆盖 x ∈ [0.58 .. 1.57]）
+      hoodOpenRad: isWasteland ? 0.17 : 0, // +Z 抬起 +X 前缘
+      roofY: 1.21,            // 车顶边缘高度
+      roofCrown: 0.065,       // 车顶中央穹隆拱高
+      roofX0: -0.68,          // 车顶后端 X
+      roofX1: 0.38,           // 车顶前端 X
+      roofHalfW: 0.565,       // 车顶半宽（恰好包裹 0.545 柱顶 +2cm 檐边）
+    };
+    const outerZ = SPEC.halfW + SPEC.bevelT; // 0.734m 车身侧外表面
+    const archClearanceM = Number((SPEC.archR - SPEC.tireR).toFixed(3)); // +0.065m
+
+    // 曲面车顶高度查询函数（供车顶苔蕨精准贴合）
+    const roofHeightAt = (x, z) => {
+      const cx = (SPEC.roofX0 + SPEC.roofX1) * 0.5;
+      const hl = (SPEC.roofX1 - SPEC.roofX0) * 0.5;
+      const u = Math.max(-1, Math.min(1, (x - cx) / hl));
+      const v = Math.max(-1, Math.min(1, z / SPEC.roofHalfW));
+      return SPEC.roofY + SPEC.roofCrown * Math.cos(u * Math.PI * 0.46) * Math.cos(v * Math.PI * 0.48);
+    };
+
+    // 双曲面冲压钢板生成器（用于车顶、引擎盖、后备厢盖）
+    const makeCurvedPanelGeo = (optsP) => {
+      const { x0, x1, halfW0, halfW1, nx = 14, nz = 12, yFn, thickness = 0.042 } = optsP;
+      const stride = nz + 1;
+      const topCount = (nx + 1) * stride;
+      const positions = [];
+      const uvs = [];
+      const indices = [];
+      for (let layer = 0; layer < 2; layer++) {
+        for (let ix = 0; ix <= nx; ix++) {
+          const u = ix / nx;
+          const x = x0 + (x1 - x0) * u;
+          const hw = halfW0 + (halfW1 - halfW0) * u;
+          for (let iz = 0; iz <= nz; iz++) {
+            const v = iz / nz;
+            const zNorm = v * 2 - 1;
+            const z = hw * zNorm;
+            const yTop = yFn(u, zNorm);
+            const edgeFade = Math.min(1, Math.min(u, 1 - u) * 8, (1 - Math.abs(zNorm)) * 6);
+            const t = thickness * (0.45 + 0.55 * Math.sqrt(Math.max(0, edgeFade)));
+            positions.push(x, layer === 0 ? yTop : yTop - t, z);
+            uvs.push(u, v);
+          }
+        }
+      }
+      for (let ix = 0; ix < nx; ix++) {
+        for (let iz = 0; iz < nz; iz++) {
+          const a = ix * stride + iz, b = a + 1, c = (ix + 1) * stride + iz, d = c + 1;
+          indices.push(a, b, d, a, d, c);
+          const a2 = topCount + a, b2 = topCount + b, c2 = topCount + c, d2 = topCount + d;
+          indices.push(a2, d2, b2, a2, c2, d2);
+        }
+      }
+      for (let iz = 0; iz < nz; iz++) {
+        const a = iz, b = iz + 1, a2 = topCount + a, b2 = topCount + b;
+        indices.push(a, a2, b2, a, b2, b);
+        const c = nx * stride + iz, d = c + 1, c2 = topCount + c, d2 = topCount + d;
+        indices.push(c, d, d2, c, d2, c2);
+      }
+      for (let ix = 0; ix < nx; ix++) {
+        const a = ix * stride, c = (ix + 1) * stride, a2 = topCount + a, c2 = topCount + c;
+        indices.push(a, c, c2, a, c2, a2);
+        const b = ix * stride + nz, d = (ix + 1) * stride + nz, b2 = topCount + b, d2 = topCount + d;
+        indices.push(b, b2, d2, b, d2, d);
+      }
+      const geo = new T.BufferGeometry();
+      geo.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
+      geo.setAttribute('uv', new T.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      return geo;
+    };
+
+    // 精确 3D 四边形玻璃面（直接由 4 个角点生成，与 A/B/C 柱 100% 共面密封，绝不飞出窗框）
+    const makeQuadGeo = (p00, p10, p11, p01) => {
+      const geo = new T.BufferGeometry();
+      const pos = new Float32Array([
+        p00[0], p00[1], p00[2],
+        p10[0], p10[1], p10[2],
+        p11[0], p11[1], p11[2],
+        p01[0], p01[1], p01[2],
+      ]);
+      geo.setAttribute('position', new T.BufferAttribute(pos, 3));
+      geo.setAttribute('uv', new T.BufferAttribute(new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]), 2));
+      geo.setIndex([0, 1, 2, 0, 2, 3]);
+      geo.computeVertexNormals();
+      return geo;
+    };
+
+    // 经典圆肩轿车轮胎 LatheGeometry
+    const makeClassicTireGeo = (R, W) => {
+      const rInner = R * 0.56;
+      const hw = W * 0.5;
+      const pts = [
+        new T.Vector2(rInner, -hw * 0.72),
+        new T.Vector2(R * 0.74, -hw * 0.96),
+        new T.Vector2(R * 0.89, -hw),
+        new T.Vector2(R * 0.97, -hw * 0.80),
+        new T.Vector2(R, -hw * 0.42),
+        new T.Vector2(R, 0),
+        new T.Vector2(R, hw * 0.42),
+        new T.Vector2(R * 0.97, hw * 0.80),
+        new T.Vector2(R * 0.89, hw),
+        new T.Vector2(R * 0.74, hw * 0.96),
+        new T.Vector2(rInner, hw * 0.72),
+        new T.Vector2(rInner, -hw * 0.72),
+      ];
+      const geo = new T.LatheGeometry(pts, 28);
+      geo.rotateX(Math.PI * 0.5);
+      return geo;
+    };
+
+    // 仅上半圆轮拱内衬壳（严格 y >= 0，绝不可能捅穿底盘或把轮胎顶离地面！）
+    const makeHalfArchLinerGeo = (r, width) => {
+      const geo = new T.CylinderGeometry(r, r, width, 20, 1, true, 0, Math.PI);
+      geo.rotateX(Math.PI * 0.5);
+      geo.rotateZ(Math.PI * 0.5);
+      return geo;
+    };
+
+    // U 型外包角镀铬保险杠（最宽处 z = ±0.775，比车身外表面 ±0.734 净外扩 +4.1cm，零穿翼子板！）
+    const makeCurvedBumperGeo = (dirSign) => {
+      const xTip = dirSign * 1.69;
+      const xCorner = dirSign * 1.61;
+      const xEnd = dirSign * 1.42;
+      const zWrap = outerZ + 0.041; // 0.775m
+      const curve = new T.CatmullRomCurve3([
+        new T.Vector3(xEnd, 0, -zWrap),
+        new T.Vector3(xCorner, 0, -zWrap + 0.01),
+        new T.Vector3(xTip - dirSign * 0.02, 0, -0.60),
+        new T.Vector3(xTip, 0, 0),
+        new T.Vector3(xTip - dirSign * 0.02, 0, 0.60),
+        new T.Vector3(xCorner, 0, zWrap - 0.01),
+        new T.Vector3(xEnd, 0, zWrap),
+      ]);
+      const geo = new T.TubeGeometry(curve, 30, 0.044, 12, false);
+      geo.scale(1, 0.86, 1);
+      return geo;
+    };
+
+    const root = HKP.createPropRoot(parent, opts, opts.name || (isWasteland ? 'prop_vintageCar_wasteland' : 'prop_vintageCar'), 'vehicles_mobility/vintageCar');
+    const bodyG = group(root, 0, 0, 0, 'vc_body');
+    const cabinG = group(root, 0, 0, 0, 'vc_cabin');
+    const wheelsG = group(root, 0, 0, 0, 'vc_wheels');
+    const gardenG = group(root, 0, 0, 0, 'vc_roofGarden');
+    const detailG = group(root, 0, 0, 0, 'vc_details');
+
+    const defaultBodyCol = isWasteland ? 0xa35c44 : 0xcf6d4a;
+    const defaultRoofCol = isWasteland ? 0xc2b59a : 0xe9dbc0;
+    const bodyPaint   = HKP.makeWeatheredMat(opts.colorHex ?? defaultBodyCol, { seed: seed + 1, weathering: isWasteland ? Math.min(0.95, weathering * 1.02) : weathering * 0.40, style: 'paint' });
+    const roofPaint   = HKP.makeWeatheredMat(defaultRoofCol, { seed: seed + 2, weathering: isWasteland ? Math.min(0.90, weathering * 0.94) : weathering * 0.34, style: 'paint' });
+    const chromeMat   = HKP.makeWeatheredMat(isWasteland ? 0xa3aab0 : 0xd6dce2, { seed: seed + 3, weathering: isWasteland ? weathering * 0.55 : 0.10, style: 'metal' });
+    const steelMat    = HKP.makeWeatheredMat(0x747c84, { seed: seed + 4, weathering, style: 'metal' });
+    const rustMat     = HKP.makeWeatheredMat(0x6e3e28, { seed: seed + 5, weathering: Math.max(0.65, weathering), style: 'metal' });
+    // 暖炭黑橡胶（避免在冷色转台光下发蓝发灰）
+    const rubberMat   = HKP.makeWeatheredMat(0x1e1d1b, { seed: seed + 6, weathering: Math.min(0.65, weathering), style: 'rubber' });
+    const darkMat     = HKP.makeWeatheredMat(0x1b1c1e, { seed: seed + 7, weathering, style: 'metal', noSnow: true });
+    const wellDarkMat = HKP.makeWeatheredMat(0x17181a, { seed: seed + 14, weathering: 0.4, style: 'metal', side: T.DoubleSide, noSnow: true });
+    const bayMetalMat = HKP.makeWeatheredMat(0x3a3e44, { seed: seed + 13, weathering: Math.max(0.55, weathering), style: 'metal', noSnow: true });
+    const seatMat     = HKP.makeWeatheredMat(isWasteland ? 0x614838 : 0x73523d, { seed: seed + 8, weathering, style: 'fabric', noSnow: true });
+    const tailRed     = HKP.makeWeatheredMat(isWasteland ? 0x9e382b : 0xc93e2e, { seed: seed + 9, weathering: weathering * 0.48, style: 'paint', noSnow: true });
+    const amberMat    = HKP.makeWeatheredMat(isWasteland ? 0xbc7c2a : 0xe0962a, { seed: seed + 10, weathering: weathering * 0.48, style: 'paint', noSnow: true });
+    const glassMat    = HKP.makeWeatheredMat(isWasteland ? 0x728d94 : 0x7ca3ab, { seed: seed + 11, weathering: weathering * 0.36, style: 'glass', transparent: true, opacity: isWasteland ? 0.38 : 0.42, side: T.DoubleSide, noSnow: true });
+    const soilMossMat = HKP.makeWeatheredMat(0x526142, { seed: seed + 12, weathering: 0.48, style: 'concrete' });
+    const cinderMat   = HKP.makeWeatheredMat(0x949086, { seed: seed + 44, weathering: 0.65, style: 'concrete' });
+
+    // 废土车身向爆胎右前轮 (+X, +Z) 轻微自然塌陷（倾角控制在轮拱净空内，零穿模）
+    const tiltX = isWasteland ? 0.016 : 0.0;
+    const tiltZ = isWasteland ? -0.022 : 0.0;
+
+    const chassisWrap = group(bodyG, 0, 0, 0); chassisWrap.rotation.set(tiltX, 0, tiltZ);
+    const cabWrap     = group(cabinG, 0, 0, 0); cabWrap.rotation.set(tiltX, 0, tiltZ);
+    const dtWrap      = group(detailG, 0, 0, 0); dtWrap.rotation.set(tiltX, 0, tiltZ);
+    const gdWrap      = group(gardenG, 0, 0, 0); gdWrap.rotation.set(tiltX, 0, tiltZ);
+
+    // 1) 一体平滑昭和侧身翼子板 + 齐平前后围板 + 仅上半圆轮拱内衬
+    const buildSideBodyGeo = () => {
+      const sh = new T.Shape();
+      const { lenHalf: L, sillY: sy, beltY: by, wheelX: wx, archY: ay, archR: ar, bevelS } = SPEC;
+      const cutR = ar + bevelS; // 补偿倒角向内收缩，保证净轮拱严格 = archR
+      sh.moveTo(-L + 0.08, sy);
+      sh.lineTo(-wx - cutR, sy);
+      sh.absarc(-wx, ay, cutR, Math.PI, 0, true);
+      sh.lineTo(wx - cutR, sy);
+      sh.absarc(wx, ay, cutR, Math.PI, 0, true);
+      sh.lineTo(L - 0.08, sy);
+      // 柔和圆角前脸 -> 昭和平缓微拱腰线 -> 圆润车尾
+      sh.quadraticCurveTo(L, sy, L, sy + 0.10);
+      sh.lineTo(L, by - 0.09);
+      sh.quadraticCurveTo(L, by - 0.01, L - 0.12, by - 0.01);
+      sh.bezierCurveTo(0.95, by + 0.012, 0.35, by, -0.20, by - 0.005);
+      sh.bezierCurveTo(-0.75, by + 0.010, -1.25, by + 0.005, -L + 0.12, by - 0.03);
+      sh.quadraticCurveTo(-L, by - 0.05, -L, by - 0.14);
+      sh.lineTo(-L, sy + 0.10);
+      sh.quadraticCurveTo(-L, sy, -L + 0.08, sy);
+      sh.closePath();
+      return new T.ExtrudeGeometry(sh, {
+        depth: SPEC.fenderDepth,
+        bevelEnabled: true,
+        bevelThickness: SPEC.bevelT,
+        bevelSize: SPEC.bevelS,
+        bevelSegments: 3,
+        curveSegments: 24,
+      });
+    };
+    const sideGeo = buildSideBodyGeo();
+    const halfArchGeo = makeHalfArchLinerGeo(SPEC.archR - 0.006, 0.24);
+    const halfBackGeo = new T.CircleGeometry(SPEC.archR - 0.006, 20, 0, Math.PI);
+
+    for (const side of [-1, 1]) {
+      const sideMesh = mesh(sideGeo.clone(), bodyPaint, chassisWrap, true, true);
+      sideMesh.position.z = side > 0 ? (SPEC.halfW - SPEC.fenderDepth) : (-SPEC.halfW);
+
+      for (const wx of [-SPEC.wheelX, SPEC.wheelX]) {
+        // 仅上半圆轮拱内衬与内挡板（y >= archY = 0.270，绝对不会穿到车底！）
+        const liner = mesh(halfArchGeo, wellDarkMat, chassisWrap, false, true);
+        liner.position.set(wx, SPEC.archY, side * 0.59);
+        const backPlate = mesh(halfBackGeo, wellDarkMat, chassisWrap, false, true);
+        backPlate.position.set(wx, SPEC.archY, side * 0.47);
+        // 贴边轮眉包边
+        const archLip = mesh(
+          new T.TorusGeometry(SPEC.archR + 0.006, 0.015, 8, 24, Math.PI),
+          isWasteland ? rustMat : bodyPaint,
+          chassisWrap,
+          true,
+          true
+        );
+        archLip.position.set(wx, SPEC.archY, side * outerZ);
+      }
+
+      // 侧腰镀铬防擦条（紧贴外表面 outerZ + 0.008，拆分 3 段完全避开轮拱，无埋没无穿模）
+      const trimZ = side * (outerZ + 0.008);
+      rounded(dtWrap, chromeMat,  0.00, 0.50, trimZ, 1.12, 0.022, 0.014, 0.005);
+      rounded(dtWrap, chromeMat, -1.46, 0.50, trimZ, 0.24, 0.022, 0.014, 0.005);
+      rounded(dtWrap, chromeMat,  1.46, 0.50, trimZ, 0.24, 0.022, 0.014, 0.005);
+
+      // 废土门槛锈蚀条
+      if (isWasteland) {
+        rounded(dtWrap, rustMat, 0.0, SPEC.sillY + 0.032, side * (outerZ + 0.005), 1.14, 0.042, 0.012, 0.005);
+      }
+      // 清晰门缝竖线（严格位于 outerZ + 0.004，绝不被倒角吞没）
+      for (const dx of [-0.57, -0.05, 0.55]) {
+        box(dtWrap, darkMat, dx, 0.44, side * (outerZ + 0.004), 0.010, 0.42, 0.006, false);
+      }
+      // 昭和镀铬门把手
+      for (const hx of [-0.42, 0.14]) {
+        rounded(dtWrap, chromeMat, hx, 0.58, side * (outerZ + 0.016), 0.115, 0.022, 0.022, 0.008);
+      }
+      // 比例克制的昭和翼子板小后视镜（废土变体右侧断失）
+      if (!(isWasteland && side > 0)) {
+        cylinder(dtWrap, chromeMat, [1.10, SPEC.beltY - 0.01, side * 0.62], [1.11, SPEC.beltY + 0.065, side * 0.67], 0.008, 8);
+        rounded(dtWrap, chromeMat, 1.11, SPEC.beltY + 0.082, side * 0.69, 0.036, 0.048, 0.072, 0.014);
+      }
+    }
+
+    // 内部底盘底板（严格高于 sillY = 0.21）+ 中段座舱箱 + 与侧板齐平的前后完整端板（消除竖缝断层！）
+    const innerW = (SPEC.halfW - SPEC.fenderDepth) * 2; // 1.08m
+    box(chassisWrap, darkMat, 0, 0.235, 0, 2.96, 0.05, innerW * 0.96, false);
+    box(chassisWrap, darkMat, -0.02, 0.43, 0, 1.18, 0.36, innerW, false);
+    box(chassisWrap, bodyPaint, -1.24, 0.44, 0, 0.62, 0.38, innerW * 0.98, false);
+    // 前脸完整齐平围板（覆盖全宽 ±outerZ，位于前轮拱之前 x ∈ [1.35 .. 1.615]，彻底消灭前脸竖沟！）
+    rounded(chassisWrap, bodyPaint, 1.48, 0.44, 0, 0.27, 0.44, outerZ * 2, 0.032);
+    // 车尾完整齐平围板（覆盖全宽 ±outerZ，位于后轮拱之后 x ∈ [-1.615 .. -1.35]）
+    rounded(chassisWrap, bodyPaint, -1.48, 0.44, 0, 0.27, 0.44, outerZ * 2, 0.032);
+    // 排气管（略低于底盘但高于地面 0.16m）
+    cylinder(chassisWrap, isWasteland ? rustMat : steelMat, [-1.65, 0.17, -0.38], [-0.95, 0.19, -0.36], 0.024, 10);
+
+    // 立体凹陷机舱结构
+    box(chassisWrap, bayMetalMat, 1.02, 0.46, 0, 0.80, 0.04, innerW * 0.84, false);
+    rounded(chassisWrap, darkMat, 1.37, 0.54, 0, 0.08, 0.15, 0.66, 0.014);
+    rounded(chassisWrap, steelMat, 1.00, 0.54, 0, 0.40, 0.12, 0.24, 0.022);
+    cylinder(chassisWrap, isWasteland ? rustMat : darkMat, [0.96, 0.60, 0], [0.96, 0.645, 0], 0.13, 16);
+    rounded(chassisWrap, darkMat, 1.18, 0.54, -0.30, 0.17, 0.12, 0.14, 0.014);
+    cylinder(chassisWrap, rubberMat, [1.18, 0.57, 0.04], [1.36, 0.56, 0.08], 0.015, 8);
+
+    // 双曲面冲压引擎盖（严格嵌合于两侧翼子板之间 z ∈ ±0.57，废土变体绕铰链向上掀开并由撑杆顶住底面）
+    const hoodGeo = makeCurvedPanelGeo({
+      x0: 0.0, x1: SPEC.hoodLen,
+      halfW0: 0.57, halfW1: 0.56,
+      nx: 14, nz: 10,
+      thickness: 0.046,
+      yFn: (u, zNorm) => {
+        const slope = -0.028 * u - 0.018 * u * u;
+        const crown = 0.036 * (1 - zNorm * zNorm);
+        const ridge = 0.010 * Math.exp(-Math.pow(zNorm * 4.2, 2));
+        return slope + crown + ridge;
+      },
+    });
+    const hoodG = group(chassisWrap, SPEC.hoodHingeX, SPEC.beltY - 0.005, 0, 'vc_hood');
+    hoodG.userData.noMerge = true;
+    hoodG.userData.interactTag = 'hood';
+    hoodG.rotation.z = SPEC.hoodOpenRad;
+    const hoodPanelMesh = mesh(hoodGeo, bodyPaint, hoodG, true, true);
+    hoodPanelMesh.userData.interactTag = 'hood';
+    for (let lv = 0; lv < 4; lv++) {
+      rounded(hoodG, darkMat, 0.12 + lv * 0.034, 0.038, 0, 0.012, 0.008, 0.42, 0.003);
+    }
+    let hoodPropRod = null;
+    const propX = 1.36;
+    const propBaseY = 0.56;
+    if (isWasteland) {
+      rounded(hoodG, rustMat, 0.72, 0.016, -0.22, 0.20, 0.010, 0.26, 0.004);
+      // 支撑杆上端精确对接掀开后引擎盖底面坐标，随引擎盖开合动态伸缩
+      hoodPropRod = group(chassisWrap, propX, propBaseY, 0.28, 'vc_hood_prop');
+      hoodPropRod.userData.noMerge = true;
+      const rodM = mesh(new T.CylinderGeometry(0.009, 0.009, 1.0, 6), steelMat, hoodPropRod, true, true);
+      rodM.position.y = 0.5;
+      const initRodLen = Math.max(0.01, (SPEC.beltY - 0.005) + (propX - SPEC.hoodHingeX) * Math.sin(SPEC.hoodOpenRad) - 0.02 - propBaseY);
+      hoodPropRod.scale.y = initRodLen;
+    }
+    const hoodFrontLiftM = Number((SPEC.hoodLen * Math.sin(SPEC.hoodOpenRad)).toFixed(3));
+
+    // 双曲面后备厢盖（严格嵌合于两侧后翼子板之间）
+    const trunkGeo = makeCurvedPanelGeo({
+      x0: -0.70, x1: 0.0,
+      halfW0: 0.55, halfW1: 0.57,
+      nx: 10, nz: 10,
+      thickness: 0.044,
+      yFn: (u, zNorm) => {
+        const slope = -0.042 * Math.pow(1 - u, 2.0);
+        const crown = 0.030 * (1 - zNorm * zNorm);
+        return slope + crown;
+      },
+    });
+    const trunkG = group(chassisWrap, -0.88, SPEC.beltY - 0.005, 0);
+    if (isWasteland) {
+      trunkG.rotation.z = -0.055;
+      box(chassisWrap, darkMat, -1.22, SPEC.beltY - 0.04, 0, 0.64, 0.05, 1.04, false);
+    }
+    mesh(trunkGeo, bodyPaint, trunkG, true, true);
+    rounded(dtWrap, chromeMat, -1.62, 0.56, 0, 0.022, 0.040, 0.072, 0.008);
+
+    // 2) 由统一 8 角点严格派生的座舱、A/B/C 柱、密封风挡/侧窗与穹隆车顶（零穿柱、零悬空玻璃角！）
+    const seatBaseY = 0.59;
+    rounded(cabWrap, seatMat, 0.04, seatBaseY + 0.13, 0, 0.34, 0.24, 0.96, 0.05);
+    rounded(cabWrap, seatMat, -0.07, seatBaseY + 0.27, 0, 0.12, 0.32, 0.94, 0.04);
+    rounded(cabWrap, seatMat, -0.46, seatBaseY + 0.13, 0, 0.34, 0.24, 0.96, 0.05);
+    rounded(cabWrap, seatMat, -0.58, seatBaseY + 0.28, 0, 0.12, 0.34, 0.94, 0.04);
+    // 仪表台（前端 x=0.42 严格后退于前风挡 x=0.52，宽度 0.98 严格内收于侧窗 ±0.62，绝不穿玻璃！）
+    rounded(cabWrap, darkMat, 0.34, seatBaseY + 0.16, 0, 0.16, 0.12, 0.98, 0.03);
+    const swGroup = group(cabWrap, 0.26, seatBaseY + 0.25, 0.28); // 日规右舵方向盘
+    swGroup.rotation.z = 0.42;
+    cylinder(swGroup, darkMat, [0, 0, 0], [0.14, -0.04, 0], 0.015, 8);
+    const wheelRing = torus(swGroup, darkMat, 0, 0, 0, 0.12, 0.013, 16);
+    wheelRing.rotation.y = Math.PI * 0.5;
+
+    // 穹隆车顶（精确覆盖 A/C 柱顶 [-0.68 .. +0.38] × ±0.565）
+    const roofGeo = makeCurvedPanelGeo({
+      x0: SPEC.roofX0, x1: SPEC.roofX1,
+      halfW0: SPEC.roofHalfW, halfW1: SPEC.roofHalfW,
+      nx: 16, nz: 14,
+      thickness: 0.048,
+      yFn: (u, zNorm) => {
+        const uSym = u * 2 - 1;
+        return SPEC.roofY + SPEC.roofCrown * Math.cos(uSym * Math.PI * 0.46) * Math.cos(zNorm * Math.PI * 0.48);
+      },
+    });
+    mesh(roofGeo, roofPaint, cabWrap, true, true);
+
+    // 统一 8 角点坐标
+    const yBot = SPEC.beltY;
+    const yTop = SPEC.roofY - 0.012;
+    const zBotAbs = 0.665;
+    const zTopAbs = 0.545;
+    const xAb = 0.58, xAt = 0.34;
+    const xBb = -0.05, xBt = -0.05;
+    const xCb = -0.88, xCt = -0.64;
+
+    for (const side of [-1, 1]) {
+      const zB = side * zBotAbs;
+      const zT = side * zTopAbs;
+      // A / B / C 柱（精确连结上下角点）
+      cylinder(cabWrap, roofPaint, [xAb, yBot - 0.01, zB], [xAt, yTop, zT], 0.026, 10);
+      cylinder(cabWrap, roofPaint, [xBb, yBot - 0.01, zB], [xBt, yTop + 0.008, zT], 0.021, 10);
+      cylinder(cabWrap, roofPaint, [xCb, yBot - 0.01, zB], [xCt, yTop, zT], 0.038, 10);
+
+      // 紧贴车顶外檐的镀铬雨水槽（零悬空拱桥！）
+      rounded(cabWrap, chromeMat, (SPEC.roofX0 + SPEC.roofX1) * 0.5, SPEC.roofY - 0.012, side * (SPEC.roofHalfW + 0.004), (SPEC.roofX1 - SPEC.roofX0) - 0.04, 0.016, 0.016, 0.005);
+      // 窗框黑色橡胶底条
+      rounded(cabWrap, rubberMat, -0.15, yBot + 0.006, zB, 1.46, 0.018, 0.022, 0.005);
+
+      // 与 A/B/C 柱 100% 共面的前/后侧窗玻璃
+      const zWinB = side * (zBotAbs - 0.010);
+      const zWinT = side * (zTopAbs - 0.010);
+      mesh(makeQuadGeo(
+        [xBb + 0.01, yBot + 0.01, zWinB],
+        [xAb - 0.01, yBot + 0.01, zWinB],
+        [xAt - 0.01, yTop - 0.01, zWinT],
+        [xBt + 0.01, yTop - 0.01, zWinT]
+      ), glassMat, cabWrap, false, true);
+
+      if (!(isWasteland && side > 0)) {
+        mesh(makeQuadGeo(
+          [xCb + 0.02, yBot + 0.01, zWinB],
+          [xBb - 0.01, yBot + 0.01, zWinB],
+          [xBt - 0.01, yTop - 0.01, zWinT],
+          [xCt + 0.02, yTop - 0.01, zWinT]
+        ), glassMat, cabWrap, false, true);
+      } else {
+        // 废土右侧破窗：严格在同一玻璃平面上切出两块锯齿碎玻璃角
+        const lerpSide = (tX0, tX1, tY) => {
+          const xb = xCb + (xBb - xCb) * tX0;
+          const xt = xCt + (xBt - xCt) * tX1;
+          return [
+            xb + (xt - xb) * tY,
+            (yBot + 0.01) + (yTop - yBot - 0.02) * tY,
+            zWinB + (zWinT - zWinB) * tY,
+          ];
+        };
+        mesh(makeQuadGeo(lerpSide(0.03, 0.03, 0), lerpSide(0.32, 0.32, 0), lerpSide(0.18, 0.18, 0.24), lerpSide(0.03, 0.03, 0.38)), glassMat, cabWrap, false, true);
+        mesh(makeQuadGeo(lerpSide(0.72, 0.72, 0), lerpSide(0.98, 0.98, 0), lerpSide(0.98, 0.98, 0.32), lerpSide(0.84, 0.84, 0.18)), glassMat, cabWrap, false, true);
+      }
+    }
+
+    // 严格密封于 A/C 柱内框的前/后挡风玻璃（零外伸玻璃角！）
+    mesh(makeQuadGeo(
+      [xAb - 0.008, yBot + 0.01, -(zBotAbs - 0.018)],
+      [xAb - 0.008, yBot + 0.01,  (zBotAbs - 0.018)],
+      [xAt - 0.008, yTop - 0.01,  (zTopAbs - 0.018)],
+      [xAt - 0.008, yTop - 0.01, -(zTopAbs - 0.018)]
+    ), glassMat, cabWrap, false, true);
+    mesh(makeQuadGeo(
+      [xCb + 0.008, yBot + 0.01,  (zBotAbs - 0.018)],
+      [xCb + 0.008, yBot + 0.01, -(zBotAbs - 0.018)],
+      [xCt + 0.008, yTop - 0.01, -(zTopAbs - 0.018)],
+      [xCt + 0.008, yTop - 0.01,  (zTopAbs - 0.018)]
+    ), glassMat, cabWrap, false, true);
+
+    // 贴合前风挡倾角的双雨刷
+    const windSlope = Math.atan2(xAb - xAt, yTop - yBot);
+    for (const wz of [-0.22, 0.20]) {
+      const wip = rounded(dtWrap, darkMat, xAb - 0.02, yBot + 0.055, wz, 0.010, 0.24, 0.012, 0.003);
+      wip.rotation.z = windSlope;
+      wip.rotation.x = isWasteland ? (0.32 + (wz > 0 ? 0.24 : -0.10)) : 0.18;
+    }
+    if (isWasteland && typeof line === 'function' && typeof glassInk !== 'undefined') {
+      line(dtWrap, [[0.51, 0.82, 0.24], [0.45, 0.96, 0.15], [0.40, 1.08, 0.26], [0.47, 0.92, 0.04]], glassInk);
+    }
+
+    // 3) 齐平前格栅 + 双圆大灯（完整与废土均保留交互发光）+ 零穿模外包保险杠 + 印刷昭和车牌
+    rounded(dtWrap, darkMat, 1.615, 0.47, 0, 0.036, 0.16, 0.68, 0.014);
+    for (let gi = 0; gi < 4; gi++) {
+      rounded(dtWrap, chromeMat, 1.635, 0.422 + gi * 0.032, 0, 0.014, 0.010, 0.64, 0.004);
+    }
+    cylinder(dtWrap, chromeMat, [1.630, 0.47, 0], [1.648, 0.47, 0], 0.038, 14);
+
+    // 严格遵循 05_SPECIAL_LIGHTING_SPEC.md：真内透自发光灯镜（emissiveIntensity <= 1.45）+ 统一规范定向 SpotLight（禁假球形光晕！）
+    const headlampLensMat = new T.MeshStandardMaterial({
+      color: isWasteland ? 0xd2ccb8 : 0xeae6d8,
+      emissive: isWasteland ? 0xffb84d : 0xffe29a,
+      emissiveIntensity: 0,
+      roughness: isWasteland ? 0.42 : 0.20,
+      metalness: 0.08,
+    });
+    const carHeadlamps = [];
+    for (const lz of [-0.46, 0.46]) {
+      // 前圆灯镀铬灯圈 + 真内透大灯灯镜（位于完整齐平前脸上，零接缝切割，标 interactTag 供资产库/主世界直点）
+      const hlBezel = cylinder(dtWrap, chromeMat, [1.595, 0.48, lz], [1.642, 0.48, lz], 0.098, 20);
+      hlBezel.userData.interactTag = 'headlamps';
+      const hlLens = cylinder(dtWrap, headlampLensMat, [1.636, 0.48, lz], [1.652, 0.48, lz], 0.082, 20);
+      hlLens.userData.noMerge = true;
+      hlLens.userData.interactTag = 'headlamps';
+      carHeadlamps.push(hlLens);
+      // 转向灯与圆角镀铬框尾灯
+      rounded(dtWrap, amberMat, 1.615, 0.34, lz * 1.12, 0.032, 0.038, 0.11, 0.012);
+      rounded(dtWrap, chromeMat, -1.615, 0.48, lz * 1.06, 0.036, 0.105, 0.24, 0.022);
+      rounded(dtWrap, tailRed, -1.628, 0.48, lz * 1.00, 0.026, 0.080, 0.145, 0.016);
+      rounded(dtWrap, amberMat, -1.628, 0.48, lz * 1.18, 0.026, 0.080, 0.065, 0.014);
+    }
+    // 左右双前照灯 SpotLight（严格对齐左右灯碗 z = ±0.46，投射真实对称双光束，绝不出单光斑！）
+    const headlampSpots = (typeof HKP.attachSpecSpotLight === 'function')
+      ? [-0.46, 0.46].map((lz, idx) => {
+          const sp = HKP.attachSpecSpotLight(dtWrap, {
+            name: idx === 0 ? 'vc_headlamp_spot_L' : 'vc_headlamp_spot_R',
+            color: isWasteland ? 0xffc66e : 0xffe4a8,
+            pos: [1.68, 0.48, lz],
+            targetPos: [4.8, 0.0, lz * 1.25],
+            distance: 5.8,
+            angle: Math.PI * 0.20,
+            penumbra: 0.88,
+            maxIntensity: isWasteland ? 2.6 : 3.6,
+          });
+          if (sp && sp.light) sp.light.userData.lightPriority = 10;
+          return sp;
+        }).filter(Boolean)
+      : [];
+    const headlampSpot = headlampSpots[0] || null;
+
+    // 外包角镀铬前/后保险杠 + 金属连接支架（完全在车身外侧，零穿翼子板）
+    const fBumperG = group(dtWrap, 0, 0.28, 0);
+    if (isWasteland) fBumperG.rotation.x = 0.042;
+    mesh(makeCurvedBumperGeo(1), chromeMat, fBumperG, true, true);
+    for (const oz of [-0.40, 0.40]) {
+      box(fBumperG, steelMat, 1.62, 0, oz, 0.12, 0.028, 0.032, false);
+      rounded(fBumperG, rubberMat, 1.72, 0.005, oz, 0.036, 0.105, 0.050, 0.012);
+    }
+    const rBumperG = group(dtWrap, 0, 0.28, 0);
+    mesh(makeCurvedBumperGeo(-1), chromeMat, rBumperG, true, true);
+    for (const oz of [-0.40, 0.40]) {
+      box(rBumperG, steelMat, -1.62, 0, oz, 0.12, 0.028, 0.032, false);
+      rounded(rBumperG, rubberMat, -1.72, 0.005, oz, 0.036, 0.105, 0.050, 0.012);
+    }
+
+    // 印刷昭和车牌（「光坂 55 あ 19-84」）
+    const plateMat = HKP.makePrintMat(`vcar_plate_${isWasteland ? 'w' : 'c'}_${wQ}`, 160, 80, (g, w, h) => {
+      g.fillStyle = '#ece8dc'; g.fillRect(0, 0, w, h);
+      g.strokeStyle = '#33523d'; g.lineWidth = 4; g.strokeRect(4, 4, w - 8, h - 8);
+      g.fillStyle = '#254a34'; g.font = 'bold 18px sans-serif'; g.textAlign = 'center';
+      g.fillText('光坂 55', w * 0.5, 27);
+      g.font = 'bold 28px monospace';
+      g.fillText('あ 19-84', w * 0.5, 62);
+      if (isWasteland) { g.fillStyle = 'rgba(110,82,52,0.32)'; g.fillRect(0, 0, w, h); }
+    }, { noSnow: true });
+    plateMat.polygonOffset = true; plateMat.polygonOffsetFactor = -1;
+    const fPlate = mesh(new T.PlaneGeometry(0.30, 0.145), plateMat, fBumperG, false, true);
+    fPlate.rotation.y = Math.PI * 0.5; fPlate.position.set(1.74, -0.015, 0);
+    const rPlate = mesh(new T.PlaneGeometry(0.30, 0.145), plateMat, dtWrap, false, true);
+    rPlate.rotation.y = -Math.PI * 0.5; rPlate.position.set(-1.64, 0.44, 0);
+
+    // 4) 四轮精准贴地系统（y=0.000 严格接地；完整版四轮饱满带镀铬盖；废土版去盖、前右爆胎、后右缺胎垫砖且砖与刹车鼓零穿模）
+    const classicTireGeo = makeClassicTireGeo(SPEC.tireR, SPEC.tireW);
+    const buildWheel = (wx, wz, optsW = {}) => {
+      const { missingCap = false, flatScale = null, camberX = 0, missingTire = false } = optsW;
+      const sgn = wz >= 0 ? 1 : -1;
+      if (missingTire) {
+        // 底层双空心砖：y ∈ [0.000 .. 0.140]，严格贴地
+        const brickG = group(wheelsG, wx, 0.0, wz);
+        rounded(brickG, cinderMat, 0, 0.035, 0, 0.26, 0.070, 0.18, 0.010);
+        rounded(brickG, cinderMat, 0.012, 0.105, 0.004, 0.21, 0.070, 0.16, 0.010);
+        brickG.rotation.y = 0.06;
+        // 后桥支撑块：落于砖顶 y=0.140 至轮轴 y=0.270
+        cylinder(wheelsG, rustMat, [wx, 0.140, wz - sgn * 0.035], [wx, 0.270, wz - sgn * 0.035], 0.024, 8);
+        // 锈蚀裸钢刹车鼓：圆心 y=0.270，半径 0.115（底缘 y=0.155 > 砖顶 0.140，净空 +1.5cm 零穿模！）
+        const wg = group(wheelsG, wx, 0.270, wz);
+        cylinder(wg, rustMat, [0, 0, -sgn * 0.036], [0, 0, sgn * 0.038], 0.115, 18);
+        cylinder(wg, darkMat, [0, 0, sgn * 0.038], [0, 0, sgn * 0.052], 0.078, 14);
+        cylinder(wg, rustMat, [0, 0, sgn * 0.052], [0, 0, sgn * 0.068], 0.040, 12);
+        for (let li = 0; li < 4; li++) {
+          const la = (li / 4) * TAU;
+          cylinder(wg, darkMat, [Math.cos(la) * 0.074, Math.sin(la) * 0.074, sgn * 0.038], [Math.cos(la) * 0.074, Math.sin(la) * 0.074, sgn * 0.056], 0.009, 6);
+        }
+        return;
+      }
+      const sy = flatScale ? flatScale[1] : 1.0;
+      const sx = flatScale ? flatScale[0] : 1.0;
+      const wheelCenterY = SPEC.tireR * sy + Math.abs(Math.sin(camberX)) * SPEC.tireW * 0.45;
+      const wg = group(wheelsG, wx, wheelCenterY, wz);
+      if (camberX) wg.rotation.x = camberX;
+      const tireG = group(wg, 0, 0, 0);
+      tireG.scale.set(sx, sy, 1.0);
+      mesh(classicTireGeo, rubberMat, tireG, true, true);
+      cylinder(tireG, isWasteland ? rustMat : steelMat, [0, 0, -sgn * 0.040], [0, 0, sgn * 0.050], SPEC.tireR * 0.58, 20);
+      if (!missingCap) {
+        const hub = mesh(new T.SphereGeometry(0.105, 16, 10, 0, TAU, 0, Math.PI * 0.45), chromeMat, tireG, true, true);
+        hub.rotation.x = sgn > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+        hub.position.z = sgn * 0.036;
+        torus(tireG, chromeMat, 0, 0, sgn * 0.050, 0.145, 0.010, 20);
+      } else {
+        cylinder(tireG, rustMat, [0, 0, sgn * 0.050], [0, 0, sgn * 0.068], 0.052, 12);
+        cylinder(tireG, darkMat, [0, 0, sgn * 0.038], [0, 0, sgn * 0.052], 0.090, 14);
+      }
+      for (let li = 0; li < 4; li++) {
+        const la = (li / 4) * TAU;
+        cylinder(tireG, darkMat, [Math.cos(la) * 0.092, Math.sin(la) * 0.092, sgn * 0.046], [Math.cos(la) * 0.092, Math.sin(la) * 0.092, sgn * 0.062], 0.011, 6);
+      }
+    };
+    for (const side of [-1, 1]) {
+      for (const wx of [-SPEC.wheelX, SPEC.wheelX]) {
+        if (!isWasteland) {
+          buildWheel(wx, side * SPEC.wheelZ, { missingCap: false });
+        } else if (side > 0 && wx > 0) {
+          buildWheel(wx, side * SPEC.wheelZ, { missingCap: true, flatScale: [1.08, 0.76], camberX: 0.05 });
+        } else if (side > 0 && wx < 0) {
+          buildWheel(wx, side * SPEC.wheelZ, { missingCap: true, missingTire: true });
+        } else if (side < 0 && wx > 0) {
+          buildWheel(wx, side * SPEC.wheelZ, { missingCap: true, flatScale: [1.05, 0.86], camberX: -0.03 });
+        } else {
+          buildWheel(wx, side * SPEC.wheelZ, { missingCap: true, flatScale: [1.04, 0.87] });
+        }
+      }
+    }
+
+    // 5) 废土植物侵蚀系统（纯复用高精 buildGroundFlora 贴合车顶、机舱与轮旁路面，绝不产生乱翘悬空木枝或穿胎草丛！）
+    if (roofGarden) {
+      for (const [mx, mz, mr] of [[-0.24, -0.04, 0.15], [0.08, 0.08, 0.13], [-0.08, 0.02, 0.16]]) {
+        ellipsoid(gdWrap, soilMossMat, mx, roofHeightAt(mx, mz) - 0.004, mz, mr, 0.012, mr * 0.85);
+      }
+      if (window.HKProps && typeof window.HKProps.buildGroundFlora === 'function') {
+        const roofFlora = [
+          { variant: 'fern', x: -0.24, z: -0.04, scale: 0.48, seed: seed + 301 },
+          { variant: 'fern', x:  0.10, z:  0.08, scale: 0.42, seed: seed + 302 },
+          { variant: 'wildflowerMeadow', palette: 'daisy', x: -0.32, z: 0.18, scale: 0.44, seed: seed + 303 },
+          { variant: 'wildflowerMeadow', palette: 'pink',  x:  0.08, z: -0.18, scale: 0.44, seed: seed + 304 },
+          { variant: 'moss', x: -0.08, z: 0.02, scale: 0.66, seed: seed + 305 },
+          { variant: 'moss', x: -0.44, z: 0.24, scale: 0.46, seed: seed + 306 },
+        ];
+        for (const rp of roofFlora) {
+          window.HKProps.buildGroundFlora(gdWrap, {
+            variant: rp.variant,
+            palette: rp.palette,
+            soilMode: 'none',
+            x: rp.x, y: roofHeightAt(rp.x, rp.z) - 0.006, z: rp.z,
+            ry: rn() * TAU,
+            scale: rp.scale,
+            seed: rp.seed,
+            weathering: Math.min(0.28, weathering * 0.32),
+          });
+        }
+        // 掀开机舱内部与后备厢缝隙长出的野蕨与苔藓
+        for (const ep of [
+          { variant: 'fern', x: 1.12, y: 0.56, z: 0.16, scale: 0.34, seed: seed + 307 },
+          { variant: 'grassTuft', x: 0.98, y: 0.55, z: -0.18, scale: 0.38, seed: seed + 308 },
+          { variant: 'moss', x: 1.24, y: 0.55, z: 0.04, scale: 0.38, seed: seed + 309 },
+          { variant: 'moss', x: -1.16, y: SPEC.beltY - 0.02, z: 0.22, scale: 0.36, seed: seed + 310 },
+        ]) {
+          window.HKProps.buildGroundFlora(gdWrap, {
+            variant: ep.variant,
+            soilMode: 'none',
+            x: ep.x, y: ep.y, z: ep.z,
+            ry: rn() * TAU,
+            scale: ep.scale,
+            seed: ep.seed,
+            weathering: 0.28,
+          });
+        }
+        // 路面杂草严格放在车身与轮胎轮廓外侧（z >= 0.88，远离 0.70 外胎面，零穿胎！）
+        for (const [gx, gz, gs] of [[1.32, 0.88, 0.34], [-1.22, 0.88, 0.34], [0.12, 0.88, 0.30]]) {
+          window.HKProps.buildGroundFlora(wheelsG, {
+            variant: 'grassTuft',
+            soilMode: 'none',
+            x: gx, y: 0.0, z: gz,
+            ry: rn() * TAU,
+            scale: gs,
+            seed: seed + 500 + Math.round((gx + 2) * 10),
+            weathering: 0.28,
+          });
+        }
+      }
+    }
+
+    // 6) 资产库原生交互绑定（大灯余电闪烁 + 引擎盖平滑开合，自动同步至 Prop Studio 与主世界）
+    const hoodMaxRad = isWasteland ? Math.max(SPEC.hoodOpenRad, 0.34) : 0.36;
+    const hoodInitVal = isWasteland ? (SPEC.hoodOpenRad / hoodMaxRad) : 0;
+    const setHoodOpenRatio = (v) => {
+      const clamped = Math.max(0, Math.min(1, Number(v) || 0));
+      const rad = clamped * hoodMaxRad;
+      hoodG.rotation.z = rad;
+      if (hoodPropRod) {
+        const len = (SPEC.beltY - 0.005) + (propX - SPEC.hoodHingeX) * Math.sin(rad) - 0.02 - propBaseY;
+        hoodPropRod.visible = len > 0.035;
+        if (hoodPropRod.visible) hoodPropRod.scale.y = len;
+      }
+    };
+    const itHood = {
+      id: 'hood',
+      type: 'hinge',
+      label: '引擎盖（掀开 / 合上）',
+      interactTag: 'hood',
+      node: hoodG,
+      value: hoodInitVal,
+      set(v) {
+        this.value = Math.max(0, Math.min(1, Number(v) || 0));
+        setHoodOpenRatio(this.value);
+      },
+      toggle() {
+        const target = this.value > 0.5 ? 0 : 1;
+        if (typeof HKP.tweenInteractable === 'function') HKP.tweenInteractable(this, target, 0.42);
+        else this.set(target);
+        return target;
+      },
+    };
+    root.userData.interactables = root.userData.interactables || [];
+    root.userData.interactables.push(itHood);
+
+    const lightTier = isWasteland ? 3 : HKP.getWearTier(weathering);
+    let lightMode = isWasteland ? 'off' : 'auto'; // 'auto' | 'on' | 'off'
+    let blinkTimer = -1;
+    let elapsedT = 0;
+    const maxEmissive = isWasteland ? 1.15 : 1.45;
+    const applyHeadlampPower = (p) => {
+      const k = Math.max(0, Math.min(1, Number(p) || 0));
+      headlampLensMat.emissiveIntensity = maxEmissive * k;
+      for (const sp of headlampSpots) sp.setPower(k);
+    };
+    if (typeof HKP.attachElectronicFX === 'function') {
+      HKP.attachElectronicFX(root, {
+        id: 'vintageCar',
+        label: isWasteland ? '昭和废土旧车（车灯余电 / 引擎盖）' : '昭和复古轿车（车灯 / 引擎盖）',
+        initialState: isWasteland ? 'idle' : 'auto',
+        initialStatus: isWasteland ? '废土断电熄灯（点击触发车灯余电测试）' : '随昼/昏/夜自动感应大灯照明',
+        quickButtons: [
+          { tag: 'headlamps', label: isWasteland ? '车灯余电闪烁' : '切换大灯（自动/常亮/关）', icon: '💡' },
+          { tag: 'hood', label: '引擎盖开合', icon: '🔧' },
+        ],
+        onTrigger: (api, ctx) => {
+          const tag = ctx && ctx.tag ? ctx.tag : 'headlamps';
+          if (tag === 'hood') {
+            const target = itHood.toggle();
+            api.state = target > 0.5 ? 'hood_open' : 'hood_closed';
+            api.statusText = target > 0.5 ? '引擎盖缓缓掀开，露出内部机舱。' : '引擎盖已轻轻合上。';
+            return;
+          }
+          if (isWasteland) {
+            if (lightMode === 'off') {
+              lightMode = 'flash';
+              blinkTimer = 0;
+              applyHeadlampPower(0.95);
+              api.state = 'flicker';
+              api.statusText = '旧红车车灯余电闪了两下，随后逐渐熄灭。';
+            } else {
+              lightMode = 'off';
+              blinkTimer = -1;
+              applyHeadlampPower(0);
+              api.state = 'idle';
+              api.statusText = '旧红车车灯已熄灭（点击可再次触发余电）。';
+            }
+          } else {
+            if (lightMode === 'auto') {
+              lightMode = 'on';
+              blinkTimer = 0;
+              applyHeadlampPower(1.0);
+              api.state = 'on';
+              api.statusText = '复古轿车大灯已手动开启（常亮）。';
+            } else if (lightMode === 'on') {
+              lightMode = 'off';
+              blinkTimer = -1;
+              applyHeadlampPower(0);
+              api.state = 'idle';
+              api.statusText = '复古轿车大灯已手动关闭。';
+            } else {
+              lightMode = 'auto';
+              blinkTimer = -1;
+              api.state = 'auto';
+              api.statusText = '复古轿车大灯恢复昼/昏/夜自动感应。';
+            }
+          }
+        },
+        onUpdate: (dt, api) => {
+          const step = Math.min(0.05, Math.max(0, dt || 0));
+          elapsedT += step;
+          if (blinkTimer >= 0) {
+            blinkTimer += step;
+            if (isWasteland) {
+              // 废土旧车：余电双闪 + 衰减共 2.6 秒后自动彻底熄灭（白天/夜晚均不常亮）
+              if (blinkTimer < 0.16) applyHeadlampPower(0.95);
+              else if (blinkTimer < 0.30) applyHeadlampPower(0.08);
+              else if (blinkTimer < 0.52) applyHeadlampPower(0.85);
+              else if (blinkTimer < 0.68) applyHeadlampPower(0.14);
+              else if (blinkTimer < 2.60) {
+                const u = (blinkTimer - 0.68) / (2.60 - 0.68);
+                const decay = Math.pow(1 - u, 1.75) * (0.72 + 0.08 * Math.sin(blinkTimer * 26.0));
+                applyHeadlampPower(Math.max(0, decay));
+              } else {
+                blinkTimer = -1;
+                lightMode = 'off';
+                applyHeadlampPower(0);
+                if (api) {
+                  api.state = 'idle';
+                  api.statusText = '旧红车余电耗尽已自动熄灭（点击可再次触发）。';
+                }
+              }
+            } else {
+              if (blinkTimer < 0.14) applyHeadlampPower(1.0);
+              else if (blinkTimer < 0.28) applyHeadlampPower(0);
+              else if (blinkTimer < 0.44) applyHeadlampPower(1.0);
+              else if (blinkTimer < 0.58) applyHeadlampPower(0);
+              else {
+                blinkTimer = -1;
+                applyHeadlampPower(lightMode === 'on' ? 1.0 : 0);
+              }
+            }
+            return;
+          }
+          if (isWasteland) {
+            // 废土旧车非触发态一律熄灭（白天/深夜均不常亮，点击再触发 2.6s 余电短闪）
+            lightMode = 'off';
+            applyHeadlampPower(0);
+            return;
+          }
+          const envP = headlampSpot ? headlampSpot.computeEnvPower(lightTier, lightMode, elapsedT) : (lightMode === 'on' ? 1 : 0);
+          applyHeadlampPower(envP);
+        },
+        onReset: () => {
+          lightMode = isWasteland ? 'off' : 'auto';
+          blinkTimer = -1;
+          applyHeadlampPower(0);
+          itHood.set(hoodInitVal);
+        },
+      });
+    }
+
+    root.userData.headlamps = carHeadlamps;
+    root.userData.variant = isWasteland ? 'sedanWasteland' : 'sedan';
+    root.userData.assemblySpec = SPEC;
+    root.userData.assemblyAudit = {
+      variant: root.userData.variant,
+      tireOuterR: Number(SPEC.tireR.toFixed(3)),
+      archR: SPEC.archR,
+      archClearanceM,
+      hoodOpenRad: SPEC.hoodOpenRad,
+      hoodFrontLiftM,
+    };
+    HKP.bindColliders(root, [
+      { id: 'vc_chassis', type: 'box', center: [0, 0.44, 0], size: [3.34, 0.50, 1.50] },
+      { id: 'vc_cabin',   type: 'box', center: [-0.15, 0.94, 0], size: [1.46, 0.54, 1.24] },
+    ]);
+    if (!isBuried) HKP.snapToGround(root, opts.y || 0);
+    return HKP.finalizeProp(root, { body: bodyG, cabin: cabinG, wheels: wheelsG, roofGarden: gardenG, details: detailG }, 'vehicles_mobility/vintageCar', seed, weathering);
+  }
+
   HKP.registerPack({
     id: 'vehicles_mobility',
     label: '载具与移动器械包',
-    description: '昭和街角、商店街与工地高频载具：4 款通勤自行车、超市手推车/提篮、平板/独轮手推车',
+    description: '昭和街角、商店街与工地高频载具：4 款通勤自行车、超市手推车/提篮、平板/独轮手推车、昭和复古旧轿车（完整/废土双变体）',
     defaultEnabled: true,
     items: [
       {
@@ -889,6 +1726,12 @@
         parts: ['frame', 'bed', 'wheels', 'handle'], wearLevel: 'L2', mountType: 'ground',
         usageNote: '蓝色折把平板车、L 型立式搬运拉货车、独轮铁斗工地推车，L2 四级做旧。',
       },
+      {
+        id: 'vintageCar', fnName: 'buildVintageCar', label: '昭和复古旧轿车（完整/废土双变体）',
+        variants: ['sedan', 'sedanWasteland'], approxSize: [3.46, 1.48, 1.52],
+        parts: ['body', 'cabin', 'wheels', 'roofGarden', 'details'], wearLevel: 'L2', mountType: 'ground',
+        usageNote: '双独立状态：sedan 完整版（无锈蚀、全玻璃、全轮完好）；sedanWasteland 废土变体（车身褪色锈蚀、引擎盖弹缝、挡风玻璃裂纹、右后窗缺失、后视镜断一侧、保险杠微垂、轮胎干瘪缺盖、车顶苔蕨小花）。侧窗已重构为贴合 A/B/C 柱斜率的梯形玻璃，消除穿模。',
+      },
     ],
-  }, { buildBicycle, buildShoppingCart, buildHandTruck });
+  }, { buildBicycle, buildShoppingCart, buildHandTruck, buildVintageCar });
 })();

@@ -229,16 +229,24 @@
       tapeEl.addEventListener('pointerup', end);
       tapeEl.addEventListener('pointercancel', end);
     }
-    // water meter slider (metres) — zones may bind their own handler too.
+    // water meter slider (metres) — single source of truth syncing WorldState.waterY & __hkRiverWaterY.
     const wSlider = document.getElementById('waterLevelSlider');
     if (wSlider && !wSlider.__hkWaterSliderBound) {
       wSlider.__hkWaterSliderBound = true;
-      wSlider.addEventListener('input', () => {
-        const y = parseFloat(wSlider.value);
+      const syncRiverWaterY = (val, markDirty) => {
+        const y = parseFloat(val);
+        if (!Number.isFinite(y)) return;
         if (window.WorldState) window.WorldState.waterY = y;
+        window.__hkRiverWaterY = y;
         const lbl = document.getElementById('waterLevelLabel');
-        if (lbl) lbl.textContent = `平水 ${y.toFixed(2)}m`;
-      });
+        if (lbl) {
+          const tag = y < -2.96 ? '枯水' : (y > -1.92 ? '涨水倒灌' : '平水');
+          lbl.textContent = `${tag} ${y.toFixed(2)}m`;
+        }
+        if (markDirty && typeof window.__markSceneDirty === 'function') window.__markSceneDirty();
+      };
+      syncRiverWaterY(wSlider.value, false);
+      wSlider.addEventListener('input', () => syncRiverWaterY(wSlider.value, true));
     }
     // (Collider [B] toggle button is owned by HKColliderRegistry so it works identically in all bundles.)
     // memory codex drawer

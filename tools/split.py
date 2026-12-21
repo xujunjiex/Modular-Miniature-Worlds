@@ -340,6 +340,8 @@ def export_split_html(
             "uses": zm.get("uses", []),
             "defaultCamera": zm.get("defaultCamera"),
             "spawnPoint": zm.get("spawnPoint"),
+            "wildlifeSpawns": zm.get("wildlifeSpawns", []),
+            "wildlifeConfig": zm.get("wildlifeConfig"),
             "seams": zm.get("seams", {}),
             "color": zm.get("color", "#a8d8b9"),
             "status": zm.get("status", "draft"),

@@ -1090,11 +1090,17 @@
       // 4 枚三层伞裙瓷瓶绝缘子（高压上层用棕色瓷瓶，下层用白色瓷瓶）
       const xs = li === 0 ? [-0.66, -0.28, 0.28, 0.66] : [-0.56, -0.24, 0.24, 0.56];
       const iMat = li === 0 ? brownPorc : porcMat;
-      for (const ix of xs) {
+      for (let ii = 0; ii < xs.length; ii++) {
+        const ix = xs[ii];
         cylinder(armG, steelMat, [ix, ay + 0.025, armZ], [ix, ay + 0.095, armZ], 0.009, 6);
         const ins = mesh(insGeo, iMat, armG, true, true);
         ins.position.set(ix, ay + 0.075, armZ);
-        wireAnchors.push([ix, ay + 0.165, armZ]);
+        const anchorNode = new T.Object3D();
+        anchorNode.name = `wire_anchor_${li}_${ii}`;
+        anchorNode.position.set(ix, ay + 0.165, armZ);
+        anchorNode.userData.localPos = [ix, ay + 0.165, armZ];
+        armG.add(anchorNode);
+        wireAnchors.push(anchorNode);
       }
     }
 

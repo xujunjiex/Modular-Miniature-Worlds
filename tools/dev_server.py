@@ -63,6 +63,8 @@ def _build_live_world_context(manifest: dict, all_metas: list, active_ids: list,
             "bounds": zm["bounds"], "uses": zm.get("uses", []),
             "defaultCamera": zm.get("defaultCamera"),
             "spawnPoint": zm.get("spawnPoint"),
+            "wildlifeSpawns": zm.get("wildlifeSpawns", []),
+            "wildlifeConfig": zm.get("wildlifeConfig"),
             "seams": zm.get("seams", {}),
             "color": zm.get("color", "#a8d8b9"),
             "status": zm.get("status", "draft"),
@@ -137,8 +139,14 @@ def render_modular_index_html(zones_param: str = "") -> str:
         f"window.WORLD_CONTEXT = {json.dumps(world_context, ensure_ascii=False)};\n"
         f"</script>",
     ]
-    # engine -> overview -> zones/zone_assembly
-    for rf in get_core_pre_zone_files():
+    # engine -> overview -> zones/zone_assembly (dynamically reload runtime_manifest so newly added core scripts take effect without restarting dev_server.py)
+    import importlib
+    import runtime_manifest as _rm_live
+    try:
+        importlib.reload(_rm_live)
+    except Exception:
+        pass
+    for rf in _rm_live.get_core_pre_zone_files():
         scripts.append(f'<script src="/{rf}"></script>')
     # props: shared_props -> runtimePre -> packs -> runtimePost (all loaded live from /core/props/*)
     for rf in all_prop_files:
@@ -186,6 +194,9 @@ def render_modular_index_html(zones_param: str = "") -> str:
     else:
         for rf in get_wildlife_bundle_files(_wm, include_world_adapter=True):
             scripts.append(f'<script src="/{rf}"></script>')
+
+    # Local dev modular edit mode (main world zone selector + single-zone asset highlighter/exporter)
+    scripts.append('<script src="/core/overview/modular_edit_mode.js"></script>')
 
     # unified overview render loop LAST (auto-starts)
     for rf in get_world_post_zone_files():
@@ -293,6 +304,11 @@ class HikariDevHandler(BaseHTTPRequestHandler):
                 self._send_bytes(html.encode("utf-8"), "text/html; charset=utf-8")
                 return
 
+            if path in ("/export", "/export/", "/export.html"):
+                panel_path = ROOT / "tools" / "export_panel.html"
+                self._send_bytes(panel_path.read_bytes(), "text/html; charset=utf-8")
+                return
+
             if path == "/api/zones":
                 self._send_json(collect_zones_payload())
                 return
@@ -363,19 +379,35 @@ class HikariDevHandler(BaseHTTPRequestHandler):
         buf = io.StringIO()
         try:
             if path == "/api/split":
-                target_id = str(body.get("target", "")).strip()
-                if not re.match(r"^[A-Za-z0-9_\-]+$", target_id):
-                    self._send_json({"ok": False, "error": "无效的区块 ID"}, status=400)
-                    return
-                refs = [str(r).strip() for r in (body.get("refs") or []) if str(r).strip()]
+                raw_zones = body.get("zones")
+                if isinstance(raw_zones, list) and raw_zones:
+                    clean_zones = [str(z).strip() for z in raw_zones if re.match(r"^[A-Za-z0-9_\-]+$", str(z).strip())]
+                    if not clean_zones:
+                        self._send_json({"ok": False, "error": "无效的区块 ID 列表"}, status=400)
+                        return
+                    target_id = clean_zones[0]
+                    refs = clean_zones[1:]
+                else:
+                    target_id = str(body.get("target", "")).strip()
+                    if not re.match(r"^[A-Za-z0-9_\-]+$", target_id):
+                        self._send_json({"ok": False, "error": "无效的区块 ID"}, status=400)
+                        return
+                    refs = [str(r).strip() for r in (body.get("refs") or []) if str(r).strip() and str(r).strip() != target_id]
                 with_wildlife = bool(body.get("withWildlife", False))
                 with_water = bool(body.get("withWater", False))
+                include_all_props = bool(body.get("allProps", False))
                 prop_packs = body.get("propPacks", None)
                 if isinstance(prop_packs, list):
                     prop_packs = [str(p).strip() for p in prop_packs if str(p).strip()]
                 else:
                     prop_packs = None
-                out_path = ROOT / "dist" / f"preview_{target_id}.html"
+                if not refs:
+                    fname = f"preview_{target_id}.html"
+                elif len(refs) == 1:
+                    fname = f"preview_{target_id}__{refs[0]}.html"
+                else:
+                    fname = f"preview_{target_id}_plus_{len(refs)}zones.html"
+                out_path = ROOT / "dist" / fname
                 with redirect_stdout(buf), redirect_stderr(buf):
                     export_split_html(
                         target_id,
@@ -384,12 +416,14 @@ class HikariDevHandler(BaseHTTPRequestHandler):
                         include_wildlife=with_wildlife,
                         include_water=with_water,
                         prop_packs=prop_packs,
+                        include_all_props=include_all_props,
                     )
                 txt = out_path.read_text(encoding="utf-8")
                 rel_path = f"dist/{out_path.name}"
                 self._send_json({
                     "ok": True,
                     "zoneId": target_id,
+                    "zones": [target_id] + refs,
                     "filename": out_path.name,
                     "distRelPath": rel_path,
                     "downloadUrl": f"/api/download?file={urllib.parse.quote(rel_path)}",
@@ -489,14 +523,40 @@ class HikariDevHandler(BaseHTTPRequestHandler):
 
             if path == "/api/props/export":
                 raw_packs = body.get("packs")
+                raw_items = body.get("items")
+                raw_wl_spawns = body.get("wildlifeSpawns")
+                scope_title = str(body.get("scopeTitle", "")).strip()
+                clean_items = [str(x).strip() for x in raw_items if str(x).strip()] if isinstance(raw_items, list) else []
+                clean_wl = [str(x).strip() for x in raw_wl_spawns if str(x).strip()] if isinstance(raw_wl_spawns, list) else []
                 if isinstance(raw_packs, list) and raw_packs:
                     pack_ids = [str(p).strip() for p in raw_packs if str(p).strip()]
+                elif clean_items:
+                    pack_ids = ["auto"]
                 else:
                     pack_ids = ["all"]
-                tag = "all" if pack_ids == ["all"] else ("_".join(pack_ids) if len(pack_ids) <= 2 else f"{len(pack_ids)}packs")
-                out_path = ROOT / "dist" / f"prop_studio_{tag}.html"
+                include_wildlife = bool(body.get("includeWildlife", bool(clean_wl) or not clean_items))
+                wl_packs = body.get("wildlifePacks", None)
+                if isinstance(wl_packs, list) and wl_packs:
+                    wl_packs = [str(p).strip() for p in wl_packs if str(p).strip()]
+                else:
+                    wl_packs = None
+                if clean_items or clean_wl:
+                    slug = re.sub(r"[^A-Za-z0-9_\-]", "_", scope_title or f"selected_{len(clean_items)}p_{len(clean_wl)}w")[:48]
+                    out_path = ROOT / "dist" / f"assets_{slug}.html"
+                else:
+                    tag = "all" if pack_ids == ["all"] else ("_".join(pack_ids) if len(pack_ids) <= 2 else f"{len(pack_ids)}packs")
+                    wl_suffix = "_with_wildlife" if include_wildlife else ""
+                    out_path = ROOT / "dist" / f"prop_studio_{tag}{wl_suffix}.html"
                 with redirect_stdout(buf), redirect_stderr(buf):
-                    res = export_prop_studio_html(pack_ids, out_path)
+                    res = export_prop_studio_html(
+                        pack_ids,
+                        out_path,
+                        include_wildlife=include_wildlife,
+                        wildlife_pack_ids=wl_packs,
+                        filter_items=clean_items or None,
+                        filter_wildlife=clean_wl or None,
+                        scope_title=scope_title,
+                    )
                 rel_path = f"dist/{out_path.name}"
                 self._send_json({
                     "ok": True,
@@ -569,8 +629,9 @@ def main():
     ap.add_argument("--no-open", action="store_true", help="启动后不自动打开浏览器")
     args = ap.parse_args()
 
+    import os
     class ReusableThreadingHTTPServer(ThreadingHTTPServer):
-        allow_reuse_address = True
+        allow_reuse_address = (os.name != "nt")
 
     server = None
     bound_port = args.port
@@ -590,6 +651,7 @@ def main():
     print(f" 访问地址: {url}", flush=True)
     print(" 加载模式: 真实多文件直跑 (/core/engine + /core/overview + /core/props + /zones/*/layout.js)", flush=True)
     print(f" 单/多区  : {url}?zones=04_south_park_subway 或 ?zones=04_south_park_subway,08_south_canal", flush=True)
+    print(f" 导出面板 : {url}export  (零 WebGL 轻量网页勾选导出单个/多区/资产库 HTML)", flush=True)
     print(f" 资产工坊 : {url}studio  (实时加载同一套 /core/engine + /core/overview + /core/props 文件)", flush=True)
     print(" WebUI   : /api/zones /api/split /api/new-zone /api/ingest /api/build-merged /api/validate 仍可用", flush=True)
     print(" 按 Ctrl+C 停止服务（关闭此窗口也会停止本地服务）", flush=True)

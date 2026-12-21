@@ -20,9 +20,49 @@ function batchStatic(roots) {
   const _passiveFoliageSources = new Set(['foliage_erosion/groundFlora', 'foliage_erosion/riverbankProps', 'foliage_erosion/landscapeRocks']);
   const _dynUsage = (typeof T !== 'undefined' && T.DynamicDrawUsage !== undefined) ? T.DynamicDrawUsage : 35048;
 
+  const _movingPartNameRe = /pivot|hinge|door|lid|wheel|lever|fan|blade|needle|hand|shutter|drawer|flap|gate|arm|pendulum|swing|seat|rotor|spark|led|screen|bulb|glow|water|steam|handle|knob|switch|button|dial|coin|crank|pedal|bell|sign|lamp|light|neon/i;
+
+  function _collectInteractiveNodes(rootObj, outSet) {
+    const ud = rootObj && rootObj.userData;
+    if (!ud) return;
+    if (Array.isArray(ud.interactables)) {
+      for (let i = 0; i < ud.interactables.length; i++) {
+        const it = ud.interactables[i];
+        if (!it) continue;
+        for (const k of ['node', 'pivot', 'mesh', 'target']) {
+          if (it[k] && it[k].isObject3D) outSet.add(it[k]);
+        }
+      }
+    }
+    const elec = ud.electronic || ud.electronicInteract || ud.electronicFX || null;
+    if (elec && Array.isArray(elec.animatedNodes)) {
+      for (let i = 0; i < elec.animatedNodes.length; i++) {
+        if (elec.animatedNodes[i] && elec.animatedNodes[i].isObject3D) outSet.add(elec.animatedNodes[i]);
+      }
+    }
+  }
+
+  function _isProtectedRuntimeNode(obj) {
+    if (!obj || !obj.userData) return false;
+    const ud = obj.userData;
+    return Boolean(ud.noBatch || ud.hkCutawayId || (ud.hkBuoyancy && ud.hkBuoyancy.enabled !== false));
+  }
+
+  function _hasProtectedAncestor(obj) {
+    let cur = obj;
+    while (cur) {
+      if (_isProtectedRuntimeNode(cur)) return true;
+      cur = cur.parent;
+    }
+    return false;
+  }
+
   function isInteractiveSubtree(obj) {
     const ud = obj.userData || {};
-    if (ud.dynamic || ud.clickTarget || ud.interactTag || ud.noBatch) return true;
+    // Note: ud.interactTag alone (e.g. static uwabakiShoes / stationery metadata) does NOT make
+    // a non-electronic, non-mechanical prop dynamic; overview_interact only uses hitTag when
+    // the prop root has electronic or interactables.
+    if (ud.dynamic || ud.clickTarget || _isProtectedRuntimeNode(obj)) return true;
     if (protectedSet.has(obj)) return true;
     const ps = ud.propSource || '';
     if (ps && _skipPropSources.has(ps)) return true;
@@ -37,8 +77,35 @@ function batchStatic(roots) {
     return false;
   }
 
+  function _isVertexColorBakeable(mat) {
+    if (!mat || !mat.isMeshToonMaterial || mat.map || mat.emissiveMap || mat.alphaMap || mat.transparent || mat.alphaTest) return false;
+    const emI = Number(mat.emissiveIntensity) || 0;
+    if (mat.emissive && emI > 0 && mat.emissive.getHex() !== 0) return false;
+    const pk = (typeof mat.customProgramCacheKey === 'function') ? mat.customProgramCacheKey() : '';
+    if (pk !== 'paint_unified_v1') return false;
+    return Boolean(mat.userData && mat.userData.__toonOpts && !mat.userData.noColorBake && typeof toon === 'function');
+  }
+
   function _matBatchKey(mat) {
     if (!mat) return 'null';
+    if (_isVertexColorBakeable(mat)) {
+      const o = mat.userData.__toonOpts;
+      return `vcol:${o.paint}|${o.wind}|${o.side}|${o.noSnow ? 1 : 0}`;
+    }
+    // Deduplicate textured opaque non-emissive toon materials sharing the exact same CanvasTexture map
+    if (mat.isMeshToonMaterial && mat.map && !mat.emissiveMap && !mat.alphaMap && !mat.transparent && !mat.alphaTest) {
+      const emI = Number(mat.emissiveIntensity) || 0;
+      const emH = (mat.emissive && emI > 0) ? mat.emissive.getHex() : 0;
+      if (emH === 0) {
+        const pk = (typeof mat.customProgramCacheKey === 'function') ? mat.customProgramCacheKey() : '';
+        if (!mat.onBeforeCompile || pk === 'paint_unified_v1') {
+          const col = mat.color ? mat.color.getHex() : 0xffffff;
+          const noSn = (mat.userData && mat.userData.noSnow) ? 1 : 0;
+          const o = mat.userData && mat.userData.__toonOpts;
+          return `tex:${mat.map.uuid}:${pk}:${col}:${mat.side}:${mat.vertexColors ? 1 : 0}:${noSn}:${o ? o.paint : ''}:${o ? o.wind : 0}`;
+        }
+      }
+    }
     // Deduplicate identical untextured non-emissive toon/basic materials created by different zones/props
     if ((mat.isMeshToonMaterial || mat.isMeshBasicMaterial) && !mat.map && !mat.emissiveMap && !mat.alphaMap && !mat.transparent && !mat.alphaTest) {
       const emI = Number(mat.emissiveIntensity) || 0;
@@ -48,7 +115,6 @@ function batchStatic(roots) {
         const col = mat.color ? mat.color.getHex() : 0xffffff;
         const noSn = (mat.userData && mat.userData.noSnow) ? 1 : 0;
         const pMode = (mat.userData && mat.userData.paint) ? mat.userData.paint : '';
-        // Only merge untextured materials whose shader key is plain/standard (not wind-custom unless same key)
         if (!mat.onBeforeCompile || pk === 'paint_unified_v1' || pk.startsWith('vine_wave_')) {
           return `val:${mat.type}:${pk}:${col}:${mat.side}:${mat.vertexColors ? 1 : 0}:${noSn}:${pMode}`;
         }
@@ -57,39 +123,70 @@ function batchStatic(roots) {
     return mat.uuid;
   }
 
-  function collectLocalSiblings(object) {
+  function collectLocalSiblings(object, animNodes) {
     if (!object || object.visible === false) return;
+    if (_hasProtectedAncestor(object)) return;
     if (object.name === 'wildlife_v3_root' || object.name === '共享水、阳光和微风' || object.name === '静态场景几何') return;
     if (object.name === 'GlobalColliderVisualizer' || object.name === '__HK_COLLIDER_REGISTRY_VIS__' || object.name === '__HK_OVERVIEW_DEBUG__') return;
+    if (!animNodes) {
+      animNodes = new Set();
+      _collectInteractiveNodes(object, animNodes);
+    } else {
+      _collectInteractiveNodes(object, animNodes);
+    }
     const kids = object.children;
     if (!kids || !kids.length) return;
     for (let i = 0; i < kids.length; i++) {
       const ch = kids[i];
       if (!ch || ch.visible === false) continue;
+      const ud = ch.userData || {};
+      const isNamedMovable = Boolean(ch.name && _movingPartNameRe.test(ch.name));
       if (ch.isMesh && !ch.isInstancedMesh && !ch.isSkinnedMesh && !Array.isArray(ch.material) && ch.material && !ch.material.transparent && ch.children.length === 0) {
-        const ud = ch.userData || {};
         const emI = Number(ch.material.emissiveIntensity) || 0;
         const hasEm = Boolean(ch.material.emissive && emI > 0 && ch.material.emissive.getHex() !== 0);
-        if (!ud.dynamic && !ud.clickTarget && !ud.interactTag && !ud.noBatch && !protectedSet.has(ch) && !hasEm) {
+        if (!ud.dynamic && !ud.clickTarget && !ud.noBatch && !protectedSet.has(ch) && !animNodes.has(ch) && !isNamedMovable && !hasEm) {
           const g = ch.geometry;
           const attrs = g && g.attributes;
           const posAttr = attrs && attrs.position;
           if (posAttr && posAttr.count > 0 && posAttr.usage !== _dynUsage && !attrs.aPivot && !attrs.aDrop) {
             ch.updateMatrix();
             if (ch.matrix.determinant() > 0) {
-              const colSize = attrs.color ? attrs.color.itemSize : 0;
+              const bakeCol = _isVertexColorBakeable(ch.material);
+              const colSize = bakeCol ? 3 : (attrs.color ? attrs.color.itemSize : 0);
               const swaySize = attrs.aSway ? attrs.aSway.itemSize : 0;
               const isIdx = Boolean(g.index);
               const depthId = ch.customDepthMaterial ? ch.customDepthMaterial.uuid : '';
-              const key = [object.uuid, _matBatchKey(ch.material), depthId, ch.castShadow ? 1 : 0, ch.receiveShadow ? 1 : 0, colSize, swaySize, isIdx ? 1 : 0].join('/');
+              const iTag = ud.interactTag ? String(typeof ud.interactTag === 'string' ? ud.interactTag : (ud.interactTag.tag || ud.interactTag.id || 'tag')) : '';
+              const key = [object.uuid, _matBatchKey(ch.material), depthId, iTag, ch.castShadow ? 1 : 0, ch.receiveShadow ? 1 : 0, colSize, swaySize, isIdx ? 1 : 0].join('/');
               if (!localBuckets.has(key)) localBuckets.set(key, { parent: object, items: [] });
               localBuckets.get(key).items.push(ch);
             }
           }
         }
       }
-      if (ch.children && ch.children.length) collectLocalSiblings(ch);
+      if (ch.children && ch.children.length) collectLocalSiblings(ch, animNodes);
     }
+  }
+
+  const _localZoneSplit = !!window.HIKARI_LOCAL_DEV;
+  const _localPropSplit = Boolean(window.HIKARI_LOCAL_DEV && window.HIKARI_SPLIT_CONFIG && window.HIKARI_SPLIT_CONFIG.targetZoneId);
+
+  function _resolveZoneId(obj) {
+    let cur = obj;
+    while (cur) {
+      if (cur.userData && cur.userData.__hikariZoneId) return cur.userData.__hikariZoneId;
+      cur = cur.parent;
+    }
+    return '';
+  }
+
+  function _resolvePropSource(obj) {
+    let cur = obj;
+    while (cur) {
+      if (cur.userData && cur.userData.propSource) return cur.userData.propSource;
+      cur = cur.parent;
+    }
+    return '';
   }
 
   function collect(object, inHeroDetail) {
@@ -106,6 +203,9 @@ function batchStatic(roots) {
       } else {
         return;
       }
+    }
+    if (_isProtectedRuntimeNode(object)) {
+      return;
     }
     if (!inHeroDetail && isInteractiveSubtree(object)) {
       collectLocalSiblings(object);
@@ -128,11 +228,14 @@ function batchStatic(roots) {
         // Skip negative-scale mirrored meshes so triangle winding never inverts.
         if (object.matrixWorld.determinant() > 0) {
           const type = object.isMesh ? 'mesh' : 'line';
-          const colSize = attrs.color ? attrs.color.itemSize : 0;
+          const bakeCol = (type === 'mesh') && _isVertexColorBakeable(object.material);
+          const colSize = bakeCol ? 3 : (attrs.color ? attrs.color.itemSize : 0);
           const swaySize = attrs.aSway ? attrs.aSway.itemSize : 0;
           const isIdx = Boolean(g.index);
           const depthId = object.customDepthMaterial ? object.customDepthMaterial.uuid : '';
-          const key = [_matBatchKey(object.material), depthId, type, object.castShadow ? 1 : 0, object.receiveShadow ? 1 : 0, colSize, swaySize, isIdx ? 1 : 0].join('/');
+          const zKey = _localZoneSplit ? _resolveZoneId(object) : '';
+          const pKey = _localPropSplit ? _resolvePropSource(object) : '';
+          const key = [_matBatchKey(object.material), depthId, type, object.castShadow ? 1 : 0, object.receiveShadow ? 1 : 0, colSize, swaySize, isIdx ? 1 : 0, zKey, pKey].join('/');
           if (!buckets.has(key)) buckets.set(key, []);
           buckets.get(key).push(object);
         }
@@ -152,7 +255,8 @@ function batchStatic(roots) {
     const first = items[0];
     const isMesh = Boolean(first.isMesh);
     const firstG = first.geometry;
-    const colSize = (firstG.attributes && firstG.attributes.color) ? firstG.attributes.color.itemSize : 0;
+    const bakeCol = isMesh && _isVertexColorBakeable(first.material);
+    const colSize = bakeCol ? 3 : ((firstG.attributes && firstG.attributes.color) ? firstG.attributes.color.itemSize : 0);
     const swaySize = (firstG.attributes && firstG.attributes.aSway) ? firstG.attributes.aSway.itemSize : 0;
     const isIdx = Boolean(firstG.index);
 
@@ -254,7 +358,25 @@ function batchStatic(roots) {
 
       if (outCol) {
         const cAttr = g.attributes.color;
-        if (cAttr && !cAttr.isInterleavedBufferAttribute && cAttr.itemSize === colSize && !cAttr.normalized) {
+        if (bakeCol) {
+          const mc = obj.material && obj.material.color ? obj.material.color : { r: 1, g: 1, b: 1 };
+          const mr = mc.r, mg = mc.g, mb = mc.b;
+          if (cAttr && obj.material && obj.material.vertexColors) {
+            for (let j = 0; j < vc; j++) {
+              const oc = (vOff + j) * 3;
+              outCol[oc] = cAttr.getX(j) * mr;
+              outCol[oc + 1] = cAttr.getY(j) * mg;
+              outCol[oc + 2] = cAttr.getZ(j) * mb;
+            }
+          } else {
+            for (let j = 0; j < vc; j++) {
+              const oc = (vOff + j) * 3;
+              outCol[oc] = mr;
+              outCol[oc + 1] = mg;
+              outCol[oc + 2] = mb;
+            }
+          }
+        } else if (cAttr && !cAttr.isInterleavedBufferAttribute && cAttr.itemSize === colSize && !cAttr.normalized) {
           outCol.set(cAttr.array.subarray(0, vc * colSize), vOff * colSize);
         } else if (cAttr) {
           for (let j = 0; j < vc; j++) {
@@ -296,13 +418,22 @@ function batchStatic(roots) {
     if (outSway) merged.setAttribute('aSway', new T.BufferAttribute(outSway, swaySize));
     if (outIdx) merged.setIndex(new T.BufferAttribute(outIdx, 1));
 
+    let batchMat = first.material;
+    if (bakeCol && first.material && first.material.userData && first.material.userData.__toonOpts && typeof toon === 'function') {
+      const o = first.material.userData.__toonOpts;
+      batchMat = toon(0xffffff, { paint: o.paint, wind: o.wind, vertices: true, side: o.side, noSnow: o.noSnow });
+    }
     const batch = isMesh
-      ? mesh(merged, first.material, targetParent, first.castShadow, first.receiveShadow)
-      : new T.LineSegments(merged, first.material);
+      ? mesh(merged, batchMat, targetParent, first.castShadow, first.receiveShadow)
+      : new T.LineSegments(merged, batchMat);
     if (first.isLineSegments) targetParent.add(batch);
     if (first.customDepthMaterial) batch.customDepthMaterial = first.customDepthMaterial;
-    if (first.userData && first.userData.propSource) batch.userData.propSource = first.userData.propSource;
-    batch.name = first.material.name || (first.parent ? first.parent.name : 'batched');
+    const _ps = _resolvePropSource(first);
+    if (_ps) batch.userData.propSource = _ps;
+    const _zid = _resolveZoneId(first);
+    if (_zid) batch.userData.__hikariZoneId = _zid;
+    if (useLocalMatrix && first.userData && first.userData.interactTag) batch.userData.interactTag = first.userData.interactTag;
+    batch.name = (useLocalMatrix ? 'local_batch_' : '') + (batchMat.name || (first.parent ? first.parent.name : 'batched'));
 
     for (let i = 0; i < items.length; i++) {
       const item = items[i];

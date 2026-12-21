@@ -607,9 +607,8 @@
       transparent,
       opacity,
     };
-    // toon() 对 noSnow+plain 的无风快路径会跳过 paint_unified_v1 着色器；使用低于顶点形变阈值
-    // (uWindAmp > 0.0001) 的极小 wind 值绕过快路径，保持零形变但统一挂载着色器钩子。
-    if (noSnow && paint === 'plain' && !wind) toonOpts.wind = 0.000001;
+    // engine_core toon() unconditionally attaches paint_unified_v1 even when noSnow+plain+wind=0;
+    // keep wind=0 so batchStatic() can merge untextured materials cleanly.
     let mat;
     if (typeof toon === 'function') {
       mat = toon(baseColor, toonOpts);
@@ -1307,20 +1306,32 @@
 
   function getWorldColliders(root, out = []) {
     if (!root || !root.visible || !root.parent || _isHeldOrSkipped(root)) return out;
-    const { items } = computePropColliders(root);
-    if (!items.length) return out;
     const ud = root.userData || (root.userData = {});
+    const frameId = (typeof window !== 'undefined' && window.__HIKARI_FRAME_ID) || 0;
+    // 帧级快路径：同一渲染帧内未失效的道具直接复用已计算的碰撞体，避免每帧数百次 updateWorldMatrix + 字符串签名
+    if (frameId > 0 && ud.__hkFrameColsId === frameId && ud.__hkFrameCols) {
+      const fc = ud.__hkFrameCols;
+      for (let i = 0; i < fc.length; i++) out.push(fc[i]);
+      return out;
+    }
+    const { items } = computePropColliders(root);
+    if (!items.length) {
+      if (frameId > 0) { ud.__hkFrameColsId = frameId; ud.__hkFrameCols = []; }
+      return out;
+    }
     const isDynamic = _propHasDynamicCollider(items) || _nodeHasPropActivity(root) || _hasAncestorPropActivity(root, false) ||
       !!ud.electronic || !!ud.electronicInteract || !!ud.__hkDynamicBody || !!ud.detachables;
     _syncWorldMatrices(root);
     const sig = _colliderWorldSig(root, items);
     if (!isDynamic && ud.__hkStaticCols && ud.__hkStaticColsCount === items.length && ud.__hkStaticColsRef === items && ud.__hkStaticColsSig === sig) {
       const sc = ud.__hkStaticCols;
+      if (frameId > 0) { ud.__hkFrameColsId = frameId; ud.__hkFrameCols = sc; }
       for (let i = 0; i < sc.length; i++) out.push(sc[i]);
       return out;
     }
     if (isDynamic && ud.__hkDynamicCols && ud.__hkDynamicColsCount === items.length && ud.__hkDynamicColsRef === items && ud.__hkDynamicColsSig === sig) {
       const fc = ud.__hkDynamicCols;
+      if (frameId > 0) { ud.__hkFrameColsId = frameId; ud.__hkFrameCols = fc; }
       for (let i = 0; i < fc.length; i++) out.push(fc[i]);
       return out;
     }
@@ -1346,7 +1357,9 @@
       ud.__hkDynamicColsCount = items.length;
       ud.__hkDynamicColsRef = items;
       ud.__hkDynamicColsSig = sig;
-      ud.__hkFrameColsId = window.__HIKARI_FRAME_ID || 0;
+    }
+    if (frameId > 0) {
+      ud.__hkFrameColsId = frameId;
       ud.__hkFrameColsCount = items.length;
       ud.__hkFrameCols = localOut;
     }
@@ -2038,6 +2051,137 @@
     };
   }
 
+  // ==================== 统一规范定向聚光灯构造器（05_SPECIAL_LIGHTING_SPEC.md SSOT） ====================
+  // 强制 decay=2.0、penumbra>=0.85、castShadow=true、256x256 阴影、注册 HKLightBudgetGovernor 并内置 T0-T3 昼/昏/夜曲线。
+  function attachSpecSpotLight(parent, opts = {}) {
+    const color = opts.color != null ? opts.color : 0xffe2a8;
+    const distance = Math.min(Math.max(0.5, Number(opts.distance) || 4.8), 11.5);
+    const angle = Math.min(Math.max(0.15, Number(opts.angle) || Math.PI * 0.34), Math.PI * 0.46);
+    const penumbra = Math.min(1.0, Math.max(0.85, opts.penumbra != null ? Number(opts.penumbra) : 0.88));
+    const maxIntensity = Math.min(Math.max(0, opts.maxIntensity != null ? Number(opts.maxIntensity) : 3.2), 22.0);
+    const pos = Array.isArray(opts.pos) ? opts.pos : [0, 1, 0];
+    const targetPos = Array.isArray(opts.targetPos) ? opts.targetPos : [0, 0, 0];
+
+    const spot = new T.SpotLight(color, 0, distance, angle, penumbra, 2.0);
+    spot.position.set(pos[0], pos[1], pos[2]);
+    spot.castShadow = true;
+    spot.shadow.mapSize.set(256, 256);
+    spot.shadow.camera.near = opts.shadowNear != null ? Number(opts.shadowNear) : 0.10;
+    spot.shadow.camera.far = distance + 0.5;
+    spot.shadow.bias = opts.shadowBias != null ? Number(opts.shadowBias) : -0.003;
+    spot.shadow.normalBias = opts.shadowNormalBias != null ? Number(opts.shadowNormalBias) : 0.016;
+    spot.shadow.radius = opts.shadowRadius != null ? Number(opts.shadowRadius) : 3;
+    if (opts.name) spot.name = opts.name;
+
+    const tgt = new T.Object3D();
+    tgt.position.set(targetPos[0], targetPos[1], targetPos[2]);
+    if (parent && typeof parent.add === 'function') {
+      parent.add(tgt);
+      spot.target = tgt;
+      parent.add(spot);
+    } else {
+      spot.target = tgt;
+    }
+    if (typeof window !== 'undefined' && window.HKLightBudgetGovernor && typeof window.HKLightBudgetGovernor.registerLight === 'function') {
+      try { window.HKLightBudgetGovernor.registerLight(spot); } catch (_e) {}
+    }
+    const ctrl = {
+      light: spot,
+      target: tgt,
+      maxIntensity,
+      setPower(p) {
+        const k = Math.max(0, Math.min(1, Number(p) || 0));
+        spot.intensity = maxIntensity * k;
+        return k;
+      },
+      computeEnvPower(tier = 0, mode = 'auto', t = 0) {
+        if (mode === 'off') return 0;
+        if (mode === 'on') return 1.0;
+        if (tier >= 3) return 0;
+        const nm = (typeof window !== 'undefined' && window.HKWeatherUniforms && window.HKWeatherUniforms.uNightMix)
+          ? (Number(window.HKWeatherUniforms.uNightMix.value) || 0)
+          : 0;
+        if (nm <= 0.20) return 0;
+        const ramp = Math.min(1.0, (nm - 0.20) / 0.55);
+        if (tier === 2) {
+          const dip = (Math.sin((t || 0) * 0.85) > 0.94) ? 0.38 : 1.0;
+          return ramp * 0.72 * dip;
+        }
+        return ramp;
+      },
+    };
+    return ctrl;
+  }
+
+  // ==================== Class T 统一分层局部实光工厂（杜绝“只自发光不照亮周围”） ====================
+  // 不同类型夜晚发光体拥有各自鲜明的色温、物理衰减半径与呼吸/闪烁波形，全部纳入 HKLightBudgetGovernor 管理。
+  const LIGHT_PROFILES = Object.freeze({
+    bio_mushroom:   { color: 0x34f2dc, distance: 1.55, decay: 2.0, maxIntensity: 0.36, priority: 1, mode: 'breathe', freq: 1.15, minMul: 0.78, rainDim: 1.0 },
+    firefly_swarm:  { color: 0xd8ff72, distance: 3.60, decay: 1.35, maxIntensity: 0.24, priority: 1, mode: 'twinkle', freq: 1.75, minMul: 0.28, drift: 0.30, rainDim: 0.28 },
+    warm_window:    { color: 0xffbe6b, distance: 3.40, decay: 2.0, maxIntensity: 1.45, priority: 2, mode: 'steady',  freq: 0.0,  minMul: 1.00, rainDim: 1.0 },
+    electric_spark: { color: 0x8ce2ff, distance: 2.20, decay: 2.0, maxIntensity: 2.10, priority: 2, mode: 'spark',   freq: 46.0, minMul: 0.25, rainDim: 1.0 },
+  });
+
+  function attachTypedLocalLight(parent, profileType, opts = {}) {
+    if (typeof window !== 'undefined' && window.HKLightingFX && typeof window.HKLightingFX.registerEmitter === 'function') {
+      return window.HKLightingFX.registerEmitter(parent, profileType, opts);
+    }
+    const prof = LIGHT_PROFILES[profileType] || LIGHT_PROFILES.bio_mushroom;
+    const color = opts.color != null ? opts.color : prof.color;
+    const distance = Math.min(Math.max(0.8, Number(opts.distance) || prof.distance), 6.5);
+    const scaleI = opts.intensityScale != null ? Number(opts.intensityScale) : 1.0;
+    const maxIntensity = Math.max(0, (opts.maxIntensity != null ? Number(opts.maxIntensity) : prof.maxIntensity) * scaleI);
+    const pos = Array.isArray(opts.pos) ? opts.pos : [0, 0.22, 0];
+    const seed = Number(opts.seed) || 1;
+    const phase = (seed * 1.6180339) % (Math.PI * 2);
+
+    const light = new T.PointLight(color, 0, distance, prof.decay);
+    light.position.set(pos[0], pos[1], pos[2]);
+    light.castShadow = false;
+    light.name = opts.name || `typedLight_${profileType}`;
+    light.userData = light.userData || {};
+    light.userData.lightProfile = profileType;
+    light.userData.lightPriority = opts.priority != null ? Number(opts.priority) : prof.priority;
+    if (parent && typeof parent.add === 'function') parent.add(light);
+    if (typeof window !== 'undefined' && window.HKLightBudgetGovernor && typeof window.HKLightBudgetGovernor.registerLight === 'function') {
+      try { window.HKLightBudgetGovernor.registerLight(light); } catch (_e) {}
+    }
+
+    const baseX = pos[0], baseY = pos[1], baseZ = pos[2];
+    const updateFn = (tSec) => {
+      const t = Number(tSec) || 0;
+      const wx = (typeof window !== 'undefined') ? window.HKWeatherUniforms : null;
+      const nMix = (wx && wx.uNightMix) ? (Number(wx.uNightMix.value) || 0) : 0;
+      const wMode = (typeof window !== 'undefined' && window.WorldState && window.WorldState._weatherMode) || 'clear';
+      const rainK = (wMode === 'storm') ? Math.min(prof.rainDim, 0.15) : (wMode === 'rain' ? prof.rainDim : 1.0);
+      const nightRamp = nMix > 0.22 ? Math.min(1.0, (nMix - 0.22) / 0.52) : 0.0;
+      let wave = 1.0;
+      if (prof.mode === 'breathe') {
+        wave = prof.minMul + (1.0 - prof.minMul) * (0.5 + 0.5 * Math.sin(t * prof.freq + phase));
+      } else if (prof.mode === 'twinkle') {
+        const s = 0.5 + 0.5 * Math.sin(t * prof.freq + phase);
+        wave = prof.minMul + (1.0 - prof.minMul) * (s * s);
+        if (prof.drift) {
+          light.position.set(
+            baseX + prof.drift * Math.sin(t * 0.48 + phase),
+            baseY + prof.drift * 0.65 * Math.cos(t * 0.66 + phase * 1.3),
+            baseZ + prof.drift * Math.sin(t * 0.41 + phase * 2.1)
+          );
+        }
+      } else if (prof.mode === 'spark') {
+        wave = Math.sin(t * prof.freq + phase) > 0.2 ? 1.0 : prof.minMul;
+      }
+      light.intensity = maxIntensity * nightRamp * wave * rainK;
+    };
+
+    if (typeof animators !== 'undefined' && Array.isArray(animators)) {
+      animators.push(updateFn);
+    } else if (typeof window !== 'undefined' && Array.isArray(window.animators)) {
+      window.animators.push(updateFn);
+    }
+    return { light, profile: profileType, maxIntensity, update: updateFn };
+  }
+
   function attachElectronicFX(root, spec) {
     const apiCtrl = {
       id: spec.id || 'electronic',
@@ -2357,6 +2501,7 @@
   }
 
   function snapToGround(obj, targetMinY = 0) {
+    obj.updateMatrixWorld(true);
     const my = exactWorldMinY(obj);
     if (Number.isFinite(my)) {
       obj.position.y += (targetMinY - my);
@@ -2380,6 +2525,244 @@
     }
   }
 
+  // ==================== 资产级原生浮力系统 (HKP.setBuoyancy + HKRuntime.buoyancy) ====================
+  const _buoyantItems = [];
+  const _waterVolumes = new Map();
+  const _tmpBuoyWorld = new T.Vector3();
+  const _tmpBuoyTargetWorld = new T.Vector3();
+  const _tmpBuoyLocal = new T.Vector3();
+  const _tmpBuoyBox = new T.Box3();
+  let _lastBuoyElapsed = -1;
+
+  function _markBuoyantNoBatchRecursive(obj) {
+    if (!obj || typeof obj !== 'object') return;
+    obj.userData = obj.userData || {};
+    obj.userData.noBatch = true;
+    obj.userData.dynamic = true;
+    if (typeof obj.traverse === 'function') {
+      obj.traverse(function (ch) {
+        if (!ch) return;
+        ch.userData = ch.userData || {};
+        ch.userData.noBatch = true;
+        ch.userData.dynamic = true;
+      });
+    }
+  }
+
+  function _installBuoyancyRuntime() {
+    const rt = (window.HKRuntime = window.HKRuntime || {});
+    if (rt.buoyancy && rt.waterField) return rt.buoyancy;
+
+    // 全局水体场注册中心（单源 WorldState.waterY 驱动，各分区/室内积水只需注册空间水体域）
+    const waterField = rt.waterField || {
+      registerZone(id, queryFn) {
+        if (!id || typeof queryFn !== 'function') return;
+        _waterVolumes.set(id, queryFn);
+      },
+      unregisterZone(id) {
+        _waterVolumes.delete(id);
+      },
+      sampleAt(wx, wz) {
+        let best = null;
+        _waterVolumes.forEach((fn) => {
+          let r = null;
+          try { r = fn(wx, wz); } catch (_e) { r = null; }
+          if (r && typeof r.waterY === 'number' && Number.isFinite(r.waterY)) {
+            if (!best || r.waterY > best.waterY) best = r;
+          }
+        });
+        return best;
+      },
+      getZoneIds() {
+        return Array.from(_waterVolumes.keys());
+      },
+    };
+    rt.waterField = waterField;
+
+    const sys = {
+      register(root, spec) {
+        if (!root || !spec || spec.enabled === false) return null;
+        _markBuoyantNoBatchRecursive(root);
+        const existing = _buoyantItems.find((e) => e.root === root);
+        if (existing) {
+          existing.spec = spec;
+          return existing;
+        }
+        const entry = {
+          root,
+          spec,
+          initialized: false,
+          restX: 0,
+          restY: 0,
+          restZ: 0,
+          restWorldX: 0,
+          restWorldY: 0,
+          restWorldZ: 0,
+          restRx: 0,
+          restRz: 0,
+          measuredHeight: 0,
+          curSub: 0,
+        };
+        _buoyantItems.push(entry);
+        return entry;
+      },
+      registerWaterVolume(id, queryFn) {
+        waterField.registerZone(id, queryFn);
+      },
+      getWaterSurfaceAt(wx, wz) {
+        return waterField.sampleAt(wx, wz);
+      },
+      getItems() {
+        return _buoyantItems.slice();
+      },
+      tick(elapsed) {
+        const t = Number.isFinite(elapsed) ? elapsed : 0;
+        const dt = (_lastBuoyElapsed >= 0 && t >= _lastBuoyElapsed) ? Math.min(0.1, t - _lastBuoyElapsed) : 0.016;
+        _lastBuoyElapsed = t;
+        const dampK = 1.0 - Math.exp(-dt * 6.5);
+
+        for (let i = 0; i < _buoyantItems.length; i++) {
+          const it = _buoyantItems[i];
+          const root = it.root;
+          const sp = it.spec;
+          if (!root || !root.parent || !sp || sp.enabled === false) continue;
+
+          if (!it.initialized) {
+            it.restX = root.position.x;
+            it.restY = root.position.y;
+            it.restZ = root.position.z;
+            it.restRx = root.rotation.x;
+            it.restRz = root.rotation.z;
+            if (typeof root.updateMatrixWorld === 'function') root.updateMatrixWorld(true);
+            if (typeof root.getWorldPosition === 'function') {
+              root.getWorldPosition(_tmpBuoyWorld);
+              it.restWorldX = _tmpBuoyWorld.x;
+              it.restWorldY = _tmpBuoyWorld.y;
+              it.restWorldZ = _tmpBuoyWorld.z;
+            } else {
+              it.restWorldX = it.restX;
+              it.restWorldY = it.restY;
+              it.restWorldZ = it.restZ;
+            }
+            let h = Number.isFinite(sp.height) ? sp.height : 0.45;
+            if (!Number.isFinite(sp.height) && typeof _tmpBuoyBox.setFromObject === 'function') {
+              try {
+                _tmpBuoyBox.setFromObject(root);
+                if (!_tmpBuoyBox.isEmpty()) {
+                  h = Math.max(0.05, _tmpBuoyBox.max.y - _tmpBuoyBox.min.y);
+                }
+              } catch (_e) {}
+            }
+            it.measuredHeight = h;
+            it.initialized = true;
+          }
+
+          const surf = waterField.sampleAt(it.restWorldX, it.restWorldZ);
+          const draft = Number.isFinite(sp.draft) ? sp.draft : 0.14;
+          const floatWorldY = surf ? (surf.waterY - draft) : -9999;
+
+          if (surf && floatWorldY > it.restWorldY + 0.004) {
+            const targetSub = Math.max(0, Math.min(1, (floatWorldY - it.restWorldY) / 0.16));
+            it.curSub += (targetSub - it.curSub) * dampK;
+            const sub = it.curSub;
+
+            const ph = sp.phase || 0;
+            const freq = sp.freq || 1.4;
+            const bobAmp = sp.bobAmp != null ? sp.bobAmp : 0.024;
+            const tiltAmp = sp.tiltAmp != null ? sp.tiltAmp : 0.22; // 废土泡水倾覆感（约 10°–16°）
+            const driftAmp = sp.driftAmp != null ? sp.driftAmp : 0.09;
+
+            const bob = Math.sin(t * freq + ph) * bobAmp * sub;
+            let desiredWorldY = floatWorldY + bob;
+            const maxRise = Number.isFinite(sp.maxRise) ? sp.maxRise : 2.35;
+            if (desiredWorldY > it.restWorldY + maxRise) desiredWorldY = it.restWorldY + maxRise;
+
+            const propH = it.measuredHeight || 0.45;
+            if (typeof surf.ceilingY === 'number' && Number.isFinite(surf.ceilingY)) {
+              const maxAllowedY = surf.ceilingY - propH;
+              if (desiredWorldY > maxAllowedY) desiredWorldY = Math.max(it.restWorldY, maxAllowedY);
+            }
+
+            // 废土泡水轻微横向漂移（严格钳位在水体室内边界内，杜绝穿墙）
+            let desiredWorldX = it.restWorldX + Math.sin(t * (freq * 0.38) + ph * 1.7) * driftAmp * sub;
+            let desiredWorldZ = it.restWorldZ + Math.cos(t * (freq * 0.31) + ph * 0.9) * driftAmp * sub;
+            if (surf.bounds) {
+              const pad = Number.isFinite(sp.radius) ? sp.radius : 0.34;
+              if (Number.isFinite(surf.bounds.minX)) desiredWorldX = Math.max(surf.bounds.minX + pad, desiredWorldX);
+              if (Number.isFinite(surf.bounds.maxX)) desiredWorldX = Math.min(surf.bounds.maxX - pad, desiredWorldX);
+              if (Number.isFinite(surf.bounds.minZ)) desiredWorldZ = Math.max(surf.bounds.minZ + pad, desiredWorldZ);
+              if (Number.isFinite(surf.bounds.maxZ)) desiredWorldZ = Math.min(surf.bounds.maxZ - pad, desiredWorldZ);
+            }
+
+            // 严格世界坐标 -> 父节点局部坐标换算（彻底修复非零父节点飞天错位）
+            _tmpBuoyTargetWorld.set(desiredWorldX, desiredWorldY, desiredWorldZ);
+            if (root.parent && typeof root.parent.worldToLocal === 'function') {
+              _tmpBuoyLocal.copy(_tmpBuoyTargetWorld);
+              root.parent.worldToLocal(_tmpBuoyLocal);
+            } else {
+              _tmpBuoyLocal.set(
+                it.restX + (desiredWorldX - it.restWorldX),
+                it.restY + (desiredWorldY - it.restWorldY),
+                it.restZ + (desiredWorldZ - it.restWorldZ)
+              );
+            }
+
+            root.position.x += (_tmpBuoyLocal.x - root.position.x) * dampK;
+            root.position.y += (_tmpBuoyLocal.y - root.position.y) * dampK;
+            root.position.z += (_tmpBuoyLocal.z - root.position.z) * dampK;
+
+            // 废土泡水倾覆倾角：基础侧倾偏置 + 随波摇曳
+            const listX = Math.sin(ph * 2.3) * tiltAmp * 0.55 * sub;
+            const listZ = Math.cos(ph * 1.9) * tiltAmp * 0.55 * sub;
+            const targetRx = it.restRx + listX + Math.sin(t * (freq * 0.72) + ph * 1.3) * (tiltAmp * 0.48) * sub;
+            const targetRz = it.restRz + listZ + Math.cos(t * (freq * 0.60) + ph * 0.8) * (tiltAmp * 0.48) * sub;
+            root.rotation.x += (targetRx - root.rotation.x) * dampK;
+            root.rotation.z += (targetRz - root.rotation.z) * dampK;
+          } else {
+            // 退水平滑回落并在 < 0.8mm 时精准锁定原位
+            it.curSub *= (1.0 - dampK);
+            if (it.curSub < 0.005) it.curSub = 0;
+            root.position.x = Math.abs(root.position.x - it.restX) < 0.0008 ? it.restX : (root.position.x + (it.restX - root.position.x) * dampK);
+            root.position.y = Math.abs(root.position.y - it.restY) < 0.0008 ? it.restY : (root.position.y + (it.restY - root.position.y) * dampK);
+            root.position.z = Math.abs(root.position.z - it.restZ) < 0.0008 ? it.restZ : (root.position.z + (it.restZ - root.position.z) * dampK);
+            root.rotation.x = Math.abs(root.rotation.x - it.restRx) < 0.001 ? it.restRx : (root.rotation.x + (it.restRx - root.rotation.x) * dampK);
+            root.rotation.z = Math.abs(root.rotation.z - it.restRz) < 0.001 ? it.restRz : (root.rotation.z + (it.restRz - root.rotation.z) * dampK);
+          }
+        }
+      },
+      get count() { return _buoyantItems.length; },
+    };
+    rt.buoyancy = sys;
+    return sys;
+  }
+  _installBuoyancyRuntime();
+
+  function setBuoyancy(root, opts = {}) {
+    if (!root) return null;
+    const seed = Number.isFinite(opts.seed) ? opts.seed : ((root.userData && root.userData.seed) || 101);
+    const enabled = opts.enabled !== false;
+    const spec = {
+      enabled,
+      buoyancyClass: opts.buoyancyClass || (enabled ? 'hollow_float' : 'heavy_sink'),
+      draft: Number.isFinite(opts.draft) ? opts.draft : 0.14,
+      bobAmp: Number.isFinite(opts.bobAmp) ? opts.bobAmp : 0.024,
+      tiltAmp: Number.isFinite(opts.tiltAmp) ? opts.tiltAmp : 0.22,
+      driftAmp: Number.isFinite(opts.driftAmp) ? opts.driftAmp : 0.09,
+      freq: Number.isFinite(opts.freq) ? opts.freq : 1.40,
+      maxRise: Number.isFinite(opts.maxRise) ? opts.maxRise : 2.35,
+      height: Number.isFinite(opts.height) ? opts.height : undefined,
+      radius: Number.isFinite(opts.radius) ? opts.radius : 0.32,
+      phase: Number.isFinite(opts.phase) ? opts.phase : ((Math.abs(seed) * 1.37) % (Math.PI * 2)),
+    };
+    root.userData = root.userData || {};
+    root.userData.hkBuoyancy = spec;
+    if (enabled) {
+      _markBuoyantNoBatchRecursive(root);
+      _installBuoyancyRuntime().register(root, spec);
+    }
+    return spec;
+  }
+
   const api = {
     version: '3.2',
     makeRng,
@@ -2396,6 +2779,10 @@
     snapToWall,
     snapToCeiling,
     createSparkFx,
+    attachSpecSpotLight,
+    LIGHT_PROFILES,
+    attachTypedLocalLight,
+    setBuoyancy,
     attachElectronicFX,
     triggerWorldPropEntry,
     inferColliderShape,

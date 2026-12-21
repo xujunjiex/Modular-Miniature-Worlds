@@ -2110,8 +2110,9 @@
         if (!allowElectric) return bulb;
 
         // 聚光灯严格置于灯罩底沿下方 y=-0.095 向下照射，彻底杜绝无阴影光源反向穿罩照亮金属盖顶！
-        const slSpot = new T.SpotLight(0xffa940, 0, 11, Math.PI * 0.28, 0.88, 2.0);
+        const slSpot = new T.SpotLight(0xffa940, 0, 7.8, Math.PI * 0.30, 0.92, 2.0);
         slSpot.position.set(0, -0.095, 0);
+        slSpot.userData.lightPriority = 10;
         const slTarget = new T.Object3D();
         slTarget.position.set(0, -4.5, 0);
         targetG.add(slTarget);
@@ -2133,6 +2134,9 @@
           onReset() { slCur = 0; slBulbMat.emissiveIntensity = 0; innerBowlMat.emissiveIntensity = 0; slSpot.intensity = 0; },
           onUpdate(dt, api) {
             slPh += dt;
+            const uNight = (window.HKWeatherUniforms && window.HKWeatherUniforms.uNightMix)
+              ? Number(window.HKWeatherUniforms.uNightMix.value) || 0
+              : 0;
             let target = 0;
             if (api.state === 'on') {
               target = 1.0 + Math.sin(slPh * 2.4) * 0.025;
@@ -2148,12 +2152,15 @@
               } else {
                 target = 0.62 + Math.sin(slPh * 4.3) * 0.05;
               }
+            } else if (uNight > 0.15) {
+              // 深夜自动点亮昭和暖橘路灯光岛（柔和地面漫反射）
+              target = uNight * (tier <= 1 ? 0.85 : (0.58 + Math.sin(slPh * 3.9) * 0.04));
             }
             slCur += (target - slCur) * Math.min(1, dt * 16);
-            slBulbMat.emissiveIntensity = slCur * 2.2;
+            slBulbMat.emissiveIntensity = slCur * 2.4;
             innerBowlMat.emissive.setHex(0xffb454);
-            innerBowlMat.emissiveIntensity = slCur * 0.55;
-            slSpot.intensity = slCur * 16.0;
+            innerBowlMat.emissiveIntensity = slCur * 0.65;
+            slSpot.intensity = slCur * 10.5;
           }
         });
         return bulb;
@@ -2163,8 +2170,8 @@
         cylinder(targetG, darkMetalMat, [0, -0.050, 0], [0.012, -0.022, 0.006], 0.005, 6);
         if (!allowElectric) return outerCone;
         const slSpark = HKP.createSparkFx(targetG, 0, -0.04, 0);
-        const slSparkLight = new T.PointLight(0x9be2ff, 0, 3.8, 1.5);
-        slSparkLight.position.set(0, -0.05, 0);
+        const slSparkLight = new T.PointLight(0x9be2ff, 0, 1.6, 2.0);
+        slSparkLight.position.set(0, -0.08, 0);
         targetG.add(slSparkLight);
 
         const pivotNode = swingPivot || targetG;
@@ -2737,8 +2744,9 @@
     const vmLightTarget = new T.Object3D();
     vmLightTarget.position.set(0, winY - 0.60, frontFaceZ + 2.20);
     winG.add(vmLightTarget);
-    const vmLight = new T.SpotLight(0xd2ecff, tier <= 1 ? 3.2 : (tier === 2 ? 1.25 : 0), 4.6, Math.PI * 0.44, 0.88, 2.0);
+    const vmLight = new T.SpotLight(0xd2ecff, tier <= 1 ? 3.2 : (tier === 2 ? 1.6 : 0), 4.2, Math.PI * 0.38, 0.92, 2.0);
     vmLight.position.set(0, winY, frontFaceZ + 0.04);
+    vmLight.userData.lightPriority = 10;
     vmLight.target = vmLightTarget;
     winG.add(vmLight);
 
@@ -2878,13 +2886,18 @@
         flapAngle += (targetFlap - flapAngle) * Math.min(1, dt * 18);
         flapPivot.rotation.x = flapAngle;
 
-        // 真实橱窗灯管光照（decay=2 柔和不爆白）
+        // 真实橱窗灯管光照（接入统一 uNightMix 夜间曲线，decay=2 柔和不爆白）
+        const uNightVm = (window.HKWeatherUniforms && window.HKWeatherUniforms.uNightMix)
+          ? Number(window.HKWeatherUniforms.uNightMix.value) || 0
+          : 0;
         if (tier <= 1) {
-          vmGlowMat.opacity = 0.32; vmLight.intensity = 3.2;
+          vmGlowMat.opacity = 0.28 + 0.26 * uNightVm;
+          vmLight.intensity = 2.0 + 2.4 * uNightVm;
         } else if (tier === 2) {
-          const dip = vmFlickT > 0 ? (Math.sin(vmFlickT * 22) > 0 ? 1.0 : 0.18) : (Math.sin(vmPh * 2.1) > -1.25 ? 0.65 : 0.18);
+          const dip = vmFlickT > 0 ? (Math.sin(vmFlickT * 22) > 0 ? 1.0 : 0.22) : (Math.sin(vmPh * 2.1) > -0.92 ? 0.85 : 0.32);
           if (vmFlickT > 0) vmFlickT = Math.max(0, vmFlickT - dt);
-          vmGlowMat.opacity = 0.22 * dip; vmLight.intensity = 1.2 * dip;
+          vmGlowMat.opacity = (0.20 + 0.28 * uNightVm) * dip;
+          vmLight.intensity = (1.1 + 2.1 * uNightVm) * dip;
         } else {
           vmGlowMat.opacity = 0; vmLight.intensity = 0;
         }
@@ -2903,11 +2916,12 @@
   function buildStreetLandmarks(parent, opts = {}) {
     const seed = opts.seed ?? 101;
     const weathering = opts.weathering ?? 0.35;
-    const variant = opts.variant || 'convexMirror'; // convexMirror | postBoxRound | postBoxSquare | fireHydrant
+    const variant = opts.variant || 'convexMirror'; // convexMirror | postBoxRound | postBoxSquare | fireHydrant | roadBollard | streetPlanter
     const tier = HKP.getWearTier(weathering);
     const wQ = HKP.quantizeWeathering(weathering);
+    const rn = HKP.makeRng(seed * 733 + variant.length * 41);
 
-    const root = HKP.createPropRoot(parent, opts, `prop_landmark_${variant}`);
+    const root = HKP.createPropRoot(parent, opts, opts.name || `prop_landmark_${variant}`, 'street_municipal/streetLandmarks');
     const baseG = group(root, 0, 0, 0, 'lm_base');
     const postG = group(root, 0, 0, 0, 'lm_post');
     const bodyG = group(root, 0, 0, 0, 'lm_body');
@@ -3037,6 +3051,123 @@
       rounded(detailG, redMat, 0.233, 0.96, 0, 0.010, 0.50, 0.30, 0.003);
       rounded(detailG, steelMat, 0.244, 0.96, 0.10, 0.016, 0.08, 0.024, 0.004);
 
+    } else if (variant === 'roadBollard') {
+      // roadBollard（昭和街角警示防撞柱）：混凝土基脚 + 四螺栓钢法兰 + 双反光警示环 + 吊环圆帽 + 4 态撞毁倾倒演替
+      const rustMat = HKP.makeWeatheredMat(0x7c4a32, { seed: seed + 11, weathering, style: 'metal' });
+      const postPaint = HKP.makeWeatheredMat(tier >= 2 ? 0x6f4c36 : 0xb85e36, { seed: seed + 12, weathering, style: 'paint' });
+      const reflYellow = HKP.makeWeatheredMat(0xe2b434, { seed: seed + 13, weathering: weathering * 0.55, style: 'paint' });
+      const reflWhite = HKP.makeWeatheredMat(0xebe6d6, { seed: seed + 14, weathering: weathering * 0.60, style: 'paint' });
+
+      cylinder(baseG, concMat, [0, 0, 0], [0, 0.048, 0], 0.115, 14);
+      cylinder(baseG, darkMat, [0, 0.046, 0], [0, 0.064, 0], 0.088, 14);
+      for (let bi = 0; bi < 4; bi++) {
+        const ba = (bi * Math.PI * 0.5) + Math.PI * 0.25;
+        if (tier >= 3 && bi === 0) continue;
+        cylinder(detailG, steelMat, [Math.cos(ba) * 0.072, 0.062, Math.sin(ba) * 0.072], [Math.cos(ba) * 0.072, 0.076, Math.sin(ba) * 0.072], 0.009, 6);
+      }
+
+      const leanDir = (rn() - 0.5) * TAU;
+      const leanAmp = tier === 0 ? 0 : (tier === 1 ? 0.045 : (tier === 2 ? (0.18 + rn() * 0.14) : 0.34));
+
+      if (tier >= 3) {
+        const stubG = group(postG, 0, 0.055, 0);
+        stubG.rotation.z = Math.cos(leanDir) * 0.38;
+        stubG.rotation.x = Math.sin(leanDir) * 0.38;
+        cylinder(stubG, rustMat, [0, 0, 0], [0, 0.14, 0], 0.052, 12);
+        const fallenG = group(bodyG, 0.26, 0.056, 0.08);
+        fallenG.rotation.y = leanDir;
+        fallenG.rotation.z = Math.PI * 0.5;
+        cylinder(fallenG, postPaint, [0, -0.18, 0], [0, 0.24, 0], 0.050, 12);
+        cylinder(fallenG, reflYellow, [0, 0.06, 0], [0, 0.13, 0], 0.0525, 12);
+        cylinder(fallenG, reflWhite, [0, 0.14, 0], [0, 0.185, 0], 0.0525, 12);
+        const fCap = mesh(new T.SphereGeometry(0.052, 12, 8, 0, TAU, 0, Math.PI * 0.5), steelMat, fallenG, true, true);
+        fCap.position.y = 0.24;
+        torus(fallenG, rustMat, 0, 0.295, 0, 0.018, 0.005, 10);
+        root.userData._bollardFallenNode = fallenG;
+      } else {
+        const poleWrap = group(postG, 0, 0.055, 0);
+        if (opts.rz === undefined && opts.rx === undefined) {
+          poleWrap.rotation.z = Math.cos(leanDir) * leanAmp;
+          poleWrap.rotation.x = Math.sin(leanDir) * leanAmp;
+        }
+        root.userData._bollardPoleNode = poleWrap;
+        cylinder(poleWrap, postPaint, [0, 0, 0], [0, 0.50, 0], 0.052, 14);
+        cylinder(poleWrap, reflYellow, [0, 0.31, 0], [0, 0.385, 0], 0.0545, 14);
+        cylinder(poleWrap, reflWhite, [0, 0.395, 0], [0, 0.44, 0], 0.0545, 14);
+        cylinder(poleWrap, steelMat, [0, 0.495, 0], [0, 0.515, 0], 0.056, 14);
+        const capDome = mesh(new T.SphereGeometry(0.054, 14, 8, 0, TAU, 0, Math.PI * 0.5), steelMat, poleWrap, true, true);
+        capDome.position.y = 0.515;
+        torus(poleWrap, darkMat, 0, 0.575, 0, 0.018, 0.0055, 10);
+        if (tier >= 2) {
+          box(detailG, concMat, 0.09, 0.018, 0.05, 0.045, 0.025, 0.038, false);
+        }
+      }
+
+    } else if (variant === 'streetPlanter') {
+      // streetPlanter（昭和混凝土街边花坛）：真中空倒角围壁 + 压顶石沿 + 排水孔 + 有机土床 + 复用高精地表蕨类/野花 + 4 态破损演替
+      const W = opts.width ?? 1.62;
+      const D = opts.depth ?? 0.52;
+      const H = opts.height ?? 0.44;
+      const wallT = 0.095;
+      const withFlora = opts.withFlora !== false;
+      const planterConcMat = HKP.makeWeatheredMat(0xd2cab8, { seed: seed + 20, weathering: weathering * 0.65, style: 'concrete' });
+      const copingMat = HKP.makeWeatheredMat(0xdfd8c8, { seed: seed + 21, weathering: weathering * 0.58, style: 'concrete' });
+      const soilMat = HKP.makeWeatheredMat(0x766650, { seed: seed + 22, weathering, style: 'concrete' });
+      const rebarMat = HKP.makeWeatheredMat(0x7c4830, { seed: seed + 23, weathering, style: 'metal' });
+
+      rounded(baseG, planterConcMat, 0, 0.03, 0, W + 0.04, 0.06, D + 0.04, 0.012);
+      rounded(bodyG, soilMat, 0, H * 0.46, 0, Math.max(0.16, W - wallT * 1.85), H * 0.72, Math.max(0.16, D - wallT * 1.85), 0.02);
+
+      const rightBroken = tier >= 3;
+      rounded(bodyG, planterConcMat, 0, H * 0.50, -D * 0.5 + wallT * 0.5, W, H, wallT, 0.016);
+      rounded(bodyG, planterConcMat, 0, H * 0.50,  D * 0.5 - wallT * 0.5, rightBroken ? W * 0.86 : W, H, wallT, 0.016);
+      rounded(bodyG, planterConcMat, -W * 0.5 + wallT * 0.5, H * 0.50, 0, wallT, H, D - wallT * 1.6, 0.016);
+      rounded(bodyG, planterConcMat,  W * 0.5 - wallT * 0.5, rightBroken ? H * 0.28 : H * 0.48, 0, wallT, rightBroken ? H * 0.52 : H * 0.96, D - wallT * 1.6, 0.016);
+
+      rounded(detailG, copingMat, 0, H + 0.022, -D * 0.5 + wallT * 0.5, W + 0.04, 0.048, wallT + 0.026, 0.012);
+      const frontCoping = rounded(detailG, copingMat, rightBroken ? -W * 0.06 : 0, H + 0.022, D * 0.5 - wallT * 0.5, rightBroken ? W * 0.86 : W + 0.04, 0.048, wallT + 0.026, 0.012);
+      if (tier >= 2) frontCoping.rotation.z = (rn() - 0.5) * 0.035;
+      rounded(detailG, copingMat, -W * 0.5 + wallT * 0.5, H + 0.022, 0, wallT + 0.026, 0.048, D + 0.03, 0.012);
+      if (!rightBroken) {
+        rounded(detailG, copingMat, W * 0.5 - wallT * 0.5, H + 0.018, 0, wallT + 0.026, 0.046, D + 0.03, 0.012);
+      } else {
+        for (let ri = 0; ri < 3; ri++) {
+          cylinder(detailG, rebarMat, [W * 0.44, H * 0.46 + ri * 0.04, -D * 0.22 + ri * D * 0.22], [W * 0.58 + rn() * 0.05, H * 0.52 + ri * 0.03, -D * 0.18 + ri * D * 0.20], 0.007, 6);
+        }
+        for (let ci = 0; ci < 3; ci++) {
+          const ch = rounded(detailG, planterConcMat, W * 0.56 + ci * 0.08, 0.045, (ci - 1) * 0.12, 0.11, 0.075, 0.095, 0.015);
+          ch.rotation.set(rn() * 0.6, rn() * TAU, rn() * 0.5);
+        }
+      }
+      const holeCnt = Math.max(2, Math.round(W * 1.4));
+      for (let hi = 0; hi < holeCnt; hi++) {
+        const hx = ((hi + 0.5) / holeCnt - 0.5) * (W - 0.28);
+        const hp = cylinder(detailG, darkMat, [hx, 0.11, D * 0.5 - 0.02], [hx, 0.11, D * 0.5 + 0.012], 0.018, 8);
+        hp.rotation.x = Math.PI * 0.5;
+      }
+      if (withFlora && window.HKProps && typeof window.HKProps.buildGroundFlora === 'function') {
+        const soilTop = H * 0.80;
+        const majorIsX = W >= D;
+        const span = Math.max(0.20, (majorIsX ? W : D) - 0.34);
+        const count = Math.max(2, Math.round(span * 2.2));
+        for (let fi = 0; fi < count; fi++) {
+          const u = count === 1 ? 0 : (fi / (count - 1) - 0.5) * span;
+          const fx = majorIsX ? u : (rn() - 0.5) * Math.max(0.06, W - 0.28);
+          const fz = majorIsX ? (rn() - 0.5) * Math.max(0.06, D - 0.28) : u;
+          const useFern = fi % 2 === 0;
+          window.HKProps.buildGroundFlora(detailG, {
+            variant: useFern ? 'fern' : 'wildflowerMeadow',
+            palette: fi % 3 === 0 ? 'daisy' : 'mixed',
+            soilMode: 'none',
+            x: fx, y: soilTop, z: fz,
+            ry: rn() * TAU,
+            scale: useFern ? (0.44 + rn() * 0.16) : (0.54 + rn() * 0.16),
+            seed: seed + 100 + fi * 17,
+            weathering: Math.min(0.32, weathering * 0.55),
+          });
+        }
+      }
+
     } else {
       // fireHydrant（日式红色消火栓水带箱）：独立立体前门 + 合页 + 百叶 + 法兰盘 + 警铃座
       rounded(baseG, concMat, 0, 0.05, 0, 0.58, 0.10, 0.32, 0.012);
@@ -3099,6 +3230,19 @@
         { id: 'base', kind: 'solid', shape: 'obb', box: [-0.22, 0.22, 0.0, 0.105, -0.22, 0.22] },
         HKP.colliderCylinder('post', [0, 0.10, 0], [0, 0.66, 0], 0.078),
         { id: 'box', kind: 'solid', shape: 'obb', box: [-0.245, 0.245, 0.655, 1.40, -0.215, 0.23] },
+      ];
+    } else if (variant === 'roadBollard') {
+      const bpNode = root.userData._bollardPoleNode || null;
+      const bfNode = root.userData._bollardFallenNode || null;
+      root.userData.colliders = tier >= 3
+        ? [HKP.colliderCylinder('stub', [0, 0, 0], [0, 0.20, 0], 0.07), { ...HKP.colliderCylinder('fallen_post', [0, -0.18, 0], [0, 0.30, 0], 0.056), node: bfNode }]
+        : [HKP.colliderCylinder('bollard_base', [0, 0, 0], [0, 0.06, 0], 0.115), { ...HKP.colliderCylinder('bollard_post', [0, 0.0, 0], [0, 0.54, 0], 0.058), node: bpNode }];
+    } else if (variant === 'streetPlanter') {
+      const cW = (opts.width ?? 1.62) * 0.5 + 0.03;
+      const cD = (opts.depth ?? 0.52) * 0.5 + 0.03;
+      const cH = (opts.height ?? 0.44) + 0.05;
+      root.userData.colliders = [
+        { id: 'planter_box', kind: 'solid', shape: 'obb', box: [-cW, cW, 0.0, cH, -cD, cD] },
       ];
     } else {
       // 消火栓水带箱：混凝土基座 OBB + 两侧圆柱立腿 + 主箱 OBB + 顶部警铃球体
@@ -3637,11 +3781,13 @@
       const collarGeo = new T.LatheGeometry(collarPts, 32);
       mesh(collarGeo, ironRimMat, frameG, true, true);
 
-      // 井筒底部深邃漆黑底面（y=-0.172 位于路面以下，打开井盖可见深暗井腔）
-      const pitFloorMat = new T.MeshStandardMaterial({ color: 0x0b0e12, roughness: 0.96, metalness: 0.05 });
-      const pitFloor = mesh(new T.CircleGeometry(0.297, 28), pitFloorMat, frameG, false, true);
-      pitFloor.rotation.x = -Math.PI * 0.5;
-      pitFloor.position.y = SHAFT_BOTTOM + 0.008;
+      // 井筒底部深邃漆黑底面（仅在独立展台/未接地下管井时封底；接入真实地下下水管井时传入 openShaft: true 保持通透可见）
+      if (!opts.openShaft) {
+        const pitFloorMat = new T.MeshStandardMaterial({ color: 0x0b0e12, roughness: 0.96, metalness: 0.05 });
+        const pitFloor = mesh(new T.CircleGeometry(0.297, 28), pitFloorMat, frameG, false, true);
+        pitFloor.rotation.x = -Math.PI * 0.5;
+        pitFloor.position.y = SHAFT_BOTTOM + 0.008;
+      }
 
       // 井筒内壁镀锌钢爬梯（双立轨 + 3 级踏步，打开井盖即清晰可见真实井下结构）
       const rungMat = HKP.makeWeatheredMat(0x6e7680, { seed: 507, weathering, style: 'metal', noSnow: true });
@@ -4096,6 +4242,19 @@
     cylinder(poleTiltG, clampMat, [0, 0.70, 0], [0, 0.74, 0], 0.098, 12);
     cylinder(poleTiltG, clampMat, [0, 2.20, 0], [0, 2.24, 0], 0.084, 12);
     ellipsoid(poleTiltG, clampMat, 0, 3.38, 0, 0.074, 0.032, 0.074, smoothStone);
+    cylinder(poleTiltG, clampMat, [0, 3.39, 0], [0, 3.45, 0], 0.022, 8);
+
+    // 真实子节点挂线锚点（随 poleTiltG 倾斜同步变换，供场景架空电线通过 getWorldPosition() 精确接驳）
+    const wireAnchorPoleTop = new T.Object3D();
+    wireAnchorPoleTop.name = 'wire_anchor_poleTop';
+    wireAnchorPoleTop.position.set(0, 3.45, 0);
+    poleTiltG.add(wireAnchorPoleTop);
+    const wireAnchorArmRoot = new T.Object3D();
+    wireAnchorArmRoot.name = 'wire_anchor_armRoot';
+    wireAnchorArmRoot.position.set(0, 3.22, 0);
+    poleTiltG.add(wireAnchorArmRoot);
+    root.userData.wireAnchors = [wireAnchorPoleTop, wireAnchorArmRoot];
+    root.userData.wireAnchorMap = { poleTop: wireAnchorPoleTop, armRoot: wireAnchorArmRoot };
 
     // 底部电路检修门（T0/T1 紧闭，T2 微撬，T3 铰链半掀开露出内部黑腔与垂出线头！）
     box(poleTiltG, M.dark, 0, 0.42, 0.082, 0.078, 0.20, 0.018, false); // 内部凹腔
@@ -4312,13 +4471,38 @@
       pedBot.position.set(0, -0.095, 0.102);
     }
 
-    // ==================== 3D 电火花粒子池 + 局部光晕点光源（归属 lampG） ====================
-    const sparkLight = new T.PointLight(0xffb84d, 0, 2.2, 2);
-    sparkLight.position.set(HEAD_X, HEAD_Y, 0.30);
+    // ==================== 3D 电火花粒子池 + 前向防透罩聚光灯（按离地 3.4m 照度反算：decay=1.5 跨过 Toon 阈值，0 透罩） ====================
+    const sparkLight = new T.SpotLight(0xffb84d, 0, 7.8, Math.PI * 0.34, 0.90, 1.5);
+    sparkLight.position.set(HEAD_X, HEAD_Y - 0.04, 0.28);
+    const sparkTarget = new T.Object3D();
+    sparkTarget.position.set(HEAD_X, HEAD_Y - 2.9, 1.8);
+    lampG.add(sparkTarget);
+    sparkLight.target = sparkTarget;
+    sparkLight.userData.lightPriority = 10;
     lampG.add(sparkLight);
+    // 湿润夜空气柔光晕贴片（严格位于遮阳罩开口前方 z=0.22，绝不穿罩）
+    let signalHaloSprite = null;
+    if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+      const hc = document.createElement('canvas'); hc.width = 64; hc.height = 64;
+      const hctx = hc.getContext('2d');
+      if (hctx) {
+        const g = hctx.createRadialGradient(32, 32, 2, 32, 32, 32);
+        g.addColorStop(0, 'rgba(255,220,120,0.85)');
+        g.addColorStop(0.35, 'rgba(255,178,60,0.38)');
+        g.addColorStop(1, 'rgba(255,140,30,0.0)');
+        hctx.fillStyle = g; hctx.fillRect(0, 0, 64, 64);
+        const hTex = new T.CanvasTexture(hc);
+        const hMat = new T.SpriteMaterial({ map: hTex, color: 0xffc654, transparent: true, opacity: 0, depthWrite: false, blending: T.AdditiveBlending });
+        signalHaloSprite = new T.Sprite(hMat);
+        signalHaloSprite.position.set(HEAD_X, HEAD_Y, 0.22);
+        signalHaloSprite.scale.set(0.46, 0.46, 1);
+        lampG.add(signalHaloSprite);
+      }
+    }
 
-    const ctrlSparkLight = new T.PointLight(0x7ad7ff, 0, 1.6, 2);
+    const ctrlSparkLight = new T.PointLight(0x7ad7ff, 0, 1.5, 2.0);
     ctrlSparkLight.position.set(0.24, 1.04, 0.22);
+    ctrlSparkLight.userData.lightPriority = 8;
     lampG.add(ctrlSparkLight);
 
     const sparkPool = [];
@@ -4510,16 +4694,23 @@
         }
 
         if (api.state === 'blink') {
+          const uNightSig = (window.HKWeatherUniforms && window.HKWeatherUniforms.uNightMix)
+            ? Number(window.HKWeatherUniforms.uNightMix.value) || 0
+            : 0;
           const on = Math.sin(phaseTimer * 7.2) > 0.05;
-          amberMat.emissiveIntensity = on ? 1.65 : 0.03;
+          amberMat.emissiveIntensity = on ? (1.8 + 1.2 * uNightSig) : 0.04;
           tealMat.emissiveIntensity = 0.02; redMat.emissiveIntensity = 0.02;
-          pedRedMat.emissiveIntensity = (Math.sin(phaseTimer * 14.4) > 0.65) ? 0.45 : 0.02;
+          pedRedMat.emissiveIntensity = (Math.sin(phaseTimer * 14.4) > 0.65) ? (0.55 + 0.35 * uNightSig) : 0.02;
           pedGreenMat.emissiveIntensity = 0.02;
-          ctrlLedMat.emissiveIntensity = on ? 0.5 : 0.02;
+          ctrlLedMat.emissiveIntensity = on ? (0.6 + 0.4 * uNightSig) : 0.02;
           sparkLight.color.setHex(0xffbf3c);
-          sparkLight.intensity = on ? 0.85 : 0;
+          sparkLight.intensity = on ? (2.8 + 5.8 * uNightSig) : 0;
+          if (signalHaloSprite && signalHaloSprite.material) {
+            signalHaloSprite.material.opacity = on ? (0.22 + 0.42 * uNightSig) : 0;
+          }
           return;
         }
+        if (signalHaloSprite && signalHaloSprite.material) signalHaloSprite.material.opacity = 0;
 
         if (api.state === 'pedRequest') {
           pedRequestTimer -= d;
@@ -4691,7 +4882,7 @@
         g.fillStyle = '#a9845e';
         for (let i = 0; i < 170; i++) g.fillRect(rnd() * w, rnd() * h, 1 + rnd() * 3, 0.2 + rnd() * 1.2);
       });
-      const busSign = mesh(new T.CircleGeometry(0.229, 36), new T.MeshBasicMaterial({ map: busRoundPrint, side: T.DoubleSide, toneMapped: false }), panelG, false, false);
+      const busSign = mesh(new T.CircleGeometry(0.229, 36), new T.MeshLambertMaterial({ map: busRoundPrint, side: T.DoubleSide }), panelG, false, false);
       busSign.position.set(0, 2.1, 0.069);
       box(frameG, M.rust, 0, 1.54, 0.054, 0.365, 0.413, 0.078, true);
       plaque(panelG, 0.324, 0.36, 0, 1.54, 0.096, vintagePrint('時刻表', 'みずき町循環', '#beb894', '#516b55', true, 200, 240));
@@ -4713,6 +4904,207 @@
     return HKP.finalizeProp(root, { frame: frameG, panel: panelG }, 'street_municipal/retroSignboard', seed, weathering);
   }
 
+  // ==================== 11. 昭和街角报刊亭（newsKiosk · 高精真中空重构 + 4 态随机破损/藤蔓生态演替） ====================
+  function buildNewsKiosk(parent, opts = {}) {
+    const seed = opts.seed ?? 111;
+    const weathering = opts.weathering ?? 0.65;
+    const tier = HKP.getWearTier(weathering);
+    const wQ = HKP.quantizeWeathering(weathering);
+    const rn = HKP.makeRng(seed * 617 + 19);
+    const rr = (a, b) => a + (b - a) * rn();
+    const droopSide = rn() < 0.5 ? -1 : 1;
+
+    const root = HKP.createPropRoot(parent, opts, opts.name || 'prop_newsKiosk', 'street_municipal/newsKiosk');
+    const bodyG = group(root, 0, 0, 0, 'nk_body');
+    const awningG = group(root, 0, 0, 0, 'nk_awning');
+    const magG = group(root, 0, 0, 0, 'nk_magazines');
+    const floraG = group(root, 0, 0, 0, 'nk_foliage');
+
+    const concMat  = HKP.makeWeatheredMat(0x9a978e, { seed: seed + 1, weathering, style: 'concrete' });
+    const woodMat  = HKP.makeWeatheredMat(0x6e4e35, { seed: seed + 2, weathering, style: 'wood' });
+    const oakMat   = HKP.makeWeatheredMat(0x9f7448, { seed: seed + 3, weathering, style: 'wood' });
+    const jadeMat  = HKP.makeWeatheredMat(0x426c5b, { seed: seed + 4, weathering, style: 'paint' });
+    const creamMat = HKP.makeWeatheredMat(0xe5dbc2, { seed: seed + 5, weathering, style: 'paint' });
+    const ochreMat = HKP.makeWeatheredMat(0xb47b40, { seed: seed + 6, weathering, style: 'paint' });
+    const steelMat = HKP.makeWeatheredMat(0x8a929a, { seed: seed + 7, weathering, style: 'metal' });
+    const rustMat  = HKP.makeWeatheredMat(0x7c4a32, { seed: seed + 8, weathering, style: 'metal' });
+    const brassMat = HKP.makeWeatheredMat(0xc49c48, { seed: seed + 9, weathering: weathering * 0.7, style: 'metal' });
+    const darkMat  = HKP.makeWeatheredMat(0x1f2226, { seed: seed + 10, weathering, style: 'metal', noSnow: true });
+    const innerMat = HKP.makeWeatheredMat(0x3a322a, { seed: seed + 11, weathering, style: 'wood', noSnow: true });
+    const glassMat = HKP.makeWeatheredMat(0x7ca2aa, { seed: seed + 12, weathering: weathering * 0.45, style: 'glass', transparent: true, opacity: 0.44, side: T.DoubleSide, noSnow: true });
+
+    // 1) 混凝土台基 + 四角木立柱 + 企口护墙板（真中空营业窗，非实心方块！）
+    rounded(bodyG, concMat, 0, 0.045, 0, 1.54, 0.09, 1.02, 0.015);
+    const cornerX = [-0.70, 0.70], cornerZ = [-0.43, 0.43];
+    for (const cx of cornerX) {
+      for (const cz of cornerZ) {
+        rounded(bodyG, woodMat, cx, 0.71, cz, 0.085, 1.24, 0.085, 0.012);
+        box(bodyG, rustMat, cx, 0.14, cz, 0.092, 0.10, 0.092, false);
+      }
+    }
+    box(bodyG, woodMat, 0, 0.71, -0.43, 1.40, 1.24, 0.055, true);
+    box(bodyG, innerMat, 0, 0.71, -0.39, 1.32, 1.18, 0.02, false);
+    box(bodyG, woodMat, -0.70, 0.71, 0, 0.055, 1.24, 0.84, true);
+    box(bodyG, woodMat,  0.70, 0.71, 0, 0.055, 1.24, 0.84, true);
+    rounded(bodyG, jadeMat, 0, 0.37, 0.43, 1.40, 0.56, 0.06, 0.012);
+    for (let i = 0; i < 11; i++) {
+      box(bodyG, i % 3 === 0 ? woodMat : jadeMat, -0.60 + i * 0.12, 0.37, 0.464, 0.018, 0.52, 0.012, false);
+    }
+    rounded(bodyG, woodMat, 0, 1.24, 0.43, 1.46, 0.14, 0.08, 0.014);
+
+    // 2) 真中空橱窗内部：3 层木货架 + 昭和零钱盒 + 侧窗玻璃
+    for (let sh = 0; sh < 3; sh++) {
+      const sy = 0.68 + sh * 0.19;
+      box(bodyG, oakMat, 0, sy, -0.22, 1.28, 0.026, 0.28, false);
+      for (let bk = 0; bk < 8; bk++) {
+        const bx = -0.52 + bk * 0.145 + rr(-0.012, 0.012);
+        const bH = 0.13 + rr(0, 0.035);
+        const bMesh = box(magG, (bk + sh) % 3 === 0 ? creamMat : ((bk + sh) % 3 === 1 ? jadeMat : ochreMat), bx, sy + 0.013 + bH * 0.5, -0.24, 0.095, bH, 0.024, false);
+        bMesh.rotation.z = tier >= 2 ? rr(-0.24, 0.24) : rr(-0.05, 0.05);
+      }
+    }
+    box(bodyG, oakMat, 0, 0.64, 0.14, 1.32, 0.035, 0.56, false);
+    rounded(bodyG, brassMat, -0.44, 0.672, 0.34, 0.16, 0.024, 0.11, 0.008);
+    rounded(bodyG, steelMat, 0, 1.15, 0.41, 1.32, 0.11, 0.11, 0.016);
+    const shutterDrop = tier === 0 ? 0.14 : (tier === 1 ? 0.22 : (tier === 2 ? 0.34 : 0.44));
+    const shutterG = group(bodyG, 0, 1.10, 0.435);
+    if (tier >= 2) shutterG.rotation.z = droopSide * (tier === 3 ? 0.095 : 0.045);
+    const slatN = Math.max(2, Math.round(shutterDrop / 0.048));
+    for (let si = 0; si < slatN; si++) {
+      box(shutterG, si % 4 === 0 ? rustMat : steelMat, 0, -si * 0.048 - 0.024, 0, 1.28, 0.040, 0.018, false);
+    }
+    for (const sx of [-0.62, 0.62]) {
+      if (tier >= 3 && sx > 0) continue;
+      const gPane = box(bodyG, glassMat, sx, 0.92, 0.43, 0.14, 0.46, 0.012, false);
+      if (tier >= 2) gPane.rotation.z = droopSide * 0.03;
+    }
+
+    // 3) 柜台前伸台板 + 5 列高精印刷报刊陈列架 + 侧面铁丝挂报篮
+    const counterBoard = rounded(bodyG, oakMat, 0, 0.645, 0.575, 1.52, 0.056, 0.26, 0.012);
+    if (tier >= 3) counterBoard.rotation.z = droopSide * 0.032;
+    for (const sx of [-0.56, 0.56]) {
+      cylinder(bodyG, darkMat, [sx, 0.42, 0.45], [sx, 0.63, 0.64], 0.016, 6);
+    }
+    const paperTexA = HKP.makePrintMat(`kiosk_news_a_${wQ}`, 128, 176, (g, w, h) => {
+      g.fillStyle = '#e7dfca'; g.fillRect(0, 0, w, h);
+      g.fillStyle = '#3b594c'; g.fillRect(8, 8, w - 16, 28);
+      g.fillStyle = '#f4efe0'; g.font = 'bold 16px serif'; g.textAlign = 'center'; g.fillText('光坂日報', w * 0.5, 28);
+      g.fillStyle = '#4a453d';
+      for (let y = 46; y < h - 14; y += 12) g.fillRect(10, y, w - 20, 5);
+      g.fillStyle = '#8b4e3c'; g.fillRect(10, 56, 46, 46);
+    }, { noSnow: true });
+    const paperTexB = HKP.makePrintMat(`kiosk_news_b_${wQ}`, 128, 176, (g, w, h) => {
+      g.fillStyle = '#f0e7d0'; g.fillRect(0, 0, w, h);
+      g.fillStyle = '#b4483a'; g.fillRect(8, 8, w - 16, 30);
+      g.fillStyle = '#faf5e8'; g.font = 'bold 15px sans-serif'; g.textAlign = 'center'; g.fillText('週刊昭和', w * 0.5, 29);
+      g.fillStyle = '#4f6d5c'; g.fillRect(14, 48, w - 28, 66);
+      g.fillStyle = '#383430'; g.fillRect(14, 124, w - 28, 8); g.fillRect(14, 140, w - 42, 8);
+    }, { noSnow: true });
+    for (let col = 0; col < 5; col++) {
+      if (tier >= 3 && col === 3) continue;
+      const cx = -0.48 + col * 0.24;
+      const stackH = tier >= 2 ? (0.024 + (col % 2) * 0.014) : 0.042;
+      const pMesh = box(magG, creamMat, cx, 0.675 + stackH * 0.5, 0.575, 0.18, stackH, 0.22, false);
+      pMesh.rotation.y = tier >= 2 ? rr(-0.24, 0.24) : rr(-0.06, 0.06);
+      const topCov = mesh(new T.PlaneGeometry(0.175, 0.215), col % 2 ? paperTexB : paperTexA, magG, false, true);
+      topCov.rotation.x = -Math.PI * 0.5;
+      topCov.rotation.z = pMesh.rotation.y;
+      topCov.position.set(cx, 0.675 + stackH + 0.002, 0.575);
+    }
+    if (tier >= 2) {
+      for (let sp = 0; sp < (tier >= 3 ? 3 : 2); sp++) {
+        const spM = mesh(new T.PlaneGeometry(0.20, 0.26), sp % 2 ? paperTexA : paperTexB, magG, false, true);
+        spM.rotation.x = -Math.PI * 0.5;
+        spM.rotation.z = rr(0, TAU);
+        spM.position.set(rr(-0.62, 0.62), 0.012 + sp * 0.003, 0.72 + rr(0.05, 0.28));
+      }
+    }
+    const rackG = group(magG, 0.755, 0.72, 0.04);
+    box(rackG, darkMat, 0, 0, 0, 0.016, 0.54, 0.44, false);
+    for (let ri = 0; ri < 3; ri++) {
+      box(rackG, steelMat, 0.042, -0.18 + ri * 0.18, 0, 0.075, 0.014, 0.42, false);
+      const mg = box(rackG, ri % 2 ? paperTexB : paperTexA, 0.040, -0.10 + ri * 0.18, (ri - 1) * 0.08, 0.022, 0.15, 0.13, false);
+      mg.rotation.z = -0.14;
+    }
+
+    // 4) 昭和印刷招牌匾额（「新聞・雑誌・たばこ」）
+    const signMat = HKP.makePrintMat(`kiosk_sign_${wQ}`, 440, 108, (g, w, h) => {
+      g.fillStyle = '#d6c18d'; g.fillRect(0, 0, w, h);
+      g.strokeStyle = '#475e50'; g.lineWidth = 8; g.strokeRect(6, 6, w - 12, h - 12);
+      g.fillStyle = '#334d3e'; g.font = 'bold 44px serif'; g.textAlign = 'center';
+      g.fillText('新聞・雑誌・たばこ', w * 0.5, 62);
+      g.fillStyle = '#7c4832'; g.font = 'bold 16px sans-serif';
+      g.fillText('HIKARIZAKA NEWSSTAND', w * 0.5, 92);
+      if (tier >= 2) { g.fillStyle = `rgba(92,68,46,${tier >= 3 ? 0.34 : 0.18})`; g.fillRect(0, 0, w, h); }
+    }, { noSnow: true });
+    signMat.polygonOffset = true; signMat.polygonOffsetFactor = -1;
+    rounded(bodyG, woodMat, 0, 1.24, 0.478, 1.18, 0.21, 0.032, 0.008);
+    const signPlane = mesh(new T.PlaneGeometry(1.12, 0.175), signMat, bodyG, false, true);
+    signPlane.position.set(0, 1.24, 0.496);
+
+    // 5) 波纹金属单坡屋顶 + 檐沟 + 侧落水管
+    const roofG = group(bodyG, 0, 1.38, -0.02);
+    roofG.rotation.x = 0.075;
+    rounded(roofG, steelMat, 0, 0, 0, 1.72, 0.075, 1.18, 0.016);
+    for (let i = 0; i < 15; i++) {
+      box(roofG, i % 4 === 0 ? rustMat : jadeMat, -0.80 + i * 0.114, 0.048, 0, 0.052, 0.032, 1.20, false);
+    }
+    rounded(bodyG, rustMat, 0, 1.32, -0.60, 1.72, 0.055, 0.065, 0.012);
+    cylinder(bodyG, steelMat, [-0.76, 0.08, -0.52], [-0.76, 1.30, -0.58], 0.028, 8);
+
+    // 6) 折叠条纹帆布遮阳篷 + 钢支架（T2 单侧下垂 / T3 坍塌残破）
+    const awnPivot = group(awningG, 0, 1.31, 0.48);
+    awnPivot.rotation.x = tier >= 3 ? 0.44 : (tier === 2 ? 0.32 : 0.24);
+    if (tier >= 2) awnPivot.rotation.z = droopSide * (tier >= 3 ? 0.11 : 0.048);
+    for (let i = 0; i < 9; i++) {
+      if (tier >= 3 && (i === 7 || i === 8) && droopSide > 0) continue;
+      if (tier >= 3 && (i === 0 || i === 1) && droopSide < 0) continue;
+      const ax = -0.68 + i * 0.17;
+      const matA = i % 2 ? creamMat : ochreMat;
+      box(awnPivot, matA, ax, 0, 0.25, 0.168, 0.026, 0.50, true);
+      box(awnPivot, matA, ax, -0.052, 0.50, 0.166, 0.095, 0.022, false);
+      cylinder(awnPivot, matA, [ax, -0.098, 0.49], [ax, -0.098, 0.51], 0.046, 8);
+    }
+    for (const sx of [-0.72, 0.72]) {
+      cylinder(awningG, darkMat, [sx, 1.02, 0.46], [sx, 1.20, 0.88], 0.013, 6);
+    }
+
+    // 7) T3（或 opts.overgrown）顶棚青苔丘 + 复用高精花簇垂藤（512 叶片图集 + 3D 立体粉花 + GPU 风动！）
+    const showOvergrown = opts.overgrown !== undefined ? opts.overgrown : (tier >= 3 || opts.variant === 'overgrown');
+    if (showOvergrown) {
+      const mossA = HKP.makeWeatheredMat(0x4b773c, { seed: seed + 31, weathering: 0.35, style: 'concrete' });
+      const mossB = HKP.makeWeatheredMat(0x699446, { seed: seed + 32, weathering: 0.35, style: 'concrete' });
+      for (let i = 0; i < 10; i++) {
+        const mx = rr(-0.68, 0.68), mz = rr(-0.42, 0.36), ms = rr(0.10, 0.22);
+        ellipsoid(floraG, i % 2 ? mossA : mossB, mx, 1.44 + mz * -0.06, mz, ms, ms * 0.26, ms * 0.85);
+      }
+      if (window.HKProps && typeof window.HKProps.buildWallVinesAndIvy === 'function') {
+        const vinePaths = [
+          { pts: [[0.52, 1.44, 0.42], [0.68, 1.38, 0.56], [0.76, 1.02, 0.64], [0.72, 0.56, 0.60]], face: [0.4, 0.2, 1] },
+          { pts: [[-0.64, 1.46, 0.28], [-0.42, 1.36, 0.56], [-0.52, 0.94, 0.66], [-0.44, 0.48, 0.62]], face: [-0.2, 0.2, 1] },
+          { pts: [[-0.24, 1.45, 0.34], [0.08, 1.32, 0.68], [0.36, 1.14, 0.82]], face: [0.1, 0.4, 1] },
+        ];
+        vinePaths.forEach((vp, vi) => {
+          window.HKProps.buildWallVinesAndIvy(floraG, {
+            variant: 'blossomCascade',
+            points: vp.pts,
+            face: vp.face,
+            width: 0.135,
+            flowerDensity: 0.44,
+            seed: seed + 200 + vi * 23,
+            weathering: Math.min(0.35, weathering * 0.5),
+          });
+        });
+      }
+    }
+
+    HKP.bindColliders(root, [
+      { id: 'nk_body', type: 'box', center: [0, 0.72, 0], size: [1.54, 1.44, 0.98] },
+      { id: 'nk_counter', type: 'box', center: [0, 0.65, 0.57], size: [1.52, 0.10, 0.28] },
+    ]);
+    HKP.snapToGround(root, 0);
+    return HKP.finalizeProp(root, { body: bodyG, awning: awningG, magazines: magG, foliage: floraG }, 'street_municipal/newsKiosk', seed, weathering);
+  }
 
   HKP.registerPack({
     id: 'street_municipal',
@@ -4751,10 +5143,10 @@
         usageNote: '日式街角标志物：断电暗玻璃橱窗 + 陈列罐阵列 + 印刷操作面板 + 可动取货挡板，0 光源，L2 四级做旧。',
       },
       {
-        id: 'streetLandmarks', fnName: 'buildStreetLandmarks', label: '街角标志设施（凸面镜 / 邮筒 / 消火栓）',
-        variants: ['convexMirror', 'postBoxRound', 'postBoxSquare', 'fireHydrant'], approxSize: [0.64, 2.53, 0.45],
+        id: 'streetLandmarks', fnName: 'buildStreetLandmarks', label: '街角标志设施（凸面镜 / 邮筒 / 消火栓 / 防撞柱 / 街边花坛）',
+        variants: ['convexMirror', 'postBoxRound', 'postBoxSquare', 'fireHydrant', 'roadBollard', 'streetPlanter'], approxSize: [1.62, 2.53, 0.55],
         parts: ['base', 'post', 'body', 'detail'], wearLevel: 'L2', mountType: 'ground',
-        usageNote: '含道路凸面镜、昭和红圆邮筒、方型双口邮筒、消火栓水带箱 4 款原厂高精件，L2 四级做旧。',
+        usageNote: '含道路凸面镜、昭和红圆邮筒、方型双口邮筒、消火栓水带箱、警示防撞柱（4 态撞毁倾倒）与混凝土街边花坛（真中空压顶 + 4 态崩裂露筋 + 内嵌高精蕨花）。',
       },
       {
         id: 'phoneBooth', fnName: 'buildPhoneBooth', label: '昭和旧式公用电话亭',
@@ -4782,8 +5174,14 @@
         variantMountTypes: { kissaNeon: 'ground', kawamatsuriPoster: 'ground', subwayPylon: 'ground', busStop: 'ground', cafeSign: 'wall', storefront: 'wall' },
         usageNote: '喫茶霓虹灯管牌、川まつり海报牌、ひかり坂駅地铁立牌、公交站牌、純喫茶 ひかり与みずき商店招牌。',
       },
+      {
+        id: 'newsKiosk', fnName: 'buildNewsKiosk', label: '昭和街角报刊亭',
+        variants: ['standard'], approxSize: [1.72, 1.52, 1.20],
+        parts: ['body', 'awning', 'magazines', 'foliage'], wearLevel: 'L2', mountType: 'ground',
+        usageNote: '真中空开放营业窗 + 室内 3 层货架与印刷报刊 + 折叠条纹布篷 + 波纹屋顶檐沟落水管 + 4 态随机破损演替（T2 遮阳篷歪垂/报刊散落，T3 坍塌残篷 + 顶棚青苔与高精粉花垂藤）。',
+      },
     ],
-  }, { buildGuardrail, buildParkBench, buildChainFence, buildStreetPost, buildVendingMachine, buildStreetLandmarks, buildPhoneBooth, buildRoadSurfaceProps, buildTrafficSignal, buildRetroSignboard: (p, o) => (window.HKProps && window.HKProps.buildRetroSignboardHero ? window.HKProps.buildRetroSignboardHero(p, o) : buildRetroSignboard(p, o)) });
+  }, { buildGuardrail, buildParkBench, buildChainFence, buildStreetPost, buildVendingMachine, buildStreetLandmarks, buildPhoneBooth, buildRoadSurfaceProps, buildTrafficSignal, buildRetroSignboard: (p, o) => (window.HKProps && window.HKProps.buildRetroSignboardHero ? window.HKProps.buildRetroSignboardHero(p, o) : buildRetroSignboard(p, o)), buildNewsKiosk });
 })();
 
 // ============================================================================
@@ -4984,7 +5382,8 @@
       if (outerShadeMat.emissive) { outerShadeMat.emissive.setHex(0x000000); outerShadeMat.emissiveIntensity = 0; }
       const shade = new T.Mesh(new T.ConeGeometry(0.068, 0.044, 16, 1, true), outerShadeMat);
       shade.position.set(0, sy, sz);
-      shade.castShadow = true; shade.receiveShadow = true; lg.add(shade);
+      // 灯罩距 SpotLight 仅 2cm，禁用灯罩自身 castShadow 防止自遮挡变黑（实墙与招牌背板仍保持阴影遮挡防穿墙）
+      shade.castShadow = false; shade.receiveShadow = true; lg.add(shade);
       const innerShadeMat = new T.MeshStandardMaterial({ color: 0xf4ead2, roughness: 0.45, side: T.BackSide });
       const innerShade = new T.Mesh(new T.ConeGeometry(0.064, 0.041, 16, 1, true), innerShadeMat);
       innerShade.position.set(0, sy - 0.001, sz);
@@ -4993,7 +5392,7 @@
       bulb.position.set(0, sy - 0.016, sz);
       lg.add(bulb);
       parent.add(lg);
-      return { group: lg, bulb, lightPos: [x, y + sy - 0.042, z + sz], targetPos: [x, y - 0.34, z + 0.02] };
+      return { group: lg, bulb, lightPos: [x, y + sy - 0.042, z + sz], targetPos: [x, y - 0.36, z + 0.14] };
     } else {
       // 废土态：鹅颈臂折弯向下，灯罩扯断后由黑电线垂吊在下方（绝不向上穿檐、绝不悬空！）
       const armCurve = underHood
@@ -5036,6 +5435,7 @@
     const weathering = opts.weathering ?? 0.12;
     // 严格 2 态二值切换（wearLevel: 'L1' -> 日常态 w < 0.5 vs 废土脏污 w >= 0.5）
     const isWaste = weathering >= 0.5;
+    const ambientFlicker = isWaste && !!opts.ambientFlicker;
     const stateTag = isWaste ? 'W' : 'N';
     const variant = opts.variant || 'kissaNeon';
     const rn = makeRng(seed * 71 + variant.length * 19 + (isWaste ? 97 : 13));
@@ -5077,8 +5477,23 @@
       const th = themes[themeIdx];
       const cabMat = HKP.makeWeatheredMat(isWaste ? 0x523b2c : th.frameCol, { seed: seed + 10, weathering: wMat, style: 'wood' });
 
-      // 底部混凝土/铸铁底座（紧贴 y = 0）
-      makeRoundedPanel(frameG, stoneMat, 0, 0.04, 0, 0.96, 0.08, 0.42, 0.04, 0.008);
+      // 底部底座：完好态为规整混凝土石墩；废土态为连根扯断的碎裂残缺水泥块 + 裸露锈蚀钢筋头与扭曲法兰
+      if (!isWaste) {
+        makeRoundedPanel(frameG, stoneMat, 0, 0.04, 0, 0.96, 0.08, 0.42, 0.04, 0.008);
+      } else {
+        const chunkL = makeBox(frameG, stoneMat, -0.31, 0.042, 0.01, 0.34, 0.084, 0.28, true, true);
+        chunkL.rotation.set(0.06, 0.18, -0.09);
+        const chunkR = makeBox(frameG, stoneMat, 0.33, 0.038, -0.02, 0.28, 0.076, 0.24, true, true);
+        chunkR.rotation.set(-0.08, -0.24, 0.11);
+        const rubble1 = makeBox(frameG, stoneMat, -0.04, 0.024, 0.06, 0.16, 0.048, 0.15, true, true);
+        rubble1.rotation.set(0.14, 0.42, -0.18);
+        const rubble2 = makeBox(frameG, stoneMat, 0.12, 0.020, -0.08, 0.13, 0.040, 0.12, true, true);
+        rubble2.rotation.set(-0.12, -0.55, 0.15);
+        // 断裂面裸露锈蚀钢筋头与膨胀螺栓
+        makeCyl(frameG, ironMat, [-0.15, 0.035, 0.02], [0.06, 0.055, 0.09], 0.0065, 0.006, 6, false);
+        makeCyl(frameG, ironMat, [0.20, 0.040, -0.03], [0.02, 0.025, -0.11], 0.006, 0.0055, 6, false);
+        makeCyl(frameG, ironMat, [-0.36, 0.015, 0.13], [-0.42, -0.01, 0.22], 0.0055, 0.005, 6, false);
+      }
 
       // 整体立柱与箱体枢轴（废土态自然倾斜 6.6°）
       const bodyPiv = new T.Group();
@@ -5086,9 +5501,10 @@
       if (isWaste) bodyPiv.rotation.z = tiltDir * 0.115;
       frameG.add(bodyPiv);
 
-      // 双对称圆钢立柱 + 紧贴石墩的铸铁底座法兰（立柱向下延伸 -0.05m 锚入混凝土墩，废土倾斜绝不悬空！）
+      // 双对称圆钢立柱 + 紧贴底座的铸铁法兰（废土态立柱微弯且锚入碎裂水泥块）
       for (const px of [-0.34, 0.34]) {
-        makeCyl(frameG, ironMat, [px, 0.075, 0], [px, 0.112, 0], 0.062, 0.068, 12);
+        const fl = makeCyl(frameG, ironMat, [px, 0.072, 0], [px, 0.108, 0], 0.060, 0.066, 12);
+        if (isWaste) fl.rotation.z = px < 0 ? -0.09 : 0.11;
         makeCyl(bodyPiv, ironMat, [px, -0.05, 0], [px, 1.02, 0], 0.032, 0.034, 12);
       }
       makeCyl(bodyPiv, ironMat, [-0.34, 0.44, 0], [0.34, 0.44, 0], 0.018, 0.018, 10);
@@ -5143,7 +5559,7 @@
         emissiveIntensity: 0.0,
         roughness: 0.2,
       });
-      glowTargets.push({ mat: neonMat, maxInt: isWaste ? 0.95 : 1.55, flicker: isWaste });
+      glowTargets.push({ mat: neonMat, maxInt: isWaste ? 0.58 : 1.55, flicker: isWaste });
 
       const standoffs = [
         [-0.68, cy + 0.26], [0, cy + 0.26], [0.68, cy + 0.26],
@@ -5179,8 +5595,8 @@
         makeCyl(panelPiv, brokenMat, [0.62, cy - 0.04, 0.110], [0.54, cy - 0.34, 0.118], 0.0095, 0.0095, 8);
         if (typeof HKP.createSparkFx === 'function') {
           sparkFx = HKP.createSparkFx(panelPiv, 0.68, cy + 0.26, 0.10);
-          sparkLight = new T.PointLight(0x9be2ff, 0, 2.8, 2.0);
-          sparkLight.position.set(0.68, cy + 0.26, 0.12);
+          sparkLight = new T.PointLight(0x9be2ff, 0, 1.5, 2.0);
+          sparkLight.position.set(0.68, cy + 0.26, 0.14);
           panelPiv.add(sparkLight);
         }
       }
@@ -5196,7 +5612,10 @@
         bodyPiv.add(bulb);
         if (!isWaste || lx < 0) {
           glowTargets.push({ mat: bMat, maxInt: 1.6, flicker: isWaste });
-          const sl = attachSignSpotLight(bodyPiv, th.neon, [lx, cy + 0.30, 0.16], [lx * 0.7, cy - 0.35, 0.07], 3.4, Math.PI * 0.38, isWaste ? 2.2 : 3.8);
+          // 紧贴板面的小角度柔边洗墙光（1.55m 半径），仅照亮牌面绝不向沥青投射紫绿硬边色块
+          const sl = attachSignSpotLight(bodyPiv, th.neon, [lx, cy + 0.28, 0.16], [lx * 0.5, cy - 0.12, 0.02], 1.55, Math.PI * 0.24, isWaste ? 1.15 : 2.6);
+          sl.light.penumbra = 0.95;
+          sl.light.userData.lightPriority = 9;
           lightTargets.push({ light: sl.light, maxIntensity: sl.maxIntensity, flicker: isWaste });
         }
       }
@@ -5462,7 +5881,7 @@
         makeCyl(panelPiv, new T.MeshStandardMaterial({ color: 0x5c6064 }), [0.09, 1.72, 0.092], [0.16, 2.04, 0.115], 0.011, 0.011, 8, false);
         if (typeof HKP.createSparkFx === 'function') {
           sparkFx = HKP.createSparkFx(panelPiv, 0.11, 1.98, 0.11);
-          sparkLight = new T.PointLight(0x9be2ff, 0, 2.8, 2.0);
+          sparkLight = new T.PointLight(0x9be2ff, 0, 1.5, 2.0);
           sparkLight.position.set(0.11, 1.98, 0.15);
           panelPiv.add(sparkLight);
         }
@@ -5703,11 +6122,12 @@
         const lamp = makeGooseneckLamp(signPiv, ironMat, shadeMat, bMat, cx + lx, 0.30, 0.14, broken, false);
         if (!broken) {
           glowTargets.push({ mat: bMat, maxInt: 1.65, flicker: isWaste });
-          const sl = attachSignSpotLight(signPiv, 0xffd282, lamp.lightPos, lamp.targetPos, 3.2, Math.PI * 0.40, isWaste ? 2.2 : 3.8);
+          const sl = attachSignSpotLight(signPiv, 0xffd282, lamp.lightPos, lamp.targetPos, 3.2, Math.PI * 0.40, isWaste ? 2.8 : 3.8);
+          sl.light.userData = Object.assign(sl.light.userData || {}, { lightPriority: 2, __hkFastFlicker: isWaste });
           lightTargets.push({ light: sl.light, maxIntensity: sl.maxIntensity, flicker: isWaste });
         } else if (typeof HKP.createSparkFx === 'function') {
           sparkFx = HKP.createSparkFx(signPiv, cx + lx + 0.045, 0.30 + 0.035, 0.28);
-          sparkLight = new T.PointLight(0x9be2ff, 0, 2.6, 2.0);
+          sparkLight = new T.PointLight(0x9be2ff, 0, 1.5, 2.0);
           sparkLight.position.set(cx + lx + 0.045, 0.30 + 0.035, 0.29);
           signPiv.add(sparkLight);
         }
@@ -5801,7 +6221,7 @@
           lightTargets.push({ light: sl.light, maxIntensity: sl.maxIntensity, flicker: isWaste });
         } else if (typeof HKP.createSparkFx === 'function') {
           sparkFx = HKP.createSparkFx(sfPiv, cx + lx + 0.035, 0.255 - 0.016, 0.27);
-          sparkLight = new T.PointLight(0x9be2ff, 0, 2.6, 2.0);
+          sparkLight = new T.PointLight(0x9be2ff, 0, 1.5, 2.0);
           sparkLight.position.set(cx + lx + 0.035, 0.255 - 0.016, 0.28);
           sfPiv.add(sparkLight);
         }
@@ -5824,32 +6244,28 @@
     // ========================================================================
     if ((glowTargets.length > 0 || lightTargets.length > 0) && typeof HKP.attachElectronicFX === 'function') {
       const fxState = {
-        mode: isWaste ? 'off' : 'auto', // 'auto' | 'on' | 'off'
+        mode: isWaste ? 'off' : 'auto', // 'auto' | 'on' | 'off' | 'burst'
         t: 0,
         curPower: 0,
         sparkTimer: 0,
+        burstTimer: 0,
+        lastAmbientSparkCycle: -1,
       };
       HKP.attachElectronicFX(root, {
         id: `retroSignboard_${variant}`,
         label: '昭和招牌昼夜照明 / 霓虹开关',
-        quickButtons: [{ label: isWaste ? '⚡ 尝试通电测试' : '💡 切换照明（自动/常亮/关）', tag: 'toggle_light' }],
+        quickButtons: [{ label: isWaste ? '⚡ 触发残电闪烁后熄灭' : '💡 切换照明（自动/常亮/关）', tag: 'toggle_light' }],
         initialState: isWaste ? 'idle' : 'auto',
-        initialStatus: isWaste ? '废土断电熄灯（点击触发短路测试）' : '随昼/昏/夜自动感应照明',
+        initialStatus: ambientFlicker ? '损坏残电态（夜晚偶发接触不良微闪，点击触发短促电弧）' : (isWaste ? '损坏断电状态（点击触发短促闪烁后熄灭）' : '随昼/昏/夜自动感应照明'),
         onTrigger(api) {
           if (isWaste) {
-            if (fxState.mode === 'off') {
-              fxState.mode = 'on';
-              fxState.sparkTimer = 0.42;
-              if (sparkFx && typeof sparkFx.burst === 'function') sparkFx.burst(1.1);
-              api.state = 'flicker';
-              api.audioHint = 'electric_buzz';
-              api.statusText = '废土线路短路：电弧爆闪，残灯电压不稳闪烁';
-            } else {
-              fxState.mode = 'off';
-              api.state = 'idle';
-              api.audioHint = 'lamp_switch_off';
-              api.statusText = '废土断电熄灯';
-            }
+            fxState.mode = 'burst';
+            fxState.burstTimer = 1.65;
+            fxState.sparkTimer = 0.45;
+            if (sparkFx && typeof sparkFx.burst === 'function') sparkFx.burst(1.1);
+            api.state = 'flicker';
+            api.audioHint = 'electric_buzz';
+            api.statusText = '损坏霓虹残电抽搐闪烁中…即将熄灭';
           } else {
             if (fxState.mode === 'auto') {
               fxState.mode = 'on';
@@ -5873,12 +6289,14 @@
           fxState.mode = isWaste ? 'off' : 'auto';
           fxState.curPower = 0;
           fxState.sparkTimer = 0;
+          fxState.burstTimer = 0;
+          fxState.lastAmbientSparkCycle = -1;
           for (const g of glowTargets) g.mat.emissiveIntensity = 0;
           for (const l of lightTargets) l.light.intensity = 0;
           if (sparkLight) sparkLight.intensity = 0;
           if (sparkFx && sparkFx.group) sparkFx.group.visible = false;
         },
-        onUpdate(dt) {
+        onUpdate(dt, api) {
           const step = Math.min(dt || 0.016, 0.05);
           fxState.t += step;
           const uNight = (window.HKWeatherUniforms && window.HKWeatherUniforms.uNightMix)
@@ -5886,18 +6304,64 @@
             : 0;
 
           let targetPower = 0;
-          if (fxState.mode === 'on') {
+          let burstWave = 1.0;
+          if (fxState.mode === 'burst') {
+            fxState.burstTimer = Math.max(0, fxState.burstTimer - step);
+            if (fxState.burstTimer <= 0) {
+              fxState.mode = 'off';
+              fxState.curPower = 0;
+              targetPower = 0;
+              if (api) {
+                api.state = 'idle';
+                api.statusText = '损坏霓虹闪烁后熄灭（再次点击可重测）';
+              }
+            } else {
+              const u = fxState.burstTimer / 1.65;
+              // 短促不规则抽搐闪烁并逐渐衰减至熄灭
+              const sputter = (Math.sin(fxState.t * 38) * Math.sin(fxState.t * 17)) > -0.15 ? 1.0 : 0.14;
+              burstWave = sputter * Math.min(1.0, u * 1.45);
+              targetPower = 1.0;
+              fxState.curPower = burstWave;
+            }
+          } else if (fxState.mode === 'on') {
             targetPower = 1.0;
+            fxState.curPower += (targetPower - fxState.curPower) * Math.min(1, step * 10);
           } else if (fxState.mode === 'auto') {
             // 昼 (0.0) -> 0；昏 (0.55) -> 0.62；夜 (1.0) -> 1.0
             targetPower = uNight > 0.05 ? Math.min(1.0, 0.15 + uNight * 0.85) : 0.0;
+            fxState.curPower += (targetPower - fxState.curPower) * Math.min(1, step * 10);
+          } else if (ambientFlicker && uNight > 0.25) {
+            // 废土受损招牌：微弱残电常亮底光（~30% 随时可读）+ 偶发接触不良抽搐变暗/猛闪 + 坏灯端蓝白小火花
+            const cycleDur = 8.6;
+            const cy = (fxState.t + (seed % 7) * 0.63) % cycleDur;
+            const cycleIdx = Math.floor((fxState.t + (seed % 7) * 0.63) / cycleDur);
+            const nightAmp = Math.min(1.0, (uNight - 0.25) / 0.55);
+            if (cy > 1.15 && cy < 1.68) {
+              // 接触不良短促掉电抽搐
+              const sp1 = (Math.sin(fxState.t * 44.0) * Math.sin(fxState.t * 19.0)) > 0.05 ? 0.26 : 0.04;
+              targetPower = sp1 * nightAmp;
+            } else if (cy > 5.35 && cy < 6.22) {
+              // 电压不稳猛闪 + 坏灯端蓝白电火花
+              const sp2 = (Math.sin(fxState.t * 36.0) * Math.cos(fxState.t * 23.0)) > -0.12 ? 0.92 : 0.06;
+              targetPower = sp2 * nightAmp;
+              if (cy >= 5.38 && fxState.lastAmbientSparkCycle !== cycleIdx) {
+                fxState.lastAmbientSparkCycle = cycleIdx;
+                fxState.sparkTimer = 0.32;
+                if (sparkFx && typeof sparkFx.burst === 'function') sparkFx.burst(0.68);
+              }
+            } else {
+              // 昏黄残电底光（约 30%），保证夜晚招牌清晰可读
+              targetPower = 0.30 * nightAmp;
+            }
+            fxState.curPower += (targetPower - fxState.curPower) * Math.min(1, step * 32);
+            if (fxState.curPower < 0.004) fxState.curPower = 0;
           } else {
             targetPower = 0.0;
+            fxState.curPower += (0 - fxState.curPower) * Math.min(1, step * 14);
+            if (fxState.curPower < 0.005) fxState.curPower = 0;
           }
 
-          fxState.curPower += (targetPower - fxState.curPower) * Math.min(1, step * 10);
-
-          const _fu = fxState.t % 7.8; const flkWave = (_fu > 7.10 && _fu < 7.24) ? 0.34 : ((_fu > 7.35 && _fu < 7.48) ? 0.45 : 1.0);
+          const _fu = fxState.t % 7.8; const flkWave = fxState.mode === 'burst' ? 1.0 : ((_fu > 7.10 && _fu < 7.24) ? 0.34 : ((_fu > 7.35 && _fu < 7.48) ? 0.45 : 1.0));
           for (const g of glowTargets) {
             const p = g.flicker ? fxState.curPower * flkWave : fxState.curPower;
             g.mat.emissiveIntensity = g.maxInt * p;
@@ -5912,7 +6376,7 @@
           if (sparkLight) {
             if (fxState.sparkTimer > 0) {
               fxState.sparkTimer = Math.max(0, fxState.sparkTimer - step);
-              sparkLight.intensity = (fxState.sparkTimer / 0.42) * 5.5 * (Math.sin(fxState.t * 58) > 0 ? 1 : 0.35);
+              sparkLight.intensity = (fxState.sparkTimer / 0.45) * 2.2 * (Math.sin(fxState.t * 58) > 0 ? 1 : 0.35);
             } else {
               sparkLight.intensity = 0;
             }

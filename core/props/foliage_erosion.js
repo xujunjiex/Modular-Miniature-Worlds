@@ -51,11 +51,22 @@
     return mesh(geo, getLeafMat(), parent, castShadow, true);
   }
 
+  // 光坂清透日系动画植被色板常量（高明度低黑边，对齐 1 区巨榕/水坑手绘赛璐璐画风）
+  const ANIME_FOLIAGE_PALETTE = {
+    lush:      [0x589448, 0x6ca852, 0x80ba5c, 0x94ca68, 0xa8d676],
+    midAutumn: [0x98ad54, 0xb4a450, 0xc8984c, 0xd0844e, 0xaa7c4e],
+    withered:  [0x948054, 0x846c4a, 0xa2744a, 0x766248, 0xb08450],
+    blossom:   [0xf26f96, 0xf99ab8, 0xe4527e, 0xffd6e4, 0xf6b0c8],
+    outlineStroke: 'rgba(62, 92, 54, 0.24)',
+    outlineWidth: 1.9,
+    veinStroke: 'rgba(72, 102, 60, 0.28)',
+  };
+
   function pickLeafColor(rn, weathering) {
-    // weathering 越高，枯黄/秋叶比例越高
-    const lush = [0x3b6835, 0x4e7c3d, 0x628f47, 0x769f50];
-    const dry  = [0x8b8b42, 0xa8823c, 0xb86d35, 0x746d3d];
-    const hex = (rn() < weathering * 0.65)
+    // weathering 越高，枯黄/秋叶比例越高（保持日系清透基调）
+    const lush = ANIME_FOLIAGE_PALETTE.lush;
+    const dry  = ANIME_FOLIAGE_PALETTE.midAutumn;
+    const hex = (rn() < weathering * 0.42)
       ? dry[Math.floor(rn() * dry.length)]
       : lush[Math.floor(rn() * lush.length)];
     return new T.Color(hex);
@@ -135,7 +146,7 @@
       ctx.fillStyle = sideGrad;
       ctx.fillRect(0, 0, 256, 256);
 
-      ctx.strokeStyle = 'rgba(66, 86, 56, 0.44)';
+      ctx.strokeStyle = ANIME_FOLIAGE_PALETTE.veinStroke;
       ctx.lineCap = 'round';
       veinsFn(ctx);
       ctx.restore();
@@ -143,8 +154,8 @@
       ctx.beginPath();
       drawPathFn(ctx);
       ctx.closePath();
-      ctx.strokeStyle = 'rgba(46, 60, 40, 0.70)';
-      ctx.lineWidth = 4.4;
+      ctx.strokeStyle = ANIME_FOLIAGE_PALETTE.outlineStroke;
+      ctx.lineWidth = ANIME_FOLIAGE_PALETTE.outlineWidth;
       ctx.lineJoin = 'round';
       ctx.stroke();
 
@@ -259,7 +270,10 @@
   // ==========================================================================
   function _injectVineWindShader(mat, includeFragWeather = true, isHingedLeaf = false, enableDrop = false, floatUp = false) {
     const wx = _getWxUniforms();
-    const prevCompile = mat.onBeforeCompile;
+    // Skip chaining paint_unified_v1 when _injectVineWindShader installs its own applyHKSnowV2Shader,
+    // preventing duplicate uSnowCover/uWetness GLSL declarations and double snow/wetness darkening.
+    const _isUnified = typeof mat.customProgramCacheKey === 'function' && mat.customProgramCacheKey() === 'paint_unified_v1';
+    const prevCompile = (includeFragWeather && _isUnified) ? null : mat.onBeforeCompile;
     const keyTag = `vine_wave_v9_rootrel_${includeFragWeather ? 'F' : 'D'}_${isHingedLeaf ? 'L' : 'S'}_${enableDrop ? 'R' : 'N'}_${floatUp ? 'U' : 'D'}`;
 
     mat.onBeforeCompile = (shader) => {
@@ -433,28 +447,36 @@ vec3 calcTreeAsyncShake(vec3 wSample, vec3 rootW, vec2 dir, float elT, float int
   return vec3(trunkDisp.x + boughDisp.x, vertBounce - abs(trunkWave) * hNorm * 0.015, trunkDisp.y + boughDisp.y);
 }
 
-float sampleWindWave(float waveCoord) {
+float sampleWindWave(float waveCoord, float freqMul, float phaseOff) {
   float w = max(0.05, uWindStrength) * mix(1.0, 0.48, uSnowCover);
-  float spd = 1.15 + w * 1.45;
-  float mainWave = sin(uWindTime * spd - waveCoord);
-  float gustEnv = 0.65 + 0.35 * sin(uWindTime * (spd * 0.42) - waveCoord * 0.45);
+  float spd = (1.15 + w * 1.45) * freqMul;
+  float mainWave = sin(uWindTime * spd - waveCoord + phaseOff);
+  float gustEnv = 0.65 + 0.35 * sin(uWindTime * (spd * 0.42) - waveCoord * 0.45 + phaseOff * 0.5);
   float bias = smoothstep(0.18, 0.95, w) * 0.85;
   return (bias + mainWave * 0.55) * gustEnv * w;
 }
 
-vec3 calcVineStemDisp(float bW, float waveCoord) {
-  float f = sampleWindWave(waveCoord);
+vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
+  // 顺风向世界坐标行波 + 植株个体哈希频偏/相位，彻底消除全区同步齐步摇曳
+  float pHash = fract(sin(dot(rootW.xz, vec2(12.9898, 78.233))) * 43758.5453);
+  float freqMul = 0.82 + pHash * 0.36;
+  float phaseOff = pHash * 6.28318;
+  float travelPhase = dot(rootW.xz, uWindDir) * 0.58;
+  float f = sampleWindWave(waveCoord + travelPhase, freqMul, phaseOff);
   float d = f * 0.24 * bW;
+  float w = max(0.05, uWindStrength) * mix(1.0, 0.48, uSnowCover);
+  float crossFlut = sin(uWindTime * (1.65 * freqMul) + phaseOff * 1.37 - waveCoord * 0.7) * 0.045 * bW * w;
   float snowSag = 0.042 * uSnowCover * bW;
-  return vec3(uWindDir.x * d, -abs(d) * 0.16 - snowSag, uWindDir.y * d * 0.55);
+  vec2 perp = vec2(-uWindDir.y, uWindDir.x);
+  return vec3(uWindDir.x * d + perp.x * crossFlut, -abs(d) * 0.16 - snowSag, uWindDir.y * d + perp.y * crossFlut);
 }`)
           .replace('#include <begin_vertex>', `#include <begin_vertex>
 {
   float bW = aSway.x;
   float waveCoord = aSway.y;
-  vec3 stemDisp = calcVineStemDisp(bW, waveCoord);
-  // CRITICAL: Hinged leaves sample ONLY aPivot (100% rigid body, ZERO leaf stretching!)
   vec3 rootW = modelMatrix[3].xyz;
+  vec3 stemDisp = calcVineStemDisp(bW, waveCoord, rootW);
+  // CRITICAL: Hinged leaves sample ONLY aPivot (100% rigid body, ZERO leaf stretching!)
   ${isHingedLeaf ? 'vec3 wSample = (modelMatrix * vec4(aPivot, 1.0)).xyz;' : 'vec3 wSample = (modelMatrix * vec4(transformed, 1.0)).xyz;'}
   vec3 relW = wSample - rootW;
   vec3 pBend = calcPlayerBend(wSample, rootW, bW);
@@ -585,7 +607,8 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
       }
     }
     if (tiltK > 0.001) {
-      float f = sampleWindWave(waveCoord);
+      float pHashL = fract(sin(dot(rootW.xz, vec2(12.9898, 78.233))) * 43758.5453);
+      float f = sampleWindWave(waveCoord + dot(rootW.xz, uWindDir) * 0.58, 0.82 + pHashL * 0.36, pHashL * 6.28318);
       float ang = f * 0.36 * tiltK + spinAng;
       float rainWeight = uRainLevel * 0.06 * tiltK;
       float ca = cos(ang);
@@ -840,22 +863,22 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
   }
 
   function _pickVineLeafColor(rn, weathering, heightRatio, isDryLeaf) {
-    const freshLush = [0x3c7138, 0x4c8240, 0x5f964a, 0x74aa54, 0x89bc5f];
-    const midAutumn = [0x7e9242, 0xa29642, 0xbe8b3c, 0xc8723a, 0x9c623a];
-    const withered  = [0x826c42, 0x705838, 0x946239, 0x624d36, 0xa3713c];
+    const freshLush = ANIME_FOLIAGE_PALETTE.lush;
+    const midAutumn = ANIME_FOLIAGE_PALETTE.midAutumn;
+    const withered  = ANIME_FOLIAGE_PALETTE.withered;
     let hex;
     if (isDryLeaf) {
-      hex = rn() < 0.60
+      hex = rn() < 0.52
         ? withered[Math.floor(rn() * withered.length)]
         : midAutumn[Math.floor(rn() * midAutumn.length)];
-    } else if (rn() < weathering * 0.55) {
+    } else if (rn() < weathering * 0.36) {
       hex = midAutumn[Math.floor(rn() * midAutumn.length)];
     } else {
       const idx = clamp(Math.floor((heightRatio * 0.52 + rn() * 0.65) * freshLush.length), 0, freshLush.length - 1);
       hex = freshLush[idx];
     }
     const c = new T.Color(hex);
-    c.multiplyScalar(0.92 + rn() * 0.16);
+    c.multiplyScalar(0.95 + rn() * 0.14);
     return c;
   }
 
@@ -1068,6 +1091,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
     const isWitheredVar = variant === 'witheredLattice';
     const isCurtain = variant === 'hangingCurtain';
     const isCorner = variant === 'cornerWrap';
+    const isBlossom = variant === 'blossomCascade';
     // 四个变体全部完整响应 weathering (0.0 -> 1.0)，witheredLattice 也有强烈 0%->100% 阶梯对比
     const effW = weathering;
 
@@ -1092,6 +1116,213 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
     const rootletsG = group(root, 0, 0, 0, 'vine_rootlets');
     const leavesG = group(root, 0, 0, 0, 'vine_leaves');
     const flowersG = group(root, 0, 0, 0, 'vine_flowers');
+
+    // 高空去泥土基座策略：soilBase = 'auto'（默认，y >= 0.45 自动关闭泥土丘与外张板根）| 'always' | 'none'
+    const soilBaseMode = opts.soilBase || 'auto';
+    const worldY = opts.y != null ? opts.y : 0;
+    const allowSoilBed = soilBaseMode === 'always' || (soilBaseMode === 'auto' && worldY < 0.45);
+
+    // 构建期射线贴面攀爬求解器（仅在传入 opts.surfaceTargets 时启用，零运行时开销）
+    const surfaceSolver = (() => {
+      const rawTargets = opts.surfaceTargets;
+      if (!rawTargets) return null;
+      const targetArr = Array.isArray(rawTargets) ? rawTargets.filter(Boolean) : [rawTargets];
+      if (!targetArr.length) return null;
+
+      const dm = (root.userData && root.userData.__hkDeferredMount) || {};
+      const sVal = dm.scale != null ? dm.scale : 1;
+      const localMat = new T.Matrix4().compose(
+        new T.Vector3(dm.x || 0, dm.y || 0, dm.z || 0),
+        new T.Quaternion().setFromEuler(new T.Euler(dm.rx || 0, dm.ry || 0, dm.rz || 0, 'XYZ')),
+        new T.Vector3(sVal, sVal, sVal)
+      );
+      if (dm.parent) dm.parent.updateMatrixWorld(true);
+      const rootWorldMat = dm.parent
+        ? new T.Matrix4().multiplyMatrices(dm.parent.matrixWorld, localMat)
+        : localMat;
+      const invRootWorldMat = new T.Matrix4().copy(rootWorldMat).invert();
+      const rootNormalMat = new T.Matrix3().getNormalMatrix(rootWorldMat);
+      const invRootNormalMat = new T.Matrix3().getNormalMatrix(invRootWorldMat);
+
+      const solidMeshes = [];
+      const tmpScale = new T.Vector3();
+      const tmpSize = new T.Vector3();
+      for (const tRoot of targetArr) {
+        tRoot.updateMatrixWorld(true);
+        tRoot.traverse((obj) => {
+          if (!obj.isMesh || !obj.visible || !obj.geometry) return;
+          if (obj === root) return;
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          let isOpaqueSolid = false;
+          for (const m of mats) {
+            if (!m) continue;
+            if (m.transparent && (m.opacity == null || m.opacity < 0.88)) continue;
+            if (m.alphaTest && m.alphaTest > 0.05) continue;
+            isOpaqueSolid = true;
+            break;
+          }
+          if (!isOpaqueSolid) return;
+          if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox();
+          if (obj.geometry.boundingBox) {
+            obj.geometry.boundingBox.getSize(tmpSize);
+            obj.getWorldScale(tmpScale);
+            const ex = [Math.abs(tmpSize.x * tmpScale.x), Math.abs(tmpSize.y * tmpScale.y), Math.abs(tmpSize.z * tmpScale.z)].sort((a, b) => a - b);
+            // 过滤超细窗棂/钢筋/电线（两维均小于 5.2cm），保留墙体、立柱与直径 ~7cm 的雨水管
+            if (ex[1] < 0.052) return;
+          }
+          solidMeshes.push(obj);
+        });
+      }
+      if (!solidMeshes.length) return null;
+
+      const raycaster = new T.Raycaster();
+      const surfaceOffset = opts.surfaceOffset != null ? opts.surfaceOffset : 0.018;
+      const surfaceMaxDist = opts.surfaceMaxDist != null ? opts.surfaceMaxDist : 0.42;
+      const probeStartOut = 0.45;
+      const hitNormalMat = new T.Matrix3();
+
+      const probeLocal = (localPt, localN, extraOffset = 0) => {
+        const wPt = localPt.clone().applyMatrix4(rootWorldMat);
+        const wN = localN.clone().applyMatrix3(rootNormalMat).normalize();
+        const rayOrig = wPt.clone().addScaledVector(wN, probeStartOut);
+        const rayDir = wN.clone().negate();
+        raycaster.set(rayOrig, rayDir);
+        raycaster.near = 0.01;
+        raycaster.far = probeStartOut + surfaceMaxDist;
+        const hits = raycaster.intersectObjects(solidMeshes, false);
+        for (let h = 0; h < hits.length; h++) {
+          const hit = hits[h];
+          if (!hit.face) continue;
+          hitNormalMat.getNormalMatrix(hit.object.matrixWorld);
+          const hWorldN = hit.face.normal.clone().applyMatrix3(hitNormalMat).normalize();
+          if (hWorldN.dot(wN) < 0.20) continue;
+          const snapWorld = hit.point.clone().addScaledVector(hWorldN, surfaceOffset + extraOffset);
+          const snapLocal = snapWorld.applyMatrix4(invRootWorldMat);
+          const snapLocalN = hWorldN.applyMatrix3(invRootNormalMat).normalize();
+          return { hit: true, point: snapLocal, normal: snapLocalN };
+        }
+        return { hit: false };
+      };
+
+      const snapPath = (pts, defaultLocalN, mode = 'climb', extraOffset = 0, fixedPlaneDepth = null) => {
+        const defN = defaultLocalN.clone().normalize();
+        const sideAxis = new T.Vector3().crossVectors(UP, defN);
+        if (sideAxis.lengthSq() < 1e-4) sideAxis.set(1, 0, 0);
+        sideAxis.normalize();
+
+        // For climbing vines, densely subdivide segments (> 9cm) so 15cm protruding cornices are always detected and wrapped around!
+        let workPts = pts;
+        if (mode !== 'curtain' && pts.length >= 2) {
+          workPts = [pts[0].clone()];
+          for (let i = 1; i < pts.length; i++) {
+            const p0 = pts[i - 1], p1 = pts[i];
+            const segLen = p0.distanceTo(p1);
+            const divs = Math.max(1, Math.ceil(segLen / 0.09));
+            for (let d = 1; d <= divs; d++) {
+              workPts.push(p0.clone().lerp(p1, d / divs));
+            }
+          }
+        }
+
+        // For hanging curtains, establish ONE consistent exterior wall-plane reference depth across header & all strands
+        let curtainRefDepth = fixedPlaneDepth;
+        if (mode === 'curtain' && curtainRefDepth == null && workPts.length > 0) {
+          let maxHitDepth = -Infinity;
+          for (let i = 0; i < workPts.length; i++) {
+            const pr = probeLocal(workPts[i], defN, extraOffset);
+            if (pr.hit) {
+              const d = pr.point.dot(defN);
+              if (d > maxHitDepth) maxHitDepth = d;
+            }
+          }
+          curtainRefDepth = Number.isFinite(maxHitDepth) ? maxHitDepth : workPts[0].dot(defN);
+        }
+
+        const outPts = [];
+        const outNorms = [];
+        const searchSteps = [0.14, 0.28, 0.44, 0.62, 0.82, 1.05, 1.32];
+        let baseWallDepth = null;
+
+        for (let i = 0; i < workPts.length; i++) {
+          const raw = workPts[i].clone();
+          const prevPt = i > 0 ? outPts[i - 1] : null;
+          const prevN = i > 0 ? outNorms[i - 1] : defN;
+          let res = probeLocal(raw, defN, extraOffset);
+
+          if (mode === 'curtain') {
+            // Keep curtain strictly parallel to the exterior wall plane (never dive into recessed windows or skew)
+            const targetDepth = curtainRefDepth + extraOffset + Math.min(0.012, Math.max(-0.008, (raw.dot(defN) - workPts[0].dot(defN)) * 0.35));
+            const aligned = raw.clone();
+            aligned.addScaledVector(defN, targetDepth - aligned.dot(defN));
+            outPts.push(aligned);
+            outNorms.push(defN.clone());
+            continue;
+          }
+
+          if (!res.hit) {
+            const prefSign = prevPt ? ((prevPt.dot(sideAxis) >= raw.dot(sideAxis)) ? 1 : -1) : 1;
+            const signs = [prefSign, -prefSign];
+            for (let si = 0; si < searchSteps.length && !res.hit; si++) {
+              const dist = searchSteps[si];
+              for (let di = 0; di < signs.length && !res.hit; di++) {
+                const cand = raw.clone().addScaledVector(sideAxis, signs[di] * dist);
+                const tryHit = probeLocal(cand, defN, extraOffset);
+                if (tryHit.hit) {
+                  // 稍微往实墙内侧再收 0.04m，避免紧贴窗洞边缘探出
+                  const inward = cand.clone().addScaledVector(sideAxis, signs[di] * 0.045);
+                  const innerHit = probeLocal(inward, defN, extraOffset);
+                  res = innerHit.hit ? innerHit : tryHit;
+                }
+              }
+            }
+          }
+
+          if (res.hit) {
+            const depth = res.point.dot(defN);
+            if (baseWallDepth == null) baseWallDepth = depth;
+            // If hitting a protruding horizontal cornice (>3cm outward from base wall), push an extra 2.4cm out so tube radius clears the ledge cleanly
+            if (depth - baseWallDepth > 0.03) {
+              res.point.addScaledVector(defN, 0.024);
+            }
+            outPts.push(res.point);
+            outNorms.push(res.normal);
+          } else {
+            // 攀墙藤若已爬出实墙顶缘或断墙尽头，在上一有效点处自然收束轻垂，绝不伸向空中
+            if (prevPt) {
+              const droop = prevPt.clone()
+                .addScaledVector(sideAxis, (i % 2 === 0 ? 1 : -1) * 0.035)
+                .addScaledVector(prevN, 0.016);
+              droop.y -= 0.035;
+              outPts.push(droop);
+              outNorms.push(prevN.clone());
+            } else {
+              outPts.push(raw);
+              outNorms.push(defN.clone());
+            }
+          }
+        }
+
+        // Anti-cornice-clipping shoulder pass: if a point steps out onto a cornice, lift its immediate neighbor by 2cm outward so CatmullRom spline doesn't cut the ledge corner
+        if (mode !== 'curtain' && outPts.length >= 3) {
+          const depths = outPts.map(p => p.dot(defN));
+          for (let i = 1; i < outPts.length - 1; i++) {
+            const maxNbr = Math.max(depths[i - 1], depths[i + 1]);
+            if (maxNbr - depths[i] > 0.045) {
+              outPts[i].addScaledVector(defN, (maxNbr - depths[i]) * 0.85);
+            }
+          }
+        }
+
+        const normalFn = (_p, u = 0) => {
+          if (!outNorms.length) return defN;
+          const idx = clamp(Math.round(u * (outNorms.length - 1)), 0, outNorms.length - 1);
+          return outNorms[idx];
+        };
+        return { pts: outPts, normals: outNorms, normalFn };
+      };
+
+      return { probeLocal, snapPath };
+    })();
 
     const primaryAcc = { pos: [], norm: [], uv: [], sway: [], idx: [] };
     const secondaryAcc = { pos: [], norm: [], uv: [], sway: [], idx: [] };
@@ -1164,9 +1395,10 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
           const layerScale = k === 0 ? 1.0 : 0.74;
           const sz = sizeBase * taperSz * layerScale * (0.85 + rn() * 0.32) * (isDry ? (0.88 - effW * 0.14) : 1.0);
 
-          const outDir = sideAxis.clone().multiplyScalar(sign * (0.48 + rn() * 0.52))
-            .addScaledVector(wNorm, 0.36 + k * 0.24 + rn() * 0.36)
-            .addScaledVector(tan, isCurtain ? (0.36 + rn() * 0.34) : (0.14 + (rn() - 0.45) * 0.42));
+          const normalLift = isCurtain ? (0.28 + k * 0.16 + rn() * 0.24) : (0.20 + k * 0.14 + rn() * 0.18);
+          const outDir = sideAxis.clone().multiplyScalar(sign * (0.52 + rn() * 0.48))
+            .addScaledVector(wNorm, normalLift)
+            .addScaledVector(tan, isCurtain ? (0.34 + rn() * 0.32) : (0.16 + (rn() - 0.45) * 0.38));
           outDir.y -= isCurtain ? (0.36 + rn() * 0.22) : (0.14 + (isDry ? 0.24 : 0.06));
           outDir.normalize();
 
@@ -1367,23 +1599,118 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
     // ========================================================================
     // 变体分支构建
     // ========================================================================
-    if (isCurtain) {
-      const topY = 2.18;
-      const spanW = 1.54;
-      const wallN = () => V(0, 0, 1);
+    if (isBlossom) {
+      // blossomCascade：高饱和花簇攀墙 / 电线垂挂 / 断桥悬垂（复用 512 叶片图集 + 3D 柔弧弯曲叶 + 密集 3D 立体花簇 + GPU 风动）
+      const customFace = opts.face
+        ? (Array.isArray(opts.face) ? V(opts.face[0], opts.face[1], opts.face[2]) : opts.face.clone()).normalize()
+        : V(0.14, 0.22, 1.0).normalize();
+      const wallN = () => customFace;
+      const rosePal = ANIME_FOLIAGE_PALETTE.blossom;
+      const hasCustomPts = Array.isArray(opts.points) && opts.points.length >= 2;
+      const strandList = hasCustomPts
+        ? [{ pts: opts.points.map(p => V(p[0], p[1], p[2])), r0: opts.r0 ?? 0.020, r1: opts.r1 ?? 0.0045 }]
+        : [
+            { pts: [V(-0.36, 0.0, 0.02), V(-0.22, 0.62, 0.05), V(-0.42, 1.28, 0.04), V(-0.14, 1.92, 0.06), V(-0.30, 2.42, 0.05)], r0: 0.022, r1: 0.0045 },
+            { pts: [V(0.06, 0.0, 0.02), V(0.24, 0.58, 0.04), V(-0.04, 1.22, 0.06), V(0.28, 1.88, 0.05), V(0.08, 2.48, 0.06)], r0: 0.024, r1: 0.0050 },
+            { pts: [V(0.42, 0.0, 0.02), V(0.30, 0.52, 0.05), V(0.52, 1.12, 0.04), V(0.32, 1.72, 0.06), V(0.48, 2.24, 0.05)], r0: 0.019, r1: 0.0040 },
+          ];
+      const bloomProb = clamp((opts.flowerDensity ?? 0.56) * (1.0 - effW * 0.50), 0.14, 0.92);
+      const baseAnchors = [];
 
-      const headerPts = [];
+      for (let s = 0; s < strandList.length; s++) {
+        const st = strandList[s];
+        const isHanging = st.pts[st.pts.length - 1].y < st.pts[0].y;
+        const snapped = surfaceSolver ? surfaceSolver.snapPath(st.pts, customFace, isHanging ? 'curtain' : 'climb', 0.004) : null;
+        const usedPts = snapped ? snapped.pts : st.pts;
+        const usedWallN = snapped ? snapped.normalFn : wallN;
+        const crv = new T.CatmullRomCurve3(usedPts);
+        const len = Math.max(0.4, crv.getLength());
+        const sSway = (u) => isHanging ? (0.08 + Math.pow(u, 1.25) * 0.72) : (0.04 + Math.pow(u, 1.35) * 0.36);
+        _pushTaperedTube(primaryAcc, crv, Math.max(10, Math.round(len * 7)), 6, (u) => mix(st.r0, st.r1, u), sSway, 2.8, true);
+        if (!hasCustomPts) {
+          baseAnchors.push(usedPts[0]);
+          if (allowSoilBed) addTrunkRootFlares(crv, st.r0, usedWallN, sSway);
+          addWallRootlets(crv, usedWallN, sSway, 4, 0.024);
+        }
+        const leafCnt = Math.max(10, Math.round(len * (opts.leafDensity ?? 9.5)));
+        populateFoliageAlongCurve(crv, {
+          count: leafCnt,
+          uStart: 0.05,
+          uEnd: 0.96,
+          sizeBase: opts.width ?? 0.155,
+          wallNormalFn: usedWallN,
+          swayFn: sSway,
+          heightMin: Math.min(st.pts[0].y, st.pts[st.pts.length - 1].y),
+          heightSpan: Math.max(0.5, Math.abs(st.pts[st.pts.length - 1].y - st.pts[0].y)),
+        });
+        // 密集 3D 立体樱花粉花簇（高明度大花团 + 花蕊 + GPU 同步摆动，远景视觉锚点清晰）
+        const flNodes = Math.max(10, Math.round(len * 10.5));
+        for (let fi = 0; fi < flNodes; fi++) {
+          if (rn() > bloomProb) continue;
+          const u = 0.08 + (fi / flNodes) * 0.86 + (rn() - 0.5) * 0.03;
+          const pt = crv.getPoint(clamp(u, 0.04, 0.97));
+          const tan = crv.getTangent(clamp(u, 0.04, 0.97)).normalize();
+          const side = new T.Vector3().crossVectors(tan, customFace);
+          if (side.lengthSq() < 1e-4) side.set(1, 0, 0); else side.normalize();
+          const sw = sSway(u);
+          const clusterN = effW > 0.72 ? 2 : (3 + (rn() < 0.55 ? 1 : 0));
+          for (let ci = 0; ci < clusterN; ci++) {
+            const off = side.clone().multiplyScalar((rn() - 0.5) * 0.16)
+              .addScaledVector(customFace, 0.042 + rn() * 0.040)
+              .add(V(0, (rn() - 0.5) * 0.09, 0));
+            const fPos = pt.clone().add(off);
+            const fNorm = customFace.clone().add(V((rn() - 0.5) * 0.35, (rn() - 0.3) * 0.35, (rn() - 0.5) * 0.35)).normalize();
+            const fCol = rosePal[Math.floor(rn() * rosePal.length)];
+            _pushVineFlower(flowerAcc, pt, fPos, fNorm, 0.056 + rn() * 0.030, fCol, sw, _calcWaveCoord(fPos), rn() < 0.14);
+          }
+        }
+        // 侧生细枝与卷须
+        const subCnt = Math.max(2, Math.min(5, Math.round(len * 1.6)));
+        for (let b = 0; b < subCnt; b++) {
+          const uB = clamp(0.18 + (b / subCnt) * 0.68, 0.12, 0.86);
+          const pB = crv.getPoint(uB);
+          const tanB = crv.getTangent(uB).normalize();
+          const sideB = new T.Vector3().crossVectors(tanB, customFace);
+          if (sideB.lengthSq() < 1e-4) sideB.set(1, 0, 0); else sideB.normalize();
+          const sgn = (b + s) % 2 === 0 ? 1 : -1;
+          const bLen = 0.22 + rn() * 0.24;
+          const bCrv = new T.CatmullRomCurve3([
+            pB.clone(),
+            pB.clone().addScaledVector(sideB, sgn * bLen * 0.52).addScaledVector(customFace, 0.045).add(V(0, isHanging ? -0.08 : 0.06, 0)),
+            pB.clone().addScaledVector(sideB, sgn * bLen).addScaledVector(customFace, 0.06).add(V(0, isHanging ? -0.20 : -0.06, 0)),
+          ]);
+          const bSway = (u) => sSway(uB) + Math.pow(u, 1.3) * 0.42;
+          _pushTaperedTube(secondaryAcc, bCrv, 7, 4, (u) => mix(0.0085, 0.0020, u), bSway, 3.2, true);
+          populateFoliageAlongCurve(bCrv, { count: 6, uStart: 0.10, uEnd: 0.94, sizeBase: 0.128, wallNormalFn: usedWallN, swayFn: bSway, isSecondary: true });
+          if (rn() < 0.72) addSpiralTendril(bCrv.getPoint(0.95), bCrv.getTangent(0.95), usedWallN(bCrv.getPoint(0.95), 0.95), bSway(0.95));
+        }
+      }
+      if (hasCustomPts) {
+        root.userData.hkGroundExempt = { reason: 'wall_or_wire_mounted', note: '自定义路径攀墙/悬垂花簇藤蔓' };
+      } else if (allowSoilBed) {
+        buildProceduralSoilBed(baseAnchors);
+      }
+    } else if (isCurtain) {
+      const topY = 2.18;
+      const spanW = opts.spanWidth != null ? opts.spanWidth : 1.54;
+      const defaultWallN = V(0, 0, 1);
+
+      const rawHeaderPts = [];
       for (let k = 0; k <= 8; k++) {
         const f = k / 8;
         const hx = (f - 0.5) * spanW;
-        const endDrop = Math.pow(Math.abs(f - 0.5) * 2, 2.4) * 0.16;
-        const wave = Math.sin(f * Math.PI * 2.5 + seed) * 0.038;
-        headerPts.push(V(hx, topY - endDrop + wave, 0.02 + Math.cos(f * 5.0 + seed) * 0.025));
+        const endDrop = Math.pow(Math.abs(f - 0.5) * 2, 2.4) * 0.032;
+        const wave = Math.sin(f * Math.PI * 2.5 + seed) * 0.012;
+        rawHeaderPts.push(V(hx, topY - endDrop + wave, 0.010 + Math.cos(f * 5.0 + seed) * 0.005));
       }
+      const snappedHeader = surfaceSolver ? surfaceSolver.snapPath(rawHeaderPts, defaultWallN, 'curtain', 0) : null;
+      const headerPts = snappedHeader ? snappedHeader.pts : rawHeaderPts;
+      const headerPlaneDepth = headerPts.length ? headerPts[0].dot(defaultWallN) : 0.015;
+      const headerWallN = snappedHeader ? snappedHeader.normalFn : (() => defaultWallN);
       const headerCrv = new T.CatmullRomCurve3(headerPts);
       const headerSway = (u) => 0.04 + Math.pow(Math.abs(u - 0.5) * 2, 2) * 0.14;
       _pushTaperedTube(primaryAcc, headerCrv, 18, 6, (u) => 0.0055 + Math.sin(u * Math.PI) * 0.019, headerSway, 2.5, true);
-      populateFoliageAlongCurve(headerCrv, { count: 22, uStart: 0.04, uEnd: 0.96, sizeBase: 0.165, wallNormalFn: wallN, swayFn: headerSway, heightMin: 0.4, heightSpan: 1.9 });
+      populateFoliageAlongCurve(headerCrv, { count: 22, uStart: 0.04, uEnd: 0.96, sizeBase: 0.165, wallNormalFn: headerWallN, swayFn: headerSway, heightMin: 0.4, heightSpan: 1.9 });
 
       const strandCnt = 7 + (rn() < 0.5 ? 1 : 0);
       for (let s = 0; s < strandCnt; s++) {
@@ -1393,15 +1720,18 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
         const hW = headerSway(uHeader);
         const archFactor = 0.62 + Math.sin(fSpan * Math.PI) * 0.45;
         const dropLen = (1.05 + rn() * 0.92) * archFactor;
-        const pts = [];
+        const rawPts = [];
         const swayPhase = seed * 0.5 + s * 0.65;
         for (let k = 0; k <= 6; k++) {
           const f = k / 6;
-          const x = anchor.x + Math.sin(f * 5.2 + swayPhase) * (0.048 + f * 0.062);
+          const x = anchor.x + Math.sin(f * 5.2 + swayPhase) * (0.042 + f * 0.052);
           const y = anchor.y - f * dropLen;
-          const z = anchor.z + 0.022 + Math.cos(f * 3.8 + swayPhase) * 0.042 + f * 0.035;
-          pts.push(V(x, y, z));
+          const z = anchor.z + 0.010 + Math.cos(f * 3.8 + swayPhase) * 0.010 + f * 0.010;
+          rawPts.push(V(x, y, z));
         }
+        const snappedStrand = surfaceSolver ? surfaceSolver.snapPath(rawPts, defaultWallN, 'curtain', 0.004, headerPlaneDepth) : null;
+        const pts = snappedStrand ? snappedStrand.pts : rawPts;
+        const strandWallN = snappedStrand ? snappedStrand.normalFn : (() => defaultWallN);
         const crv = new T.CatmullRomCurve3(pts);
         const rBase = 0.014 + rn() * 0.005;
         const strandSway = (u) => hW + Math.pow(u, 1.35) * 1.05;
@@ -1415,7 +1745,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
           uStart: 0.05,
           uEnd: 0.95,
           sizeBase: 0.155,
-          wallNormalFn: wallN,
+          wallNormalFn: strandWallN,
           swayFn: strandSway,
           heightMin: topY - 2.1,
           heightSpan: 2.1,
@@ -1426,16 +1756,19 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
           const subLen = dropLen * (0.45 + rn() * 0.34);
           const subBase = crv.getPoint(subStart);
           const baseW = strandSway(subStart);
-          const subPts = [];
+          const rawSubPts = [];
           const dirX = (s % 2 === 0 ? 1 : -1) * (0.08 + rn() * 0.08);
           for (let k = 0; k <= 4; k++) {
             const f = k / 4;
-            subPts.push(V(
-              subBase.x + dirX * f + Math.sin(f * 5.4 + s) * 0.042,
+            rawSubPts.push(V(
+              subBase.x + dirX * f + Math.sin(f * 5.4 + s) * 0.036,
               subBase.y - f * subLen,
-              subBase.z + 0.025 + Math.cos(f * 4.2 + s) * 0.032
+              subBase.z + 0.010 + Math.cos(f * 4.2 + s) * 0.008
             ));
           }
+          const snappedSub = surfaceSolver ? surfaceSolver.snapPath(rawSubPts, defaultWallN, 'curtain', 0.008, headerPlaneDepth) : null;
+          const subPts = snappedSub ? snappedSub.pts : rawSubPts;
+          const subWallN = snappedSub ? snappedSub.normalFn : strandWallN;
           const subCrv = new T.CatmullRomCurve3(subPts);
           const subSway = (u) => baseW + Math.pow(u, 1.2) * 0.78;
           _pushTaperedTube(secondaryAcc, subCrv, 10, 4, (u) => mix(0.008, 0.0022, u), subSway, 3.6, true);
@@ -1444,16 +1777,16 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
             uStart: 0.10,
             uEnd: 0.94,
             sizeBase: 0.130,
-            wallNormalFn: wallN,
+            wallNormalFn: subWallN,
             swayFn: subSway,
             isSecondary: true,
             heightMin: topY - 2.1,
             heightSpan: 2.1,
           });
-          addSpiralTendril(subCrv.getPoint(0.95), subCrv.getTangent(0.95), V(0, 0, 1), subSway(0.95));
+          addSpiralTendril(subCrv.getPoint(0.95), subCrv.getTangent(0.95), subWallN(subCrv.getPoint(0.95), 0.95), subSway(0.95));
         }
 
-        if (s % 2 === 0) addWallRootlets(crv, wallN, strandSway, 2, 0.045);
+        if (s % 2 === 0) addWallRootlets(crv, strandWallN, strandSway, 2, 0.024);
       }
     } else if (isCorner) {
       const cornerWallNormal = (p) => (p.x >= 0 ? V(0.7071, 0, 0.7071) : V(-0.7071, 0, 0.7071));
@@ -1491,8 +1824,8 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
           return mix(cfg.r0, 0.0032, Math.pow(u, 0.80)) * baseFlare;
         }, trunkSway, 2.4, true);
 
-        addTrunkRootFlares(crv, cfg.r0, cornerWallNormal, trunkSway);
-        addWallRootlets(crv, cornerWallNormal, trunkSway, 5, 0.040);
+        if (allowSoilBed) addTrunkRootFlares(crv, cfg.r0, cornerWallNormal, trunkSway);
+        addWallRootlets(crv, cornerWallNormal, trunkSway, 5, 0.024);
         populateFoliageAlongCurve(crv, {
           count: 22,
           uStart: 0.07,
@@ -1536,34 +1869,39 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
           }
         }
       });
-      buildProceduralSoilBed(baseAnchors);
+      if (allowSoilBed) buildProceduralSoilBed(baseAnchors);
     } else {
-      const wallN = () => V(0, 0, 1);
+      const defaultWallN = V(0, 0, 1);
       const trunkCnt = isWitheredVar ? 4 : 3;
 
       const mainCurves = [];
       const mainSways = [];
+      const mainWallNs = [];
       const baseAnchors = [];
       for (let s = 0; s < trunkCnt; s++) {
         const lane = s - (trunkCnt - 1) * 0.5;
         const climb = (isWitheredVar ? 1.90 : 2.12) + rn() * 0.36;
-        const pts = [];
+        const rawPts = [];
         const phase = seed * 0.5 + s * 1.15;
-        const tipLean = (lane === 0 ? (rn() < 0.5 ? 1 : -1) : Math.sign(lane)) * (0.32 + rn() * 0.22);
+        const tipLean = (lane === 0 ? (rn() < 0.5 ? 1 : -1) : Math.sign(lane)) * (0.28 + rn() * 0.18);
 
         for (let k = 0; k <= 8; k++) {
           const f = k / 8;
-          const xBase = lane * (0.14 + Math.sin(f * Math.PI * 0.65) * 0.44);
-          const sWave = Math.sin(f * 5.8 + phase) * (0.18 + Math.sin(f * Math.PI) * 0.14);
+          const xBase = lane * (0.13 + Math.sin(f * Math.PI * 0.65) * 0.36);
+          const sWave = Math.sin(f * 5.8 + phase) * (0.14 + Math.sin(f * Math.PI) * 0.11);
           const tipSpread = Math.pow(f, 2.2) * tipLean;
           const x = xBase + sWave + tipSpread;
-          const tipDroop = f > 0.78 ? -Math.pow((f - 0.78) / 0.22, 2) * (0.16 + rn() * 0.08) : 0;
+          const tipDroop = f > 0.78 ? -Math.pow((f - 0.78) / 0.22, 2) * (0.14 + rn() * 0.06) : 0;
           const y = f * climb + tipDroop;
-          const z = 0.022 + Math.sin(f * 4.5 + s * 1.3) * 0.014 + (f > 0.78 ? (f - 0.78) * 0.20 : 0);
-          pts.push(V(x, y, z));
+          const z = 0.014 + Math.sin(f * 4.5 + s * 1.3) * 0.008 + (f > 0.80 ? (f - 0.80) * 0.05 : 0);
+          rawPts.push(V(x, y, z));
         }
+        const snappedMain = surfaceSolver ? surfaceSolver.snapPath(rawPts, defaultWallN, 'climb', 0) : null;
+        const pts = snappedMain ? snappedMain.pts : rawPts;
+        const wallN = snappedMain ? snappedMain.normalFn : (() => defaultWallN);
         const crv = new T.CatmullRomCurve3(pts);
         mainCurves.push(crv);
+        mainWallNs.push(wallN);
         baseAnchors.push(pts[0].clone());
 
         const trunkSway = (u) => 0.035 + u * 0.18 + Math.pow(Math.max(0, u - 0.55) / 0.45, 1.8) * 0.32;
@@ -1575,8 +1913,8 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
           return mix(r0, 0.0030, Math.pow(u, 0.78)) * baseFlare * nodeBump;
         }, trunkSway, 2.4, true);
 
-        addTrunkRootFlares(crv, r0, wallN, trunkSway);
-        addWallRootlets(crv, wallN, trunkSway, isWitheredVar ? 7 : 5, 0.042);
+        if (allowSoilBed) addTrunkRootFlares(crv, r0, wallN, trunkSway);
+        addWallRootlets(crv, wallN, trunkSway, isWitheredVar ? 7 : 5, 0.024);
 
         populateFoliageAlongCurve(crv, {
           count: 24,
@@ -1595,17 +1933,20 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
           const uBc = clamp(uB, 0.10, 0.86);
           const pB = crv.getPoint(uBc);
           const baseW = trunkSway(uBc);
-          const dirX = ((b + s) % 2 === 0 ? 1 : -1) * (0.34 + rn() * 0.32);
-          const archY = 0.20 + rn() * 0.28;
-          const bPts = [pB.clone()];
+          const dirX = ((b + s) % 2 === 0 ? 1 : -1) * (0.30 + rn() * 0.28);
+          const archY = 0.18 + rn() * 0.24;
+          const rawBPts = [pB.clone()];
           for (let k = 1; k <= 4; k++) {
             const f = k / 4;
-            bPts.push(V(
-              pB.x + dirX * f + Math.sin(f * 5.0 + b + s) * 0.06,
-              pB.y + Math.sin(f * Math.PI * 0.72) * archY - f * f * (isWitheredVar ? 0.20 : 0.14),
-              pB.z + 0.014 + Math.sin(f * Math.PI) * 0.028 + f * 0.032
+            rawBPts.push(V(
+              pB.x + dirX * f + Math.sin(f * 5.0 + b + s) * 0.05,
+              pB.y + Math.sin(f * Math.PI * 0.72) * archY - f * f * (isWitheredVar ? 0.18 : 0.12),
+              pB.z + 0.010 + Math.sin(f * Math.PI) * 0.014 + f * 0.014
             ));
           }
+          const snappedBranch = surfaceSolver ? surfaceSolver.snapPath(rawBPts, defaultWallN, 'climb', 0.006) : null;
+          const bPts = snappedBranch ? snappedBranch.pts : rawBPts;
+          const bWallN = snappedBranch ? snappedBranch.normalFn : wallN;
           const bCrv = new T.CatmullRomCurve3(bPts);
           const bSway = (u) => baseW + Math.pow(u, 1.3) * 0.56;
           _pushTaperedTube(secondaryAcc, bCrv, 10, 4, (u) => mix(0.0115, 0.0022, u), bSway, 3.4, true);
@@ -1615,7 +1956,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
             uStart: 0.08,
             uEnd: 0.95,
             sizeBase: 0.145,
-            wallNormalFn: wallN,
+            wallNormalFn: bWallN,
             swayFn: bSway,
             isSecondary: true,
             heightMin: 0,
@@ -1623,7 +1964,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
           });
 
           if (rn() < 0.76) {
-            addSpiralTendril(bCrv.getPoint(0.95), bCrv.getTangent(0.95), V(0, 0, 1), bSway(0.95));
+            addSpiralTendril(bCrv.getPoint(0.95), bCrv.getTangent(0.95), bWallN(bCrv.getPoint(0.95), 0.95), bSway(0.95));
           }
         }
       }
@@ -1637,9 +1978,12 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
             const pB = mainCurves[i + 1].getPoint(uB);
             const wA = mainSways[i](uA);
             const wB = mainSways[i + 1](uB);
-            const q1 = pA.clone().lerp(pB, 0.35).add(V(0, 0.08 + rn() * 0.08, 0.020));
-            const q2 = pA.clone().lerp(pB, 0.68).add(V(0, -0.07 - rn() * 0.08, 0.016));
-            const bridgeCrv = new T.CatmullRomCurve3([pA, q1, q2, pB]);
+            const q1 = pA.clone().lerp(pB, 0.35).add(V(0, 0.08 + rn() * 0.08, 0.014));
+            const q2 = pA.clone().lerp(pB, 0.68).add(V(0, -0.07 - rn() * 0.08, 0.012));
+            const rawBridge = [pA, q1, q2, pB];
+            const snappedBridge = surfaceSolver ? surfaceSolver.snapPath(rawBridge, defaultWallN, 'climb', 0.008) : null;
+            const bridgeCrv = new T.CatmullRomCurve3(snappedBridge ? snappedBridge.pts : rawBridge);
+            const brWallN = snappedBridge ? snappedBridge.normalFn : mainWallNs[i];
             const brSway = (u) => mix(wA, wB, u) + Math.sin(u * Math.PI) * 0.14;
             _pushTaperedTube(secondaryAcc, bridgeCrv, 8, 4, (u) => 0.0072 - Math.sin(u * Math.PI) * 0.0024, brSway, 3.8, false);
             if (rn() < 0.72) {
@@ -1648,7 +1992,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
                 uStart: 0.12,
                 uEnd: 0.88,
                 sizeBase: 0.125,
-                wallNormalFn: wallN,
+                wallNormalFn: brWallN,
                 swayFn: brSway,
                 isSecondary: true,
                 heightMin: 0,
@@ -1658,7 +2002,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
           }
         }
       }
-      buildProceduralSoilBed(baseAnchors);
+      if (allowSoilBed) buildProceduralSoilBed(baseAnchors);
     }
 
     _buildTubeAccMesh(primaryAcc, stemMat, stemsG, true);
@@ -1701,16 +2045,16 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
     const drawPetiole = (cx, y0, y1, w = 22) => {
       ctx.save();
       ctx.lineCap = 'round';
-      ctx.strokeStyle = '#3c4a22';
-      ctx.lineWidth = w + 6;
+      ctx.strokeStyle = 'rgba(74, 102, 56, 0.34)';
+      ctx.lineWidth = w + 3;
       ctx.beginPath(); ctx.moveTo(cx, y0); ctx.lineTo(cx, y1); ctx.stroke();
-      ctx.strokeStyle = '#9aa864';
+      ctx.strokeStyle = '#a2ba72';
       ctx.lineWidth = w;
       ctx.beginPath(); ctx.moveTo(cx, y0); ctx.lineTo(cx, y1); ctx.stroke();
       ctx.restore();
     };
 
-    // Tile 0 (0,0): 野生灌木锯齿叶（带实心粗叶柄 + 侧脉 + 赛璐璐明暗）
+    // Tile 0 (0,0): 野生灌木锯齿叶（柔化日系描边 + 侧脉 + 赛璐璐明暗）
     ctx.save();
     ctx.translate(0, 0);
     drawPetiole(128, 254, 198, 22);
@@ -1723,16 +2067,16 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
     for (const [x, y] of shrubPts) ctx.lineTo(x, y);
     ctx.closePath();
     const g0 = ctx.createLinearGradient(50, 20, 210, 210);
-    g0.addColorStop(0, '#eef4dc');
-    g0.addColorStop(0.5, '#d5e0bc');
-    g0.addColorStop(1, '#a9b98d');
+    g0.addColorStop(0, '#f4fae6');
+    g0.addColorStop(0.5, '#dde8c4');
+    g0.addColorStop(1, '#b8ca9a');
     ctx.fillStyle = g0;
     ctx.fill();
-    ctx.lineWidth = 7; ctx.strokeStyle = '#384624'; ctx.stroke();
+    ctx.lineWidth = 2.4; ctx.strokeStyle = ANIME_FOLIAGE_PALETTE.outlineStroke; ctx.stroke();
     // 主脉与侧脉
-    ctx.strokeStyle = '#687a46'; ctx.lineWidth = 6; ctx.lineCap = 'round';
+    ctx.strokeStyle = ANIME_FOLIAGE_PALETTE.veinStroke; ctx.lineWidth = 4.2; ctx.lineCap = 'round';
     ctx.beginPath(); ctx.moveTo(128, 214); ctx.lineTo(128, 24); ctx.stroke();
-    ctx.lineWidth = 3.5;
+    ctx.lineWidth = 2.4;
     for (let k = 0; k < 5; k++) {
       const y = 180 - k * 30;
       const span = 52 - k * 7;
@@ -1741,14 +2085,14 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
     }
     ctx.restore();
 
-    // Tile 1 (256,0): 阴湿蕨类羽状复叶（实心叶轴 + 11 对渐收锯齿羽片）
+    // Tile 1 (256,0): 阴湿蕨类羽状复叶（清透日系柔边 + 11 对渐收羽片）
     ctx.save();
     ctx.translate(256, 0);
     drawPetiole(128, 254, 218, 22);
     // 叶轴
-    ctx.strokeStyle = '#405026'; ctx.lineWidth = 14; ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(78, 108, 60, 0.42)'; ctx.lineWidth = 9; ctx.lineCap = 'round';
     ctx.beginPath(); ctx.moveTo(128, 246); ctx.lineTo(128, 16); ctx.stroke();
-    ctx.strokeStyle = '#8fa45e'; ctx.lineWidth = 8;
+    ctx.strokeStyle = '#9bb66a'; ctx.lineWidth = 6.5;
     ctx.beginPath(); ctx.moveTo(128, 246); ctx.lineTo(128, 18); ctx.stroke();
     const pairs = 11;
     for (let i = 0; i < pairs; i++) {
@@ -1768,13 +2112,13 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
         ctx.quadraticCurveTo(side * len * 0.50, -wid * 0.78, 0, -wid * 0.42);
         ctx.closePath();
         const gf = ctx.createLinearGradient(0, -wid, side * len, wid);
-        gf.addColorStop(0, '#c8d8a6');
-        gf.addColorStop(0.65, '#e5efd0');
-        gf.addColorStop(1, '#f4f8e6');
+        gf.addColorStop(0, '#d2e2b2');
+        gf.addColorStop(0.65, '#ecf4da');
+        gf.addColorStop(1, '#f8fcee');
         ctx.fillStyle = gf;
         ctx.fill();
-        ctx.lineWidth = 4; ctx.strokeStyle = '#364622'; ctx.stroke();
-        ctx.strokeStyle = '#6c8046'; ctx.lineWidth = 2.2;
+        ctx.lineWidth = 1.6; ctx.strokeStyle = ANIME_FOLIAGE_PALETTE.outlineStroke; ctx.stroke();
+        ctx.strokeStyle = ANIME_FOLIAGE_PALETTE.veinStroke; ctx.lineWidth = 1.8;
         ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(side * len * 0.82, 0); ctx.stroke();
         ctx.restore();
       }
@@ -1782,8 +2126,8 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
     // 顶端小羽片
     ctx.beginPath();
     ctx.moveTo(128, 30); ctx.quadraticCurveTo(116, 18, 128, 6); ctx.quadraticCurveTo(140, 18, 128, 30);
-    ctx.fillStyle = '#edf5dc'; ctx.fill();
-    ctx.lineWidth = 3.5; ctx.strokeStyle = '#364622'; ctx.stroke();
+    ctx.fillStyle = '#f2f9e2'; ctx.fill();
+    ctx.lineWidth = 1.6; ctx.strokeStyle = ANIME_FOLIAGE_PALETTE.outlineStroke; ctx.stroke();
     ctx.restore();
 
     // Tile 2 (0,256): 蒲公英倒向羽裂锯齿莲座叶
@@ -1801,14 +2145,14 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
     ctx.lineTo(142, 238);
     ctx.closePath();
     const g2 = ctx.createLinearGradient(60, 16, 200, 230);
-    g2.addColorStop(0, '#eef5da');
-    g2.addColorStop(0.55, '#cfe0ac');
-    g2.addColorStop(1, '#9fb57c');
+    g2.addColorStop(0, '#f2f8e0');
+    g2.addColorStop(0.55, '#d8e8b8');
+    g2.addColorStop(1, '#aec48a');
     ctx.fillStyle = g2; ctx.fill();
-    ctx.lineWidth = 6.5; ctx.strokeStyle = '#374823'; ctx.stroke();
-    ctx.strokeStyle = '#dce7c0'; ctx.lineWidth = 8; ctx.lineCap = 'round';
+    ctx.lineWidth = 2.2; ctx.strokeStyle = ANIME_FOLIAGE_PALETTE.outlineStroke; ctx.stroke();
+    ctx.strokeStyle = '#e4efd0'; ctx.lineWidth = 7; ctx.lineCap = 'round';
     ctx.beginPath(); ctx.moveTo(128, 240); ctx.lineTo(128, 26); ctx.stroke();
-    ctx.strokeStyle = '#6f824b'; ctx.lineWidth = 3;
+    ctx.strokeStyle = ANIME_FOLIAGE_PALETTE.veinStroke; ctx.lineWidth = 2.4;
     ctx.beginPath(); ctx.moveTo(128, 240); ctx.lineTo(128, 24); ctx.stroke();
     ctx.restore();
 
@@ -1826,20 +2170,20 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
     for (const [x, y] of dryPts) ctx.lineTo(x, y);
     ctx.closePath();
     const g3 = ctx.createLinearGradient(50, 20, 205, 205);
-    g3.addColorStop(0, '#ede5cc');
-    g3.addColorStop(0.55, '#cfc199');
-    g3.addColorStop(1, '#9c8c64');
+    g3.addColorStop(0, '#f2ebd4');
+    g3.addColorStop(0.55, '#d8cca4');
+    g3.addColorStop(1, '#aa9c74');
     ctx.fillStyle = g3; ctx.fill();
-    ctx.lineWidth = 7; ctx.strokeStyle = '#4a3d24'; ctx.stroke();
+    ctx.lineWidth = 2.4; ctx.strokeStyle = 'rgba(92, 76, 48, 0.32)'; ctx.stroke();
     // 虫洞与枯斑
     ctx.globalCompositeOperation = 'destination-out';
     ctx.beginPath(); ctx.arc(102, 118, 9, 0, TAU); ctx.fill();
     ctx.beginPath(); ctx.arc(154, 138, 7, 0, TAU); ctx.fill();
     ctx.globalCompositeOperation = 'source-over';
-    ctx.strokeStyle = '#56472c'; ctx.lineWidth = 4;
+    ctx.strokeStyle = 'rgba(96, 80, 52, 0.34)'; ctx.lineWidth = 2.2;
     ctx.beginPath(); ctx.arc(102, 118, 9, 0, TAU); ctx.stroke();
     ctx.beginPath(); ctx.arc(154, 138, 7, 0, TAU); ctx.stroke();
-    ctx.strokeStyle = '#6d5b3a'; ctx.lineWidth = 5;
+    ctx.strokeStyle = 'rgba(110, 92, 60, 0.36)'; ctx.lineWidth = 3.2;
     ctx.beginPath(); ctx.moveTo(128, 212); ctx.lineTo(130, 26); ctx.stroke();
     ctx.restore();
 
@@ -1956,12 +2300,25 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
     return m;
   }
 
-  // 共享有机泥土 + 碎石 + 可选苔斑底床
+  // 共享有机泥土 / 浅青苔底床（支持 soilMode: 'earth' | 'moss' | 'none'，消除硬质地面黑泥饼）
   function _addGroundSoilBase(parent, rn, weathering, rx, ry, rz, seed, opts = {}) {
+    const soilMode = opts.soilMode || (opts.noSoil ? 'none' : 'earth');
+    if (soilMode === 'none') return;
     const noSnow = !!opts.noSnow;
-    const soilHex = weathering > 0.65 ? 0x625747 : 0x4b4032;
+    if (soilMode === 'moss') {
+      const mossCol = new T.Color(0x74a452).lerp(new T.Color(0x94aa5a), weathering * 0.7);
+      const rawMossMat = toon(mossCol.getHex(), { noSnow });
+      const mossMat = noSnow ? rawMossMat : _getVineStemWindMat(rawMossMat);
+      const pad = new T.Mesh(_buildOrganicMoundGeo(rx * 0.82, Math.min(0.018, ry * 0.45), rz * 0.82, rn, 3, 10), mossMat);
+      pad.position.set(0, -0.002, 0);
+      pad.castShadow = false;
+      pad.receiveShadow = true;
+      parent.add(pad);
+      return;
+    }
+    const soilHex = weathering > 0.65 ? 0x8a7d68 : 0x766854;
     const rawSoilMat = HKP.makeWeatheredMat(soilHex, { seed: seed + 41, weathering, style: 'concrete', noSnow });
-    const rawPebbleMat = HKP.makeWeatheredMat(0x888376, { seed: seed + 47, weathering, style: 'concrete', noSnow });
+    const rawPebbleMat = HKP.makeWeatheredMat(0x9a9486, { seed: seed + 47, weathering, style: 'concrete', noSnow });
     const soilMat = noSnow ? rawSoilMat : _getVineStemWindMat(rawSoilMat);
     const pebbleMat = noSnow ? rawPebbleMat : _getVineStemWindMat(rawPebbleMat);
     const mound = new T.Mesh(_buildOrganicMoundGeo(rx, ry, rz, rn, 3, 10), soilMat);
@@ -1982,7 +2339,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
 
     const mossRatio = Math.max(0, 1 - weathering * 0.85);
     if (opts.withMoss && mossRatio > 0.12) {
-      const mossCol = new T.Color(0x527a3e).lerp(new T.Color(0x7c7d42), weathering);
+      const mossCol = new T.Color(0x689a4c).lerp(new T.Color(0x92a054), weathering);
       const rawMossMat = toon(mossCol.getHex(), { noSnow });
       const mossMat = noSnow ? rawMossMat : _getVineStemWindMat(rawMossMat);
       const patches = Math.min(2, Math.max(1, Math.round((2 + Math.floor(rn() * 2)) * mossRatio)));
@@ -2016,7 +2373,8 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
   function buildGroundFlora(parent, opts = {}) {
     const seed = opts.seed != null ? opts.seed : 902;
     const weathering = HKP.quantizeWeathering(opts.weathering != null ? opts.weathering : 0.38);
-    const variant = opts.variant || 'wildShrub'; // wildShrub | fern | grassTuft | dandelion | moss
+    const variant = opts.variant || 'wildShrub'; // wildShrub | fern | grassTuft | dandelion | moss | wildflowerMeadow
+    const soilMode = opts.soilMode || (opts.noSoil ? 'none' : 'earth');
     const rn = HKP.makeRng(seed + 23);
 
     const root = HKP.createPropRoot(parent, opts, `地表植被_${variant}`, 'foliage_erosion/groundFlora');
@@ -2026,10 +2384,10 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
     const blossomsG = group(root, 0, 0, 0, 'flora_blossoms');
 
     if (variant === 'moss') {
-      // ==================== 1) 程序化青苔毯（有机绒毯 + 碎石土床 + 孢子体） ====================
+      // ==================== 1) 程序化青苔毯（有机绒毯 + 可选碎石土床 + 孢子体） ====================
       const baseRx = 0.44 + rn() * 0.12;
       const baseRz = 0.38 + rn() * 0.10;
-      _addGroundSoilBase(soilG, rn, weathering, baseRx, 0.032, baseRz, seed, { subMounds: 3, pebbles: 8, pebbleScale: 0.034, withMoss: false });
+      _addGroundSoilBase(soilG, rn, weathering, baseRx, 0.032, baseRz, seed, { subMounds: 3, pebbles: 8, pebbleScale: 0.034, withMoss: false, soilMode });
 
       // 额外半埋青石块，营造砖缝/岩石生苔感
       const rockMat = _getVineStemWindMat(HKP.makeWeatheredMat(0x7c7a70, { seed: seed + 71, weathering, style: 'concrete' }));
@@ -2137,18 +2495,20 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
       _buildFlowerAccMesh(capAcc, blossomsG);
 
     } else if (variant === 'fern') {
-      // ==================== 2) 阴湿蕨类（根茎土床 + 弧形叶轴 + 羽状曲率复叶 + 螺旋卷曲嫩蕨芽） ====================
-      _addGroundSoilBase(soilG, rn, weathering, 0.34, 0.046, 0.34, seed, { subMounds: 2, pebbles: 5, pebbleScale: 0.026, withMoss: true });
-      // 中心毛茸根茎冠
-      const rhizMat = _getVineStemWindMat(HKP.makeWeatheredMat(0x463626, { seed: seed + 19, weathering, style: 'wood' }));
-      const rhizMesh = new T.Mesh(_buildOrganicMoundGeo(0.11, 0.068, 0.11, rn, 4, 10), rhizMat);
-      rhizMesh.position.set(0, 0.015, 0);
-      rhizMesh.castShadow = true; rhizMesh.receiveShadow = true;
+      // ==================== 2) 阴湿蕨类（可选土床 + 弧形叶轴 + 羽状曲率复叶 + 螺旋卷曲嫩蕨芽） ====================
+      _addGroundSoilBase(soilG, rn, weathering, 0.34, 0.046, 0.34, seed, { subMounds: 2, pebbles: 5, pebbleScale: 0.026, withMoss: true, soilMode });
+      // 中心根茎冠（硬质地面 soilMode === 'none' 时收缩为淡苔绿色轻根茎）
+      const rhizHex = soilMode === 'none' ? 0x5c7c48 : 0x5a4a36;
+      const rhizMat = _getVineStemWindMat(HKP.makeWeatheredMat(rhizHex, { seed: seed + 19, weathering, style: 'wood' }));
+      const rhizR = soilMode === 'none' ? 0.075 : 0.105;
+      const rhizMesh = new T.Mesh(_buildOrganicMoundGeo(rhizR, soilMode === 'none' ? 0.036 : 0.062, rhizR, rn, 4, 10), rhizMat);
+      rhizMesh.position.set(0, 0.010, 0);
+      rhizMesh.castShadow = false; rhizMesh.receiveShadow = true;
       stemsG.add(rhizMesh);
 
       const rachisAcc = { pos: [], norm: [], uv: [], sway: [], idx: [] };
       const frondAcc = { pos: [], uv: [], col: [], sway: [], idx: [] };
-      const rachisMat = _getVineStemWindMat(toon(new T.Color(0x4b6a32).lerp(new T.Color(0x6c5e36), weathering).getHex()));
+      const rachisMat = _getVineStemWindMat(toon(new T.Color(0x5a8440).lerp(new T.Color(0x7c7448), weathering).getHex()));
 
       const totalFronds = Math.max(6, Math.round((14 + Math.floor(rn() * 3)) * (1.0 - weathering * 0.46)));
       const innerCount = Math.max(3, Math.round(totalFronds * 0.38));
@@ -2171,18 +2531,18 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
           V(dx * len, droopY, dz * len),
         ]);
         const swayMul = isInner ? 0.85 : 1.05;
-        _pushTaperedTube(rachisAcc, c3, 7, 4, u => 0.0068 * (1 - u * 0.72), u => u * u * swayMul, 2.0, false);
+        _pushTaperedTube(rachisAcc, c3, 4, 3, u => 0.0068 * (1 - u * 0.72), u => u * u * swayMul, 2.0, false);
 
-        // 4 段弧形 3D 羽状复叶网格（与叶轴 100% 共享曲线与 swayMul）
-        const segs = 5;
+        // 3 段弧形 3D 羽状复叶网格（视觉无损降面 ~40%，与叶轴 100% 共享曲线与 swayMul）
+        const segs = 3;
         const maxW = (isInner ? 0.125 : 0.165) * (0.9 + rn() * 0.22);
-        const isScorched = (!isInner && rn() < weathering * 0.82) || (isInner && rn() < weathering * 0.45);
+        const isScorched = (!isInner && rn() < weathering * 0.55) || (isInner && rn() < weathering * 0.28);
         const baseCol = isScorched
-          ? new T.Color(0x887c3b).lerp(new T.Color(0x6e4e2a), weathering)
-          : new T.Color(0x3f7b34).lerp(new T.Color(0x6f853b), weathering * 0.75);
+          ? new T.Color(0x9ca452).lerp(new T.Color(0x846c44), weathering)
+          : new T.Color(0x589648).lerp(new T.Color(0x82a452), weathering * 0.55);
         const tipCol = isScorched
-          ? new T.Color(0x8a5b2e)
-          : baseCol.clone().lerp(new T.Color(0x9ec052), 0.38);
+          ? new T.Color(0xa27c44)
+          : baseCol.clone().lerp(new T.Color(0xa8d66e), 0.42);
 
         const vBase = frondAcc.pos.length / 3;
         for (let s = 0; s <= segs; s++) {
@@ -2201,7 +2561,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
           // Left
           frondAcc.pos.push(pt.x - sx * hw, pt.y + vDrop, pt.z - sz * hw);
           frondAcc.uv.push(uTex, vTex);
-          frondAcc.col.push(colS.r * 0.92, colS.g * 0.92, colS.b * 0.92);
+          frondAcc.col.push(colS.r * 0.94, colS.g * 0.94, colS.b * 0.94);
           frondAcc.sway.push(sw, wc, 0);
           // Center (紧贴叶轴)
           frondAcc.pos.push(pt.x, pt.y + 0.004, pt.z);
@@ -2211,7 +2571,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
           // Right
           frondAcc.pos.push(pt.x + sx * hw, pt.y + vDrop, pt.z + sz * hw);
           frondAcc.uv.push(uTexR, vTex);
-          frondAcc.col.push(colS.r * 0.92, colS.g * 0.92, colS.b * 0.92);
+          frondAcc.col.push(colS.r * 0.94, colS.g * 0.94, colS.b * 0.94);
           frondAcc.sway.push(sw, wc, 0);
         }
         for (let s = 0; s < segs; s++) {
@@ -2220,40 +2580,38 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
           frondAcc.idx.push(r0 + 1, r0 + 2, r1 + 1, r0 + 2, r1 + 2, r1 + 1);
         }
       }
-      _buildTubeAccMesh(rachisAcc, rachisMat, stemsG, true);
+      _buildTubeAccMesh(rachisAcc, rachisMat, stemsG, false);
       _buildGroundFloraLeafMesh(frondAcc, foliageG, _getGroundFloraBendMat(), _getGroundFloraBendDepthMat(), true);
 
-      // 中心螺旋卷曲嫩蕨芽（Fiddlehead Croziers）
-      const crozierCount = Math.max(1, Math.round((5 + Math.floor(rn() * 2)) * (1.0 - weathering * 0.65)));
+      // 中心螺旋卷曲嫩蕨芽（精简次像素细分并关闭微部件投影，保留标志轮廓）
+      const crozierCount = Math.max(1, Math.round((2 + Math.floor(rn() * 2)) * (1.0 - weathering * 0.55)));
       const crozAcc = { pos: [], norm: [], uv: [], sway: [], idx: [] };
-      const crozMat = _getVineStemWindMat(toon(new T.Color(0x88b448).lerp(new T.Color(0x6e5932), weathering).getHex()));
+      const crozMat = _getVineStemWindMat(toon(new T.Color(0x94c454).lerp(new T.Color(0x7c6a42), weathering).getHex()));
       for (let k = 0; k < crozierCount; k++) {
         const a = (k / crozierCount) * TAU + rn() * 0.6;
         const dx = Math.cos(a), dz = Math.sin(a);
         const stemH = (0.14 + rn() * 0.09) * (1 - weathering * 0.25);
         const pts = [];
-        // 直立弯茎段
-        for (let i = 0; i <= 4; i++) {
-          const t = i / 4;
+        for (let i = 0; i <= 2; i++) {
+          const t = i / 2;
           pts.push(V(dx * (0.015 + t * 0.032), 0.03 + t * stemH, dz * (0.015 + t * 0.032)));
         }
-        // 顶端螺旋卷曲段（1.45 圈向内卷）
         const cx = dx * 0.047, cy = 0.03 + stemH, cz = dz * 0.047;
-        for (let i = 1; i <= 10; i++) {
-          const th = (i / 10) * TAU * 1.35;
-          const rad = 0.026 * (1 - (i / 10) * 0.72);
+        for (let i = 1; i <= 5; i++) {
+          const th = (i / 5) * TAU * 1.25;
+          const rad = 0.026 * (1 - (i / 5) * 0.72);
           const fwd = Math.sin(th) * rad;
           const up = (1 - Math.cos(th)) * rad * 0.85;
-          pts.push(V(cx + dx * fwd, cy + up - 0.016 * (i / 10), cz + dz * fwd));
+          pts.push(V(cx + dx * fwd, cy + up - 0.016 * (i / 5), cz + dz * fwd));
         }
         const c3 = new T.CatmullRomCurve3(pts);
-        _pushTaperedTube(crozAcc, c3, 14, 5, u => 0.0072 * (1 - u * 0.58), u => u * u * 0.52, 2.0, true);
+        _pushTaperedTube(crozAcc, c3, 6, 3, u => 0.0072 * (1 - u * 0.58), u => u * u * 0.52, 2.0, false);
       }
-      _buildTubeAccMesh(crozAcc, crozMat, blossomsG, true);
+      _buildTubeAccMesh(crozAcc, crozMat, blossomsG, false);
 
     } else if (variant === 'grassTuft') {
       // ==================== 3) 废土野草丛（腐殖土基 + V形折脊收尖3D草叶 + 狗尾草/芒草穗） ====================
-      _addGroundSoilBase(soilG, rn, weathering, 0.30, 0.036, 0.30, seed, { subMounds: 2, pebbles: 5, pebbleScale: 0.022, withMoss: true });
+      _addGroundSoilBase(soilG, rn, weathering, 0.30, 0.036, 0.30, seed, { subMounds: 2, pebbles: 5, pebbleScale: 0.022, withMoss: true, soilMode });
 
       // 底层枯黄草茬环
       const thatchAcc = { pos: [], col: [], sway: [], idx: [] };
@@ -2418,7 +2776,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
 
     } else if (variant === 'dandelion') {
       // ==================== 4) 野蒲公英群（锯齿莲座叶 + 弧形空心茎 + 多层锯齿花盘 / 随风飘散绒球） ====================
-      _addGroundSoilBase(soilG, rn, weathering, 0.30, 0.032, 0.30, seed, { subMounds: 2, pebbles: 4, pebbleScale: 0.020, withMoss: true });
+      _addGroundSoilBase(soilG, rn, weathering, 0.30, 0.032, 0.30, seed, { subMounds: 2, pebbles: 4, pebbleScale: 0.020, withMoss: true, soilMode });
 
       const stalkAcc = { pos: [], norm: [], uv: [], sway: [], idx: [] };
       const rosetteAcc = { pos: [], uv: [], col: [], sway: [], pivot: [], drop: [], idx: [] };
@@ -2586,9 +2944,63 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
         _buildGroundFloraLeafMesh(pappusAcc, blossomsG, _getPappusWindMat(), null, false);
       }
 
+    } else if (variant === 'wildflowerMeadow') {
+      // ==================== 5) wildflowerMeadow：昭和野花草丛（有机土床 + 3D 弧形基生叶 + 拱形花茎 + 多色立体野花 + GPU 风动） ====================
+      const spreadR = opts.size ? clamp(opts.size * 0.72, 0.22, 0.56) : 0.34;
+      _addGroundSoilBase(soilG, rn, weathering, spreadR, 0.036, spreadR * 0.92, seed, { subMounds: 2, pebbles: 4, pebbleScale: 0.022, withMoss: true, soilMode });
+
+      const stalkHex = new T.Color(0x4b7438).lerp(new T.Color(0x7c7448), weathering * 0.75).getHex();
+      const stalkMat = _getVineStemWindMat(HKP.makeWeatheredMat(stalkHex, { seed: seed + 19, weathering, style: 'wood' }));
+      const stemAcc = { pos: [], norm: [], uv: [], sway: [], idx: [] };
+      const leafAcc = { pos: [], uv: [], col: [], sway: [], pivot: [], drop: [], idx: [] };
+      const flowerAcc = { pos: [], col: [], sway: [], pivot: [], idx: [] };
+
+      const leafKeep = Math.max(0.24, 1.0 - weathering * 0.65);
+      const rosetteN = Math.round((12 + Math.floor(rn() * 5)) * leafKeep);
+      for (let i = 0; i < rosetteN; i++) {
+        const a = (i / Math.max(1, rosetteN)) * TAU + (rn() - 0.5) * 0.42;
+        const rOff = spreadR * (0.12 + rn() * 0.42);
+        const orig = V(Math.cos(a) * rOff, 0.018, Math.sin(a) * rOff);
+        const dir = V(Math.cos(a) * (0.72 + rn() * 0.28), 0.36 + rn() * 0.45, Math.sin(a) * (0.72 + rn() * 0.28)).normalize();
+        const isDry = rn() < weathering * 0.72;
+        const col = _pickVineLeafColor(rn, weathering, 0.45, isDry);
+        _pushCurvedAtlasLeaf(leafAcc, orig, dir, UP, (0.11 + rn() * 0.065) * (spreadR / 0.34), col, isDry ? 3 : 0, 0.26 + weathering * 0.22, 0.14 + rn() * 0.12, _calcWaveCoord(orig), [0, 0, 0]);
+      }
+
+      const palMode = opts.palette || 'mixed'; // mixed | daisy | pink | gold
+      const palMap = {
+        daisy: [0xfaf7ee, 0xf4efe0, 0xfffaf0],
+        pink:  [0xea7894, 0xf5a2b6, 0xdc5e7e],
+        gold:  [0xf6da62, 0xedc044, 0xf9e68e],
+        mixed: [0xfaf7ee, 0xea7894, 0xf6da62, 0xf5a2b6, 0xf4efe0],
+      };
+      const pCols = palMap[palMode] || palMap.mixed;
+      const stemCount = Math.max(4, Math.round((11 + Math.floor(rn() * 5)) * (1.0 - weathering * 0.52)));
+      for (let i = 0; i < stemCount; i++) {
+        const a = (i / stemCount) * TAU + (rn() - 0.5) * 0.55;
+        const rBase = spreadR * (0.08 + rn() * 0.46);
+        const h = (0.20 + rn() * 0.24) * (spreadR / 0.34) * (1.0 - weathering * 0.22);
+        const reach = spreadR * (0.34 + rn() * 0.62);
+        const p0 = V(Math.cos(a) * rBase, 0.014, Math.sin(a) * rBase);
+        const p1 = V(Math.cos(a) * (rBase + reach * 0.48), h * 0.62, Math.sin(a) * (rBase + reach * 0.48));
+        const p2 = V(Math.cos(a) * (rBase + reach), h, Math.sin(a) * (rBase + reach));
+        const sCrv = new T.CatmullRomCurve3([p0, p1, p2]);
+        const sSway = (u) => Math.pow(u, 1.35) * 0.42;
+        _pushTaperedTube(stemAcc, sCrv, 4, 3, (u) => mix(0.0065, 0.0028, u), sSway, 1.8, false);
+        const tip = sCrv.getPoint(1.0);
+        const nDir = V(Math.cos(a) * 0.28, 0.94, Math.sin(a) * 0.28).normalize();
+        const fHex = pCols[(i + seed) % pCols.length];
+        const fSize = (0.036 + rn() * 0.018) * (spreadR / 0.34);
+        _pushVineFlower(flowerAcc, p1, tip, nDir, fSize, fHex, sSway(1.0), _calcWaveCoord(tip), rn() < 0.22);
+      }
+
+      _buildTubeAccMesh(stemAcc, stalkMat, stemsG, false);
+      _buildGroundFloraLeafMesh(leafAcc, foliageG, _getGroundFloraLeafMat(), _getGroundFloraLeafDepthMat(), true);
+      _buildFlowerAccMesh(flowerAcc, blossomsG);
+
     } else {
-      // ==================== 5) wildShrub：木质分枝野灌木（一体板根 + 多级扭枝 + 紧贴枝条手绘锯齿叶 + 落叶再生 + 野花浆果） ====================
-      _addGroundSoilBase(soilG, rn, weathering, 0.38, 0.052, 0.38, seed, { subMounds: 3, pebbles: 6, pebbleScale: 0.026, withMoss: true });
+      // ==================== 6) wildShrub：木质分枝野灌木（一体板根 + 多级扭枝 + 紧贴枝条手绘锯齿叶 + 落叶再生 + 野花浆果） ====================
+      _addGroundSoilBase(soilG, rn, weathering, 0.38, 0.052, 0.38, seed, { subMounds: 3, pebbles: 6, pebbleScale: 0.026, withMoss: true, soilMode });
 
       const barkHex = new T.Color(0x523f2c).lerp(new T.Color(0x746b5c), weathering * 0.72).getHex();
       const barkMat = _getVineStemWindMat(HKP.makeWeatheredMat(barkHex, { seed, weathering, style: 'wood' }));
@@ -2718,6 +3130,8 @@ vec3 calcVineStemDisp(float bW, float waveCoord) {
       root.userData.colliders = [HKP.colliderCylinder('grass_trigger', [0, 0, 0], [0, 0.36, 0], 0.34, { kind: 'trigger' })];
     } else if (variant === 'dandelion') {
       root.userData.colliders = [HKP.colliderCylinder('dandelion_trigger', [0, 0, 0], [0, 0.34, 0], 0.32, { kind: 'trigger' })];
+    } else if (variant === 'wildflowerMeadow') {
+      root.userData.colliders = [HKP.colliderCylinder('wildflower_trigger', [0, 0, 0], [0, 0.38, 0], 0.40, { kind: 'trigger' })];
     } else {
       // moss：低矮贴地触发垫（踩过触发湿润脚步声/青苔微粒）
       root.userData.colliders = [HKP.colliderCylinder('moss_trigger', [0, 0, 0], [0, 0.08, 0], 0.44, { kind: 'trigger' })];
@@ -2791,10 +3205,14 @@ vAllowSnow = aSway.z;
 {
   float bW = aSway.x;
   float wc = aSway.y;
+  vec3 rootW = modelMatrix[3].xyz;
+  float pHash = fract(sin(dot(rootW.xz, vec2(12.9898, 78.233))) * 43758.5453);
+  float fMul = 0.82 + pHash * 0.36;
+  float travel = dot(rootW.xz, uWindDir) * 0.58;
   float w = max(0.05, uWindStrength);
-  float wave = sin(uWindTime * (1.25 + w * 1.1) - wc) * 0.55 + smoothstep(0.22, 0.95, w) * 0.50;
+  float wave = sin(uWindTime * (1.25 + w * 1.1) * fMul - wc - travel + pHash * 6.28318) * 0.55 + smoothstep(0.22, 0.95, w) * 0.50;
   float d = wave * 0.14 * bW * w;
-  transformed += vec3(uWindDir.x * d, -abs(d) * 0.12, uWindDir.y * d * 0.55);
+  transformed += vec3(uWindDir.x * d, -abs(d) * 0.12, uWindDir.y * d);
   if (uMushroomHit.w > -50.0) {
     float elM = uWindTime - uMushroomHit.w;
     if (elM >= 0.0 && elM < 2.0) {
@@ -2878,10 +3296,14 @@ vAllowSnow = aSway.z;
 {
   float bW = aSway.x;
   float wc = aSway.y;
+  vec3 rootW = modelMatrix[3].xyz;
+  float pHash = fract(sin(dot(rootW.xz, vec2(12.9898, 78.233))) * 43758.5453);
+  float fMul = 0.82 + pHash * 0.36;
+  float travel = dot(rootW.xz, uWindDir) * 0.58;
   float w = max(0.05, uWindStrength);
-  float wave = sin(uWindTime * (1.25 + w * 1.1) - wc) * 0.55 + smoothstep(0.22, 0.95, w) * 0.50;
+  float wave = sin(uWindTime * (1.25 + w * 1.1) * fMul - wc - travel + pHash * 6.28318) * 0.55 + smoothstep(0.22, 0.95, w) * 0.50;
   float d = wave * 0.14 * bW * w;
-  transformed += vec3(uWindDir.x * d, -abs(d) * 0.12, uWindDir.y * d * 0.55);
+  transformed += vec3(uWindDir.x * d, -abs(d) * 0.12, uWindDir.y * d);
 }`);
       applyHKSnowV2Shader(
         shader,
@@ -3821,6 +4243,29 @@ void main() {
     const mTrig = HKP.colliderFromNode(root, { id: 'mushroom_trigger', kind: 'trigger', pad: 0.04 });
     if (mTrig) delete mTrig.node;
     root.userData.colliders = mTrig ? [mTrig] : [HKP.colliderCylinder('mushroom_trigger', [0, 0, 0], [0, 0.24, 0], 0.28, { kind: 'trigger' })];
+
+    // Class T / Phase 3 架构闭环：mode==='bio' 统一接入 HKLightingFX.registerEmitter('bio_mushroom')
+    if (isBio && !opts.noLocalLight) {
+      const sc = Number(opts.scale) || 1.0;
+      const mLightOpts = {
+        pos: [0, 0.24, 0],
+        seed,
+        intensityScale: Math.min(1.45, Math.max(0.85, sc * 1.35)),
+        distance: opts.distance,
+        maxIntensity: opts.maxIntensity,
+        inwardDir: opts.inwardDir || null,
+        spotAngle: opts.spotAngle,
+        spotPenumbra: opts.spotPenumbra,
+        wallSafeBounds: opts.wallSafeBounds || null,
+        wallMargin: opts.wallMargin,
+        name: `bioMushroomGlow_${seed}`,
+      };
+      if (typeof window !== 'undefined' && window.HKLightingFX && typeof window.HKLightingFX.registerEmitter === 'function') {
+        window.HKLightingFX.registerEmitter(root, 'bio_mushroom', mLightOpts);
+      } else if (typeof HKP.attachTypedLocalLight === 'function') {
+        HKP.attachTypedLocalLight(root, 'bio_mushroom', mLightOpts);
+      }
+    }
 
     return HKP.finalizeProp(
       root,
@@ -6577,10 +7022,128 @@ float hkCanopyNoise(vec3 p) {
         onReset() {},
         onUpdate() {}
       });
+    } else if (variant === 'lilyPadCluster') {
+      // 3D 立体杯状睡莲叶簇 + 放射叶脉 + 水下弯曲叶柄 + 双层立体睡莲花冠（4 态风化演替）
+      const padCount = opts.count ?? (tier >= 3 ? 2 : 4);
+      const baseR = opts.padRadius ?? (0.16 + rn() * 0.06);
+      const stemAcc = { pos: [], norm: [], uv: [], sway: [], idx: [] };
+      const padAcc = { pos: [], col: [], idx: [] };
+      const stemMat = HKP.makeWeatheredMat(0x3a5d34, { seed: seed + 17, weathering, style: 'wood', noSnow: true });
+      const cCenter = new T.Color(tier >= 3 ? 0x5c6438 : 0x3b6e3c);
+      const cMid    = new T.Color(tier >= 3 ? 0x76783e : (tier === 2 ? 0x5b823c : 0x4f8c44));
+      const cRim    = new T.Color(tier >= 3 ? 0x8e7c44 : (tier === 2 ? 0x889444 : 0x6ea84c));
+
+      const pushSculptedPad = (cx, cy, cz, rad, notchAng) => {
+        const segU = 20, segR = 3;
+        const span = TAU - (tier >= 3 ? 0.95 : 0.42);
+        const startA = notchAng + (TAU - span) * 0.5;
+        const baseIdx = padAcc.pos.length / 3;
+        padAcc.pos.push(cx, cy - 0.004, cz);
+        padAcc.col.push(cCenter.r, cCenter.g, cCenter.b);
+        for (let r = 1; r <= segR; r++) {
+          const frac = r / segR;
+          for (let s = 0; s <= segU; s++) {
+            const u = s / segU;
+            const a = startA + u * span;
+            const veinWave = Math.sin(u * Math.PI * 10) * 0.0025 * frac;
+            const edgeCurl = (r === segR) ? (0.010 + (tier >= 2 ? 0.012 : 0)) : (frac * 0.005);
+            const nibble = (tier >= 2 && s % 5 === 2 && r === segR) ? 0.86 : 1.0;
+            const rr = rad * frac * nibble;
+            const px = cx + Math.cos(a) * rr;
+            const pz = cz + Math.sin(a) * rr * 0.92;
+            const py = cy + edgeCurl + veinWave;
+            padAcc.pos.push(px, py, pz);
+            const col = cCenter.clone().lerp(cMid, Math.min(1, frac * 1.15)).lerp(cRim, Math.max(0, (frac - 0.55) * 2.2));
+            padAcc.col.push(col.r, col.g, col.b);
+          }
+        }
+        const stride = segU + 1;
+        for (let s = 0; s < segU; s++) {
+          padAcc.idx.push(baseIdx, baseIdx + 1 + s + 1, baseIdx + 1 + s);
+        }
+        for (let r = 0; r < segR - 1; r++) {
+          const row0 = baseIdx + 1 + r * stride;
+          const row1 = baseIdx + 1 + (r + 1) * stride;
+          for (let s = 0; s < segU; s++) {
+            padAcc.idx.push(row0 + s, row0 + s + 1, row1 + s, row0 + s + 1, row1 + s + 1, row1 + s);
+          }
+        }
+      };
+
+      const pushLotusFlower = (cx, cy, cz, fRad) => {
+        const outerCol = new T.Color(0xec86a0);
+        const innerCol = new T.Color(0xfbe8ee);
+        const coreCol = new T.Color(0xf2b83e);
+        const rings = [
+          { n: 7, len: fRad, w: fRad * 0.42, tilt: 0.48, yOff: 0.008, col: outerCol },
+          { n: 6, len: fRad * 0.78, w: fRad * 0.34, tilt: 0.88, yOff: 0.014, col: innerCol },
+        ];
+        const rot0 = rn() * TAU;
+        for (const rg of rings) {
+          for (let k = 0; k < rg.n; k++) {
+            const a = rot0 + (k / rg.n) * TAU + (rg.n === 6 ? 0.25 : 0);
+            const ca = Math.cos(a), sa = Math.sin(a);
+            const pBase = padAcc.pos.length / 3;
+            const rx = -sa * rg.w * 0.5, rz = ca * rg.w * 0.5;
+            const midR = rg.len * 0.55, midY = rg.yOff + Math.sin(rg.tilt) * rg.len * 0.45;
+            const tipR = rg.len * Math.cos(rg.tilt * 0.55), tipY = rg.yOff + Math.sin(rg.tilt) * rg.len;
+            const pts = [
+              [cx, cy + rg.yOff, cz],
+              [cx + ca * midR + rx, cy + midY, cz + sa * midR + rz],
+              [cx + ca * tipR, cy + tipY, cz + sa * tipR],
+              [cx + ca * midR - rx, cy + midY, cz + sa * midR - rz],
+            ];
+            for (let pi = 0; pi < 4; pi++) {
+              padAcc.pos.push(pts[pi][0], pts[pi][1], pts[pi][2]);
+              const c = pi === 0 ? innerCol : rg.col;
+              padAcc.col.push(c.r, c.g, c.b);
+            }
+            padAcc.idx.push(pBase, pBase + 1, pBase + 2, pBase, pBase + 2, pBase + 3);
+          }
+        }
+        const stamen = mesh(new T.SphereGeometry(fRad * 0.22, 8, 6), HKP.makeToonMat({ color: coreCol.getHex(), gradientMap: toonRamp, noSnow: true }), detailG, false, true);
+        stamen.position.set(cx, cy + 0.022, cz);
+        stamen.scale.set(1, 0.75, 1);
+      };
+
+      for (let p = 0; p < padCount; p++) {
+        const ang = (p / Math.max(1, padCount)) * TAU + (rn() - 0.5) * 0.55;
+        const dist = p === 0 ? 0 : baseR * (1.22 + rn() * 0.75);
+        const px = Math.cos(ang) * dist;
+        const pz = Math.sin(ang) * dist;
+        const py = 0.006 + p * 0.0025;
+        const r = baseR * (p === 0 ? 1.0 : (0.64 + rn() * 0.30));
+        pushSculptedPad(px, py, pz, r, rn() * TAU);
+        const sCrv = new T.CatmullRomCurve3([
+          V(px, py - 0.004, pz),
+          V(px * 0.82 + (rn() - 0.5) * 0.05, -0.10, pz * 0.82 + (rn() - 0.5) * 0.05),
+          V(px * 0.55, -0.24, pz * 0.55),
+        ]);
+        _pushTaperedTube(stemAcc, sCrv, 6, 4, () => 0.007, () => 0, 1.0, false);
+        if (tier <= 2 && (p === 0 || (p === 1 && tier <= 1 && r > 0.14))) {
+          pushLotusFlower(px + (rn() - 0.5) * r * 0.22, py + 0.006, pz + (rn() - 0.5) * r * 0.22, r * 0.44);
+        }
+      }
+
+      if (padAcc.pos.length) {
+        const g = new T.BufferGeometry();
+        g.setAttribute('position', new T.Float32BufferAttribute(padAcc.pos, 3));
+        g.setAttribute('color', new T.Float32BufferAttribute(padAcc.col, 3));
+        g.setIndex(padAcc.idx);
+        g.computeVertexNormals();
+        const padMat = HKP.makeToonMat({ vertexColors: true, gradientMap: toonRamp, side: T.DoubleSide, noSnow: true });
+        const pm = new T.Mesh(g, padMat);
+        pm.castShadow = false;
+        pm.receiveShadow = true;
+        bodyG.add(pm);
+      }
+      _buildTubeAccMesh(stemAcc, stemMat, detailG, false);
+      root.userData.hkGroundExempt = { reason: 'water_surface_mounted', note: '浮水睡莲叶簇' };
+      root.userData.colliders = [HKP.colliderCylinder('lily_trigger', [0, -0.02, 0], [0, 0.08, 0], baseR * 2.2, { kind: 'trigger' })];
     }
 
     if (!Array.isArray(root.userData.colliders)) root.userData.colliders = [];
-    HKP.snapToGround(root, 0);
+    if (variant !== 'lilyPadCluster') HKP.snapToGround(root, 0);
     return HKP.finalizeProp(root, { body: bodyG, detail: detailG }, 'foliage_erosion/riverbankProps', seed, weathering);
   }
 
@@ -6701,29 +7264,229 @@ float hkCanopyNoise(vec3 p) {
     return res;
   }
 
+  // ==================== Class U 统一资产库：夏夜萤火虫群（粒子 + firefly_swarm 实光原子绑定） ====================
+  function buildFireflySwarm(parent, opts = {}) {
+    const variant = opts.variant || 'meadow';
+    const seed = Number.isFinite(opts.seed) ? opts.seed : 271;
+    const weathering = Number.isFinite(opts.weathering) ? opts.weathering : 0.5;
+    const rn = HKP.makeRng(seed);
+    const root = HKP.createPropRoot(parent, opts, opts.name || `夏夜萤火虫群_${variant}`, 'foliage_erosion/fireflySwarm');
+
+    const presets = {
+      meadow:     { count: 16, spread: [1.8, 1.1, 1.8], baseY: 0.75, bioMin: 0.00, bioMax: 0.16, driftAmp: 0.28, pointMul: 2.5 },
+      canopy:     { count: 38, spread: [4.6, 3.0, 3.8], baseY: 1.80, bioMin: 0.00, bioMax: 0.20, driftAmp: 0.34, pointMul: 2.7 },
+      ruinCorner: { count: 14, spread: [2.2, 1.6, 1.8], baseY: 1.05, bioMin: 0.00, bioMax: 0.30, driftAmp: 0.26, pointMul: 2.5 },
+      caveSpores: { count: 28, spread: [3.4, 1.6, 3.2], baseY: 0.90, bioMin: 0.55, bioMax: 0.95, driftAmp: 0.24, pointMul: 2.6 },
+    };
+    const cfg = presets[variant] || presets.meadow;
+    const anchors = Array.isArray(opts.anchors) && opts.anchors.length > 0 ? opts.anchors : null;
+    const count = anchors ? anchors.length : Math.max(4, Math.min(180, Number(opts.count) || cfg.count));
+    const spread = Array.isArray(opts.spread) ? opts.spread : cfg.spread;
+
+    const ffPos = [];
+    const ffSeed = [];
+    const ffBio = [];
+    let sumX = 0, sumY = 0, sumZ = 0;
+
+    for (let i = 0; i < count; i++) {
+      let fx, fy, fz, bio;
+      if (anchors) {
+        const a = anchors[i];
+        fx = Number(a[0]) || 0;
+        fy = Number(a[1]) || 0;
+        fz = Number(a[2]) || 0;
+        bio = a[3] != null ? Number(a[3]) : (cfg.bioMin + rn() * (cfg.bioMax - cfg.bioMin));
+      } else {
+        fx = (rn() - 0.5) * spread[0];
+        fy = cfg.baseY + (rn() - 0.5) * spread[1];
+        fz = (rn() - 0.5) * spread[2];
+        bio = cfg.bioMin + rn() * (cfg.bioMax - cfg.bioMin);
+      }
+      ffPos.push(fx, fy, fz);
+      ffSeed.push(rn() * Math.PI * 2, 0.55 + rn() * 0.75, 0.68 + rn() * 0.62);
+      ffBio.push(bio);
+      sumX += fx; sumY += fy; sumZ += fz;
+    }
+
+    const geo = new T.BufferGeometry();
+    geo.setAttribute('position', new T.Float32BufferAttribute(ffPos, 3));
+    geo.setAttribute('aSeed', new T.Float32BufferAttribute(ffSeed, 3));
+    geo.setAttribute('aBio', new T.Float32BufferAttribute(ffBio, 1));
+
+    const timeUni = (typeof clockUniform !== 'undefined' && clockUniform) ? clockUniform : { value: 0.0 };
+    const ownTime = (typeof clockUniform === 'undefined' || !clockUniform);
+    const scaleUni = (typeof viewScale !== 'undefined' && viewScale) ? viewScale : { value: 4.5 };
+    const opacityUni = { value: 0.0 };
+    const driftAmp = cfg.driftAmp;
+    const pointMul = cfg.pointMul;
+
+    const mat = new T.ShaderMaterial({
+      uniforms: {
+        uTime: timeUni,
+        uOpacity: opacityUni,
+        uScale: scaleUni,
+      },
+      transparent: true,
+      depthWrite: false,
+      blending: T.AdditiveBlending,
+      vertexShader: `
+        attribute vec3 aSeed;
+        attribute float aBio;
+        uniform float uTime, uScale;
+        varying float vPulse;
+        varying float vBio;
+        void main() {
+          vec3 p = position;
+          p.x += ${driftAmp.toFixed(2)} * sin(uTime * 0.46 * aSeed.y + aSeed.x);
+          p.y += ${(driftAmp * 0.76).toFixed(2)} * cos(uTime * 0.64 * aSeed.y + aSeed.x * 1.3);
+          p.z += ${(driftAmp * 0.90).toFixed(2)} * sin(uTime * 0.40 * aSeed.y + aSeed.x * 2.1);
+          vPulse = 0.28 + 0.72 * pow(0.5 + 0.5 * sin(uTime * 1.75 * aSeed.z + aSeed.x), 2.0);
+          vBio = aBio;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+          gl_PointSize = clamp(uScale * ${pointMul.toFixed(2)} * aSeed.z, 3.8, 22.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uOpacity;
+        varying float vPulse;
+        varying float vBio;
+        void main() {
+          float d = length(gl_PointCoord - 0.5);
+          float glow = exp(-d * d * 15.5);
+          vec3 ffCol = vec3(0.86, 1.0, 0.48);
+          vec3 bioCol = vec3(0.40, 0.96, 0.84);
+          vec3 col = mix(ffCol, bioCol, vBio);
+          gl_FragColor = vec4(col, glow * vPulse * uOpacity);
+        }
+      `,
+    });
+
+    const pts = new T.Points(geo, mat);
+    pts.name = `${root.name}_particles`;
+    pts.renderOrder = 8;
+    pts.frustumCulled = false;
+    root.add(pts);
+
+    // Phase 1 全局光效引擎接入：移除静止贴地质心 PointLight，改由 HKLightingFX.registerEmitter('bio_firefly')
+    // 驱动领航萤火虫跟飞极微柔光 + 最小离地净空软化，彻底根治地面荧光绿死斑
+    const boundLights = [];
+    if (!opts.noLocalLight) {
+      const isCaveSpores = (variant === 'caveSpores');
+      // 挑选高度处于中上层的真实萤火虫粒子作为领航光源，避免贴地
+      let leadIdx = 0;
+      let bestY = -Infinity;
+      for (let i = 0; i < count; i++) {
+        const py = ffPos[i * 3 + 1];
+        if (py > bestY) { bestY = py; leadIdx = i; }
+      }
+      const leadAnchor = count > 0
+        ? [ffPos[leadIdx * 3], ffPos[leadIdx * 3 + 1], ffPos[leadIdx * 3 + 2]]
+        : [0, Math.max(cfg.baseY, 1.15), 0];
+      const leadSeed = count > 0
+        ? [ffSeed[leadIdx * 3], ffSeed[leadIdx * 3 + 1], ffSeed[leadIdx * 3 + 2]]
+        : [(seed * 1.6180339) % (Math.PI * 2), 0.82, 0.90];
+
+      // 计算该萤火虫群的基准地面高度（保证领航光源至少高出基准地面 floorClearance）
+      let minAnchorY = Infinity;
+      for (let i = 0; i < count; i++) {
+        if (ffPos[i * 3 + 1] < minAnchorY) minAnchorY = ffPos[i * 3 + 1];
+      }
+      const estFloorY = Number.isFinite(opts.floorY)
+        ? Number(opts.floorY)
+        : (Number.isFinite(minAnchorY) ? Math.min(0, minAnchorY - 0.25) : 0.0);
+
+      if (typeof window !== 'undefined' && window.HKLightingFX && typeof window.HKLightingFX.registerEmitter === 'function') {
+        const lRef = window.HKLightingFX.registerEmitter(root, 'bio_firefly', {
+          leadAnchor,
+          leadSeed,
+          driftAmp,
+          floorY: estFloorY,
+          floorClearance: isCaveSpores ? 0.95 : 1.15,
+          seed,
+          intensityScale: opts.intensityScale != null ? Number(opts.intensityScale) : 1.0,
+          color: opts.lightColor != null ? opts.lightColor : (isCaveSpores ? 0x64f0da : undefined),
+          distance: opts.lightDistance != null ? Number(opts.lightDistance) : undefined,
+          priority: opts.lightPriority != null ? Number(opts.lightPriority) : undefined,
+          name: `${root.name}_leadLight`,
+        });
+        if (lRef) boundLights.push(lRef);
+      } else if (typeof HKP.attachTypedLocalLight === 'function') {
+        const lRef = HKP.attachTypedLocalLight(root, 'firefly_swarm', {
+          pos: [leadAnchor[0], Math.max(leadAnchor[1], estFloorY + 1.15), leadAnchor[2]],
+          seed,
+          intensityScale: opts.intensityScale != null ? Math.min(1.0, Number(opts.intensityScale)) : 1.0,
+          color: opts.lightColor != null ? opts.lightColor : (isCaveSpores ? 0x64f0da : undefined),
+          distance: opts.lightDistance != null ? Number(opts.lightDistance) : undefined,
+          priority: opts.lightPriority != null ? Number(opts.lightPriority) : undefined,
+          name: `${root.name}_leadLight_fallback`,
+        });
+        if (lRef) boundLights.push(lRef);
+      }
+    }
+
+    const prof = (typeof window !== 'undefined' && window.HKLightingFX && window.HKLightingFX.EMITTER_PROFILES && window.HKLightingFX.EMITTER_PROFILES.bio_firefly)
+      || (HKP.LIGHT_PROFILES && HKP.LIGHT_PROFILES.firefly_swarm)
+      || { rainDim: 0.28 };
+    const rainDimVal = Number.isFinite(prof.rainDim) ? prof.rainDim : 0.28;
+    const stepFireflies = (tSec) => {
+      if (ownTime) timeUni.value = Number(tSec) || 0;
+      const wx = (typeof window !== 'undefined') ? window.HKWeatherUniforms : null;
+      const nMix = (wx && wx.uNightMix) ? (Number(wx.uNightMix.value) || 0) : 0;
+      const wMode = (typeof window !== 'undefined' && window.WorldState && window.WorldState._weatherMode) || 'clear';
+      const isSnow = (wMode === 'snow' || wMode === 'snowAfter');
+      const rainDim = isSnow ? 0.0 : (wMode === 'storm' ? Math.min(rainDimVal, 0.12) : (wMode === 'rain' ? rainDimVal : 1.0));
+      const isStudio = (typeof window !== 'undefined') && !!(window.__HK_STUDIO_MODE || window.__hkStudio);
+      let target = nMix > 0.22 ? Math.min(1.0, (nMix - 0.22) / 0.52) * 0.94 * rainDim : 0.0;
+      if (isStudio && target < 0.65) target = 0.65;
+      opacityUni.value += (target - opacityUni.value) * 0.10;
+    };
+
+    if (typeof animators !== 'undefined' && Array.isArray(animators)) {
+      animators.push(stepFireflies);
+    } else if (typeof window !== 'undefined' && Array.isArray(window.animators)) {
+      window.animators.push(stepFireflies);
+    }
+
+    root.userData.colliders = [];
+    root.userData.boundLights = boundLights;
+    return HKP.finalizeProp(
+      root,
+      { particles: pts },
+      'foliage_erosion/fireflySwarm',
+      seed,
+      weathering
+    );
+  }
+
   HKP.registerPack({
     id: 'foliage_erosion',
     label: '废土生态侵蚀包',
-    description: '光坂町默认常驻画风基因：攀墙/悬垂藤蔓、地表草蕨灌木、荧光菌菇群、破砖/外露钢筋',
+    description: '光坂町默认常驻画风基因：攀墙/悬垂藤蔓（含花簇垂藤）、地表草蕨野花灌木、荧光菌菇群、夏夜萤火虫群、英雄树种、水岸自然小件（含睡莲叶簇）与自然岩石',
     defaultEnabled: true,
     items: [
       {
         id: 'wallVinesAndIvy', fnName: 'buildWallVinesAndIvy', label: '攀墙与悬垂藤蔓类',
-        variants: ['wallClimber', 'hangingCurtain', 'cornerWrap', 'witheredLattice'], approxSize: [1.45, 2.35, 0.45],
+        variants: ['wallClimber', 'hangingCurtain', 'cornerWrap', 'witheredLattice', 'blossomCascade'], approxSize: [1.45, 2.35, 0.45],
         parts: ['stems', 'rootlets', 'leaves', 'flowers'], mountType: 'wall',
-        usageNote: '512 手绘透明叶片图集 + 3D 柔弧弯曲叶面 + 镂空真叶影 + GPU 天气风动循环动画（实时响应晴/雨/雷暴/强风/飘雪/雪后）。',
+        usageNote: '512 手绘透明叶片图集 + 3D 柔弧弯曲叶面 + 镂空真叶影 + GPU 天气风动循环动画；blossomCascade 支持自定义 points 攀墙/电线垂花藤。',
       },
       {
-        id: 'groundFlora', fnName: 'buildGroundFlora', label: '地表植被类（灌木 / 蕨类 / 野草 / 蒲公英 / 青苔）',
-        variants: ['wildShrub', 'fern', 'grassTuft', 'dandelion', 'moss'], approxSize: [0.90, 0.56, 0.90],
+        id: 'groundFlora', fnName: 'buildGroundFlora', label: '地表植被类（灌木 / 蕨类 / 野草 / 蒲公英 / 青苔 / 野花丛）',
+        variants: ['wildShrub', 'fern', 'grassTuft', 'dandelion', 'moss', 'wildflowerMeadow'], approxSize: [0.90, 0.56, 0.90],
         parts: ['stems', 'foliage', 'blossoms'], mountType: 'ground',
-        usageNote: '512 地表植被手绘透明图集 + 一体板根有机土床 + 3D 曲率蕨叶/V脊草叶/飘散蒲公英绒球/孢子苔毯 + GPU 七天气风动。',
+        usageNote: '512 地表植被手绘透明图集 + 一体板根有机土床 + 3D 曲率蕨叶/V脊草叶/飘散蒲公英绒球/孢子苔毯/野花草丛 + GPU 七天气风动。',
       },
       {
         id: 'bioMushrooms', fnName: 'buildBioMushrooms', label: '幽微荧光菌菇群',
         variants: ['cluster', 'shelfBracket', 'bellLantern', 'sporeLog'], approxSize: [0.64, 0.42, 0.56],
         parts: ['mossBase', 'stems', 'caps', 'spores'], mountType: 'ground',
-        usageNote: '支持 mode: bio（洞穴/桥底荧光态·不覆雪·含呼吸微光与飘浮孢子）与 mode: normal（户外普通野生菌·无荧光·完整积雪 v2.0 联动），零 PointLight，3~5 Draw Calls。',
+        usageNote: '支持 mode: bio（洞穴/桥底/阴湿墙角荧光态·自动绑定 LIGHT_PROFILES.bio_mushroom 实光与飘浮孢子）与 mode: normal（户外普通野生菌·无荧光·完整积雪 v2.0 联动）。',
+      },
+      {
+        id: 'fireflySwarm', fnName: 'buildFireflySwarm', label: '夏夜萤火虫群（含配套微光）',
+        variants: ['meadow', 'canopy', 'ruinCorner', 'caveSpores'], approxSize: [1.8, 1.4, 1.8],
+        parts: ['particles'], mountType: 'ground',
+        usageNote: '统一夏夜萤火虫与荧光孢子资产：GPU 缓漂闪烁粒子 + 自动绑定 LIGHT_PROFILES.firefly_swarm 暖黄绿漂移实光，随 uNightMix 与雨雪天气全局联动。',
       },
       {
         id: 'heroTrees', fnName: 'buildHeroTrees', label: '英雄树种（古银杏 / 苍松 / 枯死老树 / 老樱树 / 红枫）',
@@ -6732,10 +7495,11 @@ float hkCanopyNoise(vec3 p) {
         usageNote: '全套随机形态与 4 级生态枯荣演替：双层水彩云团叶冠+扇形银杏叶簇、日式苍松、雷击枯树，支持微风摇曳与点击飘落 3D 落叶。',
       },
       {
-        id: 'riverbankProps', fnName: 'buildRiverbankProps', label: '水岸自然小件（漂流木 / 芦苇丛 / 芒草丛 / 野蔷薇灌木）',
-        variants: ['driftwood', 'reedClump', 'susukiClump', 'wildRoseBush'], approxSize: [1.7, 1.3, 0.8],
+        id: 'riverbankProps', fnName: 'buildRiverbankProps', label: '水岸自然小件（漂流木 / 芦苇丛 / 芒草丛 / 野蔷薇灌木 / 睡莲叶簇）',
+        variants: ['driftwood', 'reedClump', 'susukiClump', 'wildRoseBush', 'lilyPadCluster'], approxSize: [1.7, 1.3, 0.8],
         parts: ['body', 'detail'], wearLevel: 'L2', mountType: 'ground',
-        usageNote: '非线性尖削断梢漂流木（3 形态+湿苔鹅卵石）与水岸芦苇丛/芒草丛/野蔷薇灌木。',
+        variantMountTypes: { driftwood: 'ground', reedClump: 'ground', susukiClump: 'ground', wildRoseBush: 'ground', lilyPadCluster: 'water' },
+        usageNote: '非线性尖削断梢漂流木、水岸芦苇丛/芒草丛/野蔷薇灌木，以及 3D 杯状睡莲叶与双层水莲花簇。',
       },
       {
         id: 'landscapeRocks', fnName: 'buildLandscapeRocks', label: '自然景观岩石（青苔巨石 / 塌方棱角巨岩）',
@@ -6744,5 +7508,5 @@ float hkCanopyNoise(vec3 p) {
         usageNote: '多球体 sphere 精确贴合碰撞簇，支持 climbable（可踩踏眺望）与 solid（实心阻挡）两种物理语义。',
       },
     ],
-  }, { buildWallVinesAndIvy, buildGroundFlora, buildBioMushrooms, buildHeroTrees, buildRiverbankProps, buildLandscapeRocks });
+  }, { buildWallVinesAndIvy, buildGroundFlora, buildBioMushrooms, buildFireflySwarm, buildHeroTrees, buildRiverbankProps, buildLandscapeRocks });
 })();

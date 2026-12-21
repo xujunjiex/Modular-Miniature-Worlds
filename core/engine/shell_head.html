@@ -245,6 +245,8 @@
     <div class="hud-topbar">
       <div class="clock-readout" id="clockReadout" style="font-size:11.5px;white-space:nowrap;">Day 1 · 13:30 ☀️ 白昼</div>
       <a class="hud-btn" id="studioNavBtn" href="/studio" style="text-decoration:none;white-space:nowrap;" title="打开公共资产库独立 3D 工坊">📦 资产库</a>
+      <a class="hud-btn" id="exportNavBtn" href="/export" target="_blank" style="display:none;text-decoration:none;white-space:nowrap;" title="打开零 WebGL 单 HTML 勾选导出面板">📤 导出HTML</a>
+      <button class="hud-btn" id="modularEditBtn" style="display:none;white-space:nowrap;" title="切换模块化编辑模式（暂停正常交互，高亮选择并导出）">🧩 模块编辑</button>
       <select class="hud-btn" id="zoneSwitchSelect" style="display:none;white-space:nowrap;max-width:148px;" title="实时切换全城或单区预览"></select>
       <button class="hud-btn" id="colliderVisBtn" style="white-space:nowrap;" title="可视化全部物体碰撞盒 (快捷键 B)">🔲 碰撞盒(B)</button>
       <button class="hud-btn" id="hudDrawerToggle" style="white-space:nowrap;" aria-expanded="false">⚙️ 场景控制 ▾</button>
@@ -253,8 +255,84 @@
     <script>
       (function () {
         var btn = document.getElementById('studioNavBtn');
-        if (btn && location.protocol === 'file:') btn.setAttribute('href', 'prop_studio_all.html');
+        var expBtn = document.getElementById('exportNavBtn');
+        var modBtn = document.getElementById('modularEditBtn');
+        var urlZones = new URLSearchParams(location.search || '').get('zones') || '';
+        var zoneList = urlZones.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+        var isSingleOrSubset = zoneList.length > 0;
+
+        if (btn && location.protocol === 'file:') {
+          btn.setAttribute('href', 'prop_studio_all.html');
+        } else if (btn && isSingleOrSubset) {
+          btn.setAttribute('href', '/studio?zone=' + encodeURIComponent(zoneList.join(',')));
+          btn.textContent = '📦 本区资产库';
+          btn.title = '仅查看当前模块用到的静态与动物资产';
+        }
+        if (expBtn && location.protocol !== 'file:') {
+          expBtn.style.display = 'inline-flex';
+          if (isSingleOrSubset) {
+            expBtn.removeAttribute('target');
+            expBtn.setAttribute('href', '#export-current');
+            expBtn.title = '一键直接导出当前模块及其附带资产为单个离线 HTML';
+            expBtn.addEventListener('click', function (ev) {
+              ev.preventDefault();
+              if (expBtn.dataset.busy === '1') return;
+              expBtn.dataset.busy = '1';
+              var origText = expBtn.textContent;
+              expBtn.textContent = '⏳ 导出中…';
+              if (window.HKOverviewInteract && window.HKOverviewInteract.showToast) {
+                window.HKOverviewInteract.showToast('⏳ 正在导出当前模块单 HTML（含附带资产）…', 3000);
+              }
+              fetch('/api/split', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ zones: zoneList, allProps: false, withWildlife: false })
+              }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+                .then(function (res) {
+                  if (!res.ok || !res.data || !res.data.ok) throw new Error((res.data && res.data.error) || '导出失败');
+                  var d = res.data;
+                  var sz = d.sizeBytes >= 1048576 ? (d.sizeBytes / 1048576).toFixed(2) + ' MB' : Math.round(d.sizeBytes / 1024) + ' KB';
+                  if (window.HKOverviewInteract && window.HKOverviewInteract.showToast) {
+                    window.HKOverviewInteract.showToast('✅ 已导出 ' + d.filename + '（' + sz + '）并开始下载', 3800);
+                  }
+                  if (d.downloadUrl) {
+                    var a = document.createElement('a');
+                    a.href = d.downloadUrl;
+                    a.download = d.filename || '';
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                  }
+                })
+                .catch(function (err) {
+                  if (window.HKOverviewInteract && window.HKOverviewInteract.showToast) {
+                    window.HKOverviewInteract.showToast('❌ 导出失败：' + (err && err.message ? err.message : err), 4000);
+                  }
+                })
+                .finally(function () {
+                  expBtn.dataset.busy = '0';
+                  expBtn.textContent = origText;
+                });
+            });
+          }
+        }
         window.addEventListener('DOMContentLoaded', function () {
+          // 场景视角预设仅在主场景全城模式显示；单场景/拆分区隐藏
+          var splitCfg = window.HIKARI_SPLIT_CONFIG;
+          var isSubsetNow = isSingleOrSubset || !!(splitCfg && splitCfg.targetZoneId);
+          if (isSubsetNow) {
+            var camTitle = document.getElementById('camSectionTitle');
+            var camPanel = document.getElementById('camButtons');
+            if (camTitle) camTitle.style.display = 'none';
+            if (camPanel) camPanel.style.display = 'none';
+          }
+          if (modBtn && window.HIKARI_LOCAL_DEV) {
+            modBtn.style.display = 'inline-flex';
+            modBtn.textContent = isSubsetNow ? '🧩 资产编辑' : '🧩 模块编辑';
+            modBtn.title = isSubsetNow
+              ? '资产模块化编辑：标记高亮本区全部资产库物品，点击选择导出资产 HTML'
+              : '全城模块化编辑：暂停正常交互，3D 高亮选择模块并一键导出单 HTML';
+          }
           var sel = document.getElementById('zoneSwitchSelect');
           var ctx = window.WORLD_CONTEXT;
           if (!sel || !window.HIKARI_LOCAL_DEV || !ctx || !Array.isArray(ctx.zones)) return;
@@ -317,7 +395,6 @@
       <div class="hud-panel" id="weatherButtons">
         <button class="hud-btn active" data-weather="clear">☀️ 晴朗</button>
         <button class="hud-btn" data-weather="rain">🌧️ 细雨</button>
-        <button class="hud-btn" data-weather="sunshower">🌈 太阳雨</button>
         <button class="hud-btn" data-weather="storm">⛈️ 雷暴雨</button>
         <button class="hud-btn" data-weather="windy">🌬️ 强风</button>
         <button class="hud-btn" data-weather="snow">❄️ 降雪</button>
@@ -328,7 +405,7 @@
         <input type="range" id="waterLevelSlider" min="-3.50" max="-1.65" step="0.02" value="-2.15" style="flex:1;accent-color:#4b9694;cursor:pointer;" title="拖动调节ひかり川水位（漫过暗渠将倒灌入书店地下室）">
         <span id="waterLevelLabel" style="font-size:11px;color:#3b5a57;min-width:74px;text-align:right;font-variant-numeric:tabular-nums;">平水 -2.15m</span>
       </div>
-      <div class="hud-sec-title">🎥 场景视角</div>
+      <div class="hud-sec-title" id="camSectionTitle">🎥 场景视角</div>
       <div class="hud-panel" id="camButtons">
         <button class="hud-btn" data-cam="front">正视全景</button>
         <button class="hud-btn active" data-cam="iso">等轴测全景</button>

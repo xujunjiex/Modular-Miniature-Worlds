@@ -471,7 +471,7 @@ function crate(parent,x,y,z,w=.56,angle=.14) {
 }
 
   // --- cable wirePath ---
-const cablePoints=[[-5.93,5.43,1.21],[-3.10,4.26,1.85],[.34,3.39,2.07],[3.85,3.22,1.91],[6.97,3.60,1.55]];
+const cablePoints=[[-5.93,5.43,1.21],[-3.10,4.26,1.85],[.34,3.39,2.07],[3.85,3.22,1.91],[7.32,3.58,1.55]];
   const wirePath = new T.CatmullRomCurve3(cablePoints.map(p => V(...p)));
 
   // --- curtains / linen ---
@@ -616,17 +616,34 @@ function waterSurface(points,height,kind) {
         rings+=(1.-uDeep)*(1.-uFlow)*ripple(p,vec2(.43,-.54),mod(uTime+1.4,6.0))*.55;
         float shore=(1.-smoothstep(.012,.045,abs(edge-.065-w*.008))) *
           mix(.23,.74,smoothstep(-.3,.99,sin(p.x*9.+p.y*11.)));
-        // 室外小水坑随真实太阳方位与日出/日落色温呈现 2D 阶梯天空/晚霞倒影；室内地铁/洞穴保持冷青微光质感！
+        // 物理一致的昼夜水体能量模型（室外水坑 + uIndoor 室内水潭统一受 uNightK 线性衰减，杜绝夜间荧光泳池）：
+        // 白昼清澈浅滩 / 黄昏晚霞倒影 / 深夜写实深蓝月光水面 + 极克制街角暖灯局部倒影
         float outdoor = 1.0 - uIndoor;
+        float dayK = 1.0 - uNightK;
         float sunBand = step(0.58, fract(dot(p, normalize(uSunDir.xz + vec2(0.001))) * 0.22 + w * 0.08));
         vec3 celSunRefl = mix(uSkyRefl, uSunCol, 0.55 + uSunsetK * 0.38);
-        hue = mix(hue, hue * mix(vec3(1.0), vec3(0.45, 0.58, 0.78), uNightK), outdoor * 0.72);
-        hue = mix(hue, celSunRefl, outdoor * (0.20 + uSunsetK * 0.28) * sideClear * (0.5 + 0.5 * sunBand));
-        hue += mix(vec3(.40,.69,.49), uSunCol, outdoor * 0.45) * (lace * (.22 + uIndoor * .18) * (1. - deep * .46));
-        hue += mix(vec3(.65,.77,.52), uSunCol, outdoor * 0.65) * (lightLine * .48 + glint * .17 + shore * .18);
-        hue += vec3(.63,.78,.61) * rings * .72;
+        // 1. 线性空间全局夜间压暗（室外与室内统一压入深邃夜水基底，完全不自发光）
+        float nightDim = mix(1.0, 0.11, uNightK);
+        vec3 nightWaterBase = mix(vec3(0.012, 0.030, 0.062), vec3(0.008, 0.022, 0.044), deep * uDeep);
+        hue = mix(hue * nightDim, nightWaterBase, uNightK * 0.65);
+        // 2. 白昼/黄昏天空晚霞倒影（随 uNightK 收敛）+ 深夜微弱冷月光与街角暖灯局部微反射
+        hue = mix(hue, celSunRefl, outdoor * dayK * (0.20 + uSunsetK * 0.28) * sideClear * (0.5 + 0.5 * sunBand));
+        vec3 moonRefl = vec3(0.055, 0.105, 0.185) * (0.45 + 0.55 * sunBand);
+        hue += moonRefl * outdoor * uNightK * sideClear * 0.42;
+        float roadLampBounce = smoothstep(5.8, 0.6, length(p - vec2(4.2, 4.8))) * outdoor;
+        float shopLampBounce = smoothstep(4.2, 0.4, length(p - vec2(-1.2, -0.8))) * uIndoor;
+        float lampWave = 0.55 + 0.45 * smoothstep(-0.3, 0.9, sin(p.x * 6.5 + w * 2.2));
+        hue += vec3(0.14, 0.085, 0.036) * (roadLampBounce * 0.65 + shopLampBounce * 0.55) * uNightK * lampWave * sideClear;
+        // 3. 焦散 / 波峰高光 / 岸线 / 涟漪全部随 uNightK 线性衰减
+        float laceAtten = mix(1.0, 0.06, uNightK);
+        float specAtten = mix(1.0, 0.15, uNightK);
+        float ringAtten = mix(1.0, 0.14, uNightK);
+        vec3 specCol = mix(mix(vec3(.65,.77,.52), uSunCol, outdoor * 0.65), vec3(0.28, 0.42, 0.64), uNightK);
+        hue += mix(vec3(.40,.69,.49), uSunCol, outdoor * 0.45) * (lace * (.22 + uIndoor * .18) * (1. - deep * .46)) * laceAtten;
+        hue += specCol * (lightLine * .48 + glint * .17 + shore * .18) * specAtten;
+        hue += mix(vec3(.63,.78,.61), vec3(0.24, 0.38, 0.58), uNightK) * rings * .72 * ringAtten;
         float alpha = mix(.24,.41,sideClear) + uDeep*(.09+deep*.15) + uIndoor*.17
-                    + lightLine*.24 + rings*.28 + shore*.08;
+                    + (lightLine*.24 + rings*.28 + shore*.08) * specAtten;
         gl_FragColor=vec4(hue,alpha*smoothstep(.002,.03,edge));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -639,54 +656,105 @@ function waterSurface(points,height,kind) {
   return object;
 }
 
-  // --- lightShaft ---
-const dynamicShafts = [];
+  // --- lightShaft (Class W L0 SSOT: 挂至 HKRuntime.dynamicShafts 与 window.dynamicShafts，禁止困在 IIFE 闭包内) ---
+const _hkRtShafts = (window.HKRuntime = window.HKRuntime || {});
+const dynamicShafts = Array.isArray(_hkRtShafts.dynamicShafts)
+  ? _hkRtShafts.dynamicShafts
+  : (Array.isArray(window.dynamicShafts) ? window.dynamicShafts : []);
+_hkRtShafts.dynamicShafts = dynamicShafts;
+window.dynamicShafts = dynamicShafts;
 const globalShaftFade = { value: 1.0 };
 function lightShaft(data,index) {
-  const a=V(...data.top), b=V(...data.low), span=a.clone().sub(b), baseLen=span.length();
+  if (typeof window !== 'undefined' && window.HKLightingFX && typeof window.HKLightingFX.addVolumetricZone === 'function' && data && !data.forceLegacyCylinder) {
+    const b = data.bounds || {};
+    const top = Array.isArray(data.top) ? data.top : [0, 6, 0];
+    const low = Array.isArray(data.low) ? data.low : [0, 0, 0];
+    const pad = Array.isArray(data.r) ? Math.max(0.6, data.r[1] || 0.6) : 0.8;
+    return window.HKLightingFX.addVolumetricZone({
+      id: data.id || `legacy_shaft_${index || 0}`,
+      bounds: {
+        min: [b.minX != null ? b.minX : Math.min(top[0], low[0]) - pad, b.minY != null ? b.minY : Math.min(top[1], low[1]), b.minZ != null ? b.minZ : Math.min(top[2], low[2]) - pad],
+        max: [b.maxX != null ? b.maxX : Math.max(top[0], low[0]) + pad, b.maxY != null ? b.maxY : Math.max(top[1], low[1]), b.maxZ != null ? b.maxZ : Math.max(top[2], low[2]) + pad],
+      },
+      power: data.power,
+    });
+  }
+  const a=V(...data.top), b=V(...data.low), span=a.clone().sub(b), baseLen=Math.max(0.5, span.length());
+  const uApertureFade={value:1.0};
   const material=new T.ShaderMaterial({
     side:T.DoubleSide, transparent:true, depthWrite:false, forceSinglePass:true,
     blending:T.AdditiveBlending,
     uniforms:{
-      uTime:clockUniform, uStrength:{value:data.power}, uPhase:{value:index*1.6},
-      uNightK:globalNightK, uSunsetK:globalSunsetK, uSunCol:globalSunCol, uShaftFade:globalShaftFade,
+      uTime:clockUniform, uStrength:{value:data.power}, uPhase:{value:index*1.67},
+      uNightK:globalNightK, uSunsetK:globalSunsetK, uSunCol:globalSunCol,
+      uShaftFade:globalShaftFade, uApertureFade,
     },
     vertexShader:`
       varying vec2 vUv;
-      varying vec3 vNormal, vViewPosition;
+      varying vec3 vNormalW, vViewDirW, vAxisW;
       void main(){
         vUv=uv;
-        vec4 mv=modelViewMatrix*vec4(position,1.);
-        vNormal=normalize(normalMatrix*normal);
-        vViewPosition=-mv.xyz;
-        gl_Position=projectionMatrix*mv;
+        vec4 wp=modelMatrix*vec4(position,1.);
+        vNormalW=normalize(mat3(modelMatrix)*normal);
+        vViewDirW=normalize(cameraPosition-wp.xyz);
+        vAxisW=normalize(mat3(modelMatrix)*vec3(0.,1.,0.));
+        gl_Position=projectionMatrix*viewMatrix*wp;
       }
     `,
     fragmentShader:`
       varying vec2 vUv;
-      varying vec3 vNormal, vViewPosition;
-      uniform float uTime,uStrength,uPhase,uNightK,uSunsetK,uShaftFade;
+      varying vec3 vNormalW, vViewDirW, vAxisW;
+      uniform float uTime,uStrength,uPhase,uNightK,uSunsetK,uShaftFade,uApertureFade;
       uniform vec3 uSunCol;
       void main() {
-        float crossSection=pow(abs(normalize(vNormal).z),2.1);
-        float fades=smoothstep(0.,.145,vUv.y)*(1.-smoothstep(.57,1.,vUv.y));
-        float pollen=.88+.12*sin(vUv.y*13.+uTime*.52+uPhase);
-        float brightness=.79+.21*sin(uTime*.41+uPhase);
-        // 区分日光（暖金/晨橙/暮橘）与月光（清冷银蓝、更克制柔和）
-        vec3 dayCol = mix(vec3(0.99, 0.87, 0.56), vec3(1.0, 0.64, 0.36), uSunsetK * 0.72);
-        vec3 moonCol = vec3(0.56, 0.78, 0.98);
+        // 视角-光轴夹角抑制（axialFade）：俯视或正对光轴时自然消散，消除难看亮环
+        float axisDot = abs(dot(normalize(vViewDirW), normalize(vAxisW)));
+        float axialFade = 1.0 - smoothstep(0.62, 0.94, axisDot);
+        // 柔边圆柱菲涅耳轮廓（避免硬边塑料管感）
+        float ndv = abs(dot(normalize(vNormalW), normalize(vViewDirW)));
+        float edgeFade = pow(smoothstep(0.08, 0.92, ndv), 1.65);
+        // 修正纵向衰减：vUv.y=1 为顶部破口（最清亮集中），向下柔和发散并在落地端 vUv.y=0 淡出
+        float topFeather = 1.0 - smoothstep(0.92, 1.0, vUv.y);
+        float bottomFade = smoothstep(0.0, 0.28, vUv.y);
+        float distFalloff = mix(0.26, 1.0, pow(vUv.y, 0.72));
+        float vertFade = topFeather * bottomFade * distFalloff;
+        // 新海诚式清透锐利多缕光丝（4-6 缕纤细斜射光线 + 微慢流动）
+        float ang = vUv.x * 6.2831853 + uPhase;
+        float drift = uTime * 0.14;
+        float s1 = pow(0.5 + 0.5 * sin(ang * 5.0 + drift + vUv.y * 0.8), 3.4);
+        float s2 = pow(0.5 + 0.5 * sin(ang * 3.0 - drift * 0.7 + 1.9), 2.2);
+        float s3 = pow(0.5 + 0.5 * sin(ang * 9.0 + drift * 1.15 - vUv.y * 1.4), 5.0);
+        float rays = 0.16 + s1 * 0.62 + s2 * 0.28 + s3 * 0.34;
+        // 空气微尘呼吸闪烁（极克制）
+        float shimmer = 0.88 + 0.12 * sin(vUv.y * 9.0 - uTime * 0.45 + uPhase);
+        // 色温：晨/暮暖琥珀橘 -> 正午清透微金白 -> 晴夜清冷银蓝月光
+        vec3 noonCol = vec3(1.00, 0.95, 0.82);
+        vec3 duskCol = vec3(1.00, 0.64, 0.34);
+        vec3 dayCol = mix(noonCol, duskCol, uSunsetK * 0.80);
+        vec3 moonCol = vec3(0.56, 0.78, 1.00);
         vec3 beamCol = mix(dayCol, moonCol, uNightK);
-        float nightAtten = mix(1.0, 0.58, uNightK);
-        float alpha = crossSection*fades*pollen*brightness*uStrength*0.52*nightAtten*uShaftFade;
-        gl_FragColor=vec4(beamCol, alpha);
+        float nightAtten = mix(1.0, 0.68, uNightK);
+        float alpha = edgeFade * axialFade * vertFade * rays * shimmer * uStrength * 0.44 * nightAtten * uShaftFade * uApertureFade;
+        gl_FragColor = vec4(beamCol, clamp(alpha, 0.0, 0.52));
       }
     `,
   });
-  const cone=mesh(new T.CylinderGeometry(data.r[0],data.r[1],baseLen,36,1,true),material,effects,false,false);
-  cone.position.copy(a).lerp(b,.5);
-  cone.quaternion.setFromUnitVectors(UP,span.clone().normalize());
+  const cone=mesh(new T.CylinderGeometry(data.r[0],data.r[1],baseLen,40,1,true),material,effects,false,false);
+  const lastDir = _hkRtShafts.envDirector && _hkRtShafts.envDirector._lastShaftDir;
+  const initDir = lastDir ? lastDir.clone() : span.clone().normalize();
+  const initLow = a.clone().addScaledVector(initDir, -baseLen);
+  cone.position.copy(a).lerp(initLow, .5);
+  cone.quaternion.setFromUnitVectors(UP, initDir);
   cone.renderOrder=5;
-  dynamicShafts.push({ cone, anchorTop: a.clone(), baseLen, baseDir: span.clone().normalize() });
+  const floorY = Number.isFinite(data.floorY) ? data.floorY : b.y;
+  const bounds = data.bounds ? Object.assign({}, data.bounds) : null;
+  const apertureNormal = Array.isArray(data.apertureNormal) ? data.apertureNormal.slice(0, 3) : null;
+  const coneCos = Number.isFinite(data.coneCos) ? data.coneCos : 0.22;
+  dynamicShafts.push({
+    cone, anchorTop: a.clone(), baseLen, curLen: baseLen,
+    baseDir: span.clone().normalize(), curDir: initDir.clone(),
+    floorY, bounds, apertureNormal, coneCos, uApertureFade,
+  });
 }
   window.__addDynamicShaft = (data, idx) => lightShaft(data, idx);
 
@@ -890,5 +958,9 @@ const glowStemMat = toon(0xd8efe6);
   if (typeof glowMushroomMat !== 'undefined') window.glowMushroomMat = window.glowMushroomMat === undefined ? glowMushroomMat : window.glowMushroomMat;
   if (typeof glowStemMat !== 'undefined') window.glowStemMat = window.glowStemMat === undefined ? glowStemMat : window.glowStemMat;
   if (typeof globalShaftFade !== 'undefined') window.globalShaftFade = window.globalShaftFade === undefined ? globalShaftFade : window.globalShaftFade;
+  if (typeof dynamicShafts !== 'undefined') {
+    window.dynamicShafts = dynamicShafts;
+    (window.HKRuntime = window.HKRuntime || {}).dynamicShafts = dynamicShafts;
+  }
   if (typeof vegetation !== 'undefined') window.vegetation = window.vegetation === undefined ? vegetation : window.vegetation;
 })();

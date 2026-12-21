@@ -27,8 +27,10 @@ SHELL_HEAD_FILE = "core/engine/shell_head.html"
 CORE_ENGINE_FILES: List[str] = [
     "core/engine/engine_core.js",
     "core/engine/scene_helpers.js",
+    "core/engine/time_lighting_kernel.js",
     "core/engine/env_director.js",
     "core/engine/uniform_bus.js",
+    "core/engine/lighting_fx.js",
     "core/engine/audio_engine.js",
     "core/engine/prop_lifecycle.js",
     "core/engine/batch_static.js",

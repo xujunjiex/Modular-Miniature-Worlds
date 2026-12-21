@@ -38,26 +38,27 @@
    - **需要缺失道具或已有资产的损坏/特殊变体**（如侧翻、破损、长苔）：**禁止在区块 `layout.js` 里手写裸低模或魔改复制！必须进入第 2 步先入公共资产库！**
 
 ### 第 2 步：资产库先行入库（静态 + 动物双库同权）
-- **静态资产**：只打开目标单个包文件（如 `core/props/street_municipal.js`），新增族或新增 `variant`，配齐 `mountType` 贴地对齐、四级做旧贴图（`T0~T3`）、精雕碰撞体与平滑交互动画，并同步登记到 `core/props/manifest.json`。
+- **静态资产**：只打开目标单个包文件（如 `core/props/street_municipal.js`），新增族或新增 `variant`，配齐 `mountType` 贴地对齐、精雕碰撞体与平滑交互动画，并同步登记到 `core/props/manifest.json`。
+  - **做旧/变体状态规范（不强制凑 4 态，不强制多变体）**：
+    - 大部分资产提供 **2 态（`wearLevel: "L1"`：日常完好 / 废土旧化）** 或直接把不同状态（破损、侧翻、枯萎、长苔等）做成 **`variants` 变体**（无做旧渐变时可设 `wearLevel: "none"`），仅大型核心设施按需做 4 态（`L2/L3`），由 AI 依视觉价值自主定夺。
+    - 资产库工坊自动按需渲染控件：**只有 `variants.length > 1` 才显示变体切换按钮，单形态资产不显示**；`wearLevel: "none"` 不显示做旧按钮，`"L1"` 显示 2 态，`"L2"/"L3"` 显示 4 态。
 - **动物资产**：只打开目标单个物种包（如 `core/wildlife/species/mammals_pets.js`），修改或新增物种变体及 `loopActions`/`interactActions`，并同步登记到 `core/wildlife/manifest.json`（含中文 `actionLabels`）。
 
-### 第 3 步：区块声明绑定 + 导出预览 HTML + 打包最小回传补丁
-1. 在 `zones/<target_zone>/zone.meta.json` 中补齐用到的 `propPacks` 与 `wildlifeSpawns`，在 `layout.js` 中调用 `HKProps.build*(zoneRoot, { variant, x, y, z, ry, seed, weathering })`。
-2. 在沙盒中运行以下命令验收并交付：
-
+### 第 3 步：区块声明绑定 + 导出单 HTML 预览验收
+1. 在 `zones/<target_zone>/zone.meta.json` 中补齐用到的 `propPacks`、`wildlifeSpawns` 与本区动物坐标/巡逻点 `wildlifeConfig`（`anchors` / `ground` / `air` / `pond` / `obstacles`），在 `layout.js` 中调用 `HKProps.build*(zoneRoot, { variant, x, y, z, ry, seed, weathering })`。
+2. **方式 A：网页 AI 直接读取本地目录 `hikarizaka-clean`（推荐，最轻便）**：
+   - 直接修改上述 3 处白名单文件后，运行自检与单 HTML 导出：
 ```bash
-# 1) 全量自检（核心防篡改 SHA-256 + node --check 语法 + 双资产库红线 + 分区包声明校验）
+python tools/validate_props.py
+python tools/validate_wildlife.py
+python tools/audit_map_props.py --check-packs
+# 导出单区/多区单 HTML（或直接打开本地 http://127.0.0.1:8765/export 勾选导出）
+python tools/split.py --target <target_zone>
+```
+3. **方式 B：离线沙盒交接包模式（如无本地目录读写权限）**：
+```bash
 python sandbox_cli.py check
-
-# 2) 导出单文件预览 HTML 给用户双击查看（如改动了资产库可加 --with-studio 同步导出双 Tab 工坊）
 python sandbox_cli.py preview --with-studio
-
-# 3) 用户验收满意后，仅打包改动过的白名单文件生成几十~几百 KB 极简回传补丁 ZIP
 python sandbox_cli.py pack-return
+# 本地合入：python tools/ingest_patch.py path/to/return_patch_<target_zone>.zip
 ```
-
-3. 将 `out/return_patch_<target_zone>.zip` 交付给用户，由用户在本地执行：
-```bash
-python tools/ingest_patch.py path/to/return_patch_<target_zone>.zip
-```
-本地门禁会自动执行白名单防越权拦截、自动备份、6 项全量重门禁与真实 Chrome 回归测试，全部绿灯才落盘合入，任一失败自动回滚。

@@ -1918,8 +1918,9 @@
       });
       ellipsoid(hangPivot, pBulbMat, 0, -0.632, 0, 0.034, 0.044, 0.034);
 
-      const plSpot = new T.SpotLight(0xffcf78, 0, 5.8, Math.PI * 0.36, 0.86, 2.0);
+      const plSpot = new T.SpotLight(0xffcf78, 0, 3.4, Math.PI * 0.30, 0.88, 2.0);
       plSpot.position.set(0, -0.64, 0);
+      plSpot.userData.lightPriority = 2;
       const plTgt = new T.Object3D(); plTgt.position.set(0, -3.5, 0); hangPivot.add(plTgt);
       plSpot.target = plTgt; hangPivot.add(plSpot);
 

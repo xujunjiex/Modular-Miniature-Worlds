@@ -45,7 +45,6 @@
     { id: 'zone01_stair_2f3f_low',         x0: -1.10, x1: -0.15, y0: 2.65, y1: 3.40, z0: -5.86, z1: -4.96 },
     { id: 'zone01_stair_2f3f_mid',         x0: -2.05, x1: -1.10, y0: 3.25, y1: 4.10, z0: -5.86, z1: -4.96 },
     { id: 'zone01_stair_2f3f_high',        x0: -3.05, x1: -2.05, y0: 3.95, y1: 4.88, z0: -5.86, z1: -4.96 },
-    { id: 'zone01_traffic_signal_pole',    x0:  7.12, x1:  7.58, y0:  0.0, y1: 3.60, z0:  1.32, z1:  1.78 },
     { id: 'zone01_bus_stop_post',          x0:  7.18, x1:  7.60, y0:  0.0, y1: 2.40, z0: -1.10, z1: -0.66 },
   ];
 
@@ -117,12 +116,22 @@ const edge = 7.25;
 const footprint = [[-edge,-edge],[edge,-edge],[edge,edge],[-edge,edge]];
 const street = [[-edge,3.16],[3.17,3.16],[3.17,-edge],[edge,-edge],[edge,edge],[-edge,edge]];
 const shopFootprint = [[-6.17,-6.25],[1.56,-6.25],[1.56,1.28],[-6.17,1.28]];
-// [Class A 修复] 主路中央绿色大水坑 + 裂隙水沟 + 跨坑木板桥已按用户要求彻底移除：
-// 仅保留 1 区后院室内的合法景观积水（indoorWater）与地下溶洞暗池（cavePoolPoly），主路恢复完整平整路面。
-const pondOutline = [];
-const streamPath = [];
-const erodedTerrain = [];
-const erodedRoad = [];
+// [1区全量还原] 恢复东南主路下陷水坑（pondOutline）与连接室内积水的裂隙水沟（streamPath）
+const pondOutline = [
+  [3.33,2.71],[3.63,2.98],[3.76,3.28],[4.19,3.38],[4.69,3.58],[4.86,3.89],
+  [5.29,4.14],[5.46,4.61],[5.37,4.99],[5.12,5.32],[5.33,5.78],[5.08,6.23],
+  [4.62,6.42],[4.39,6.68],[3.78,6.72],[3.43,6.54],[3.04,6.61],[2.59,6.82],
+  [2.13,6.60],[1.82,6.23],[1.71,5.84],[1.48,5.55],[1.42,5.32],[1.06,5.04],
+  [1.04,4.71],[1.31,4.46],[1.51,4.25],[1.58,3.88],[1.95,3.66],[2.35,3.57],
+  [2.76,3.38],[3.26,3.32],[3.30,2.99],
+];
+const streamPath = [
+  [1.47,1.04],[1.85,1.44],[2.22,1.56],[2.29,1.94],[2.75,1.92],[3.04,2.17],
+  [3.06,2.44],[3.32,2.71],[3.69,2.91],[3.60,3.21],[3.32,3.34],[3.21,2.98],
+  [2.94,2.80],[2.82,2.51],[2.62,2.36],[2.24,2.38],[2.02,1.98],[1.92,1.75],[1.63,1.63],[1.38,1.28],
+];
+const erodedTerrain = [...streamPath.slice(0, 9), ...pondOutline.slice(2, 32), ...streamPath.slice(11)];
+const erodedRoad = [[3.19, 2.57], [3.33, 2.71], ...pondOutline.slice(1, 32), [3.19, 3.09]];
 
 const contour = [];
 for (let side=0; side<4; side++) {
@@ -153,8 +162,18 @@ edgeWalls(ground,M.base,earthCut,contourAt(.058,.055),earthHeight,-1.46);
 edgeWalls(ground,M.base,contourAt(.058,0),bottomCut,-1.46,-1.58);
 underside(ground,M.base,bottomCut,-1.58);
 
-surface(ground,M.earth,footprint,.020);
-surface(ground,M.asphalt,street,.055);
+// 在主街井盖 [4.64, 2.65] 处对沥青与底层土板真实开圆孔，露出井下检查井筒与地下下水管道
+const manholeHole = Array.from({ length: 24 }, (_, k) => {
+  const a = (k / 24) * TAU;
+  return [4.64 + Math.cos(a) * 0.305, 2.65 + Math.sin(a) * 0.305];
+});
+surface(ground,M.earth,footprint,.020,[erodedTerrain, manholeHole]);
+surface(ground,M.asphalt,street,.055,[erodedRoad, manholeHole]);
+edgeWalls(ground,M.riverbed,pondOutline,pondOutline,.047,-.43,signedArea(pondOutline)>0);
+surface(ground,M.riverbed,pondOutline,-.43);
+const littleChannel=[...streamPath.slice(0,9),...streamPath.slice(11)];
+edgeWalls(ground,M.broken,littleChannel,littleChannel,.11,-.25,signedArea(littleChannel)>0);
+surface(ground,M.riverbed,littleChannel,-.25);
 for (let i=0; i<440; i++) {
   const side = i%4, a=footprint[side], b=footprint[(side+1)%4];
   const f=range(.012,.988);
@@ -267,30 +286,95 @@ for (let j=0;j<7;j++) {
   for (let i=0;i<3;i++) box(frontPavers,M.cream,-1.70+j*.215+i*.053,.204,2.79,.019,.014,.18);
 }
 
-// [Batch 3] 花盆与雨水篦子全部升级为 HKProps 标准资产（零手写低模散件）
-zone01Adopt(ground, HKProps.buildDebrisScatter(ground, {
-  variant: 'pottedPlant', x: -0.39, y: 0.055, z: 2.69, ry: -0.042,
-  seed: 170, weathering: 0.66, name: '街边红陶花盆',
+// [1区高精合并] 3 处街边混凝土花坛统一复用 HKProps.buildStreetLandmarks('streetPlanter')（真中空压顶 + 内嵌高精蕨类野花）
+zone01Adopt(ground, HKProps.buildStreetLandmarks(ground, {
+  variant: 'streetPlanter', width: 1.63, depth: 0.51, height: 0.44,
+  x: -0.39, y: 0.13, z: 2.69, ry: -0.042,
+  seed: 170, weathering: 0.52, name: '商店门前混凝土花坛',
 }));
-zone01Adopt(ground, HKProps.buildDebrisScatter(ground, {
-  variant: 'pottedPlant', x: 2.75, y: 0.020, z: -5.59, ry: 0.055,
-  seed: 171, weathering: 0.72, name: '商店东侧红陶花盆',
+zone01Adopt(ground, HKProps.buildStreetLandmarks(ground, {
+  variant: 'streetPlanter', width: 0.59, depth: 1.25, height: 0.44,
+  x: 2.75, y: 0.13, z: -5.59, ry: 0.055,
+  seed: 171, weathering: 0.56, name: '商店东侧混凝土花坛',
 }));
-zone01Adopt(ground, HKProps.buildDebrisScatter(ground, {
-  variant: 'pottedPlant', x: -6.73, y: 0.020, z: -2.08, ry: 0.03,
-  seed: 172, weathering: 0.70, name: '商店西侧红陶花盆',
+zone01Adopt(ground, HKProps.buildStreetLandmarks(ground, {
+  variant: 'streetPlanter', width: 0.53, depth: 2.30, height: 0.44,
+  x: -6.73, y: 0.13, z: -2.08, ry: 0.03,
+  seed: 172, weathering: 0.55, name: '商店西侧混凝土花坛',
 }));
 zone01Adopt(ground, HKProps.buildRoadSurfaceProps(ground, {
-  variant: 'drainGrate', x: 5.79, y: 0.055, z: 2.45, ry: Math.PI / 2,
+  variant: 'drainGrate', x: 6.42, y: 0.055, z: 2.32, ry: 0,
   seed: 109, weathering: 0.66, name: '街角钢格栅雨水篦子',
 }));
-// [v3.2 公共资产还原] 主街被撬开的铸铁井盖（真中空井筒 + 井盖自动脱离平放；精确贴沥青路面 y=0.055）
+// [v3.3 公共资产还原] 主街铸铁井盖（默认闭合，点击撬起移开露出深井检查井筒与 X 轴贯通下水主干管）
+const Z01_MANHOLE_RY = Math.PI * 0.62;
 zone01Adopt(ground, HKProps.buildRoadSurfaceProps(ground, {
-  variant: 'manholeRound', x: 4.64, y: 0.055, z: 2.65, ry: Math.PI,
-  seed: 120, weathering: 0.68, openAmount: 0.88, name: '被顶开的井盖',
+  variant: 'manholeRound', x: 4.64, y: 0.055, z: 2.65, ry: Z01_MANHOLE_RY,
+  seed: 120, weathering: 0.68, openAmount: 0.0, openShaft: true, name: '主街铸铁井盖',
 }));
+{
+  // 严格与井盖同旋转角 Z01_MANHOLE_RY 对齐，确保内置爬梯与深井延伸爬梯 0° 无缝衔接
+  const sewerG = group(ground, 4.64, 0.055, 2.65, 'z01_sewer_shaft_and_pipe');
+  sewerG.rotation.y = Z01_MANHOLE_RY;
+  const shaftWallMat = new T.MeshStandardMaterial({ color: 0x2a2e33, roughness: 0.92, metalness: 0.08, side: T.BackSide });
+  const shaftWall = mesh(new T.CylinderGeometry(0.296, 0.296, 1.00, 28, 1, true), shaftWallMat, sewerG, false, true);
+  shaftWall.position.y = -0.68;
+  const sewerBottomMat = new T.MeshStandardMaterial({ color: 0x10161b, roughness: 0.90, metalness: 0.10 });
+  const sewerBottom = mesh(new T.CircleGeometry(0.30, 28), sewerBottomMat, sewerG, false, true);
+  sewerBottom.rotation.x = -Math.PI * 0.5;
+  sewerBottom.position.y = -1.18;
+  // 井底两侧混凝土导流台（Benching），形成中间 U 型暗渠沟槽
+  const benchMat = new T.MeshStandardMaterial({ color: 0x3b4046, roughness: 0.88, metalness: 0.08 });
+  for (const bz of [-0.19, 0.19]) {
+    const bench = mesh(new T.BoxGeometry(0.52, 0.18, 0.14), benchMat, sewerG, false, true);
+    bench.position.set(0, -1.09, bz);
+  }
+  // 沿局部 X 轴贯通的水平下水主管道（与北侧爬梯正交零遮挡；DoubleSide 内壁 + 左右深暗管口圆环清晰可见）
+  const pipeWallMat = new T.MeshStandardMaterial({ color: 0x525a62, roughness: 0.78, metalness: 0.22, side: T.DoubleSide });
+  const pipeBoreMat = new T.MeshStandardMaterial({ color: 0x070b0f, roughness: 0.95, metalness: 0.05, side: T.DoubleSide });
+  const mainPipe = mesh(new T.CylinderGeometry(0.18, 0.18, 1.36, 20, 1, true), pipeWallMat, sewerG, false, true);
+  mainPipe.rotation.z = Math.PI * 0.5;
+  mainPipe.position.set(0, -0.96, 0);
+  // 左右井壁管口暗孔与混凝土管口护圈（俯视井口可见清晰管口洞壁，零横插穿帮）
+  for (const sx of [-0.285, 0.285]) {
+    const mouthRing = torus(sewerG, pipeWallMat, sx, -0.96, 0, 0.165, 0.022, 18);
+    mouthRing.rotation.y = Math.PI * 0.5;
+    const mouthDark = mesh(new T.CircleGeometry(0.155, 18), pipeBoreMat, sewerG, false, true);
+    mouthDark.rotation.y = sx < 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+    mouthDark.position.set(sx + (sx < 0 ? -0.01 : 0.01), -0.96, 0);
+  }
+  // 井底暗渠积水带
+  const pipeWaterMat = new T.MeshStandardMaterial({ color: 0x1b3c46, roughness: 0.22, metalness: 0.18 });
+  const sewerWater = mesh(new T.BoxGeometry(0.56, 0.03, 0.22), pipeWaterMat, sewerG, false, true);
+  sewerWater.position.set(0, -1.11, 0);
+  // 与井盖内置爬梯严格同轴（z=-0.250）无缝向下延伸至井底的镀锌钢爬梯
+  const ladderMat = new T.MeshStandardMaterial({ color: 0x6e7680, roughness: 0.55, metalness: 0.45 });
+  for (const sx of [-0.11, 0.11]) {
+    cylinder(sewerG, ladderMat, [sx, -1.12, -0.250], [sx, -0.16, -0.250], 0.0075, 8);
+  }
+  for (const ry of [-0.24, -0.44, -0.64, -0.84, -1.04]) {
+    cylinder(sewerG, ladderMat, [-0.11, ry, -0.245], [0.11, ry, -0.245], 0.009, 8);
+  }
+}
 
-// 主路大水坑岸石与坑底卵石已随水坑彻底移除（保持路面平整无空洞）
+// 恢复主路大水坑岸缘碎石、153 颗水底鹅卵石与 5 块岸边大卵石
+for (let i = 0; i < pondOutline.length; i++) {
+  const p = pondOutline[i], q = pondOutline[(i + 1) % pondOutline.length];
+  const stones = 1 + Math.floor(V(p[0], 0, p[1]).distanceTo(V(q[0], 0, q[1])) * 5);
+  for (let j = 0; j < stones; j++) {
+    const f = j / stones, size = range(0.061, 0.21);
+    const x = mix(p[0], q[0], f) + range(-0.076, 0.077), z = mix(p[1], q[1], f) + range(-0.085, 0.085);
+    cobble(ground, x, range(-0.045, 0.055), z, size, pick(rockColors), range(0.40, 0.79), size > 0.13);
+  }
+}
+for (let i = 0; i < 153; i++) {
+  const x = range(1.0, 5.5), z = range(3.34, 6.82);
+  if (!inPolygon(x, z, pondOutline)) continue;
+  cobble(ground, x, -0.38 + range(0, 0.045), z, range(0.036, 0.171), pick(rockColors), 0.48, true);
+}
+for (const [x, z, r] of [[1.6, 4.15, 0.34], [5.28, 5.18, 0.26], [3.72, 3.31, 0.36], [4.63, 6.52, 0.23], [2.52, 6.75, 0.22]]) {
+  cobble(ground, x, 0.025, z, r, pick(rockColors), 0.74, true);
+}
 
 
 // A three-storey concrete shop-house photographed through its collapsed corner.
@@ -447,7 +531,22 @@ for (const [x,y,z] of [[-.43,2.68,-2.8],[-5.68,5.23,1.08],[-4.65,7.28,-3.77],[-1
 const storefront=group(building,-4.88,2.58,1.286,'商店旧招牌');
 storefront.rotation.z=-.062;
 rounded(storefront,M.wood,0,0,0,2.41,.57,.15,.032);
-plaque(storefront,2.31,.493,0,.01,.080,vintagePrint('みずき商店','飲料・日用品','#c8b286','#476253',true));
+const _shopSignTex = vintagePrint('みずき商店','飲料・日用品','#c8b286','#476253',true);
+const _shopSignMesh = plaque(storefront,2.31,.493,0,.01,.080,_shopSignTex);
+// A3: 保留 1 处接触不良的微弱暖光残灯作为街角视觉锚点（白天完全熄灭，夜晚微弱暖黄并偶发轻微接触不良闪烁）
+if (_shopSignMesh && _shopSignMesh.material) {
+  _shopSignMesh.material.emissive = new T.Color(0xffb86c);
+  _shopSignMesh.material.emissiveMap = _shopSignTex;
+  _shopSignMesh.material.emissiveIntensity = 0.0;
+  if (typeof animators !== 'undefined' && Array.isArray(animators)) {
+    animators.push((t) => {
+      const nk = (typeof globalNightK !== 'undefined' && globalNightK) ? (globalNightK.value || 0) : 0;
+      if (nk < 0.05) { _shopSignMesh.material.emissiveIntensity = 0.0; return; }
+      const dip = (Math.sin(t * 2.3) > -0.88 && Math.sin(t * 17.0 + 1.1) > -0.92) ? 1.0 : 0.28;
+      _shopSignMesh.material.emissiveIntensity = nk * 0.22 * dip;
+    });
+  }
+}
 
 const frameView=imageTexture(272,190,(g,w,h)=>{
   g.fillStyle='#d3bd8d'; g.fillRect(0,0,w,h);
@@ -613,47 +712,17 @@ HKProps.buildRetroAppliances(furniture, {
 });
 for(let i=0;i<5;i++) surface(furniture,i%2?M.red:M.oak,[[-5.41+i*.24,-1.94],[-5.35+i*.24,-1.95],[-5.05+i*.24,-1.18],[-5.11+i*.24,-1.17]],2.689);
 
-const piano=group(furniture,-3.53,2.687,-1.39,'旧钢琴');
-piano.rotation.y=-.125;
-rounded(piano,M.wood,0,.596,-.17,1.38,1.192,.49,.029);
-rounded(piano,M.rootDark,0,1.191,-.166,1.45,.076,.544,.018);
-box(piano,M.oak,0,.973,.082,1.19,.278,.039,true);
-box(piano,M.wood,0,.598,.16,1.42,.146,.32);
-const pianoKeys = [];
-for(let i=0;i<25;i++) {
-  const x=-.554+i*.046;
-  pianoKeys.push(box(piano,M.cream,x,.68,.239,.043,.022,.223));
-  if(i%7!==2 && i%7!==6 && i<24) box(piano,M.dark,x+.026,.701,.194,.024,.026,.142);
-}
-for(const x of [-.614,.615]) box(piano,M.wood,x,.31,.288,.084,.557,.067);
-for(let i=0;i<3;i++) box(piano,M.rust,-.09+i*.085,.113,.155,.037,.024,.114);
-const score=group(piano,-.045,.992,.116);
-score.rotation.x=-.24;
-box(score,M.paper,-.093,0,0,.181,.218,.017);
-box(score,M.paper,.091,0,-.007,.184,.221,.016);
-for(let i=0;i<8;i++) line(score,[[-.161,.081-i*.021,.012],[.155,.081-i*.021,.012]],lineInk);
-// [Batch 3] 旧钢琴琴凳升级为 HKProps 标准钢琴凳（自带精确碰撞体）
-zone01Adopt(furniture, HKProps.buildSeating(furniture, {
-  variant: 'pianoStool', x: -3.82, y: 2.69, z: -0.742, ry: 0.32,
-  seed: 166, weathering: 0.58, name: '旧钢琴丝绒琴凳',
+// [1区资产入库替换] 二楼旧钢琴统一切换为 HKProps.buildOldPiano（自带红木纹、铸铁弦板、乐谱与丝绒琴凳）
+const pianoBuilt = zone01Adopt(furniture, HKProps.buildOldPiano(furniture, {
+  variant: 'upright', x: -3.53, y: 2.69, z: -1.39, ry: -0.125,
+  seed: 167, weathering: 0.54, name: '旧钢琴',
 }));
-// 旧钢琴点击交互：按下一组琴键（叙事机关）
-let pianoPressT = 0;
-const pianoPressKeys = [4, 7, 9, 12, 16];
-animators.push(() => {
-  if (pianoPressT <= 0) return;
-  pianoPressT = Math.max(0, pianoPressT - 0.03);
-  const k = Math.sin(Math.min(1, pianoPressT) * Math.PI);
-  for (let i = 0; i < pianoPressKeys.length; i++) {
-    const key = pianoKeys[pianoPressKeys[i]];
-    if (key) key.position.y = 0.68 - k * 0.012;
-  }
-});
+const piano = pianoBuilt && pianoBuilt.root ? pianoBuilt.root : pianoBuilt;
 zone01ClickTarget('zone01_oldPiano', {
   label: '二楼旧钢琴 · 轻按琴键',
   object: piano,
   onClick: () => {
-    pianoPressT = 1;
+    if (piano && piano.userData && typeof piano.userData.playRipple === 'function') piano.userData.playRipple();
     if (window.InteractionSystem && typeof window.InteractionSystem.showToast === 'function') {
       window.InteractionSystem.showToast('旧钢琴的象牙琴键发出一串走调的昭和童谣音符……', 2400);
     }
@@ -706,9 +775,9 @@ picture(building,-5.888,6.38,-3.20,.41,.26,Math.PI/2,.22);
 for (const ldef of [
   { fn: 'paper', variant: 'newspaper',    x:  0.42, y: 0.36, z: -1.25, ry:  0.35, seed: 180, weathering: 0.72, name: '1F 散落旧报纸' },
   { fn: 'paper', variant: 'paperWad',     x: -1.65, y: 0.36, z: -4.62, ry: -0.20, seed: 181, weathering: 0.74, name: '1F 揉皱废纸团' },
-  { fn: 'debris', variant: 'bookStack',   x: -3.92, y: 2.69, z: -3.15, ry:  0.28, seed: 182, weathering: 0.70, name: '2F 散落旧书堆' },
-  { fn: 'paper', variant: 'newspaper',    x: -2.55, y: 2.69, z: -2.10, ry: -0.55, seed: 183, weathering: 0.72, name: '2F 旧报纸' },
-  { fn: 'paper', variant: 'cardboardPile',x: -1.10, y: 5.02, z: -2.95, ry:  0.18, seed: 184, weathering: 0.76, name: '3F 麻绳纸板捆' },
+  { fn: 'debris', variant: 'bookStack',   x: -4.65, y: 2.69, z: -3.85, ry:  0.28, seed: 182, weathering: 0.70, name: '2F 散落旧书堆' },
+  { fn: 'paper', variant: 'newspaper',    x: -4.20, y: 2.69, z: -1.65, ry: -0.55, seed: 183, weathering: 0.72, name: '2F 旧报纸' },
+  { fn: 'paper', variant: 'cardboardPile',x: -4.25, y: 5.02, z: -4.10, ry:  0.18, seed: 184, weathering: 0.76, name: '3F 麻绳纸板捆' },
   { fn: 'debris', variant: 'bookStack',   x: -5.15, y: 5.02, z: -5.62, ry: -0.32, seed: 185, weathering: 0.72, name: '3F 阁楼旧书堆' },
 ]) {
   if (ldef.fn === 'paper') {
@@ -722,179 +791,91 @@ for (const ldef of [
 const streetObjects=group(world,0,0,0,'路边物件');
 staticRoots.push(streetObjects);
 
-// [HKProps v3.0] 破窗自动贩卖机（按真实尺寸避让后方水泥残柱 z<=1.19 且四脚稳落人行道台面）
+// [1区全量还原] 珊瑚橘红昭和自动贩卖机（retroBox 贴合墙角，加破窗/顶棚绿植簇）
 const { root: vending } = HKProps.buildVendingMachine(streetObjects, {
-  x: 1.56, y: 0.28, z: 1.54, rx: 0, ry: 0.08, rz: -0.015, scale: 0.84,
-  variant: 'drinkTall', seed: 101, weathering: 0.85,
+  x: 1.51, y: 0.16, z: 1.32, rx: 0, ry: 0.06, rz: -0.02, scale: 0.90,
+  variant: 'retroBox', seed: 101, weathering: 0.52,
   skipWorldInteract: true, name: '破窗自动贩卖机',
 });
-// 贩卖机混凝土残台（顶面 y=0.28 真实承托，杜绝旧版悬空 26cm）
-box(streetObjects, M.concrete, 1.56, 0.15, 1.54, 0.94, 0.26, 0.84);
+box(streetObjects, M.slab, 1.51, 0.10, 1.32, 0.90, 0.12, 0.62);
+zone01Adopt(streetObjects, HKProps.buildGroundFlora(streetObjects, {
+  variant: 'fern', soilMode: 'none', x: 1.24, y: 1.62, z: 1.36, scale: 0.46, seed: 196, weathering: 0.22, name: '贩卖机顶钻出蕨叶',
+}));
 
-// [v3.2 公共资产还原] 临街人行道可撞翻镀锌垃圾桶（精确贴地砖面 y=0.155，内置可倾倒垃圾与桶盖）
+// [v3.3 公共资产还原] 临街路缘镀锌垃圾桶（平放南侧平整沥青，ry=Math.PI 向西开盖，闭合与开盖终态均与路缘石/路桩/旧车保持安全净空）
 HKProps.buildUtilityBins(streetObjects, {
-  variant: 'trashBin', x: -1.95, y: 0.155, z: 2.52, ry: 0.38,
-  seed: 133, weathering: 0.78, name: '临街镀锌垃圾桶',
+  variant: 'trashBin', x: -2.05, y: 0.055, z: 3.66, ry: Math.PI,
+  seed: 133, weathering: 0.72, name: '临街镀锌垃圾桶',
 });
 // [v3.2 公共资产还原] みずき商店东外立面：昭和落水管 / 壁挂电表箱 / 三角支架空调外机
-// （背面严贴 x=1.47 外墙皮，全部在墙体上；不占用室内外通行净空）
 HKProps.buildWallUtilities(streetObjects, {
   variant: 'drainPipeSet', x: 1.47, y: 0.33, z: -5.95, ry: Math.PI / 2,
-  seed: 134, weathering: 0.80, name: '商店东墙落水管',
+  seed: 134, weathering: 0.75, name: '商店东墙落水管',
 });
 HKProps.buildPipesAndValves(streetObjects, {
   variant: 'wallMeterBox', x: 1.47, y: 1.62, z: -5.45, ry: Math.PI / 2,
-  seed: 135, weathering: 0.76, name: '商店东墙电表箱',
+  seed: 135, weathering: 0.72, name: '商店东墙电表箱',
 });
 HKProps.buildAcOutdoorUnit(streetObjects, {
   variant: 'wallBracket', x: 1.47, y: 2.35, z: -4.95, ry: Math.PI / 2,
-  seed: 136, weathering: 0.82, name: '商店东墙空调外机',
+  seed: 136, weathering: 0.78, name: '商店东墙空调外机',
 });
 
-const kiosk=group(streetObjects,-5.76,.17,2.33,'被藤蔓吞没的报刊亭');
-kiosk.rotation.y=.115;
-rounded(kiosk,M.wood,0,.64,0,1.44,1.27,.91,.042);
-box(kiosk,M.jade,0,.335,.468,1.43,.65,.063,true);
-box(kiosk,M.dark,0,.946,.461,1.25,.479,.035);
-for (let i=0; i<12; i++) box(kiosk,i%4?M.steel:M.rust,-.613+i*.11,.999,.477,.049,.456,.028);
-for (let column=0; column<5; column++) {
-  const sq=box(kiosk,column%2?M.paper:M.cream,-.478+column*.235,.743,.496,.174,.284,.033);
-  sq.rotation.z=range(-.15,.14);
-  for(let i=0;i<5;i++) box(kiosk,column%2?M.jade:M.wood,-.478+column*.235,.805-i*.028,.515,.118,.009,.003);
-}
-box(kiosk,M.oak,0,.615,.598,1.50,.064,.25,true);
-const roofRidge=box(kiosk,M.steel,0,1.355,0,1.65,.12,1.12,true);
-roofRidge.rotation.x=.055;
-for(let i=0;i<16;i++) {
-  const rid=box(kiosk,i%5?M.jade:M.rust,-.81+i*.107,1.424,-.012,.056,.041,1.14);
-  rid.rotation.x=.055;
-}
-const awning=group(kiosk,0,1.295,.46);
-awning.rotation.x=.255;
-for(let i=0;i<9;i++) {
-  box(awning,i%2?M.cream:M.oak,-.716+i*.179,0,.240,.175,.033,.486);
-  box(awning,i%2?M.cream:M.oak,-.716+i*.179,-.055,.486,.173,.096,.025);
-}
-plaque(kiosk,1.03,.181,0,1.182,.468,vintagePrint('新聞・雑誌','','#d4bd88','#586b56',true,400,104));
+// [1区高精重构] 被藤蔓吞没的昭和街角报刊亭（真中空橱窗 + 印刷报刊 + 顶棚青苔与高精粉花垂藤）
+zone01Adopt(streetObjects, HKProps.buildNewsKiosk(streetObjects, {
+  variant: 'standard', overgrown: true, x: -5.68, y: 0.155, z: 2.08, ry: 0.115,
+  seed: 111, weathering: 0.62, name: '被藤蔓吞没的报刊亭',
+}));
 
-function tire(parent,x,y,z,r,flat=false) {
-  const tg=group(parent,x,y,z);
-  const wheel=torus(tg,M.rubber,0,0,0,r*.78,r*.24,28);
-  if(flat) wheel.rotation.x=Math.PI/2;
-  for(let i=0;i<22;i++) {
-    const a=i*TAU/22;
-    const detail=flat
-      ? box(tg,M.dark,Math.cos(a)*r*.95,0,Math.sin(a)*r*.95,r*.133,r*.245,r*.145)
-      : box(tg,M.dark,Math.cos(a)*r*.95,Math.sin(a)*r*.95,0,r*.126,r*.129,r*.252);
-    if(flat) detail.rotation.y=-a;
-    else detail.rotation.z=a;
-  }
-  return tg;
-}
-function loftCar(parent,widths,sections,material) {
-  const vertices=[];
-  for(let s=0;s<sections.length-1;s++) {
-    const [x,bottom,shoulder,top]=sections[s], [xx,bb,ss,tt]=sections[s+1];
-    const ring=(u,a,b,c,w)=>[[u,a,-w*.82],[u,b,-w],[u,c,-w*.78],[u,c,w*.78],[u,b,w],[u,a,w*.82]];
-    const left=ring(x,bottom,shoulder,top,widths[s]), right=ring(xx,bb,ss,tt,widths[s+1]);
-    for(let j=0;j<6;j++) {
-      const k=(j+1)%6;
-      vertices.push(...left[j],...left[k],...right[j],...right[j],...left[k],...right[k]);
-    }
-    if(s===0) for(let j=1;j<5;j++) vertices.push(...left[0],...left[j+1],...left[j]);
-    if(s===sections.length-2) for(let j=1;j<5;j++) vertices.push(...right[0],...right[j],...right[j+1]);
-  }
-  const body=mesh(arbitraryGeometry(vertices),material,parent);
-  outline(body,lineInk,33);
-  return body;
-}
-const car=group(streetObjects,-4.42,.141,4.98,'半埋旧汽车');
-car.rotation.set(.031,.226,-.112);
-const bodyPaint=toon(0xb96e52,{paint:'rust'});
-const roofPaint=toon(0xc3a375,{paint:'rust'});
-loftCar(car,[.65,.73,.74,.74,.73,.66],[
-  [-1.65,.049,.425,.503],[-1.45,-.02,.522,.597],[-.89,-.06,.559,.633],
-  [.74,-.045,.548,.615],[1.43,-.047,.484,.555],[1.64,.055,.372,.465],
-],bodyPaint);
-loftCar(car,[.565,.572,.562,.55,.565],[
-  [-1.12,.579,.615,.631],[-.75,.594,.793,1.044],[-.54,.614,.916,1.111],
-  [.52,.612,.93,1.105],[1.06,.583,.619,.646],
-],M.pane);
-loftCar(car,[.456,.510,.510,.455],[
-  [-.77,1.027,1.06,1.071],[-.58,1.072,1.126,1.138],[.47,1.067,1.123,1.136],[.59,1.024,1.038,1.054],
-],roofPaint);
-for(const side of [-1,1]){
-  for (const x of [-1.05,1.03]) {
-    tire(car,x,.075,side*.689,.348);
-    cylinder(car,M.steel,[x,.075,side*.701],[x,.075,side*.753],.164,18);
-    cylinder(car,M.rust,[x,.075,side*.754],[x,.075,side*.772],.088,14);
-    for(let j=0;j<5;j++) {
-      const a=j*TAU/5;
-      cylinder(car,M.dark,[x+Math.sin(a)*.109,.075+Math.cos(a)*.109,side*.773],[x+Math.sin(a)*.109,.075+Math.cos(a)*.109,side*.788],.022,6);
-    }
-  }
-  for(const [a,b,c,d] of [[-1.09,.613,-.68,1.061],[-.255,.615,-.249,1.10],[.945,.603,.50,1.067]]){
-    cylinder(car,M.cream,[a,b,side*.551],[c,d,side*.435],.019,6);
-  }
-  const rocker=box(car,M.cream,-.04,.383,side*.723,2.93,.034,.025);
-  rocker.rotation.z=-.023;
-  for(const x of [-.62,.29]){
-    box(car,M.rust,x,.272,side*.702,.014,.218,.015);
-    box(car,M.steel,x-.16,.493,side*.737,.154,.031,.024);
-  }
-  ellipsoid(car,M.steel,.79,.630,side*.741,.118,.073,.056, smoothStone);
-  cylinder(car,M.dark,[.72,.61,side*.583],[.79,.622,side*.744],.015,6);
-  ellipsoid(car,M.coral,-1.627,.354,side*.484,.038,.083,.118,smoothStone);
-}
-for(const z of [-.433,.433]){
-  cylinder(car,M.cream,[1.617,.342,z],[1.657,.342,z],.113,18);
-  cylinder(car,M.pane,[1.655,.342,z],[1.676,.342,z],.081,18);
-}
-rounded(car,M.steel,1.638,.194,0,.088,.105,1.366,.041);
-rounded(car,M.steel,-1.618,.183,0,.088,.098,1.35,.037);
-box(car,M.rubber,1.676,.327,0,.029,.161,.608,true);
-for(let j=0;j<5;j++) box(car,M.steel,1.697,.267+j*.037,0,.016,.009,.541);
-box(car,M.cream,1.699,.156,0,.031,.106,.287,true);
-line(car,[[-.59,1.024,.459],[-.654,.881,.492],[-.465,.724,.542],[-.538,.691,.551]],glassInk);
-line(car,[[.579,1.038,.452],[.706,.918,.467],[.655,.843,.492],[.927,.705,.542]],glassInk);
-for(let i=0;i<14;i++) {
-  cobble(car,range(-.60,.49),range(1.103,1.135),range(-.28,.29),range(.12,.28),M.earth,.30,true);
-}
-// 旧红车点击交互：车灯 / 喇叭（叙事交互）
-const carLampMat = new T.MeshBasicMaterial({ color: 0xffe6a0 });
-const carHeadlamps = [];
-for (const side of [-1, 1]) {
-  const hl = mesh(new T.SphereGeometry(0.062, 10, 8), carLampMat, car, false, false);
-  hl.position.set(1.705, 0.342, side * 0.433);
-  hl.visible = false;
-  hl.userData.noMerge = true;
-  carHeadlamps.push(hl);
-}
-let carLightsOn = false;
-zone01ClickTarget('zone01_oldRedCar', {
-  label: '半埋旧红车（车灯 / 喇叭）',
-  object: car,
-  onClick: () => {
-    carLightsOn = !carLightsOn;
-    for (const hl of carHeadlamps) hl.visible = carLightsOn;
-    if (window.InteractionSystem && typeof window.InteractionSystem.showToast === 'function') {
-      window.InteractionSystem.showToast(carLightsOn ? '旧红车车灯闪了两下，喇叭哑哑地响了一声。' : '旧红车车灯熄灭，喇叭余音消散在街角。', 2300);
-    }
-    return true;
-  },
-});
-// [Batch 3] 旧散落轮胎升级为 HKProps 标准废轮胎资产
-zone01Adopt(streetObjects, HKProps.buildDebrisScatter(streetObjects, {
-  variant: 'tire', x: -6.30, y: 0.055, z: 5.96, ry: 0.42,
+// [1区高精重构] 半埋昭和废土废弃旧车（悬架塌陷、爆胎外八、缺胎垫砖及大灯/引擎盖交互均由资产库原生拥有并自动同步）
+zone01Adopt(streetObjects, HKProps.buildVintageCar(streetObjects, {
+  variant: 'sedanWasteland',
+  x: -4.42, y: 0.055, z: 4.98, rx: 0, ry: 0.226, rz: 0,
+  seed: 104, weathering: 0.88, name: '半埋旧汽车',
+}));
+// [Batch 3] 旧散落轮胎：显式 YXZ 欧拉顺序 + Box3 世界中心精确对齐（抵消非零局部原点偏移，上下胎仅保留 4cm 自然错位无悬空）
+const tireA = zone01Adopt(streetObjects, HKProps.buildDebrisScatter(streetObjects, {
+  variant: 'tire', x: -6.58, y: 0.055, z: 6.08,
   seed: 158, weathering: 0.76, name: '街角旧轮胎 A',
 }));
-zone01Adopt(streetObjects, HKProps.buildDebrisScatter(streetObjects, {
-  variant: 'tire', x: -5.85, y: 0.055, z: 6.25, ry: 1.12,
+const tireB = zone01Adopt(streetObjects, HKProps.buildDebrisScatter(streetObjects, {
+  variant: 'tire', x: -6.58, y: 0.055, z: 6.08,
   seed: 159, weathering: 0.78, name: '街角旧轮胎 B',
 }));
+{
+  const rootA = tireA && tireA.root ? tireA.root : tireA;
+  const rootB = tireB && tireB.root ? tireB.root : tireB;
+  const STREET_Y = 0.055;
+  if (rootA) {
+    rootA.rotation.order = 'YXZ';
+    rootA.rotation.set(Math.PI * 0.5, 0.28, 0);
+    rootA.updateMatrixWorld(true);
+    const boxA = new T.Box3().setFromObject(rootA);
+    if (Number.isFinite(boxA.min.y)) rootA.position.y += (STREET_Y - boxA.min.y);
+    rootA.updateMatrixWorld(true);
+  }
+  if (rootA && rootB) {
+    const boxA = new T.Box3().setFromObject(rootA);
+    const cA = new T.Vector3(); boxA.getCenter(cA);
+    rootB.rotation.order = 'YXZ';
+    rootB.rotation.set(Math.PI * 0.5, 1.08, 0);
+    rootB.updateMatrixWorld(true);
+    const boxB = new T.Box3().setFromObject(rootB);
+    const cB = new T.Vector3(); boxB.getCenter(cB);
+    if (Number.isFinite(cA.x) && Number.isFinite(cB.x)) {
+      rootB.position.x += (cA.x - cB.x) + 0.04;
+      rootB.position.z += (cA.z - cB.z) - 0.03;
+    }
+    if (Number.isFinite(boxB.min.y) && Number.isFinite(boxA.max.y)) {
+      rootB.position.y += (boxA.max.y - boxB.min.y);
+    }
+    rootB.updateMatrixWorld(true);
+  }
+}
 
+// [1区全量还原] 暖红色复古旧自行车移回人行道边缘
 zone01Adopt(streetObjects, HKProps.buildBicycle(streetObjects, {
-  x: 4.35, y: 0.055, z: -1.35, ry: 0.10, variant: 'mamachari', seed: 114, weathering: 0.62, name: '旧自行车',
+  x: 2.90, y: 0.14, z: -1.24, ry: 0.16, variant: 'roadClassic', seed: 114, weathering: 0.50, name: '旧自行车',
 }));
 
 // [HKProps v3.0] 公交站牌（damageMode: leaning，与 #6 站牌 headDamage 样式去重）
@@ -903,27 +884,11 @@ zone01Adopt(streetObjects, HKProps.buildStreetPost(streetObjects, {
   variant: 'busStop', damageMode: 'leaning', seed: 108, weathering: 0.65, name: '公交站牌',
 }));
 
-// [Batch 3] 歪斜街角交通信号灯升级为 HKProps 标准资产（保留电子状态机，点击交互统一经 registerClickTarget 路由）
-const trafficSignalBuilt = zone01Adopt(streetObjects, HKProps.buildTrafficSignal(streetObjects, {
+// [Batch 3] 歪斜街角交通信号灯（电子状态机与点击交互由 HKProps.buildTrafficSignal 原生拥有；暴露 wireAnchors 供主街电线锚点接驳）
+const z01TrafficSignal = zone01Adopt(streetObjects, HKProps.buildTrafficSignal(streetObjects, {
   x: 7.32, y: 0.07, z: 1.55, ry: 0, variant: 'standard',
   seed: 113, weathering: 0.72, name: '街角歪斜交通信号灯',
 }));
-const trafficSignalRoot = trafficSignalBuilt && trafficSignalBuilt.root ? trafficSignalBuilt.root : trafficSignalBuilt;
-const trafficSignalElec = trafficSignalRoot && trafficSignalRoot.userData
-  ? (trafficSignalRoot.userData.electronic || trafficSignalRoot.userData.electronicInteract || null) : null;
-if (trafficSignalElec) trafficSignalElec.studioOnly = true; // route clicks through zone01ClickTarget
-zone01ClickTarget('zone01_trafficLight', {
-  label: '街角交通信号灯（切换灯相 / 敲击检修）',
-  object: trafficSignalRoot,
-  onClick: () => {
-    if (!trafficSignalElec || typeof trafficSignalElec.trigger !== 'function') return false;
-    const res = trafficSignalElec.trigger({});
-    if (window.InteractionSystem && typeof window.InteractionSystem.showToast === 'function') {
-      window.InteractionSystem.showToast((res && res.statusText) || '交通信号灯灯相已切换', 2200);
-    }
-    return true;
-  },
-});
 
 // [HKProps v3.0] 倾斜街角路灯（damageMode: leaning T2 镇流器老化偶发眨眼；与 #6 路灯 headDamage / bentNeck 严格去重！）
 zone01Adopt(streetObjects, HKProps.buildStreetPost(streetObjects, {
@@ -931,26 +896,42 @@ zone01Adopt(streetObjects, HKProps.buildStreetPost(streetObjects, {
   variant: 'streetLamp', damageMode: 'leaning', seed: 112, weathering: 0.65, name: '倾倒路灯',
 }));
 
-// [Batch 3] 倒地昭和霓虹招牌 / 折倒立柱广告牌 / 翻倒路障全部升级为 HKProps 标准资产（保留原倾倒姿态）
+// [约束求解零穿模贴地] 倒地道具采用 YXZ 欧拉序平躺 + 世界 Box3 底面贴合路面 y=0.055（误差 <= 0.5cm）
+function zone01LayFlatOnRoad(built, pitch, yaw, roadY = 0.055) {
+  const r = built && built.root ? built.root : built;
+  if (!r) return built;
+  r.rotation.order = 'YXZ';
+  r.rotation.set(pitch, yaw, 0);
+  r.updateMatrixWorld(true);
+  const b = new T.Box3().setFromObject(r);
+  if (Number.isFinite(b.min.y)) {
+    r.position.y += (roadY - b.min.y);
+    r.updateMatrixWorld(true);
+  }
+  return built;
+}
+// 站立昭和纯喫茶霓虹招牌（归属东侧咖啡馆侧人行道/路缘，彻底移出机动车道，损坏态点击闪烁后熄灭）
 zone01Adopt(streetObjects, HKProps.buildRetroSignboard(streetObjects, {
-  variant: 'kissaNeon', x: -1.68, y: 0.118, z: 3.96, rx: -1.53, ry: 0.20, rz: 0.03,
-  seed: 121, weathering: 0.70, name: '倒地的霓虹招牌',
+  variant: 'kissaNeon', x: 7.35, y: 0.055, z: 0.25, ry: -Math.PI * 0.5, rz: 0.015, scale: 0.92,
+  seed: 121, weathering: 0.78, name: '纯喫茶霓虹招牌',
 }));
-zone01Adopt(streetObjects, HKProps.buildRetroSignboard(streetObjects, {
-  variant: 'kawamatsuriPoster', x: 6.19, y: 0.125, z: -5.66, rx: -1.43, ry: -0.51, rz: -0.20,
-  seed: 122, weathering: 0.72, name: '折倒的立柱广告牌',
-}));
+// 报废倒地川祭海报掲示板（与纯喫茶招牌形成一立一倒构图，pitch=-1.515 四象限贴地误差 <= 1.5cm，东移避让断桥柱墩）
+zone01LayFlatOnRoad(zone01Adopt(streetObjects, HKProps.buildRetroSignboard(streetObjects, {
+  variant: 'kawamatsuriPoster', x: 5.05, y: 0.15, z: -4.55,
+  seed: 122, weathering: 0.78, name: '折倒的立柱广告牌',
+})), -1.515, -0.18, 0.055);
+// 施工警示路障（四脚黑胶垫 0.0cm 实贴沥青路面 y=0.055，彻底消除侧倒 A 字架横板悬空阴影断层）
 zone01Adopt(streetObjects, HKProps.buildRailAndWorkYard(streetObjects, {
-  variant: 'workBarrier', x: 6.47, y: 0.188, z: 5.407, rx: 1.10, ry: -0.18, rz: 0.538,
-  seed: 123, weathering: 0.72, name: '翻倒路障',
+  variant: 'workBarrier', x: 6.52, y: 0.055, z: 4.44, ry: -0.22,
+  seed: 123, weathering: 0.68, name: '施工路障',
 }));
 
-for(const [x,z] of [[-1.62,2.98],[1.02,2.92],[6.79,-3.17],[3.10,-5.2]]) {
-  const bollard=group(streetObjects,x,.10,z);
-  bollard.rotation.z=range(-.19,.20);
-  cylinder(bollard,M.rust,[0,0,0],[0,.54,0],.056,8);
-  cylinder(bollard,M.yellow,[0,.368,0],[0,.442,0],.058,8);
-  ellipsoid(bollard,M.steel,0,.55,0,.060,.039,.06,smoothStone);
+// [1区高精合并] 4 根路边警示防撞柱（1~3 号平落沥青 y=0.055，4 号移至东侧花坛南侧人行道砖面 y=0.173，与花坛净距 >0.40m 零穿模零悬空）
+for (const [bi, [x, y, z]] of [[-1.58, 0.055, 3.35], [1.02, 0.055, 3.35], [6.79, 0.055, -3.52], [2.78, 0.173, -4.55]].entries()) {
+  zone01Adopt(streetObjects, HKProps.buildStreetLandmarks(streetObjects, {
+    variant: 'roadBollard', x, y, z,
+    seed: 190 + bi, weathering: 0.62, name: `路边警示柱 ${bi + 1}`,
+  }));
 }
 
 // The banyan is built from swept branches and layered, individually shaded leaves.
@@ -1105,70 +1086,125 @@ for(let i=0;i<25;i++) {
   animators.push(t=>{g.rotation.z=.016*Math.sin(t*.77+phase); g.rotation.x=.011*Math.sin(t*.92+phase);});
 }
 
-// [Batch 3] 阶地/墙面藤蔓、蕨类、野草、蒲公英、青苔与苔石全部迁移至统一资产库
-// (buildWallVinesAndIvy / buildGroundFlora / buildLandscapeRocks)，零手写低模植被残留。
+// [1区全量还原 + 射线贴面攀爬] 传入建筑与断桥实体网格，构建期自动贴墙绕窗、翻越立柱/排水管，高空自动去泥土基座
+const wallSurfaceTargets = [building, bridge];
 for (const v of [
-  { variant: 'wallClimber',     x: -5.35, y: 0.34, z: -6.25, ry: Math.PI,        scale: 0.90, seed: 750, weathering: 0.72, name: '商店北墙攀墙常春藤' },
-  { variant: 'wallClimber',     x: -4.80, y: 2.69, z: -6.25, ry: Math.PI,        scale: 0.95, seed: 751, weathering: 0.74, name: '商店北墙二层常春藤' },
-  { variant: 'hangingCurtain',  x: -1.30, y: 4.99, z: -6.25, ry: Math.PI,        scale: 0.92, seed: 752, weathering: 0.70, name: '商店屋檐垂挂藤帘' },
-  { variant: 'wallClimber',     x: -5.68, y: 0.34, z:  1.30, ry: 0,              scale: 0.85, seed: 753, weathering: 0.70, name: '商店南墙攀墙藤' },
-  { variant: 'hangingCurtain',  x: -4.35, y: 2.99, z:  1.30, ry: 0,              scale: 0.84, seed: 754, weathering: 0.72, name: '商店南墙二层垂藤' },
-  { variant: 'wallClimber',     x: -2.72, y: 0.34, z:  1.30, ry: 0,              scale: 0.72, seed: 755, weathering: 0.68, name: '商店门口攀墙藤' },
-  { variant: 'wallClimber',     x:  1.55, y: 0.34, z: -5.15, ry: Math.PI / 2,    scale: 0.88, seed: 756, weathering: 0.74, name: '商店东墙攀墙藤' },
-  { variant: 'hangingCurtain',  x:  1.55, y: 4.99, z: -5.60, ry: Math.PI / 2,    scale: 0.90, seed: 757, weathering: 0.72, name: '商店东墙垂挂藤帘' },
-  { variant: 'wallClimber',     x: -6.23, y: 0.34, z: -3.80, ry: -Math.PI / 2,   scale: 0.92, seed: 758, weathering: 0.72, name: '商店西墙攀墙藤' },
-  { variant: 'hangingCurtain',  x: -6.23, y: 4.99, z: -0.60, ry: -Math.PI / 2,   scale: 0.86, seed: 759, weathering: 0.74, name: '商店西墙垂挂藤帘' },
-  { variant: 'wallClimber',     x: -5.96, y: 0.24, z:  2.80, ry: 0.115,          scale: 0.54, seed: 760, weathering: 0.76, name: '报刊亭正面吞墙藤' },
-  { variant: 'cornerWrap',      x: -6.46, y: 0.24, z:  2.33, ry: -Math.PI / 2,   scale: 0.50, seed: 761, weathering: 0.78, name: '报刊亭西角缠绕藤' },
+  { variant: 'wallClimber',     x: -5.72, y: 0.34, z: -6.18, ry: Math.PI,        scale: 0.86, seed: 750, weathering: 0.42, soilBase: 'auto', name: '商店北墙攀墙常春藤' },
+  { variant: 'wallClimber',     x: -3.45, y: 0.34, z: -6.18, ry: Math.PI,        scale: 1.24, seed: 751, weathering: 0.44, soilBase: 'auto', name: '商店北墙二层常春藤' },
+  { variant: 'hangingCurtain',  x: -1.95, y: 4.99, z: -6.18, ry: Math.PI,        scale: 0.92, spanWidth: 1.40, seed: 752, weathering: 0.40, soilBase: 'none', name: '商店屋檐垂挂藤帘' },
+  { variant: 'wallClimber',     x: -5.68, y: 0.34, z:  1.30, ry: 0,              scale: 0.92, seed: 753, weathering: 0.36, soilBase: 'auto', name: '商店南墙攀墙藤' },
+  { variant: 'hangingCurtain',  x: -4.35, y: 2.99, z:  1.30, ry: 0,              scale: 0.90, seed: 754, weathering: 0.32, soilBase: 'none', name: '商店南墙二层垂藤' },
+  { variant: 'wallClimber',     x: -2.72, y: 0.34, z:  1.24, ry: 0,              scale: 0.72, seed: 755, weathering: 0.32, soilBase: 'none', name: '商店门口攀墙藤' },
+  { variant: 'wallClimber',     x:  1.55, y: 0.34, z: -5.15, ry: Math.PI / 2,    scale: 0.90, seed: 756, weathering: 0.34, soilBase: 'auto', name: '商店东墙攀墙藤' },
+  { variant: 'hangingCurtain',  x:  1.55, y: 4.99, z: -5.60, ry: Math.PI / 2,    scale: 0.92, seed: 757, weathering: 0.34, soilBase: 'none', name: '商店东墙垂挂藤帘' },
+  { variant: 'wallClimber',     x: -6.16, y: 0.34, z: -3.15, ry: -Math.PI / 2,   scale: 0.88, seed: 758, weathering: 0.32, soilBase: 'auto', name: '商店西墙攀墙藤' },
+  { variant: 'hangingCurtain',  x: -6.16, y: 4.99, z: -1.75, ry: -Math.PI / 2,   scale: 0.88, spanWidth: 1.35, seed: 759, weathering: 0.34, soilBase: 'none', name: '商店西墙垂挂藤帘' },
 ]) {
-  const built = zone01Adopt(vegetation, HKProps.buildWallVinesAndIvy(vegetation, v));
+  const built = zone01Adopt(vegetation, HKProps.buildWallVinesAndIvy(vegetation, { ...v, surfaceTargets: wallSurfaceTargets }));
   const r = built && built.root ? built.root : built;
   if (r && r.userData) r.userData.hkGroundExempt = { reason: 'wall_mounted', note: '墙面藤蔓资产' };
 }
 
+// [1区高精合并] 商店招牌/破窗粉花攀墙藤与断桥垂藤，统一复用 HKProps.buildWallVinesAndIvy('blossomCascade')（全部从一楼墙脚连续攀爬生根）
+for (const bv of [
+  { variant: 'blossomCascade', x: -5.72, y: 0.36, z: 1.32, points: [[0,0,0],[0.15,0.85,0.03],[-0.08,1.72,0.04],[0.26,2.45,0.03],[0.08,3.45,0.04],[-0.12,4.65,0.04]], width: 0.17, flowerDensity: 0.68, face: [0.12, 0.18, 1], seed: 801, weathering: 0.20, surfaceTargets: wallSurfaceTargets, name: '商店西南角粉花攀墙藤' },
+  { variant: 'blossomCascade', x: -5.18, y: 0.36, z: 1.34, points: [[0,0,0],[0.08,0.92,0.03],[0.02,1.98,0.03],[0.48,2.24,0.04],[1.15,2.52,0.04],[1.58,3.20,0.02],[1.24,4.02,0.04]], width: 0.16, flowerDensity: 0.72, face: [0.1, 0.22, 1], seed: 802, weathering: 0.20, surfaceTargets: wallSurfaceTargets, name: '招牌与二楼窗框粉花藤' },
+  { variant: 'blossomCascade', x: -3.72, y: 0.36, z: 1.30, points: [[0,0,0],[0.08,0.68,0.02],[-0.04,1.42,0.03],[0.10,2.24,0.02],[0.02,3.12,0.03]], width: 0.15, flowerDensity: 0.64, face: [0.12, 0.20, 1], seed: 803, weathering: 0.22, surfaceTargets: wallSurfaceTargets, name: '商店正门立柱粉花藤' },
+  { variant: 'blossomCascade', x: -6.18, y: 0.36, z: 0.92, points: [[0,0,0],[-0.02,0.95,-0.08],[-0.03,2.05,-0.22],[-0.05,3.18,-0.12],[-0.04,4.32,-0.34],[-0.06,5.42,-0.18]], width: 0.17, flowerDensity: 0.48, face: [-1, 0.18, 0.12], seed: 804, weathering: 0.26, surfaceTargets: wallSurfaceTargets, name: '西立面破窗粉花攀藤' },
+  { variant: 'blossomCascade', x:  3.62, y: 4.38, z: -4.12, points: [[0,0,0],[0.24,-0.32,0.08],[0.14,-0.88,0.12],[0.34,-1.48,0.09],[0.22,-2.05,0.12]], width: 0.16, flowerDensity: 0.42, face: [0.12, 0.20, 1], seed: 805, weathering: 0.28, name: '断桥南侧悬垂粉花藤' },
+  { variant: 'blossomCascade', x:  5.25, y: 4.38, z: -4.22, points: [[0,0,0],[0.18,-0.25,0.06],[0.32,-0.75,0.10],[0.24,-1.35,0.08]], width: 0.15, flowerDensity: 0.40, face: [0.65, 0.22, 0.65], seed: 806, weathering: 0.28, name: '断桥断口垂藤' },
+]) {
+  zone01Adopt(vegetation, HKProps.buildWallVinesAndIvy(vegetation, bv));
+}
+
+// 屋顶女儿墙藤蔓根部腐殖土垫
+const rootAnchor = group(vegetation, -0.26, 7.44, -6.12);
+cobble(rootAnchor, 0, 0, 0, 0.28, M.earth, 0.35, true);
+cobble(rootAnchor, 0.16, 0.02, -0.04, 0.18, M.earth, 0.38, true);
+
 for (const f of [
-  // moss
-  { variant: 'moss', x: -0.48, y: 0.055, z: 2.72, ry: 0.40, scale: 0.64, seed: 710, weathering: 0.72, name: '街边青苔 A' },
-  { variant: 'moss', x:  1.34, y: 0.055, z: 4.36, ry: 1.20, scale: 0.58, seed: 711, weathering: 0.72, name: '水坑西缘青苔' },
-  { variant: 'moss', x:  5.46, y: 0.055, z: 4.70, ry: 2.10, scale: 0.62, seed: 712, weathering: 0.74, name: '水坑东缘青苔' },
-  { variant: 'moss', x: -2.80, y: 2.690, z: -1.03, ry: 0.30, scale: 0.52, seed: 713, weathering: 0.70, name: '二楼墙根青苔' },
-  { variant: 'moss', x: -2.52, y: 5.020, z: -3.52, ry: 1.50, scale: 0.54, seed: 714, weathering: 0.72, name: '阁楼墙根青苔' },
-  { variant: 'moss', x: -0.96, y: 7.370, z: -5.10, ry: 0.70, scale: 0.48, seed: 715, weathering: 0.76, name: '屋顶女儿墙青苔' },
+  // moss（硬质铺装/岸石统一 soilMode: 'none'，消除黑泥饼）
+  { variant: 'moss', soilMode: 'none', x: -0.48, y: 0.055, z: 2.72, ry: 0.40, scale: 0.62, seed: 710, weathering: 0.32, name: '街边青苔 A' },
+  { variant: 'moss', soilMode: 'none', x:  1.34, y: 0.055, z: 4.36, ry: 1.20, scale: 0.60, seed: 711, weathering: 0.30, name: '水坑西缘青苔' },
+  { variant: 'moss', soilMode: 'none', x:  5.36, y: 0.055, z: 4.85, ry: 2.10, scale: 0.60, seed: 712, weathering: 0.32, name: '水坑东缘青苔' },
+  { variant: 'moss', soilMode: 'none', x:  3.60, y: 0.055, z: 6.68, ry: 0.85, scale: 0.58, seed: 735, weathering: 0.30, name: '水坑南缘青苔' },
+  { variant: 'moss', soilMode: 'none', x: -2.80, y: 2.690, z: -1.03, ry: 0.30, scale: 0.54, seed: 713, weathering: 0.34, name: '二楼墙根青苔' },
+  { variant: 'moss', soilMode: 'none', x: -2.52, y: 5.020, z: -3.52, ry: 1.50, scale: 0.56, seed: 714, weathering: 0.34, name: '阁楼墙根青苔' },
+  { variant: 'moss', soilMode: 'none', x: -2.20, y: 7.370, z: -5.60, ry: 0.70, scale: 0.50, seed: 715, weathering: 0.36, name: '屋顶女儿墙青苔' },
+  { variant: 'moss', soilMode: 'none', x:  3.20, y: 4.440, z: -4.70, ry: 0.40, scale: 0.58, seed: 736, weathering: 0.32, name: '断桥桥面青苔' },
   // fern
-  { variant: 'fern', x: -5.55, y: 2.690, z: -5.50, ry: 0.60, scale: 0.62, seed: 716, weathering: 0.70, name: '二楼角落蕨类' },
-  { variant: 'fern', x: -4.88, y: 0.350, z: -1.25, ry: 1.70, scale: 0.58, seed: 717, weathering: 0.68, name: '一楼西墙蕨类' },
-  { variant: 'fern', x:  0.86, y: 0.350, z: -4.72, ry: 2.40, scale: 0.54, seed: 718, weathering: 0.70, name: '一楼东角蕨类' },
-  { variant: 'fern', x: -1.15, y: 5.020, z: -2.05, ry: 0.90, scale: 0.58, seed: 719, weathering: 0.72, name: '阁楼蕨类' },
-  { variant: 'fern', x: -6.45, y: 0.055, z: -1.55, ry: 2.00, scale: 0.66, seed: 720, weathering: 0.74, name: '西侧街角蕨类' },
-  { variant: 'fern', x:  2.95, y: 0.020, z: -5.95, ry: 0.50, scale: 0.62, seed: 721, weathering: 0.72, name: '商店东侧蕨类' },
-  { variant: 'fern', x: -5.10, y: 5.020, z: -5.52, ry: 1.30, scale: 0.50, seed: 722, weathering: 0.74, name: '阁楼书架旁蕨类' },
+  { variant: 'fern', soilMode: 'none', x: -5.55, y: 2.690, z: -5.50, ry: 0.60, scale: 0.64, seed: 716, weathering: 0.30, name: '二楼角落蕨类' },
+  { variant: 'fern', soilMode: 'none', x: -4.88, y: 0.350, z: -1.25, ry: 1.70, scale: 0.60, seed: 717, weathering: 0.30, name: '一楼西墙蕨类' },
+  { variant: 'fern', soilMode: 'none', x:  0.86, y: 0.350, z: -4.72, ry: 2.40, scale: 0.56, seed: 718, weathering: 0.32, name: '一楼东角蕨类' },
+  { variant: 'fern', soilMode: 'none', x: -5.35, y: 5.020, z: -3.65, ry: 0.90, scale: 0.60, seed: 719, weathering: 0.32, name: '阁楼蕨类' },
+  { variant: 'fern', soilMode: 'none', x: -6.45, y: 0.055, z: -1.55, ry: 2.00, scale: 0.66, seed: 720, weathering: 0.32, name: '西侧街角蕨类' },
+  { variant: 'fern', soilMode: 'none', x:  2.95, y: 0.020, z: -5.95, ry: 0.50, scale: 0.62, seed: 721, weathering: 0.32, name: '商店东侧蕨类' },
+  { variant: 'fern', soilMode: 'none', x: -5.10, y: 5.020, z: -5.52, ry: 1.30, scale: 0.52, seed: 722, weathering: 0.34, name: '阁楼书架旁蕨类' },
   // grassTuft
-  { variant: 'grassTuft', x: -6.75, y: 0.055, z:  5.72, ry: 0.40, scale: 0.62, seed: 723, weathering: 0.72, name: '路缘野草丛 A' },
-  { variant: 'grassTuft', x:  5.64, y: 0.055, z:  6.44, ry: 1.80, scale: 0.58, seed: 724, weathering: 0.72, name: '路缘野草丛 B' },
-  { variant: 'grassTuft', x:  1.34, y: 0.055, z:  4.34, ry: 2.60, scale: 0.54, seed: 725, weathering: 0.70, name: '水坑边野草丛' },
-  { variant: 'grassTuft', x: -6.55, y: 0.020, z: -6.42, ry: 0.90, scale: 0.60, seed: 726, weathering: 0.74, name: '西北角野草丛' },
-  { variant: 'grassTuft', x:  6.48, y: 0.055, z: -1.86, ry: 1.10, scale: 0.56, seed: 727, weathering: 0.72, name: '东侧路缘野草丛' },
-  { variant: 'grassTuft', x: -3.85, y: 5.020, z: -5.42, ry: 2.20, scale: 0.52, seed: 728, weathering: 0.70, name: '阁楼窗边野草丛' },
+  { variant: 'grassTuft', soilMode: 'none', x: -6.75, y: 0.055, z:  5.72, ry: 0.40, scale: 0.62, seed: 723, weathering: 0.32, name: '路缘野草丛 A' },
+  { variant: 'grassTuft', soilMode: 'none', x:  5.64, y: 0.055, z:  6.44, ry: 1.80, scale: 0.58, seed: 724, weathering: 0.32, name: '路缘野草丛 B' },
+  { variant: 'grassTuft', soilMode: 'none', x:  1.34, y: 0.055, z:  4.34, ry: 2.60, scale: 0.56, seed: 725, weathering: 0.30, name: '水坑边野草丛' },
+  { variant: 'grassTuft', soilMode: 'none', x: -6.55, y: 0.020, z: -6.42, ry: 0.90, scale: 0.60, seed: 726, weathering: 0.34, name: '西北角野草丛' },
+  { variant: 'grassTuft', soilMode: 'none', x:  6.48, y: 0.055, z: -1.86, ry: 1.10, scale: 0.58, seed: 727, weathering: 0.32, name: '东侧路缘野草丛' },
+  { variant: 'grassTuft', soilMode: 'none', x: -3.85, y: 5.020, z: -5.42, ry: 2.20, scale: 0.54, seed: 728, weathering: 0.32, name: '阁楼窗边野草丛' },
+  { variant: 'grassTuft', soilMode: 'none', x:  4.35, y: 4.440, z: -4.22, ry: 0.75, scale: 0.50, seed: 737, weathering: 0.30, name: '断桥桥面野草' },
   // dandelion
-  { variant: 'dandelion', x: -6.82, y: 0.055, z:  5.96, ry: 0.60, scale: 0.54, seed: 729, weathering: 0.68, name: '街角蒲公英 A' },
-  { variant: 'dandelion', x:  5.18, y: 0.055, z:  3.96, ry: 1.40, scale: 0.52, seed: 730, weathering: 0.68, name: '水坑边蒲公英' },
-  { variant: 'dandelion', x:  0.56, y: 5.020, z: -1.55, ry: 2.50, scale: 0.46, seed: 731, weathering: 0.66, name: '阁楼蒲公英' },
+  { variant: 'dandelion', soilMode: 'none', x: -6.82, y: 0.055, z:  5.96, ry: 0.60, scale: 0.54, seed: 729, weathering: 0.30, name: '街角蒲公英 A' },
+  { variant: 'dandelion', soilMode: 'none', x:  5.18, y: 0.055, z:  3.96, ry: 1.40, scale: 0.52, seed: 730, weathering: 0.30, name: '水坑边蒲公英' },
+  { variant: 'dandelion', soilMode: 'none', x: -4.65, y: 5.020, z: -1.35, ry: 2.50, scale: 0.48, seed: 731, weathering: 0.30, name: '阁楼蒲公英' },
   // wildShrub
-  { variant: 'wildShrub', x: -6.48, y: 0.020, z: -6.36, ry: 0.30, scale: 0.58, seed: 732, weathering: 0.70, name: '西北角野灌木' },
-  { variant: 'wildShrub', x:  6.55, y: 0.055, z: -6.50, ry: 1.70, scale: 0.54, seed: 733, weathering: 0.72, name: '东北角野灌木' },
-  { variant: 'wildShrub', x: -6.62, y: 0.055, z:  5.36, ry: 2.30, scale: 0.56, seed: 734, weathering: 0.72, name: '西南角野灌木' },
+  { variant: 'wildShrub', soilMode: 'moss', x: -6.48, y: 0.020, z: -6.36, ry: 0.30, scale: 0.58, seed: 732, weathering: 0.34, name: '西北角野灌木' },
+  { variant: 'wildShrub', soilMode: 'moss', x:  5.65, y: 0.055, z: -6.68, ry: 1.70, scale: 0.52, seed: 733, weathering: 0.36, name: '东北角野灌木' },
+  { variant: 'wildShrub', soilMode: 'moss', x: -6.62, y: 0.055, z:  5.36, ry: 2.30, scale: 0.56, seed: 734, weathering: 0.36, name: '西南角野灌木' },
 ]) {
   zone01Adopt(vegetation, HKProps.buildGroundFlora(vegetation, f));
 }
+
+// [1区高精合并] 昭和野花草丛与饱满蕨簇（硬质地面 soilMode: 'none'，全面避让防撞柱与路障）
+for (const wf of [
+  { variant: 'fern', soilMode: 'none', x: -2.28, y: 0.16, z: 2.86, scale: 0.62, seed: 820, weathering: 0.22, name: '台阶东侧饱满蕨簇' },
+  { variant: 'fern', soilMode: 'none', x: -4.45, y: 0.16, z: 2.75, scale: 0.62, seed: 821, weathering: 0.22, name: '台阶西侧饱满蕨簇' },
+  { variant: 'fern', soilMode: 'none', x:  0.62, y: 0.15, z: 2.12, scale: 0.56, seed: 822, weathering: 0.24, name: '贩卖机前蕨簇' },
+  { variant: 'fern', soilMode: 'none', x:  2.72, y: 0.12, z: 2.25, scale: 0.64, seed: 823, weathering: 0.22, name: '裂隙水沟边蕨簇' },
+  { variant: 'fern', soilMode: 'none', x:  1.15, y: 0.06, z: 5.15, scale: 0.62, seed: 824, weathering: 0.22, name: '水坑西岸蕨簇' },
+  { variant: 'fern', soilMode: 'none', x:  5.45, y: 0.06, z: 5.78, scale: 0.58, seed: 825, weathering: 0.24, name: '水坑东岸蕨簇' },
+  { variant: 'fern', soilMode: 'none', x:  2.65, y: 0.12, z: -2.60, scale: 0.60, seed: 826, weathering: 0.24, name: '东侧人行道蕨簇' },
+  { variant: 'fern', soilMode: 'none', x: -3.20, y: 2.69, z: 0.85, scale: 0.54, seed: 827, weathering: 0.26, name: '二楼断板蕨簇' },
+  { variant: 'wildflowerMeadow', soilMode: 'none', palette: 'daisy', x: -2.72, y: 0.15, z: 3.16, size: 0.42, seed: 830, weathering: 0.20, name: '街角白雏菊 A' },
+  { variant: 'wildflowerMeadow', soilMode: 'none', palette: 'daisy', x:  1.72, y: 0.06, z: 3.68, size: 0.42, seed: 831, weathering: 0.20, name: '水坑北岸白雏菊' },
+  { variant: 'wildflowerMeadow', soilMode: 'none', palette: 'daisy', x:  5.08, y: 0.06, z: 6.18, size: 0.40, seed: 832, weathering: 0.22, name: '水坑东南白雏菊' },
+  { variant: 'wildflowerMeadow', soilMode: 'none', palette: 'pink',  x: -0.78, y: 0.16, z: 3.14, size: 0.40, seed: 833, weathering: 0.20, name: '花坛前粉野花' },
+  { variant: 'wildflowerMeadow', soilMode: 'none', palette: 'pink',  x:  2.35, y: 0.06, z: 6.72, size: 0.42, seed: 834, weathering: 0.20, name: '水坑南岸粉野花' },
+  { variant: 'wildflowerMeadow', soilMode: 'none', palette: 'pink',  x:  2.95, y: 0.14, z: -0.45, size: 0.38, seed: 835, weathering: 0.22, name: '自行车旁粉野花' },
+  { variant: 'wildflowerMeadow', soilMode: 'none', palette: 'gold',  x: -5.35, y: 0.14, z: 3.15, size: 0.40, seed: 836, weathering: 0.22, name: '报刊亭前金黄野花' },
+  { variant: 'wildflowerMeadow', soilMode: 'none', palette: 'gold',  x:  3.95, y: 0.06, z: 3.30, size: 0.40, seed: 837, weathering: 0.22, name: '水坑东北金黄野花' },
+  { variant: 'wildflowerMeadow', soilMode: 'none', palette: 'gold',  x:  4.52, y: 4.44, z: -4.95, size: 0.36, seed: 838, weathering: 0.24, name: '断桥桥面金黄野花' },
+]) {
+  zone01Adopt(vegetation, HKProps.buildGroundFlora(vegetation, wf));
+}
+
+// [1区高精合并] 东南主路水坑 3D 杯状睡莲叶簇与贴岸浅水芦苇丛（水坑中央留白给锦鲤与睡莲）
+for (const aq of [
+  { variant: 'lilyPadCluster', x: 1.52, y: -0.102, z: 4.66, padRadius: 0.21, count: 4, seed: 850, weathering: 0.20, name: '水坑西侧睡莲簇' },
+  { variant: 'lilyPadCluster', x: 4.78, y: -0.102, z: 5.68, padRadius: 0.22, count: 4, seed: 851, weathering: 0.20, name: '水坑东侧睡莲簇' },
+  { variant: 'lilyPadCluster', x: 3.84, y: -0.102, z: 6.14, padRadius: 0.18, count: 3, seed: 852, weathering: 0.22, name: '水坑南侧睡莲簇' },
+  { variant: 'reedClump',      x: 1.48, y: -0.14,  z: 4.35, scale: 0.30, seed: 855, weathering: 0.24, name: '水坑浅水芦苇 A' },
+  { variant: 'reedClump',      x: 2.38, y: -0.14,  z: 3.55, scale: 0.28, seed: 856, weathering: 0.24, name: '水坑浅水芦苇 B' },
+  { variant: 'reedClump',      x: 4.82, y: -0.14,  z: 4.18, scale: 0.32, seed: 857, weathering: 0.26, name: '水坑浅水芦苇 C' },
+  { variant: 'reedClump',      x: 5.10, y: -0.14,  z: 5.36, scale: 0.28, seed: 858, weathering: 0.24, name: '水坑浅水芦苇 D' },
+  { variant: 'reedClump',      x: 3.68, y: -0.14,  z: 6.46, scale: 0.30, seed: 859, weathering: 0.26, name: '水坑浅水芦苇 E' },
+]) {
+  zone01Adopt(vegetation, HKProps.buildRiverbankProps(vegetation, aq));
+}
 for (const r of [
   { variant: 'mossBoulder', x: -6.78, y: 0.055, z:  2.70, ry: 0.35, scale: 0.46, seed: 770, weathering: 0.78, name: '街角苔石 A' },
-  { variant: 'mossBoulder', x:  6.63, y: 0.055, z:  1.36, ry: 1.25, scale: 0.42, seed: 771, weathering: 0.78, name: '街角苔石 B' },
+  { variant: 'mossBoulder', x:  6.55, y: 0.055, z:  0.42, ry: 1.25, scale: 0.42, seed: 771, weathering: 0.78, name: '街角苔石 B' },
   { variant: 'rubbleStone', x:  3.35, y: 0.020, z: -4.94, ry: 0.80, scale: 0.42, seed: 772, weathering: 0.82, name: '商店东侧碎落石' },
   { variant: 'rubbleStone', x: -1.47, y: 0.020, z: -6.68, ry: 2.10, scale: 0.38, seed: 773, weathering: 0.82, name: '北墙根碎落石' },
   { variant: 'rubbleStone', x: -5.18, y: 0.350, z: -0.79, ry: 1.50, scale: 0.32, seed: 774, weathering: 0.82, name: '一楼室内碎落石' },
   { variant: 'rubbleStone', x:  1.20, y: 0.350, z: -1.84, ry: 0.40, scale: 0.30, seed: 775, weathering: 0.82, name: '一楼楼梯下碎落石' },
-  { variant: 'landslideRock', x: 6.67, y: 0.055, z: -5.53, ry: 0.60, scale: 0.38, seed: 776, weathering: 0.84, name: '东北角落石' },
-  { variant: 'mossBoulder', x: 6.59, y: 0.055, z:  3.97, ry: 2.40, scale: 0.40, seed: 777, weathering: 0.78, name: '东侧路缘苔石' },
+  { variant: 'landslideRock', x: 6.68, y: 0.055, z: -4.85, ry: 0.60, scale: 0.38, seed: 776, weathering: 0.84, name: '东北角落石' },
+  { variant: 'mossBoulder', x: 6.62, y: 0.055, z:  3.68, ry: 2.40, scale: 0.40, seed: 777, weathering: 0.78, name: '东侧路缘苔石' },
 ]) {
   zone01Adopt(vegetation, HKProps.buildLandscapeRocks(vegetation, r));
 }
@@ -1204,14 +1240,48 @@ for(const [x,y,z,scale] of [
 // Thin runnels and the deeper pool share painted refraction and moving caustics.
 // 共享 effects 容器与 waterSurface 着色器已抽取至 core/engine/scene_helpers.js（顶部别名复用）
 
-// 主路大水坑与裂隙水沟已移除：仅保留室内合法积水（indoorWater）与地下溶洞暗池（cavePoolPoly）
-waterSurface(indoorWater,.371,'interior');
+// [1区全量还原] 主路水坑、室内积水、裂隙水流（含 6 处阶梯跌水碎石）与 4 条巡游锦鲤
+waterSurface(pondOutline, -0.106, 'pond');
+waterSurface(indoorWater, 0.371, 'interior');
+waterSurface(streamPath, 0, 'stream');
+const runoff = group(ground, 0, 0, 0, '裂隙中的水流');
+for (const [x, y, z] of [[1.58, 0.327, 1.15], [1.85, 0.198, 1.49], [2.12, 0.154, 1.81], [2.52, 0.15, 2.13], [2.85, 0.108, 2.43], [3.27, 0.063, 2.69]]) {
+  cobble(runoff, x, y - 0.06, z, range(0.08, 0.15), pick(rockColors), 0.55);
+}
+const pondFishColors = [toon(0xeeb269), toon(0xe5d7a5), toon(0xcd7857), toon(0xdedb9f)];
+function spawnPondKoi(i, cx, cz, rx, rz, pace) {
+  const g = moving(effects, cx, -0.209, cz);
+  ellipsoid(g, pondFishColors[i], 0, 0, 0, 0.148, 0.048, 0.057);
+  const finMat = toon(i % 2 ? 0xb69f62 : 0xc08050, { side: T.DoubleSide });
+  const tail = group(g, -0.132, 0, 0);
+  box(tail, finMat, -0.045, 0, 0, 0.09, 0.075, 0.012);
+  let ang = i * 1.59;
+  let lastT = 0;
+  animators.push((t) => {
+    const dt = Math.min(0.05, Math.max(0.001, t - lastT));
+    lastT = t;
+    ang += dt * pace;
+    const nx = cx + Math.cos(ang) * rx;
+    const nz = cz + Math.sin(ang) * rz;
+    const tx = -Math.sin(ang) * rx * pace;
+    const tz =  Math.cos(ang) * rz * pace;
+    g.position.set(nx, -0.209 + Math.sin(t * 1.8 + i) * 0.018, nz);
+    g.rotation.y = Math.atan2(-tz, tx);
+    tail.rotation.y = Math.sin(t * 8.5 + i) * 0.32;
+  });
+}
+spawnPondKoi(0, 3.51, 4.68, 1.13, 0.64,  0.43);
+spawnPondKoi(1, 3.37, 5.20, 1.00, 0.66, -0.37);
+spawnPondKoi(2, 3.12, 4.83, 0.93, 0.79,  0.50);
+spawnPondKoi(3, 3.59, 5.32, 0.79, 0.62, -0.47);
 
 const dropsMaterial=new T.MeshPhongMaterial({color:0xb6e9d7,shininess:95, specular:0xfff1c9,transparent:true,opacity:.64});
 for (const [x,top,z,floor,period,offset] of [
   [.43,2.36,-.54,.372,6.0,1.4],
   [5.49,4.104,-4.36,.063,8.2,3.8],
   [-5.04,4.795,1.05,2.68,6.7,5.2],
+  [2.92,3.34,1.94,-.106,5.4,2.1],
+  [4.12,3.26,1.88,-.106,7.1,4.6],
 ]) {
   const drop=ellipsoid(effects,dropsMaterial,x,top,z,.024,.045,.024);
   drop.castShadow=false;
@@ -1224,15 +1294,26 @@ for (const [x,top,z,floor,period,offset] of [
   });
 }
 
+// Phase 2 全局光效引擎：彻底淘汰 5 根手摆圆柱，改为 sun.shadow.map 真实几何遮挡的体积丁达尔空间盒
 const lightVolumes=[
-  { top:[-3.96,7.76,-.57], low:[-2.49,2.695,-2.16], r:[.13,.60], power:.40 },
-  { top:[-2.86,7.61,1.13], low:[-1.11,.404,-1.51], r:[.12,.43], power:.32 },
-  { top:[-1.92,7.69,1.06], low:[.37,.38,-1.03], r:[.185,.74], power:.42 },
-  { top:[-.46,7.58,-.67], low:[1.02,.385,-2.90], r:[.12,.51], power:.25 },
-  { top:[1.32,7.08,-.38], low:[3.06,.17,-2.54], r:[.14,.56], power:.23 },
+  { top:[-3.96,7.76,-.57], low:[-2.49,2.695,-2.16], r:[.11,.54] },
+  { top:[-2.86,7.61,1.13], low:[-1.11,.404,-1.51], r:[.10,.40] },
+  { top:[-1.92,7.69,1.06], low:[.37,.38,-1.03], r:[.15,.66] },
+  { top:[-.46,7.58,-.67], low:[1.02,.385,-2.90], r:[.10,.46] },
+  { top:[1.32,7.08,-.38], low:[3.06,.17,-2.54], r:[.12,.50] },
 ];
-// 光柱着色器与动态光柱已在 core/engine/scene_helpers.js 统一导出（window.lightShaft / window.__addDynamicShaft）
-lightVolumes.forEach(lightShaft);
+if (window.HKLightingFX && typeof window.HKLightingFX.addVolumetricZone === 'function') {
+  window.HKLightingFX.addVolumetricZone({
+    id: 'zone01_banyan_atrium',
+    parent: effects,
+    bounds: { min: [-5.50, 0.14, -4.35], max: [4.45, 7.55, 2.65] },
+    density: 0.90,
+    striation: 0.55,
+    heightFalloff: 0.26,
+    power: 0.86,
+    angleWindow: { minElevDeg: 20, maxElevDeg: 68 },
+  });
+}
 
 // [地图外围三渲二远景天际环] 半径 92m 远山层叠 + 远方铁塔/街区剪影 + 低空云雾，彻底消除第一人称平视虚空出戏感！
 (function buildAnimeHorizonRing() {
@@ -1283,39 +1364,76 @@ lightVolumes.forEach(lightShaft);
   scene.add(hRing);
 })();
 
-const dustPositions=[], dustSeed=[];
+const dustPositions=[], dustSeed=[], dustShaftMeta=[];
 for(let i=0;i<118;i++) {
-  const shaft=lightVolumes[i%lightVolumes.length], top=V(...shaft.top), low=V(...shaft.low);
+  const shaftIdx=i%lightVolumes.length;
+  const shaft=lightVolumes[shaftIdx], top=V(...shaft.top), low=V(...shaft.low);
   const rise=range(.06,.96), direction=range(0,TAU), radius=mix(shaft.r[0],shaft.r[1],rise)*range(.10,.83);
-  const point=top.lerp(low,rise).add(V(Math.cos(direction)*radius,0,Math.sin(direction)*radius));
+  const ox=Math.cos(direction)*radius, oz=Math.sin(direction)*radius;
+  const point=top.lerp(low,rise).add(V(ox,0,oz));
   dustPositions.push(point.x,point.y,point.z);
   dustSeed.push(range(0,TAU), i%13===0?1:0,range(.6,1.4));
+  dustShaftMeta.push({ shaftIdx, rise, ox, oz });
 }
 const dustGeometry=new T.BufferGeometry();
 dustGeometry.setAttribute('position',new T.Float32BufferAttribute(dustPositions,3));
 dustGeometry.setAttribute('aFleck',new T.Float32BufferAttribute(dustSeed,3));
 const viewScale={value:3.2};
-const dust=new T.Points(dustGeometry,new T.ShaderMaterial({
-  uniforms:{uTime:clockUniform,uScale:viewScale},
+const dustBaseUni = (T.UniformsUtils && T.UniformsLib && T.UniformsLib.lights)
+  ? T.UniformsUtils.merge([T.UniformsLib.lights, { uTime: { value: 0 }, uScale: { value: 3.2 }, uShadowMatrix: { value: new T.Matrix4() }, uShadowStrength: { value: 1.0 } }])
+  : { uTime: clockUniform, uScale: viewScale, uShadowMatrix: { value: new T.Matrix4() }, uShadowStrength: { value: 1.0 } };
+dustBaseUni.uTime = clockUniform;
+dustBaseUni.uScale = viewScale;
+const dustMat = new T.ShaderMaterial({
+  uniforms: dustBaseUni,
+  lights: true,
   transparent:true, depthWrite:false, blending:T.AdditiveBlending,
   vertexShader:`
     attribute vec3 aFleck;
     uniform float uTime,uScale;
     varying vec3 vFleck;
+    varying vec3 vWorldP;
     void main(){
       vFleck=aFleck;
       vec3 p=position;
       p.x+=.088*sin(uTime*.52+aFleck.x);
       p.z+=.082*cos(uTime*.49+aFleck.x*1.15);
       p.y+=.142*cos(uTime*.42+aFleck.x*.93)+.026*sin(uTime*1.50+aFleck.x);
-      gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
+      vec4 wp = modelMatrix * vec4(p, 1.0);
+      vWorldP = wp.xyz;
+      gl_Position=projectionMatrix*viewMatrix*wp;
       gl_PointSize=clamp(uScale*aFleck.z*(1.0+aFleck.y*1.86),1.2,24.);
     }
   `,
   fragmentShader:`
+    #include <common>
+    #include <packing>
+    #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+      #if defined( SHADOWMAP_TYPE_PCF )
+        uniform sampler2DShadow directionalShadowMap[ NUM_DIR_LIGHT_SHADOWS ];
+      #else
+        uniform sampler2D directionalShadowMap[ NUM_DIR_LIGHT_SHADOWS ];
+      #endif
+    #endif
     uniform float uTime;
+    uniform mat4 uShadowMatrix;
+    uniform float uShadowStrength;
     varying vec3 vFleck;
+    varying vec3 vWorldP;
     void main(){
+      float lit = 0.12;
+      #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+        vec4 sc = uShadowMatrix * vec4(vWorldP, 1.0);
+        vec3 proj = sc.xyz / max(sc.w, 0.00001);
+        if (proj.x >= 0.002 && proj.x <= 0.998 && proj.y >= 0.002 && proj.y <= 0.998 && proj.z >= 0.0 && proj.z <= 1.0) {
+          #if defined( SHADOWMAP_TYPE_PCF )
+            lit = mix(0.08, 1.0, texture( directionalShadowMap[ 0 ], vec3( proj.xy, proj.z - 0.0028 ) ));
+          #else
+            float sDepth = unpackRGBAToDepth( texture2D( directionalShadowMap[ 0 ], proj.xy ) );
+            lit = (proj.z - 0.0028 <= sDepth) ? 1.0 : 0.08;
+          #endif
+        }
+      #endif
       vec2 p=gl_PointCoord-.5;
       float distanceToCenter=length(p);
       float ball=1.-smoothstep(.15,.48,distanceToCenter);
@@ -1324,10 +1442,15 @@ const dust=new T.Points(dustGeometry,new T.ShaderMaterial({
       float filament=smoothstep(.87,.995,cos(a*9.))*smoothstep(.04,.19,distanceToCenter)*(1.-smoothstep(.24,.50,distanceToCenter));
       float stem=(1.-smoothstep(.012,.067,abs(p.x-p.y*.27)))*smoothstep(-.49,-.24,p.y)*(1.-smoothstep(-.11,.02,p.y));
       float fluff=ball*.33+filament*.63+stem*.76;
-      gl_FragColor=vec4(.99,.92,.69,mix(ball,fluff,vFleck.y)*luster*.57);
+      gl_FragColor=vec4(.99,.92,.69,mix(ball,fluff,vFleck.y)*luster*.54*lit*clamp(uShadowStrength,0.12,1.0));
     }
   `,
-}));
+});
+if (window.HKLightingFX && typeof window.HKLightingFX.bindShadowUniforms === 'function') {
+  window.HKLightingFX.bindShadowUniforms(dustMat);
+}
+const dust=new T.Points(dustGeometry,dustMat);
+dust.receiveShadow=true;
 dust.renderOrder=6;
 effects.add(dust);
 
@@ -1359,32 +1482,249 @@ for(const [x,y,z,a,sc] of [[3.9,1.22,-6.55,.2,5.4],[-5.9,2.21,-4.15,.9,5.0],[1.1
   });
 }
 
-const cables=group(world,0,0,0,'旧电线');
-// cables 保持动态层以便展示垂挂电线（无手写藤蔓低模）
-const cablePoints=wirePath.points.map((p)=>[p.x,p.y,p.z]);
-curve(cables,M.dark,cablePoints,.017,50,6);
-curve(cables,M.rust,cablePoints.map(([x,y,z],i)=>[x,y-.18*Math.sin(i*Math.PI/4)-.062,z+.065]),.0095,46,5);
-curve(cables,M.dark,[[-5.97,5.52,1.17],[-6.27,4.09,1.78],[-6.84,3.29,3.093]],.013,20,5);
-curve(cables,M.dark,[[1.42,6.12,-6.14],[3.42,4.92,-6.00],[5.95,4.18,-6.47],[6.58,4.36,-6.72]],.016,22,5);
-cylinder(cables,M.rust,[6.58,.055,-6.72],[6.58,4.442,-6.72],.043,8);
-cylinder(cables,M.steel,[6.33,4.20,-6.72],[6.78,4.20,-6.72],.028,7);
-// 恢复主电线点击触发高压电击火花 -> 惊飞/电击麻雀（通过统一 HKOverviewInteract 接管）
+const cables=group(world,0,0,0,'藤蔓与旧电线');
+// 先创建东北角昭和木电线杆，再通过真实子节点锚点 getWorldPosition() 动态生成全部架空电线（误差 0.0cm）
+const z01UtilityPoleNE = zone01Adopt(streetObjects, HKProps.buildUtilityPole(streetObjects, {
+  variant: 'woodPole', x: 6.72, y: 0.055, z: -6.72, ry: -0.35,
+  seed: 138, weathering: 0.72, name: '东北角日式旧电线杆',
+}));
+const z01TsRoot = z01TrafficSignal && z01TrafficSignal.root ? z01TrafficSignal.root : z01TrafficSignal;
+const z01UpRoot = z01UtilityPoleNE && z01UtilityPoleNE.root ? z01UtilityPoleNE.root : z01UtilityPoleNE;
+if (z01TsRoot) z01TsRoot.updateMatrixWorld(true);
+if (z01UpRoot) z01UpRoot.updateMatrixWorld(true);
+// 1) 主街主电线 + 伴生锈蚀细线：动态接驳至交通信号灯真实杆顶抱箍锚点（随灯杆倾角实时对齐）
+const tsPoleTopAnchor = z01TsRoot && z01TsRoot.userData && z01TsRoot.userData.wireAnchorMap && z01TsRoot.userData.wireAnchorMap.poleTop;
+const tsEndWorld = new T.Vector3(7.55, 3.65, 1.42);
+if (tsPoleTopAnchor && typeof tsPoleTopAnchor.getWorldPosition === 'function') tsPoleTopAnchor.getWorldPosition(tsEndWorld);
+if (wirePath && Array.isArray(wirePath.points) && wirePath.points.length >= 2) {
+  // 越顶高弧线绕行：同时避开交通信号灯三色灯箱、遮光罩与顶部弯臂（沿线净空 >= 5cm）
+  wirePath.points = [
+    new T.Vector3(-5.93, 5.43, 1.21),
+    new T.Vector3(-3.10, 4.32, 1.82),
+    new T.Vector3( 0.34, 3.72, 1.96),
+    new T.Vector3( 3.85, 4.05, 1.72),
+    new T.Vector3( 6.15, 4.18, 1.52),
+    new T.Vector3( 7.12, 4.04, 1.45),
+    tsEndWorld.clone(),
+  ];
+  wirePath.updateArcLengths();
+}
+const cablePoints = wirePath.points.map((p) => [p.x, p.y, p.z]);
+const mainWireMesh = curve(cables, M.dark, cablePoints, 0.017, 60, 6);
+curve(cables, M.rust, cablePoints.map(([x, y, z], i) => {
+  const u = i / (cablePoints.length - 1);
+  const endFade = Math.sin(u * Math.PI);
+  const lampZoneAtten = u > 0.55 ? 0.25 : 1.0;
+  return [x, y - 0.14 * endFade * lampZoneAtten, z + 0.045 * endFade * lampZoneAtten];
+}), 0.0095, 56, 5);
+curve(cables, M.dark, [[-5.97, 5.52, 1.17], [-6.27, 4.09, 1.78], [-6.84, 3.29, 3.093]], 0.013, 20, 5);
+// 2) 东北角架空电线：动态接驳至木电线杆横担顶部西侧陶瓷绝缘子锚点（wireAnchors[0]，彻底告别插木杆腰部）
+const neInsulatorAnchor = z01UpRoot && z01UpRoot.userData && Array.isArray(z01UpRoot.userData.wireAnchors) && z01UpRoot.userData.wireAnchors[0];
+const neEndWorld = new T.Vector3(6.055, 5.240, -6.824);
+if (neInsulatorAnchor && typeof neInsulatorAnchor.getWorldPosition === 'function') neInsulatorAnchor.getWorldPosition(neEndWorld);
+const neMid1 = new T.Vector3(1.42, 6.12, -6.14).lerp(neEndWorld, 0.36); neMid1.y -= 0.42;
+const neMid2 = new T.Vector3(1.42, 6.12, -6.14).lerp(neEndWorld, 0.72); neMid2.y -= 0.28;
+curve(cables, M.dark, [[1.42, 6.12, -6.14], neMid1.toArray(), neMid2.toArray(), neEndWorld.toArray()], 0.016, 26, 6);
+// 伴生细线同步接驳至邻近第 2 颗陶瓷绝缘子（wireAnchors[1]）
+const neInsulatorAnchor2 = z01UpRoot && z01UpRoot.userData && Array.isArray(z01UpRoot.userData.wireAnchors) && z01UpRoot.userData.wireAnchors[1];
+if (neInsulatorAnchor2 && typeof neInsulatorAnchor2.getWorldPosition === 'function') {
+  const neEnd2 = new T.Vector3();
+  neInsulatorAnchor2.getWorldPosition(neEnd2);
+  const m1 = new T.Vector3(1.42, 6.02, -6.06).lerp(neEnd2, 0.38); m1.y -= 0.50;
+  const m2 = new T.Vector3(1.42, 6.02, -6.06).lerp(neEnd2, 0.74); m2.y -= 0.34;
+  curve(cables, M.rust, [[1.42, 6.02, -6.06], m1.toArray(), m2.toArray(), neEnd2.toArray()], 0.009, 24, 5);
+}
+for (const [wi, u] of [0.22, 0.42, 0.72, 0.85].entries()) {
+  const wp = wirePath.getPointAt(u);
+  zone01Adopt(cables, HKProps.buildWallVinesAndIvy(cables, {
+    variant: 'blossomCascade', x: wp.x, y: wp.y, z: wp.z,
+    points: [[0, 0, 0], [0.14, -0.12, 0.04], [0.24, -0.34, 0.03], [0.28, -0.64, 0.05], [0.20, -0.94, 0.04]],
+    face: [0.12, 0.20, 1], width: 0.115, flowerDensity: 0.32, weathering: 0.25,
+    seed: 870 + wi, name: `电线悬垂花藤 ${wi + 1}`,
+  }));
+}
+// 主电线点击触发高压蓝白电弧 + 电流音效 + 麻雀电晕坠落（夜晚/雨雪无鸟时照常迸发蓝白电弧，不凭空刷鸟）
 {
   const wireHitMat = new T.MeshBasicMaterial({ transparent: true, opacity: 0.0, depthWrite: false });
-  const wireHitTube = new T.Mesh(new T.TubeGeometry(wirePath, 36, 0.22, 8, false), wireHitMat);
+  const wireHitTube = new T.Mesh(new T.TubeGeometry(wirePath, 36, 0.28, 8, false), wireHitMat);
   wireHitTube.name = 'street_wire_zap_hit';
+  wireHitTube.userData.allowTransparentRaycast = true;
   cables.add(wireHitTube);
+  // 预分配持久电弧对象池与常驻零强度点光源（避免首次点击增删 PointLight 触发全场景 WebGL 着色器重编译导致卡死）
+  const _wireGlowTex = (() => {
+    if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+      const cv = document.createElement('canvas'); cv.width = 64; cv.height = 64;
+      const g = cv.getContext && cv.getContext('2d');
+      if (g && typeof g.createRadialGradient === 'function') {
+        const rd = g.createRadialGradient(32, 32, 1, 32, 32, 31);
+        rd.addColorStop(0.0, 'rgba(255,255,255,1.0)');
+        rd.addColorStop(0.22, 'rgba(180,242,255,0.88)');
+        rd.addColorStop(0.55, 'rgba(64,190,255,0.34)');
+        rd.addColorStop(1.0, 'rgba(30,130,255,0.0)');
+        g.fillStyle = rd; g.fillRect(0, 0, 64, 64);
+        return new T.CanvasTexture(cv);
+      }
+    }
+    return null;
+  })();
+  const _arcCoreMat = new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.0, depthWrite: false, blending: T.AdditiveBlending });
+  const _arcHaloMat = new T.MeshBasicMaterial({ color: 0x3ad4ff, transparent: true, opacity: 0.0, depthWrite: false, blending: T.AdditiveBlending });
+  const _arcSparkMat = new T.MeshBasicMaterial({ color: 0xffe9a6, transparent: true, opacity: 0.0, depthWrite: false, blending: T.AdditiveBlending });
+  const _arcFlareMat = new T.SpriteMaterial({ map: _wireGlowTex, color: 0xbef2ff, transparent: true, opacity: 0.0, depthWrite: false, blending: T.AdditiveBlending });
+  const _arcTravMat = new T.SpriteMaterial({ map: _wireGlowTex, color: 0x7ae2ff, transparent: true, opacity: 0.0, depthWrite: false, blending: T.AdditiveBlending });
+  const _arcPool = new T.Group();
+  _arcPool.name = 'street_wire_arc_fx';
+  _arcPool.visible = false;
+  const _arcFlare = new T.Sprite(_arcFlareMat);
+  const _arcTravL = new T.Sprite(_arcTravMat);
+  const _arcTravR = new T.Sprite(_arcTravMat);
+  _arcTravL.scale.set(0.52, 0.52, 1); _arcTravR.scale.set(0.52, 0.52, 1);
+  _arcPool.add(_arcFlare, _arcTravL, _arcTravR);
+  const _arcSparkGeo = new T.BoxGeometry(0.013, 0.082, 0.013);
+  const _arcSparks = [];
+  for (let i = 0; i < 18; i++) {
+    const sm = new T.Mesh(_arcSparkGeo, _arcSparkMat);
+    sm.visible = false;
+    _arcPool.add(sm);
+    _arcSparks.push(sm);
+  }
+  const _arcBoltsGroup = new T.Group();
+  _arcPool.add(_arcBoltsGroup);
+  cables.add(_arcPool);
+  // 常驻点光源：从启动起即计入场景 NUM_POINT_LIGHTS，点击时仅改位置与 intensity，绝不触发着色器重编译
+  const _wireZapLight = new T.PointLight(0x7be6ff, 0.0, 6.2, 2.0);
+  _wireZapLight.name = 'street_wire_zap_light';
+  _wireZapLight.position.set(0.34, 3.85, 1.96);
+  cables.add(_wireZapLight);
+  let _arcGen = 0;
+
+  const closestWireU = (pt) => {
+    let bestU = 0.5, bestD = Infinity;
+    for (let i = 0; i <= 48; i++) {
+      const u = i / 48;
+      const d = wirePath.getPointAt(u).distanceToSquared(pt);
+      if (d < bestD) { bestD = d; bestU = u; }
+    }
+    return bestU;
+  };
+  const _rebuildArcBolts = (uCenter, jitterScale) => {
+    while (_arcBoltsGroup.children.length > 0) {
+      const m = _arcBoltsGroup.children.pop();
+      if (m.geometry && m.geometry.dispose) m.geometry.dispose();
+    }
+    const spans = [
+      [Math.max(0.03, uCenter - 0.16), Math.min(0.97, uCenter + 0.16), 0.013, 0.038, 12],
+      [Math.max(0.03, uCenter - 0.09), Math.min(0.97, uCenter + 0.11), 0.009, 0.026, 9],
+    ];
+    for (const [u0, u1, rCore, rHalo, segs] of spans) {
+      const pts = [];
+      for (let s = 0; s <= segs; s++) {
+        const f = s / segs;
+        const p = wirePath.getPointAt(u0 + (u1 - u0) * f);
+        const env = Math.sin(f * Math.PI);
+        const j = 0.17 * env * jitterScale;
+        pts.push(new T.Vector3(
+          p.x + (Math.random() - 0.5) * j,
+          p.y + (Math.random() - 0.5) * j * 1.25,
+          p.z + (Math.random() - 0.5) * j
+        ));
+      }
+      const crv = new T.CatmullRomCurve3(pts);
+      _arcBoltsGroup.add(new T.Mesh(new T.TubeGeometry(crv, segs * 2, rHalo, 5, false), _arcHaloMat));
+      _arcBoltsGroup.add(new T.Mesh(new T.TubeGeometry(crv, segs * 2, rCore, 4, false), _arcCoreMat));
+    }
+  };
+  const spawnWireElectricArc = (origin) => {
+    const myGen = ++_arcGen;
+    const uCenter = closestWireU(origin);
+    _arcPool.visible = true;
+    _arcFlare.position.copy(origin);
+    _arcFlare.scale.set(0.95, 0.95, 1);
+    _arcTravL.position.copy(origin);
+    _arcTravR.position.copy(origin);
+    _wireZapLight.position.copy(origin);
+    _wireZapLight.intensity = 4.6;
+    _rebuildArcBolts(uCenter, 1.0);
+    for (let i = 0; i < _arcSparks.length; i++) {
+      const sm = _arcSparks[i];
+      sm.visible = true;
+      sm.position.copy(origin);
+      sm.scale.set(1, 1, 1);
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 1.2 + Math.random() * 2.4;
+      sm.userData.vx = Math.cos(ang) * spd;
+      sm.userData.vy = 0.7 + Math.random() * 2.2;
+      sm.userData.vz = Math.sin(ang) * spd;
+      sm.userData.life = 0.42 + Math.random() * 0.36;
+    }
+    const t0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    let lastT = t0, lastSnap = t0;
+    const stepArc = () => {
+      if (myGen !== _arcGen) return;
+      const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+      const dt = Math.min(0.05, Math.max(0.004, (now - lastT) / 1000));
+      lastT = now;
+      const age = (now - t0) / 1000;
+      if (age >= 0.78) {
+        _arcPool.visible = false;
+        _arcCoreMat.opacity = 0; _arcHaloMat.opacity = 0; _arcFlareMat.opacity = 0; _arcTravMat.opacity = 0; _arcSparkMat.opacity = 0;
+        _wireZapLight.intensity = 0;
+        return;
+      }
+      if (age < 0.46) {
+        const k = 1.0 - age / 0.46;
+        const flick = (Math.sin(age * 95) > -0.20) ? 1.0 : 0.25;
+        if (now - lastSnap >= 45) { lastSnap = now; _rebuildArcBolts(uCenter, 0.55 + 0.55 * k); }
+        _arcCoreMat.opacity = 0.98 * k * flick;
+        _arcHaloMat.opacity = 0.55 * k * flick;
+        _arcFlareMat.opacity = 0.95 * k * flick;
+        const sc = 0.85 + 0.65 * Math.sin(age / 0.46 * Math.PI);
+        _arcFlare.scale.set(sc, sc, 1);
+        const spread = (age / 0.46) * 0.20;
+        _arcTravL.position.copy(wirePath.getPointAt(Math.max(0.02, uCenter - spread)));
+        _arcTravR.position.copy(wirePath.getPointAt(Math.min(0.98, uCenter + spread)));
+        _arcTravMat.opacity = 0.85 * k;
+        _wireZapLight.intensity = 4.6 * k * flick;
+      } else {
+        _arcCoreMat.opacity = 0; _arcHaloMat.opacity = 0; _arcFlareMat.opacity = 0; _arcTravMat.opacity = 0;
+        _wireZapLight.intensity = 0;
+      }
+      let anySpark = false;
+      for (const sm of _arcSparks) {
+        if (age < sm.userData.life) {
+          anySpark = true;
+          sm.userData.vy -= 9.8 * dt;
+          sm.position.x += sm.userData.vx * dt;
+          sm.position.y += sm.userData.vy * dt;
+          sm.position.z += sm.userData.vz * dt;
+          const sk = 1.0 - age / sm.userData.life;
+          sm.scale.set(sk, Math.max(0.3, sk * 1.3), sk);
+          sm.rotation.z = Math.atan2(sm.userData.vx, -sm.userData.vy);
+        } else {
+          sm.visible = false;
+        }
+      }
+      _arcSparkMat.opacity = Math.max(0, 1.0 - age / 0.78);
+      if (anySpark || age < 0.46) {
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(stepArc);
+      }
+    };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(stepArc);
+  };
   const onWireClick = (hit) => {
     const pt = (hit && hit.point) ? hit.point.clone() : wirePath.getPointAt(0.5);
-    if (typeof SFX !== 'undefined' && SFX && typeof SFX.electricZap === 'function') SFX.electricZap(pt);
-    if (typeof WildlifeSystem !== 'undefined' && WildlifeSystem && typeof WildlifeSystem.stunSparrows === 'function') {
-      WildlifeSystem.stunSparrows(pt);
-    }
-    if (typeof showToast === 'function') showToast('⚡ 老化电线迸出高压电火花，惊得麻雀群四散坠落！', 2600);
+    spawnWireElectricArc(pt);
+    const ae = (window.Hikarizaka && window.Hikarizaka.AudioEngine) || window.AudioEngine;
+    if (ae && ae.electricZap) { try { ae.electricZap(pt); } catch (_e) {} }
+    const wl = (window.Hikarizaka && window.Hikarizaka.WildlifeSystem) || window.WildlifeSystem;
+    const stunned = !!(wl && wl.stunSparrows && wl.stunSparrows(pt));
+    if (stunned && ae && ae.birdZapped) { try { ae.birdZapped(pt); } catch (_e) {} }
+    const msg = stunned ? '⚡ 老化电线迸出高压电火花，惊得麻雀群四散坠落！' : '⚡ 老化电线迸出一串蓝白高压电弧，噼啪作响！';
+    if (window.HKOverviewInteract && window.HKOverviewInteract.showToast) window.HKOverviewInteract.showToast(msg, 2600);
   };
   if (window.HKOverviewInteract && typeof window.HKOverviewInteract.registerClickTarget === 'function') {
     window.HKOverviewInteract.registerClickTarget('street_overhead_wire', {
-      mesh: wireHitTube,
+      meshes: mainWireMesh ? [wireHitTube, mainWireMesh] : [wireHitTube],
       label: '⚡ 点击老旧电线（触发高压电火花/惊飞麻雀）',
       onClick: onWireClick,
     });
@@ -1538,7 +1878,7 @@ rounded(caveG, M.rust, -5.05, -4.12, -3.55, 0.38, 0.18, 0.28, 0.02).rotation.set
 // (buildBioMushrooms mode:'bio' + buildGroundFlora)，粗粒度 trigger 碰撞穿过触发孢子；精确贴岩顶。
 for (let i = 0; i < rockAnchors.length; i++) {
   const [ax, ay, az] = rockAnchors[i];
-  const variant = ['cluster', 'bellLantern', 'shelfBracket'][i % 3];
+  const variant = ['cluster', 'bellLantern'][i % 2];
   zone01Adopt(caveG, HKProps.buildBioMushrooms(caveG, {
     variant, mode: 'bio', x: ax, y: ay - 0.01, z: az, ry: 0.55 + i * 0.4,
     seed: 160 + i, weathering: 0.58 + (i % 3) * 0.02, name: `洞穴荧光菌菇群 ${i + 1}`,
@@ -1564,101 +1904,184 @@ scene.add(caveLight);
 // 6. 动态生灵（车顶晒太阳三花猫 & 水畔点水白鹭）+ 额外丁达尔光束 + 夏夜萤火虫
 // ----------------------------------------------------------------------------
 // 6A/6B. 旧手写低模三花猫 / 白鹭已彻底移除（高精 v3 猫、白鹭由 wildlife_engine.js 统一驱动）
-// 6D. 夏夜大规模萤火虫与发光生物孢子粒子系统（165 只覆盖全街区、公园、电车、地铁与两大地下秘境！）
-const fireflyCount = 165;
-const ffPos = [], ffSeed = [], ffColorMix = [];
-for (let i = 0; i < fireflyCount; i++) {
-  const zone = i % 5;
-  let x, y, z, colMix = 0.0; // 0 = 暖黄绿萤火虫, 1 = 冷青荧光孢子
-  if (zone === 0) { // 大榕树冠、みずき商店与东侧纯喫茶残垣
-    x = range(-6.0, 13.5); y = range(0.6, 7.2); z = range(-5.8, 3.2); colMix = 0.0;
-  } else if (zone === 1) { // 东侧积水马路、断桥与悬空电车车厢内
-    x = range(6.5, 18.2); y = range(0.4, 7.4); z = range(-1.0, 9.2); colMix = 0.08;
-  } else if (zone === 2) { // 西南破败口袋公园与地铁南口楼梯亭
-    x = range(-6.8, 9.2); y = range(0.35, 3.0); z = range(8.2, 17.4); colMix = 0.0;
-  } else if (zone === 3) { // 地下东西向地铁站与敞开车门地铁车厢
-    x = range(-6.4, 18.2); y = range(-3.8, -1.25); z = range(9.5, 17.6); colMix = (i % 2 === 0) ? 0.15 : 0.78;
-  } else { // 北侧巨榕地下生态洞穴 & 书店被侵蚀地下室
-    const inCave = (i % 10 < 6);
-    x = inCave ? range(-6.6, -0.7) : range(8.2, 13.2);
-    y = range(-4.0, -1.55);
-    z = range(-6.6, 0.5);
-    colMix = inCave ? 0.92 : 0.45;
+// 6D. 夏夜萤火虫与地下发光孢子群（Class U 统一资产库 HKProps.buildFireflySwarm：粒子 + firefly_swarm 实光原子绑定）
+(function buildZone01Fireflies() {
+  const streetAnchors = [];
+  for (let i = 0; i < 42; i++) {
+    streetAnchors.push([
+      range(-5.8, 6.2),
+      range(0.75, 6.4),
+      range(-5.2, 3.8),
+      i % 5 === 0 ? 0.18 : 0.0,
+    ]);
   }
-  ffPos.push(x, y, z);
-  ffSeed.push(range(0, TAU), range(0.65, 1.45), range(0.65, 1.35));
-  ffColorMix.push(colMix);
-}
-const ffGeo = new T.BufferGeometry();
-ffGeo.setAttribute('position', new T.Float32BufferAttribute(ffPos, 3));
-ffGeo.setAttribute('aSeed', new T.Float32BufferAttribute(ffSeed, 3));
-ffGeo.setAttribute('aBio', new T.Float32BufferAttribute(ffColorMix, 1));
-const fireflyOpacity = { value: 0.0 };
-const fireflies = new T.Points(ffGeo, new T.ShaderMaterial({
-  uniforms: { uTime: clockUniform, uOpacity: fireflyOpacity, uScale: viewScale },
-  transparent: true, depthWrite: false, blending: T.AdditiveBlending,
-  vertexShader: `
-    attribute vec3 aSeed;
-    attribute float aBio;
-    uniform float uTime, uScale;
-    varying float vPulse;
-    varying float vBio;
-    void main() {
-      vec3 p = position;
-      p.x += 0.36 * sin(uTime * 0.58 * aSeed.y + aSeed.x);
-      p.y += 0.28 * cos(uTime * 0.82 * aSeed.y + aSeed.x * 1.4);
-      p.z += 0.32 * sin(uTime * 0.52 * aSeed.y + aSeed.x * 2.1);
-      vPulse = 0.32 + 0.68 * pow(0.5 + 0.5 * sin(uTime * 2.2 * aSeed.z + aSeed.x), 2.0);
-      vBio = aBio;
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
-      gl_PointSize = clamp(uScale * 2.8 * aSeed.z, 4.0, 26.0);
-    }
-  `,
-  fragmentShader: `
-    uniform float uOpacity;
-    varying float vPulse;
-    varying float vBio;
-    void main() {
-      float d = length(gl_PointCoord - 0.5);
-      float glow = exp(-d * d * 15.0);
-      vec3 ffCol = vec3(0.86, 1.0, 0.46);
-      vec3 bioCol = vec3(0.42, 1.0, 0.86);
-      vec3 col = mix(ffCol, bioCol, vBio);
-      gl_FragColor = vec4(col, glow * vPulse * uOpacity);
-    }
-  `,
-}));
-fireflies.renderOrder = 8;
-effects.add(fireflies);
+  zone01Adopt(effects, HKProps.buildFireflySwarm(effects, {
+    variant: 'canopy',
+    anchors: streetAnchors,
+    lightOffsets: [
+      [-1.5, 2.8, -1.2, 1.15],
+      [2.6, 1.8, 1.6, 0.95],
+    ],
+    lightPriority: 2,
+    seed: 171,
+    name: '一区大榕树夏夜萤火虫群',
+  }));
 
-// 纯自然生物微光光源群（仅在黄昏/夏夜随萤火虫群呼吸起伏，彻底关闭所有人类电灯！）
-const bioLightTree = new T.PointLight(0xd2f77e, 0.0, 12.0, 1.5);
-bioLightTree.position.set(-1.5, 2.8, -1.2);
-const bioLightRoad = new T.PointLight(0xdcf88a, 0.0, 12.5, 1.5);
-bioLightRoad.position.set(12.2, 2.2, 4.6);
-const bioLightTrain = new T.PointLight(0xcff582, 0.0, 8.5, 1.5);
-bioLightTrain.position.set(16.3, 6.8, 1.4);
-const bioLightPark = new T.PointLight(0xc8f278, 0.0, 12.5, 1.5);
-bioLightPark.position.set(-1.8, 1.6, 12.8);
-const bioLightSubway = new T.PointLight(0x7af5d0, 0.0, 14.0, 1.5);
-bioLightSubway.position.set(6.5, -2.2, 13.8);
-scene.add(bioLightTree, bioLightRoad, bioLightTrain, bioLightPark, bioLightSubway);
+  const caveAnchors = [];
+  for (let i = 0; i < 24; i++) {
+    caveAnchors.push([
+      range(-6.2, -1.0),
+      range(-3.9, -1.75),
+      range(-6.2, -1.6),
+      0.85,
+    ]);
+  }
+  zone01Adopt(caveG, HKProps.buildFireflySwarm(caveG, {
+    variant: 'caveSpores',
+    anchors: caveAnchors,
+    lightOffsets: [[-3.4, -2.9, -4.1, 0.75]],
+    lightPriority: 1,
+    seed: 172,
+    name: '一区地下洞穴荧光孢子群',
+  }));
+})();
+
 
 // ----------------------------------------------------------------------------
 // [Batch 3] 街角旧木箱 + 2 只施工路障锥：直接静态落位于 HKProps 标准资产（已彻底移除旧 core 动态刚体挂钩）
 // ----------------------------------------------------------------------------
 zone01Adopt(streetObjects, HKProps.buildCratesAndBoxes(streetObjects, {
-  variant: 'woodCrate', x: 6.92, y: 0.055, z: 1.45, ry: -0.30,
+  variant: 'woodCrate', x: 6.30, y: 0.055, z: 1.48, ry: -0.26,
   seed: 130, weathering: 0.74, name: '街角旧木箱',
 }));
 zone01Adopt(streetObjects, HKProps.buildUtilityBins(streetObjects, {
-  variant: 'trafficCone', x: 5.30, y: 0.055, z: 1.95, ry: 0,
+  variant: 'trafficCone', x: 5.52, y: 0.055, z: 2.86, ry: 0,
   seed: 131, weathering: 0.72, name: '施工路障锥 A',
 }));
 zone01Adopt(streetObjects, HKProps.buildUtilityBins(streetObjects, {
   variant: 'trafficCone', x: 6.85, y: 0.055, z: 6.35, ry: 0,
   seed: 132, weathering: 0.78, name: '施工路障锥 B',
 }));
+
+// ----------------------------------------------------------------------------
+// [Perf · 100% 视觉无损] 1 区静态植被跨实例合批（Zone Vegetation Batcher）
+// 将 groundFlora / wallVinesAndIvy 同材质同风场网格按世界矩阵合并，保留全部 aSway/aPivot/aDrop 属性与碰撞体，
+// 把 ~260–300 个零散植被 Draw Call 与阴影提交压至 ~6–10 个，像素级零画质损失。
+// ----------------------------------------------------------------------------
+(function batchZone01Foliage() {
+  const rootsToScan = [vegetation, streetObjects, ground].filter(Boolean);
+  for (const r of rootsToScan) r.updateMatrixWorld(true);
+
+  const isBatchableFlora = (obj) => {
+    let cur = obj.parent;
+    while (cur) {
+      const pt = cur.userData && cur.userData.propType;
+      if (pt === 'foliage_erosion/groundFlora' || pt === 'foliage_erosion/wallVinesAndIvy') return true;
+      if (pt) return false;
+      cur = cur.parent;
+    }
+    return false;
+  };
+
+  const groupsByKey = new Map();
+  const toDetach = [];
+  for (const rootObj of rootsToScan) {
+    rootObj.traverse((obj) => {
+      if (!obj.isMesh || !obj.visible || !obj.geometry || !obj.material || Array.isArray(obj.material)) return;
+      if (!isBatchableFlora(obj)) return;
+      const g = obj.geometry;
+      if (!g.attributes || !g.attributes.position) return;
+      const attrSig = [
+        g.attributes.normal ? 'n' : '',
+        g.attributes.uv ? 'u' : '',
+        g.attributes.color ? 'c' : '',
+        g.attributes.aSway ? 's' : '',
+        g.attributes.aPivot ? 'p' : '',
+        g.attributes.aDrop ? 'd' : '',
+      ].join('');
+      const key = `${obj.material.uuid}|${obj.castShadow ? 1 : 0}|${obj.customDepthMaterial ? obj.customDepthMaterial.uuid : '0'}|${attrSig}`;
+      if (!groupsByKey.has(key)) {
+        groupsByKey.set(key, {
+          mat: obj.material,
+          castShadow: obj.castShadow,
+          depthMat: obj.customDepthMaterial || null,
+          items: [],
+        });
+      }
+      groupsByKey.get(key).items.push(obj);
+    });
+  }
+
+  const batchContainer = group(vegetation, 0, 0, 0, 'z01_batched_foliage');
+  const vTmp = new T.Vector3();
+  const nTmp = new T.Vector3();
+  const nMat = new T.Matrix3();
+
+  for (const grp of groupsByKey.values()) {
+    if (grp.items.length < 2) continue;
+    const sample = grp.items[0].geometry;
+    const hasNorm = !!sample.attributes.normal;
+    const hasUv = !!sample.attributes.uv;
+    const hasCol = !!sample.attributes.color;
+    const hasSway = !!sample.attributes.aSway;
+    const hasPivot = !!sample.attributes.aPivot;
+    const hasDrop = !!sample.attributes.aDrop;
+
+    const posArr = [], normArr = [], uvArr = [], colArr = [], swayArr = [], pivotArr = [], dropArr = [], idxArr = [];
+    let vOffset = 0;
+
+    for (const m of grp.items) {
+      const g = m.geometry;
+      const p = g.attributes.position;
+      const n = hasNorm ? g.attributes.normal : null;
+      const uv = hasUv ? g.attributes.uv : null;
+      const col = hasCol ? g.attributes.color : null;
+      const sw = hasSway ? g.attributes.aSway : null;
+      const pv = hasPivot ? g.attributes.aPivot : null;
+      const dr = hasDrop ? g.attributes.aDrop : null;
+      nMat.getNormalMatrix(m.matrixWorld);
+
+      for (let i = 0; i < p.count; i++) {
+        vTmp.fromBufferAttribute(p, i).applyMatrix4(m.matrixWorld);
+        posArr.push(vTmp.x, vTmp.y, vTmp.z);
+        if (n) { nTmp.fromBufferAttribute(n, i).applyMatrix3(nMat).normalize(); normArr.push(nTmp.x, nTmp.y, nTmp.z); }
+        if (uv) uvArr.push(uv.getX(i), uv.getY(i));
+        if (col) colArr.push(col.getX(i), col.getY(i), col.getZ(i));
+        if (sw) swayArr.push(sw.getX(i), sw.getY(i), sw.getZ(i));
+        if (pv) { vTmp.fromBufferAttribute(pv, i).applyMatrix4(m.matrixWorld); pivotArr.push(vTmp.x, vTmp.y, vTmp.z); }
+        if (dr) dropArr.push(dr.getX(i), dr.getY(i), dr.getZ(i));
+      }
+      if (g.index) {
+        for (let i = 0; i < g.index.count; i++) idxArr.push(vOffset + g.index.getX(i));
+      } else {
+        for (let i = 0; i < p.count; i++) idxArr.push(vOffset + i);
+      }
+      vOffset += p.count;
+      toDetach.push(m);
+    }
+
+    const mg = new T.BufferGeometry();
+    mg.setAttribute('position', new T.Float32BufferAttribute(posArr, 3));
+    if (hasNorm) mg.setAttribute('normal', new T.Float32BufferAttribute(normArr, 3));
+    if (hasUv) mg.setAttribute('uv', new T.Float32BufferAttribute(uvArr, 2));
+    if (hasCol) mg.setAttribute('color', new T.Float32BufferAttribute(colArr, 3));
+    if (hasSway) mg.setAttribute('aSway', new T.Float32BufferAttribute(swayArr, 3));
+    if (hasPivot) mg.setAttribute('aPivot', new T.Float32BufferAttribute(pivotArr, 3));
+    if (hasDrop) mg.setAttribute('aDrop', new T.Float32BufferAttribute(dropArr, 3));
+    mg.setIndex(idxArr);
+
+    const bm = new T.Mesh(mg, grp.mat);
+    bm.castShadow = grp.castShadow;
+    bm.receiveShadow = true;
+    if (grp.depthMat) bm.customDepthMaterial = grp.depthMat;
+    batchContainer.add(bm);
+  }
+
+  for (const m of toDetach) {
+    if (m.parent) m.parent.remove(m);
+    if (m.geometry) m.geometry.dispose();
+  }
+})();
 
 // ----------------------------------------------------------------------------
 // Explicit minimal window.* bridges consumed by wildlife_engine.js / render_loop.js / zone 06

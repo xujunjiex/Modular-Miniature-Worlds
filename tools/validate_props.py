@@ -90,6 +90,31 @@ def lint_js_lines(rel_label: str, lines: list) -> list:
                     violations.append(
                         f"{rel_label}:{lineno} 带参构造 Raycaster '{rvar}' 未设置 {rvar}.camera -> 命中 Sprite 时 Three.js 会抛空指针崩溃，请紧接赋值 `{rvar}.camera = fpCamera`"
                     )
+        if rel_label.startswith("zones/"):
+            if re.search(r"\.studioOnly\s*=\s*true\b", line):
+                violations.append(
+                    f"{rel_label}:{lineno} 禁止在分区 layout.js 中用 .studioOnly = true 屏蔽资产库内置交互并私写 ClickTarget -> 请删除分区劫持，统一由 core/props/*.js 的 HKP.attachElectronicFX / root.userData.interactables 同步驱动 Prop Studio 与主世界"
+                )
+            if re.search(r"\.userData\.headlamps\b", line):
+                violations.append(
+                    f"{rel_label}:{lineno} 禁止在分区 layout.js 中直接读取 .userData.headlamps 私写车灯交互 -> 请在 core/props/vehicles_mobility.js 内通过 HKP.attachElectronicFX 绑定交互"
+                )
+        if rel_label.startswith("core/props/"):
+            if re.search(r"\b(?:carHaloMat|haloMat)\s*=\s*new\s+(?:T|THREE)\.MeshBasicMaterial\b", line):
+                violations.append(
+                    f"{rel_label}:{lineno} 禁止用 MeshBasicMaterial 手写半透明球形假光晕 -> 请改用 HKP.attachSpecSpotLight() 统一受控定向聚光灯 + MeshStandardMaterial 内透自发光（05_SPECIAL_LIGHTING_SPEC.md）"
+                )
+            sm = re.search(r"new\s+(?:T|THREE)\.SpotLight\s*\(([^)\n]+)\)", line)
+            if sm:
+                sargs = [a.strip() for a in sm.group(1).split(",")]
+                if len(sargs) >= 5:
+                    try:
+                        if float(sargs[4]) < 0.80:
+                            violations.append(
+                                f"{rel_label}:{lineno} SpotLight 羽化参数 penumbra={sargs[4]} < 0.80 -> 请使用 HKP.attachSpecSpotLight() 且保持 penumbra >= 0.85（05_SPECIAL_LIGHTING_SPEC.md）"
+                            )
+                    except ValueError:
+                        pass
     full_txt = "\n".join(lines)
     if "getWorldColliderBoxes" in full_txt and re.search(r"\.box\.(?:min|max)\b", full_txt):
         violations.append(

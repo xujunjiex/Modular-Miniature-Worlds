@@ -655,7 +655,7 @@ var __cat_exports = (function (ctx, scene, EnvState, animators, StudioVFX, showT
       const shelterFloorY = 0.34;
       // [v71] 高处跳跃休息点（车顶、滑梯顶台、公园长椅、书店木箱/吧台边）
       const PERCHES = isCalico ? [
-        { name: '旧红车车顶',   launch: [-2.75,  5.30], land: [-4.38,  4.98], y: 1.38 },
+        { name: '旧红车车顶',   launch: [-3.85,  6.35], land: [-4.38,  4.98], y: 1.38 },
         { name: '公园滑梯顶台', launch: [-6.15, 12.60], land: [-5.30, 12.60], y: 1.54 },
         { name: '公园木长椅',   launch: [ 1.20, 11.42], land: [ 1.20, 10.60], y: 0.50 },
       ] : [
@@ -721,39 +721,69 @@ var __cat_exports = (function (ctx, scene, EnvState, animators, StudioVFX, showT
           }
         }
       } else if (effectiveAct === 'cat_prowl_walk') {
-        // 避雨两段式进屋：先经门口再进干燥室内，防止被外墙挡住
-        const needDoorFirst = isBadWeather && st.z > 0.85 && Math.hypot(st.x - shelterDoor[0], st.z - shelterDoor[1]) > 0.55;
-        const tgtX = isBadWeather ? (needDoorFirst ? shelterDoor[0] : shelterSpot[0])
+        // 避雨/避雪两段式进屋：仅在未触发 shelterAbort 时生效，避免遇阻后无限原地打转
+        const seekShelter = isBadWeather && !atShelter && st.shelterAbort <= 0;
+        const needDoorFirst = seekShelter && st.z > 0.85 && Math.hypot(st.x - shelterDoor[0], st.z - shelterDoor[1]) > 0.55;
+        const tgtX = seekShelter ? (needDoorFirst ? shelterDoor[0] : shelterSpot[0])
                    : (st.perchMode === 'approach' && st.perchObj ? st.perchObj.launch[0] : st.tx);
-        const tgtZ = isBadWeather ? (needDoorFirst ? shelterDoor[1] : shelterSpot[1])
+        const tgtZ = seekShelter ? (needDoorFirst ? shelterDoor[1] : shelterSpot[1])
                    : (st.perchMode === 'approach' && st.perchObj ? st.perchObj.launch[1] : st.tz);
         const dx = tgtX - st.x, dz = tgtZ - st.z, dist = Math.hypot(dx, dz);
         st.repickCd = Math.max(0, (st.repickCd || 0) - dt);
+        if (st._progX === undefined) { st._progX = st.x; st._progZ = st.z; st._progT = 0; st._yawAccum = 0; st._blockedT = 0; }
         if (st.perchMode === 'approach' && st.perchObj && dist < 0.32) {
           // 抵达起跳点 -> 抛物线起跳上车顶/滑梯/长椅/木箱！
           st.perchMode = 'jump_up'; st.jumpT = 0;
           st.jumpFrom = [st.x, st.gy || groundYAt(st.x, st.z), st.z];
           st.jumpTo   = [st.perchObj.land[0], st.perchObj.y, st.perchObj.land[1]];
-        } else if (!isBadWeather && st.perchMode === 'ground' && (dist < 0.22 || (st.repickCd <= 0 && isPointOccupied(st.tx, st.tz, agent, 0.30)))) {
+          st._progT = 0; st._yawAccum = 0; st._blockedT = 0;
+        } else if (!seekShelter && st.perchMode === 'ground' && (dist < 0.22 || (st.repickCd <= 0 && isPointOccupied(st.tx, st.tz, agent, 0.30)))) {
           const nxt = pickRoamPoint(agent, terr);
           if (nxt) { st.tx = nxt.x; st.tz = nxt.z; st.repickCd = 1.1; }
+          st._progX = st.x; st._progZ = st.z; st._progT = 0; st._yawAccum = 0; st._blockedT = 0;
         } else if (dist >= 0.16) {
-          const spdMul = isBadWeather ? 1.32 : (isNightNow ? 1.18 : 0.94);
+          const spdMul = seekShelter ? 1.32 : (isNightNow ? 1.18 : 0.94);
+          const prevYaw = st.yaw;
           // 进室内避雨时允许穿过门洞并平滑进入室内地板
-          if (isBadWeather && !needDoorFirst) {
+          if (seekShelter && !needDoorFirst) {
             const step = Math.min(dist, dt * 0.88 * pace * spdMul);
             st.x += (dx / dist) * step; st.z += (dz / dist) * step;
             agent.x = st.x; agent.z = st.z;
             st.yaw = HK.Face.turnYaw(st.yaw, HK.Face.yawForDir(dx, dz, 'x'), 10, dt);
+            st._blockedT = 0;
           } else {
             agent.x = st.x; agent.z = st.z;
             const res = steerAndResolveMove(agent, tgtX, tgtZ, dt * 0.84 * pace * spdMul, dt);
             st.x = res.x; st.z = res.z;
             st.yaw = HK.Face.turnYaw(st.yaw, HK.Face.yawForDir(Math.sin(res.yaw), Math.cos(res.yaw), 'x'), 10, dt);
-            if (!isBadWeather && res.blocked) {
+            const dYaw = Math.abs(Math.atan2(Math.sin(st.yaw - prevYaw), Math.cos(st.yaw - prevYaw)));
+            st._yawAccum += dYaw;
+            st._progT += dt;
+            if (res.blocked) st._blockedT += dt;
+            else st._blockedT = Math.max(0, st._blockedT - dt * 0.5);
+
+            // 原地打转/卡死看门狗：净位移过小且持续受阻或高频原地摆头时立刻脱困
+            const netMoved = Math.hypot(st.x - st._progX, st.z - st._progZ);
+            const isSpinning = (st._progT >= 1.6 && netMoved < 0.24 && st._yawAccum > 2.2)
+                            || (st._blockedT >= 0.85)
+                            || (st._progT >= 2.6 && netMoved < 0.20);
+            if (isSpinning) {
+              if (seekShelter) {
+                // 避雨/避雪路线被车头或垃圾桶堵死：放弃直线硬冲，暂缓避雨并选空旷点坐下或绕行
+                st.shelterAbort = 16.0;
+              }
               if (st.perchMode === 'approach') { st.perchMode = 'ground'; st.perchObj = null; st.perchCd = 6.0; }
-              const nxt = pickRoamPoint(agent, terr);
-              if (nxt) { st.tx = nxt.x; st.tz = nxt.z; st.repickCd = 1.1; }
+              let picked = null;
+              for (let tries = 0; tries < 6; tries++) {
+                const cand = pickRoamPoint(agent, terr);
+                if (cand && Math.hypot(cand.x - st.x, cand.z - st.z) > 1.1) { picked = cand; break; }
+              }
+              if (picked) { st.tx = picked.x; st.tz = picked.z; }
+              else { st.action = 'cat_sit_watch'; st.timer = 4.5; }
+              st.repickCd = 1.2;
+              st._progX = st.x; st._progZ = st.z; st._progT = 0; st._yawAccum = 0; st._blockedT = 0;
+            } else if (st._progT >= 2.2) {
+              st._progX = st.x; st._progZ = st.z; st._progT = 0; st._yawAccum = 0;
             }
           }
         }

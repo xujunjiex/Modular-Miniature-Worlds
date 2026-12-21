@@ -3462,7 +3462,7 @@
       const g = gate === undefined ? 1 : gate;
       st.k = mix(st.k, want ? 1 : 0, Math.min(1, dt * (want ? outRate : inRate) * g));
       st.returning = !want && st.k > 0.02;
-      if (st.k > 0.94) st.hidden = true; else if (st.k < 0.10) st.hidden = false;
+      if (st.k > 0.94) st.hidden = true; else if (st.k < 0.92) st.hidden = false;
       return st.k;
     };
     st.offset = (k) => [dx * k, dy * (0.6 * k + 0.4 * Math.sin(k * Math.PI * 0.5)), dz * k];

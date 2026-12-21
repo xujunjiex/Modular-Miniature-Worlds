@@ -376,9 +376,131 @@ function auditZone05() {
   return violations.length;
 }
 
-const totalFail = auditZone05();
+function auditZone01() {
+  const layoutPath = path.join(ROOT, 'zones/01_core_street/layout.js');
+  const src = fs.readFileSync(layoutPath, 'utf8');
+
+  // Lightweight static extractor for Zone-01 HKProps placements (solid man-made props + ground flora)
+  const solids = [];
+  const floras = [];
+
+  const extractField = (block, key) => {
+    const m = block.match(new RegExp(`\\b${key}\\s*:\\s*([-+]?\\d*\\.?\\d+)`));
+    return m ? parseFloat(m[1]) : null;
+  };
+  const extractStr = (block, key) => {
+    const m = block.match(new RegExp(`\\b${key}\\s*:\\s*['"\`]([^'"\`]+)['"\`]`));
+    return m ? m[1] : '';
+  };
+
+  // 1) Single HKProps.build*(parent, { ... }) calls
+  const callRe = /HKProps\.(build[A-Za-z0-9_]+)\s*\([^,{]+,\s*\{([\s\S]*?)\}\s*\)/g;
+  const SOLID_FOOTPRINT = {
+    streetPlanter: { isBox: true, defaultW: 1.62, defaultD: 0.52 },
+    roadBollard:   { r: 0.14 },
+    trashBin:      { r: 0.26 },
+    kissaNeon:     { isBox: true, defaultW: 1.15, defaultD: 0.78 },
+    workBarrier:   { isBox: true, defaultW: 0.92, defaultD: 0.42 },
+    drainGrate:    { isBox: true, defaultW: 0.56, defaultD: 0.34 },
+    manholeRound:  { r: 0.36 },
+    vendingMachine:{ isBox: true, defaultW: 0.92, defaultD: 0.64 },
+    newsKiosk:     { isBox: true, defaultW: 1.56, defaultD: 1.10 },
+    vintageCar:    { isBox: true, defaultW: 3.40, defaultD: 1.48 },
+  };
+  const Z1_FLORA_R = { fern: 0.24, wildflowerMeadow: 0.22, grassTuft: 0.20, dandelion: 0.18, wildShrub: 0.32 };
+
+  let m;
+  while ((m = callRe.exec(src)) !== null) {
+    const fn = m[1];
+    const body = m[2];
+    const x = extractField(body, 'x');
+    const z = extractField(body, 'z');
+    if (x === null || z === null) continue;
+    const y = extractField(body, 'y') ?? 0;
+    const variant = extractStr(body, 'variant') || (fn === 'buildNewsKiosk' ? 'newsKiosk' : fn === 'buildVintageCar' ? 'vintageCar' : '');
+    const name = extractStr(body, 'name') || `${fn}:${variant}`;
+    const fp = SOLID_FOOTPRINT[variant];
+    if (fp) {
+      if (fp.isBox) {
+        const w = extractField(body, 'width') ?? fp.defaultW;
+        const d = extractField(body, 'depth') ?? fp.defaultD;
+        solids.push({ kind: variant, name, x, y, z, rx: w * 0.5, rz: d * 0.5, isBox: true });
+      } else {
+        solids.push({ kind: variant, name, x, y, z, r: fp.r, isBox: false });
+      }
+    }
+  }
+
+  // 2) Loop-placed roadBollards: for (const [bi, [x, z]] of [[...], ...].entries())
+  const bollardLoop = src.match(/for\s*\(const\s*\[bi,\s*\[x,\s*z\]\]\s*of\s*\[([\s\S]*?)\]\.entries\(\)\)/);
+  if (bollardLoop) {
+    const pairRe = /\[\s*([-+]?\d*\.?\d+)\s*,\s*([-+]?\d*\.?\d+)\s*\]/g;
+    let pm, idx = 1;
+    while ((pm = pairRe.exec(bollardLoop[1])) !== null) {
+      solids.push({ kind: 'roadBollard', name: `路边警示柱 ${idx++}`, x: parseFloat(pm[1]), y: 0.10, z: parseFloat(pm[2]), r: 0.14, isBox: false });
+    }
+  }
+
+  // 3) Loop-placed groundFlora entries (fern / wildflowerMeadow / grassTuft / dandelion / wildShrub)
+  const floraObjRe = /\{\s*variant\s*:\s*'(fern|wildflowerMeadow|grassTuft|dandelion|wildShrub)'[^}]+\}/g;
+  while ((m = floraObjRe.exec(src)) !== null) {
+    const body = m[0];
+    const kind = m[1];
+    const x = extractField(body, 'x');
+    const z = extractField(body, 'z');
+    if (x === null || z === null) continue;
+    const y = extractField(body, 'y') ?? 0;
+    const scale = extractField(body, 'scale') ?? 0.6;
+    const name = extractStr(body, 'name') || kind;
+    floras.push({ kind, name, x, y, z, r: (Z1_FLORA_R[kind] || 0.22) * scale });
+  }
+
+  const violations = [];
+  const boxDist = (a, b) => {
+    const ax = a.isBox ? a.rx : a.r, az = a.isBox ? a.rz : a.r;
+    const bx = b.isBox ? b.rx : b.r, bz = b.isBox ? b.rz : b.r;
+    const ox = (ax + bx) - Math.abs(a.x - b.x);
+    const oz = (az + bz) - Math.abs(a.z - b.z);
+    return (ox > 0 && oz > 0) ? Math.min(ox, oz) : 0;
+  };
+
+  // Solid × Solid check
+  for (let i = 0; i < solids.length; i++) {
+    for (let j = i + 1; j < solids.length; j++) {
+      const a = solids[i], b = solids[j];
+      if (Math.abs(a.y - b.y) > 1.2) continue;
+      const pen = boxDist(a, b);
+      if (pen > 0.05) {
+        violations.push(
+          `[Z01-SOLID-CLIP] "${a.name}" @(${a.x.toFixed(2)},${a.z.toFixed(2)}) overlaps "${b.name}" @(${b.x.toFixed(2)},${b.z.toFixed(2)}) by ${(pen * 100).toFixed(1)}cm`
+        );
+      }
+    }
+  }
+
+  // Solid × Flora root check (exclude planter-internal flora; check bollards, signs, trashBin, workBarrier)
+  const CHECK_FLORA_SOLIDS = new Set(['roadBollard', 'trashBin', 'kissaNeon', 'workBarrier']);
+  for (const s of solids) {
+    if (!CHECK_FLORA_SOLIDS.has(s.kind)) continue;
+    for (const f of floras) {
+      if (Math.abs(s.y - f.y) > 0.8) continue;
+      const pen = boxDist(s, { x: f.x, z: f.z, r: f.r, isBox: false });
+      if (pen > 0.04) {
+        violations.push(
+          `[Z01-FLORA-CLIP] "${s.name}" @(${s.x.toFixed(2)},${s.z.toFixed(2)}) overlaps "${f.name}" @(${f.x.toFixed(2)},${f.z.toFixed(2)}) by ${(pen * 100).toFixed(1)}cm`
+        );
+      }
+    }
+  }
+
+  console.log(`[SpatialClearance 01_core_street] solids=${solids.length}, floras=${floras.length}, violations=${violations.length}`);
+  for (const v of violations) console.error('  [FAIL]', v);
+  return violations.length;
+}
+
+const totalFail = auditZone05() + auditZone01();
 if (totalFail > 0) {
   console.error(`\n[ZONE SPATIAL CLEARANCE GATE FAILED] ${totalFail} overlap(s) detected. Relocate the prop OR move/exclude the colliding flora/stepping-stone before committing!`);
   process.exit(1);
 }
-console.log('[ZONE SPATIAL CLEARANCE GATE PASS] 05_west_shrine: 0 flora/stepping-stone/prop overlaps.');
+console.log('[ZONE SPATIAL CLEARANCE GATE PASS] 01_core_street & 05_west_shrine: 0 flora/stepping-stone/prop overlaps.');

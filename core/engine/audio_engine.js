@@ -167,9 +167,58 @@
       cricketChirp(gainMul = 1.0) { setSpatial(null); for (let i = 0; i < 3; i++) tone(4100 + Math.random() * 350, 0.045, 'sine', 0.018 * gainMul, i * 0.065); },
       cicadaPulse(gainMul = 1.0) { setSpatial(null); noise(0.32, 5200 + Math.random() * 600, 3.8, 0.016 * gainMul); },
       thunder(muffled = false) {
-        setSpatial(null);
-        noise(1.65, muffled ? 95 : 175, 0.7, muffled ? 0.14 : 0.24, 0);
-        tone(muffled ? 42 : 58, 1.25, 'sawtooth', muffled ? 0.06 : 0.11, 0.04, 28);
+        // 彻底删除锯齿波怪声！改用极低通柔化粉红噪声远雷 + 8.5s 防重叠冷却
+        const c = ac(); if (!c) return;
+        const nowMs = performance.now();
+        if (nowMs - (AudioEngine._lastThunderMs || 0) < 8500) return;
+        AudioEngine._lastThunderMs = nowMs;
+        const dur = muffled ? 2.4 : 3.2;
+        const len = Math.floor(c.sampleRate * dur);
+        const buf = c.createBuffer(1, len, c.sampleRate);
+        const d = buf.getChannelData(0);
+        let b0 = 0, b1 = 0, b2 = 0;
+        for (let i = 0; i < len; i++) {
+          const w = Math.random() * 2 - 1;
+          b0 = 0.997 * b0 + w * 0.029; b1 = 0.985 * b1 + w * 0.032; b2 = 0.950 * b2 + w * 0.048;
+          const env = Math.sin(Math.min(1, i / (len * 0.22)) * Math.PI * 0.5) * Math.pow(1 - i / len, 1.8);
+          d[i] = (b0 + b1 + b2) * env;
+        }
+        const s = c.createBufferSource(); s.buffer = buf;
+        const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = muffled ? 75 : 98; lp.Q.value = 0.5;
+        const g = c.createGain(), t0 = c.currentTime;
+        g.gain.setValueAtTime(0.0005, t0);
+        g.gain.linearRampToValueAtTime(muffled ? 0.09 : 0.14, t0 + 0.35);
+        g.gain.exponentialRampToValueAtTime(0.0005, t0 + dur);
+        s.connect(lp); lp.connect(g); connectOut(c, g);
+        s.start(t0);
+      },
+      setRainAmbience(level = 0) {
+        const c = ac(); if (!c) return;
+        const lv = Math.max(0, Math.min(1.5, Number(level) || 0));
+        if (!AudioEngine._rainGain && lv > 0.02) {
+          const len = Math.floor(c.sampleRate * 3.0);
+          const buf = c.createBuffer(1, len, c.sampleRate);
+          const d = buf.getChannelData(0);
+          let b0 = 0, b1 = 0, b2 = 0;
+          for (let i = 0; i < len; i++) {
+            const w = Math.random() * 2 - 1;
+            b0 = 0.996 * b0 + w * 0.035; b1 = 0.982 * b1 + w * 0.040; b2 = 0.940 * b2 + w * 0.055;
+            d[i] = (b0 + b1 + b2) * 0.65;
+          }
+          const src = c.createBufferSource(); src.buffer = buf; src.loop = true;
+          const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 780; lp.Q.value = 0.45;
+          const g = c.createGain(); g.gain.value = 0.0001;
+          src.connect(lp); lp.connect(g); connectOut(c, g);
+          src.start();
+          AudioEngine._rainSrc = src; AudioEngine._rainFilter = lp; AudioEngine._rainGain = g;
+        }
+        if (AudioEngine._rainGain && AudioEngine._rainFilter) {
+          const t0 = c.currentTime;
+          const targetG = lv > 0.02 ? Math.min(0.055, lv * 0.036) : 0.0001;
+          const targetF = 580 + Math.min(1.5, lv) * 340;
+          AudioEngine._rainGain.gain.setTargetAtTime(targetG, t0, 0.35);
+          AudioEngine._rainFilter.frequency.setTargetAtTime(targetF, t0, 0.35);
+        }
       },
       sunsetChime(pos = null) {
         if (!setSpatial(pos)) return;
@@ -336,86 +385,26 @@
     }
 
     function applyContinuousLighting(h) {
+      if (typeof h !== 'number' || !Number.isFinite(h)) h = getHour();
       if (!_isStudio) {
         _applyBodyMood(h);
-        const period = getPeriod(h);
         const dir = window.HKRuntime && window.HKRuntime.envDirector;
-        const presets = dir && dir.PRESETS ? dir.PRESETS : null;
-        const defaultP = {
-          day: { nightK: 0, sunsetK: 0, sunIntensity: 2.30, sunColor: 0xffe8b6, skyIntensity: 1.55, exposure: 1.04, fogColor: 0xcde2ec, fogDensity: 0.0045 },
-          dusk: { nightK: 0.45, sunsetK: 1, sunIntensity: 1.55, sunColor: 0xffa86a, skyIntensity: 1.05, exposure: 1.0, fogColor: 0xe6a882, fogDensity: 0.0068 },
-          night: { nightK: 1, sunsetK: 0, sunIntensity: 0.36, sunColor: 0x8fb5e8, skyIntensity: 0.58, exposure: 0.96, fogColor: 0x162235, fogDensity: 0.0095 },
-        };
-        const key = period === 'night' ? 'night' : (period === 'dusk' ? 'dusk' : 'day');
-        const p = (presets && presets[key]) || defaultP[key];
-        // Smooth sun arc across the sky (east +X rise -> high south -> west -X set).
-        const isSunUp = (h >= 5.0 && h <= 19.0);
-        if (isSunUp) {
-          const dayU = Math.max(0, Math.min(1, (h - 5.0) / 14.0));
-          const az = dayU * Math.PI;
-          const elev = Math.sin(az);
-          _tmpSunDir.set(Math.cos(az) * 0.82, 0.32 + elev * 0.62, 0.22 + elev * 0.28).normalize();
-        } else {
-          const nightH = h > 19.0 ? (h - 19.0) : (h + 5.0);
-          const moonU = Math.max(0, Math.min(1, nightH / 10.0));
-          const maz = moonU * Math.PI;
-          const elev = Math.sin(maz);
-          _tmpSunDir.set(Math.cos(maz) * 0.62, 0.36 + elev * 0.52, -0.22 + elev * 0.22).normalize();
-        }
-        if (typeof sun !== 'undefined' && sun) {
-          try {
-            _cA.setHex(p.sunColor);
-            sun.color.copy(_cA);
-            sun.intensity = p.sunIntensity;
-            sun.position.set(_tmpSunDir.x * 30, Math.max(6, _tmpSunDir.y * 36), _tmpSunDir.z * 30);
-          } catch (_e) {}
-        }
-        if (typeof sky !== 'undefined' && sky) {
-          try {
-            if (key === 'night') { sky.color.setHex(0x224058); sky.groundColor.setHex(0x112029); }
-            else if (key === 'dusk') { sky.color.setHex(0xffcfa6); sky.groundColor.setHex(0x6e5f7c); }
-            else { sky.color.setHex(0xeffdff); sky.groundColor.setHex(0x89aba3); }
-            sky.intensity = p.skyIntensity;
-          } catch (_e) {}
-        }
-        if (typeof bounce !== 'undefined' && bounce) {
-          try {
-            bounce.color.setHex(key === 'night' ? 0x32586e : (key === 'dusk' ? 0x9a89b8 : 0xbceaf4));
-            bounce.intensity = key === 'night' ? 0.42 : (key === 'dusk' ? 0.60 : 0.55);
-          } catch (_e) {}
-        }
-        if (typeof renderer !== 'undefined' && renderer) {
-          try { renderer.toneMappingExposure = p.exposure; } catch (_e) {}
-        }
-        if (typeof globalSunDir !== 'undefined' && globalSunDir && globalSunDir.value) {
-          try { globalSunDir.value.copy(_tmpSunDir); } catch (_e) {}
-        }
-        if (typeof globalSunCol !== 'undefined' && globalSunCol && globalSunCol.value) {
-          try { _cA.setHex(p.sunColor); globalSunCol.value.copy(_cA); } catch (_e) {}
-        }
-        if (typeof globalSkyRefl !== 'undefined' && globalSkyRefl && globalSkyRefl.value) {
-          try { _cB.setHex(p.fogColor); globalSkyRefl.value.copy(_cB); } catch (_e) {}
-        }
-        if (typeof globalNightK !== 'undefined' && globalNightK) globalNightK.value = p.nightK;
-        if (typeof globalSunsetK !== 'undefined' && globalSunsetK) globalSunsetK.value = p.sunsetK;
-        if (typeof scene !== 'undefined' && scene && scene.fog) {
-          try {
-            scene.fog.color.setHex(p.fogColor);
-            if ('density' in scene.fog) scene.fog.density = p.fogDensity;
-          } catch (_e) {}
+        const wKey = (WorldState && WorldState._weatherMode) || 'clear';
+        const stormFlash = Math.max(0, Number(WorldState && WorldState.stormFlash) || 0);
+        if (dir && typeof dir.applyTimeLighting === 'function') {
+          dir.applyTimeLighting(h, {
+            weatherMode: wKey,
+            stormFlash,
+            sun: (typeof sun !== 'undefined') ? sun : null,
+            sky: (typeof sky !== 'undefined') ? sky : null,
+            bounce: (typeof bounce !== 'undefined') ? bounce : null,
+            renderer: (typeof renderer !== 'undefined') ? renderer : null,
+            scene: (typeof scene !== 'undefined') ? scene : null,
+            world: (typeof world !== 'undefined') ? world : null,
+          });
         }
         if (typeof window !== 'undefined' && typeof window.__getSceneHour !== 'function') {
           window.__getSceneHour = getHour;
-        }
-        if (window.HKRuntime && window.HKRuntime.envDirector && typeof window.HKRuntime.envDirector.publishFrame === 'function') {
-          window.HKRuntime.envDirector.publishFrame({
-            time: h * 60,
-            nightK: p.nightK, sunsetK: p.sunsetK,
-            sunDir: { x: _tmpSunDir.x, y: _tmpSunDir.y, z: _tmpSunDir.z },
-            sunCol: p.sunColor, skyRefl: p.fogColor,
-            season: WorldState.season || 'summer',
-            waterLevel: WorldState.waterLevel,
-          });
         }
       }
       _updateHud(h);
@@ -460,7 +449,9 @@
         fastFwdRemaining -= step;
         advanceForward(step);
       } else if (timeScale > 0) {
-        advanceForward((cdt / 60.0) * timeScale);
+        const kernel = window.HKRuntime && window.HKRuntime.timeLightingKernel;
+        const baseHoursPerSec = (kernel && kernel.BASE_HOURS_PER_SEC) || (24.0 / 300.0);
+        advanceForward(cdt * baseHoursPerSec * timeScale);
       }
       applyContinuousLighting(getHour());
     }
@@ -470,6 +461,7 @@
     return {
       get day() { return getDay(); },
       get hour() { return getHour(); },
+      getHour,
       get period() { return getPeriod(getHour()); },
       get timeScale() { return timeScale; },
       get isFastForwarding() { return fastFwdRemaining > 0.02; },
@@ -499,7 +491,6 @@
         rain: { rain: 1, wind: 0.35, snow: 0, snowGround: 0, wet: 0.85 },
         storm: { rain: 1.5, wind: 0.78, snow: 0, snowGround: 0, wet: 1 },
         snow: { rain: 0, wind: 0.22, snow: 1, snowGround: 0.82, wet: 0.15 },
-        sunshower: { rain: 0.48, wind: 0.26, snow: 0, snowGround: 0, wet: 0.45 },
         windy: { rain: 0, wind: 1, snow: 0, snowGround: 0, wet: 0 },
         snowAfter: { rain: 0, wind: 0.14, snow: 0, snowGround: 1, wet: 0.2 },
       };
@@ -510,17 +501,47 @@
     let rainLines = null, rainArr = null, rainSeeds = null, rainMat = null;
     let snowPoints = null, snowArr = null, snowSeeds = null, snowMat = null;
     let leafFxMat = null, leafFxList = [];
-    const rainCnt = 280, snowCnt = 220, leafCnt = 18;
+    const rainCnt = 460, snowCnt = 420, leafCnt = 22;
+    // 柔和自然慢变随机风向（每 12–20 秒缓慢转向 40°–90°，作为全场景单一风向真源）
+    let windAngle = Math.random() * Math.PI * 2;
+    let targetWindAngle = windAngle + (Math.random() < 0.5 ? 1 : -1) * (0.70 + Math.random() * 0.87);
+    let windShiftTimer = 12.0 + Math.random() * 8.0;
+    WorldState.windAngle = windAngle;
+    WorldState.windDir = { x: Math.cos(windAngle), y: Math.sin(windAngle) };
+    let _fxBounds = null;
+    let _fxBoundsAt = -1;
+    function getFxBounds() {
+      const nowMs = (typeof performance !== 'undefined' && performance.now) ? performance.now() : 0;
+      if (_fxBounds && (nowMs - _fxBoundsAt) < 4000) return _fxBounds;
+      // 自动绑定当前激活场景/单区的真实 Box3，彻底杜绝雨幕偏飘到左侧虚空！
+      let minX = -9.5, maxX = 9.5, minZ = -8.5, maxZ = 8.5, maxY = 16.5;
+      if (typeof world !== 'undefined' && world && world.children && world.children.length > 0) {
+        try {
+          const b = new TT.Box3().setFromObject(world);
+          if (Number.isFinite(b.min.x) && Number.isFinite(b.max.x) && (b.max.x - b.min.x) > 4) {
+            minX = Math.max(-24, b.min.x - 1.5);
+            maxX = Math.min(38, b.max.x + 1.5);
+            minZ = Math.max(-34, b.min.z - 1.5);
+            maxZ = Math.min(32, b.max.z + 1.5);
+            maxY = Math.max(15.5, Math.min(24, b.max.y + 4.5));
+          }
+        } catch (_e) {}
+      }
+      _fxBounds = { minX, maxX, spanX: maxX - minX, minZ, maxZ, spanZ: maxZ - minZ, maxY };
+      _fxBoundsAt = nowMs;
+      return _fxBounds;
+    }
     if (!_isStudio && _fxParent) {
       _fxParent.add(wxGroup);
+      const b0 = getFxBounds();
       rainArr = new Float32Array(rainCnt * 6);
       rainSeeds = [];
       for (let i = 0; i < rainCnt; i++) {
-        rainSeeds.push({ x: -18 + Math.random() * 52, y: 0.2 + Math.random() * 22, z: -33 + Math.random() * 63, len: 0.5 + Math.random() * 0.45, spd: 13 + Math.random() * 5 });
+        rainSeeds.push({ x: b0.minX + Math.random() * b0.spanX, y: 0.2 + Math.random() * b0.maxY, z: b0.minZ + Math.random() * b0.spanZ, len: 0.36 + Math.random() * 0.42, spd: 12.0 + Math.random() * 5.5 });
       }
       const rGeo = new TT.BufferGeometry();
       rGeo.setAttribute('position', new TT.BufferAttribute(rainArr, 3));
-      rainMat = new TT.LineBasicMaterial({ color: 0xdff6f8, transparent: true, opacity: 0.0, depthWrite: false });
+      rainMat = new TT.LineBasicMaterial({ color: 0xd8eefc, transparent: true, opacity: 0.0, depthWrite: false });
       rainLines = new TT.LineSegments(rGeo, rainMat);
       rainLines.frustumCulled = false;
       wxGroup.add(rainLines);
@@ -528,15 +549,30 @@
       snowArr = new Float32Array(snowCnt * 3);
       snowSeeds = [];
       for (let i = 0; i < snowCnt; i++) {
-        const x = -18 + Math.random() * 52, y = 0.2 + Math.random() * 22, z = -33 + Math.random() * 63;
+        const x = b0.minX + Math.random() * b0.spanX, y = 0.2 + Math.random() * b0.maxY, z = b0.minZ + Math.random() * b0.spanZ;
         snowSeeds.push({ x, y, z, ph: Math.random() * Math.PI * 2, spd: 1.1 + Math.random() * 1.4 });
         snowArr[i * 3] = x; snowArr[i * 3 + 1] = y; snowArr[i * 3 + 2] = z;
       }
       const sGeo = new TT.BufferGeometry();
       sGeo.setAttribute('position', new TT.BufferAttribute(snowArr, 3));
-      snowMat = new TT.PointsMaterial({ color: 0xf4fbff, size: 0.15, transparent: true, opacity: 0.0, depthWrite: false });
+      // 正交相机下 PointsMaterial.size 单位为 CSS 像素（0.15 会次像素消失），改用柔边圆雪花纹理 + size: 6.0px
+      let snowTex = null;
+      if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+        const sc = document.createElement('canvas'); sc.width = 32; sc.height = 32;
+        const sctx = sc.getContext && sc.getContext('2d');
+        if (sctx && typeof sctx.createRadialGradient === 'function') {
+          const grd = sctx.createRadialGradient(16, 16, 0.5, 16, 16, 15);
+          grd.addColorStop(0.0, 'rgba(255,255,255,0.92)');
+          grd.addColorStop(0.38, 'rgba(232,244,255,0.58)');
+          grd.addColorStop(1.0, 'rgba(220,236,255,0.0)');
+          sctx.fillStyle = grd; sctx.fillRect(0, 0, 32, 32);
+          snowTex = new TT.CanvasTexture(sc);
+        }
+      }
+      snowMat = new TT.PointsMaterial({ color: 0xf2f8ff, map: snowTex, size: 4.4, sizeAttenuation: false, transparent: true, opacity: 0.0, alphaTest: 0.03, depthWrite: false });
       snowPoints = new TT.Points(sGeo, snowMat);
       snowPoints.frustumCulled = false;
+      snowPoints.renderOrder = 10;
       wxGroup.add(snowPoints);
 
       const shp = new TT.Shape();
@@ -545,7 +581,7 @@
       leafFxMat = new TT.MeshBasicMaterial({ color: 0x9c7a45, side: TT.DoubleSide, transparent: true, opacity: 0.0 });
       for (let i = 0; i < leafCnt; i++) {
         const m = new TT.Mesh(lGeo, leafFxMat);
-        m.userData = { x: -18 + Math.random() * 52, y: 0.5 + Math.random() * 12, z: -30 + Math.random() * 56, ph: Math.random() * 6.28, spd: 2.2 + Math.random() * 2.4 };
+        m.userData = { x: b0.minX + Math.random() * b0.spanX, y: 0.5 + Math.random() * 11, z: b0.minZ + Math.random() * b0.spanZ, ph: Math.random() * 6.28, spd: 2.2 + Math.random() * 2.4 };
         m.visible = false;
         wxGroup.add(m);
         leafFxList.push(m);
@@ -570,7 +606,6 @@
       const msgs = {
         clear: '天空放晴了，微风轻拂过ひかり坂街角。',
         rain: '街区下起了绵密细雨，路面湿滑，水洼荡开层层涟漪。',
-        sunshower: '淡雾与太阳雨一同漫过街区，远空浮现出一道淡雅彩虹。',
         storm: '⛈️ 雷暴雨袭来！小动物们纷纷躲避，狂雨与闪电在残破电线间游走……',
         windy: '🌬️ 台风前夕强风呼啸！落叶与旧报纸漫天翻飞，街上轻物被阵风吹动。',
         snow: '❄️ 初冬微雪悄然飘落，街区陷入静谧。',
@@ -593,38 +628,89 @@
       WorldState.snowDepth = WorldState.snowDepth + (sgGoal - WorldState.snowDepth) * Math.min(1, cdt * 0.9);
       WorldState.puddleDepth = Math.max(0, Math.min(1, WorldState.rainLevel * 0.8 + WorldState.wetness * 0.35 - 0.05));
       WorldState.iceThickness = Math.max(0, Math.min(1, (WorldState.snowDepth * 0.6 + (WorldState.ambientTemp < 0 ? 0.4 : 0)) * 0.8));
-      WorldState.stormFlash = Math.max(0, (WorldState.stormFlash || 0) - cdt * 5.2);
-      if (mode === 'storm' && Math.random() < cdt * 0.22) {
-        WorldState.stormFlash = 1.0;
-        if (Math.random() < 0.45) AudioEngine.thunder(false);
+      WorldState.stormFlash = Math.max(0, (WorldState.stormFlash || 0) - cdt * 3.2);
+      // 动态随机风向：每 12–20 秒缓慢转向 40°–90°，并同步写入全局 uWindDir 驱动植被、雨丝、雪花、落叶
+      windShiftTimer -= cdt;
+      if (windShiftTimer <= 0) {
+        const deltaAng = (Math.random() < 0.5 ? 1 : -1) * (0.70 + Math.random() * 0.87);
+        targetWindAngle = windAngle + deltaAng;
+        windShiftTimer = 12.0 + Math.random() * 8.0;
+      }
+      const angDiff = Math.atan2(Math.sin(targetWindAngle - windAngle), Math.cos(targetWindAngle - windAngle));
+      windAngle += angDiff * Math.min(1, cdt * 0.28);
+      const wxDirX = Math.cos(windAngle);
+      const wxDirZ = Math.sin(windAngle);
+      WorldState.windAngle = windAngle;
+      WorldState.windDir = { x: wxDirX, y: wxDirZ };
+      if (typeof globalWeatherUniforms !== 'undefined' && globalWeatherUniforms && globalWeatherUniforms.uWindDir && globalWeatherUniforms.uWindDir.value) {
+        globalWeatherUniforms.uWindDir.value.set(wxDirX, wxDirZ);
+      }
+      if (window.HKWeatherUniforms && window.HKWeatherUniforms.uWindDir && window.HKWeatherUniforms.uWindDir.value) {
+        window.HKWeatherUniforms.uWindDir.value.set(wxDirX, wxDirZ);
+      }
+      if (mode === 'storm' && Math.random() < cdt * 0.10) {
+        WorldState.stormFlash = 0.65;
+        AudioEngine.thunder(true);
+      }
+      // 柔和低通粉红噪声细雨环境音（随 rainLevel 平滑淡入淡出）
+      if (!_isStudio && typeof AudioEngine.setRainAmbience === 'function') {
+        AudioEngine.setRainAmbience(WorldState.rainLevel);
+      }
+      // 同步天气雾效、光照衰减与克制远景雷闪到主光照系统（零参默认当前时刻）
+      if (!_isStudio && typeof TimeSystem !== 'undefined' && typeof TimeSystem.applyContinuousLighting === 'function') {
+        TimeSystem.applyContinuousLighting();
       }
       if (!_isStudio && rainLines && rainMat) {
+        const b = getFxBounds();
         const wind = WorldState.windStrength;
-        rainMat.opacity = Math.min(0.55, WorldState.rainLevel * 0.40);
-        rainLines.visible = WorldState.rainLevel > 0.02;
+        const rl = WorldState.rainLevel;
+        const isStorm = mode === 'storm';
+        rainMat.color.setHex(isStorm ? 0xc2daf0 : 0xd8eefc);
+        rainMat.opacity = isStorm ? Math.min(0.50, rl * 0.34) : Math.min(0.38, rl * 0.38);
+        rainLines.visible = rl > 0.02;
         if (rainLines.visible) {
-          const slantX = 0.65 + wind * 2.4;
-          for (let i = 0; i < rainCnt; i++) {
+          const activeRain = Math.max(36, Math.min(rainCnt, Math.round(rainCnt * Math.min(1, rl / 1.45))));
+          rainLines.geometry.setDrawRange(0, activeRain * 2);
+          const slantMag = 0.60 + wind * (isStorm ? 3.2 : 1.8);
+          const slantX = wxDirX * slantMag;
+          const slantZ = wxDirZ * slantMag;
+          const lenScale = isStorm ? 1.32 : 1.0;
+          for (let i = 0; i < activeRain; i++) {
             const s = rainSeeds[i];
-            s.y -= s.spd * cdt * (0.85 + WorldState.rainLevel * 0.25);
+            s.y -= s.spd * cdt * (0.76 + rl * 0.34);
             s.x += slantX * cdt;
-            if (s.y < 0.05 || s.x > 34.5) { s.y = 19 + Math.random() * 4; s.x = -18 + Math.random() * 10; s.z = -33 + Math.random() * 63; }
+            s.z += slantZ * cdt;
+            if (s.y < 0.05 || s.x > b.maxX || s.x < b.minX || s.z < b.minZ || s.z > b.maxZ) {
+              s.y = b.maxY - Math.random() * 2.5;
+              s.x = b.minX + Math.random() * b.spanX;
+              s.z = b.minZ + Math.random() * b.spanZ;
+            }
             const idx = i * 6;
+            const l = s.len * lenScale;
             rainArr[idx] = s.x; rainArr[idx + 1] = s.y; rainArr[idx + 2] = s.z;
-            rainArr[idx + 3] = s.x - slantX * 0.032; rainArr[idx + 4] = s.y + s.len; rainArr[idx + 5] = s.z;
+            rainArr[idx + 3] = s.x - slantX * 0.034 * lenScale; rainArr[idx + 4] = s.y + l; rainArr[idx + 5] = s.z - slantZ * 0.034 * lenScale;
           }
           rainLines.geometry.attributes.position.needsUpdate = true;
         }
         if (snowPoints && snowMat) {
-          snowMat.opacity = WorldState.snowLevel * 0.90;
+          const nMixSnow = (window.HKWeatherUniforms && window.HKWeatherUniforms.uNightMix) ? (window.HKWeatherUniforms.uNightMix.value || 0) : 0;
+          snowMat.opacity = WorldState.snowLevel * (0.76 - nMixSnow * 0.40);
+          if (snowMat.color && typeof snowMat.color.setRGB === 'function') {
+            snowMat.color.setRGB(0.95 - nMixSnow * 0.38, 0.97 - nMixSnow * 0.30, 1.0 - nMixSnow * 0.20);
+          }
           snowPoints.visible = WorldState.snowLevel > 0.02;
           if (snowPoints.visible) {
+            const snowDrift = Math.max(0.22, wind) * 1.35;
             for (let i = 0; i < snowCnt; i++) {
               const s = snowSeeds[i];
               s.y -= s.spd * cdt;
-              s.x += (Math.sin(time * 1.4 + s.ph) * 0.45 + wind * 0.9) * cdt;
-              s.z += Math.cos(time * 1.1 + s.ph) * 0.25 * cdt;
-              if (s.y < 0.05) { s.y = 22; s.x = -18 + Math.random() * 52; s.z = -33 + Math.random() * 63; }
+              s.x += (Math.sin(time * 1.4 + s.ph) * 0.36 + wxDirX * snowDrift) * cdt;
+              s.z += (Math.cos(time * 1.1 + s.ph) * 0.36 + wxDirZ * snowDrift) * cdt;
+              if (s.y < 0.05 || s.x > b.maxX || s.x < b.minX || s.z > b.maxZ || s.z < b.minZ) {
+                s.y = b.maxY - Math.random() * 1.5;
+                s.x = b.minX + Math.random() * b.spanX;
+                s.z = b.minZ + Math.random() * b.spanZ;
+              }
               snowArr[i * 3] = s.x; snowArr[i * 3 + 1] = s.y; snowArr[i * 3 + 2] = s.z;
             }
             snowPoints.geometry.attributes.position.needsUpdate = true;
@@ -638,10 +724,18 @@
             m.visible = windK > 0.04;
             if (!m.visible) continue;
             const d = m.userData;
-            d.x += d.spd * (0.7 + WorldState.windStrength * 1.4) * cdt;
+            const lSpd = d.spd * (0.7 + WorldState.windStrength * 1.4);
+            d.x += (wxDirX * lSpd - wxDirZ * Math.cos(time * 2.4 + d.ph) * 0.45) * cdt;
             d.y += Math.sin(time * 3.8 + d.ph) * 0.55 * cdt - 0.32 * cdt;
-            d.z += Math.cos(time * 2.4 + d.ph) * 0.45 * cdt;
-            if (d.x > 34.5 || d.y < 0.05) { d.x = -18; d.y = 0.8 + Math.random() * 5; d.z = -28 + Math.random() * 52; }
+            d.z += (wxDirZ * lSpd + wxDirX * Math.cos(time * 2.4 + d.ph) * 0.45) * cdt;
+            if (d.x > b.maxX || d.x < b.minX || d.z > b.maxZ || d.z < b.minZ || d.y < 0.05) {
+              // 从逆风边重新进入场景
+              d.x = b.minX + Math.random() * b.spanX;
+              d.z = b.minZ + Math.random() * b.spanZ;
+              if (Math.abs(wxDirX) > Math.abs(wxDirZ)) d.x = wxDirX > 0 ? b.minX : b.maxX;
+              else d.z = wxDirZ > 0 ? b.minZ : b.maxZ;
+              d.y = 1.0 + Math.random() * 5.5;
+            }
             m.position.set(d.x, d.y, d.z);
             m.rotation.set(time * 4.2 + d.ph, time * 3.1 + d.ph, time * 2.5);
           }
@@ -727,4 +821,7 @@
     TimeSystem, AudioEngine, VFXSystem, AssetRegistry, WorldState,
     NarrativeCodex, WeatherSystem, WildlifeSystem: LegacyWildlifeSystem,
   });
+  // 同步挂载到 window 顶层单例，确保所有区块交互脚本与 wildlife 适配层共享同一引用
+  window.AudioEngine = AudioEngine;
+  window.WildlifeSystem = LegacyWildlifeSystem;
 })();

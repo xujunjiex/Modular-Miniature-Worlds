@@ -187,7 +187,6 @@ STUDIO_HTML_HEAD = r"""<!DOCTYPE html>
   <div class="wx-inner">
     <button class="btn on" data-weather="clear">☀️ 晴朗</button>
     <button class="btn" data-weather="rain">🌧️ 细雨</button>
-    <button class="btn" data-weather="sunshower">🌦️ 太阳雨</button>
     <button class="btn" data-weather="storm">⛈️ 雷暴</button>
     <button class="btn" data-weather="windy">🌬️ 强风</button>
     <button class="btn" data-weather="snow">❄️ 飘雪</button>
@@ -202,6 +201,7 @@ STUDIO_HTML_HEAD = r"""<!DOCTYPE html>
   <button class="btn" id="waterStageToggle" title="切换工坊光学水池（联动底部「🌊 河道水位」滑块，预览木舟/酒窖/鱼类等水位响应）">🌊 水池</button>
   <button class="btn" id="colliderToggle" title="快捷键 B：实时预览 3D 碰撞盒（橙=实心 / 青蓝=真中空墙 / 翠绿=动态门 / 灰=开门放行）">📦 碰撞盒(B)</button>
   <button class="btn" id="snowToggle" title="手动切换积雪覆盖">❄️ 雪</button>
+  <a class="btn" id="exportPanelLink" href="/export" target="_blank" style="text-decoration:none;display:none;" title="打开零 WebGL 轻量模块/资产单 HTML 勾选导出面板">📤 导出HTML</a>
 </div>
 <aside id="sidebar" class="panel">
   <div class="hd">
@@ -211,6 +211,18 @@ STUDIO_HTML_HEAD = r"""<!DOCTYPE html>
   <div id="studioTabBar" style="display:flex;gap:5px;padding:6px 10px;border-bottom:1px solid rgba(52,72,66,0.14);">
     <button class="btn on" id="tabPropsBtn" style="flex:1;justify-content:center;">📦 静态资产库</button>
     <button class="btn" id="tabWildlifeBtn" style="flex:1;justify-content:center;">🐾 动物动作库</button>
+  </div>
+  <div id="studioScopeBanner" style="display:none;padding:6px 10px;background:rgba(47,108,90,0.12);border-bottom:1px solid rgba(47,108,90,0.22);font-size:11px;align-items:center;justify-content:space-between;gap:6px;">
+    <span id="studioScopeText" style="font-weight:700;color:#214e40;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
+    <button class="btn" id="studioScopeClearBtn" style="padding:2px 7px;font-size:10.5px;white-space:nowrap;">🌐 全部资产</button>
+  </div>
+  <div id="studioFilterBar" style="padding:6px 10px;border-bottom:1px solid rgba(52,72,66,0.12);display:flex;flex-direction:column;gap:5px;">
+    <input id="studioSearchInput" type="search" placeholder="🔍 搜索资产名 / ID / 所属包…" style="width:100%;box-sizing:border-box;padding:5px 8px;border-radius:7px;border:1px solid rgba(52,72,66,0.22);background:rgba(255,255,255,0.82);font-size:11.5px;color:#253a34;outline:none;" />
+    <div id="studioGroupTabs" style="display:flex;gap:4px;">
+      <button class="btn on" data-groupby="pack" style="flex:1;justify-content:center;padding:3px 6px;font-size:10.5px;">📦 按类型</button>
+      <button class="btn" data-groupby="zone" style="flex:1;justify-content:center;padding:3px 6px;font-size:10.5px;">🗺️ 按模块</button>
+      <button class="btn" data-groupby="trait" style="flex:1;justify-content:center;padding:3px 6px;font-size:10.5px;">🎛️ 按属性</button>
+    </div>
   </div>
   <div class="nav-bar">
     <div class="row">
@@ -390,11 +402,53 @@ STUDIO_UI_JS = r"""
   for (const p of packs) {
     for (const it of p.items) flatItems.push({ packId: p.id, propId: it.id, pack: p, item: it });
   }
+  const zoneUsageList = Array.isArray(window.HIKARI_ZONE_ASSET_USAGE) ? window.HIKARI_ZONE_ASSET_USAGE : [];
   const isLocalServer = !!window.HIKARI_PROP_STUDIO_LOCAL;
+
+  // 解析单区筛选 (?zone=01_core_street) / 指定资产筛选 (?items=pack/id,...&wildlife=key,...) / 导出内嵌筛选
+  const _urlParams = new URLSearchParams(location.search || '');
+  const _initFilter = window.HIKARI_STUDIO_INITIAL_FILTER || null;
+  const _scopeState = {
+    zoneIds: (_urlParams.get('zone') || '').split(',').map(s => s.trim()).filter(Boolean),
+    itemKeys: new Set(((_urlParams.get('items') || '').split(',').map(s => s.trim()).filter(Boolean))
+      .concat(_initFilter && Array.isArray(_initFilter.items) ? _initFilter.items : [])),
+    wildlifeKeys: new Set(((_urlParams.get('wildlife') || '').split(',').map(s => s.trim()).filter(Boolean))
+      .concat(_initFilter && Array.isArray(_initFilter.wildlife) ? _initFilter.wildlife : [])),
+    title: (_initFilter && _initFilter.title) || '',
+    groupBy: 'pack',
+    search: '',
+  };
+  if (_scopeState.zoneIds.length && zoneUsageList.length) {
+    const zNames = [];
+    for (const zid of _scopeState.zoneIds) {
+      const zu = zoneUsageList.find(z => z.id === zid);
+      if (!zu) continue;
+      zNames.push(`${String(zu.num || '').padStart(2, '0')}·${zu.name.split('（')[0].split('・')[0]}`);
+      for (const fk of (zu.propFamilies || [])) _scopeState.itemKeys.add(fk);
+      for (const wk of (zu.wildlifeSpawns || [])) _scopeState.wildlifeKeys.add(wk);
+    }
+    if (zNames.length && !_scopeState.title) _scopeState.title = `📍 ${zNames.join(' + ')}`;
+  }
+  const _hasScopedFilter = () => (_scopeState.zoneIds.length > 0 || _scopeState.itemKeys.size > 0 || _scopeState.wildlifeKeys.size > 0);
+  function getVisibleFlatItems() {
+    const q = (_scopeState.search || '').trim().toLowerCase();
+    return flatItems.filter(x => {
+      const fullKey = `${x.packId}/${x.propId}`;
+      if (_scopeState.itemKeys.size > 0 && !_scopeState.itemKeys.has(fullKey)) return false;
+      if (_scopeState.zoneIds.length > 0 && _scopeState.itemKeys.size === 0) return false;
+      if (q) {
+        const hay = `${x.item.label || ''} ${x.propId} ${x.packId} ${x.pack.label || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+  const _initialVisibleProps = getVisibleFlatItems();
+  const _firstItem = _initialVisibleProps[0] || flatItems[0] || null;
   const st = {
-    packId: flatItems[0] ? flatItems[0].packId : '',
-    propId: flatItems[0] ? flatItems[0].propId : '',
-    variant: (flatItems[0] && flatItems[0].item.variants && flatItems[0].item.variants[0]) || 'default',
+    packId: _firstItem ? _firstItem.packId : '',
+    propId: _firstItem ? _firstItem.propId : '',
+    variant: (_firstItem && _firstItem.item.variants && _firstItem.item.variants[0]) || 'default',
     seed: 101,
     bioMode: 'bio',
     bioSpecies: 'auto',
@@ -427,8 +481,13 @@ STUDIO_UI_JS = r"""
     const backBtn = document.createElement('a');
     backBtn.className = 'btn';
     backBtn.id = 'backToWorldBtn';
-    backBtn.href = isLocalServer ? '/' : 'hikarizaka_world_merged.html';
-    backBtn.textContent = '🗺️ 返回主场景';
+    if (isLocalServer && _scopeState.zoneIds.length) {
+      backBtn.href = '/?zones=' + encodeURIComponent(_scopeState.zoneIds.join(','));
+      backBtn.textContent = '🗺️ 返回当前模块';
+    } else {
+      backBtn.href = isLocalServer ? '/' : 'hikarizaka_world_merged.html';
+      backBtn.textContent = '🗺️ 返回主场景';
+    }
     backBtn.style.textDecoration = 'none';
     document.getElementById('envBar').prepend(backBtn);
     if (isLocalServer) {
@@ -437,7 +496,11 @@ STUDIO_UI_JS = r"""
   }
 
   function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c])); }
-  function curFlatIdx() { return flatItems.findIndex(x => x.packId === st.packId && x.propId === st.propId); }
+  function curFlatIdx() {
+    const vis = getVisibleFlatItems();
+    const list = vis.length ? vis : flatItems;
+    return list.findIndex(x => x.packId === st.packId && x.propId === st.propId);
+  }
   function curMeta() {
     const curPack = packs.find(p => p.id === st.packId) || packs[0];
     const curItem = curPack && (curPack.items.find(i => i.id === st.propId) || curPack.items[0]);
@@ -455,26 +518,109 @@ STUDIO_UI_JS = r"""
     document.body.appendChild(a); a.click(); a.remove();
   }
 
-  // 1. 左侧目录 DOM 仅首次构建一次，后续切换资产/改参数绝不重建 DOM、绝不重置滚动条
+  // 1. 左侧目录 DOM 支持多维分类（按类型包 / 按场景模块 / 按属性）与单区/关键词筛选
   const packListEl = document.getElementById('packList');
   const itemEls = new Map();
   const packSections = new Map();
 
+  function _propTraitGroup(entry) {
+    const it = entry.item || {};
+    const mt = it.mountType || 'ground';
+    const pid = entry.packId || '';
+    if (pid === 'water_facilities' || it.id === 'woodenRowboat' || it.id === 'cellarBarrelStack' || it.id === 'cellarOakBarrel') return { id: 'trait_water', label: '🌊 水体与河岸设施' };
+    if (pid === 'foliage_erosion') return { id: 'trait_foliage', label: '🌿 植物、藤蔓与地貌' };
+    if (mt === 'wall' || mt === 'ceiling' || mt === 'hanging') return { id: 'trait_mounted', label: '🧱 壁挂 / 吊装 / 悬空件' };
+    if (mt === 'surface') return { id: 'trait_surface', label: '🍽️ 桌面 / 台面小组件' };
+    return { id: 'trait_ground', label: '🏗️ 地面设施、建筑与家具' };
+  }
+
+  function updateScopeBannerUI() {
+    const banner = document.getElementById('studioScopeBanner');
+    const txt = document.getElementById('studioScopeText');
+    const clrBtn = document.getElementById('studioScopeClearBtn');
+    const grpTabs = document.getElementById('studioGroupTabs');
+    if (!banner || !txt) return;
+    if (_hasScopedFilter()) {
+      const pCnt = getVisibleFlatItems().length;
+      const wCnt = typeof getVisibleWlItems === 'function' ? getVisibleWlItems().length : 0;
+      const label = _scopeState.title || `🎯 已筛选资产`;
+      txt.textContent = `${label}（${pCnt}族静态 · ${wCnt}组动物）`;
+      banner.style.display = 'flex';
+      if (clrBtn) clrBtn.style.display = isLocalServer ? 'inline-flex' : 'none';
+    } else {
+      banner.style.display = 'none';
+    }
+    if (grpTabs) {
+      grpTabs.querySelectorAll('[data-groupby]').forEach(b => {
+        b.classList.toggle('on', b.dataset.groupby === _scopeState.groupBy);
+      });
+    }
+  }
+
   function buildCatalogOnce() {
-    document.getElementById('studioCount').textContent = `${packs.length} 包 · ${flatItems.length} 族`;
-    packListEl.innerHTML = packs.map(p => `
-      <div class="pack" data-pack-box="${esc(p.id)}">
-        <div class="pack-h" data-toggle-pack="${esc(p.id)}">
-          <span><span class="p-arrow">▾</span> ${esc(p.label)} <span style="opacity:.65;font-weight:600;">(${p.items.length}族)</span></span>
-          ${isLocalServer ? `<label class="exp-lbl" style="display:flex;align-items:center;gap:4px;font-size:10.5px;font-weight:600;cursor:pointer;" title="勾选导出此资产包"><input type="checkbox" class="exp-cb" data-pack="${esc(p.id)}" checked> 导出</label>` : ''}
+    itemEls.clear();
+    packSections.clear();
+    const vis = getVisibleFlatItems();
+    const activePackIds = new Set(vis.map(x => x.packId));
+    document.getElementById('studioCount').textContent = `${activePackIds.size} 包 · ${vis.length} 族`;
+
+    let groups = [];
+    if (_scopeState.groupBy === 'zone' && zoneUsageList.length) {
+      const assigned = new Set();
+      for (const zu of zoneUsageList) {
+        const fset = new Set(zu.propFamilies || []);
+        const items = vis.filter(x => fset.has(`${x.packId}/${x.propId}`));
+        if (!items.length) continue;
+        items.forEach(x => assigned.add(`${x.packId}/${x.propId}`));
+        groups.push({
+          id: `zone_${zu.id}`,
+          label: `${String(zu.num || '').padStart(2, '0')} · ${zu.name.split('（')[0].split('・')[0]}`,
+          exportPackId: null,
+          items,
+        });
+      }
+      const rest = vis.filter(x => !assigned.has(`${x.packId}/${x.propId}`));
+      if (rest.length) {
+        groups.push({ id: 'zone_unassigned', label: '📦 通用 / 尚未布景资产', exportPackId: null, items: rest });
+      }
+    } else if (_scopeState.groupBy === 'trait') {
+      const map = new Map();
+      for (const x of vis) {
+        const tg = _propTraitGroup(x);
+        if (!map.has(tg.id)) map.set(tg.id, { id: tg.id, label: tg.label, exportPackId: null, items: [] });
+        map.get(tg.id).items.push(x);
+      }
+      groups = Array.from(map.values());
+    } else {
+      for (const p of packs) {
+        const items = vis.filter(x => x.packId === p.id);
+        if (!items.length) continue;
+        groups.push({ id: p.id, label: p.label, exportPackId: p.id, items });
+      }
+    }
+
+    if (!groups.length) {
+      packListEl.innerHTML = '<div style="padding:14px;font-size:12px;opacity:.7;text-align:center;">未匹配到静态资产</div>';
+      updateScopeBannerUI();
+      return;
+    }
+
+    packListEl.innerHTML = groups.map(g => {
+      const isCol = st.collapsedPacks.has(g.id);
+      return `
+      <div class="pack" data-pack-box="${esc(g.id)}">
+        <div class="pack-h" data-toggle-pack="${esc(g.id)}">
+          <span><span class="p-arrow">${isCol ? '▸' : '▾'}</span> ${esc(g.label)} <span style="opacity:.65;font-weight:600;">(${g.items.length}族)</span></span>
+          ${(isLocalServer && g.exportPackId) ? `<label class="exp-lbl" style="display:flex;align-items:center;gap:4px;font-size:10.5px;font-weight:600;cursor:pointer;" title="勾选导出此资产包"><input type="checkbox" class="exp-cb" data-pack="${esc(g.exportPackId)}" ${st.exportPacks.has(g.exportPackId) ? 'checked' : ''}> 导出</label>` : ''}
         </div>
-        <div class="pack-l" data-pack-list="${esc(p.id)}">
-          ${p.items.map(it => `<div class="item" data-p="${esc(p.id)}" data-i="${esc(it.id)}">
-            <span class="item-name">${esc(it.label)}</span>
-            <span class="item-tag">${it.variants && it.variants.length > 1 ? it.variants.length + '变体' : '基础款'}</span>
+        <div class="pack-l${isCol ? ' collapsed' : ''}" data-pack-list="${esc(g.id)}">
+          ${g.items.map(x => `<div class="item" data-p="${esc(x.packId)}" data-i="${esc(x.propId)}">
+            <span class="item-name">${esc(x.item.label)}</span>
+            <span class="item-tag">${x.item.variants && x.item.variants.length > 1 ? x.item.variants.length + '变体' : '基础款'}</span>
           </div>`).join('')}
         </div>
-      </div>`).join('');
+      </div>`;
+    }).join('');
 
     packListEl.querySelectorAll('.pack').forEach(box => {
       const pid = box.dataset.packBox;
@@ -497,12 +643,13 @@ STUDIO_UI_JS = r"""
 
     packListEl.querySelectorAll('.item').forEach(el => {
       const key = `${el.dataset.p}::${el.dataset.i}`;
-      itemEls.set(key, el);
+      if (!itemEls.has(key)) itemEls.set(key, el);
       el.addEventListener('click', () => {
-        // 用户直接点击目录项：绝不滚动目录，原位切换高亮
         selectItem(el.dataset.p, el.dataset.i, false);
       });
     });
+    syncActiveInCatalog(false);
+    updateScopeBannerUI();
   }
 
   let _activeItemEl = null;
@@ -519,7 +666,6 @@ STUDIO_UI_JS = r"""
           st.collapsedPacks.delete(st.packId);
           sec.arrow.textContent = '▾';
         }
-        // 仅当目标项超出可视区域时微调滚动，绝不跳回顶部
         const listRect = packListEl.getBoundingClientRect();
         const itemRect = el.getBoundingClientRect();
         if (itemRect.top < listRect.top + 8 || itemRect.bottom > listRect.bottom - 8) {
@@ -528,8 +674,10 @@ STUDIO_UI_JS = r"""
       }
     }
     _activeItemEl = el;
+    const vis = getVisibleFlatItems();
+    const list = vis.length ? vis : flatItems;
     const fIdx = curFlatIdx();
-    document.getElementById('navIdx').textContent = `${fIdx + 1} / ${flatItems.length}`;
+    document.getElementById('navIdx').textContent = `${Math.max(1, fIdx + 1)} / ${list.length}`;
   }
 
   // --- 工坊预览参考墙/屋檐（仅在预览墙面/垂帘资产时显示，绝不污染资产本体） ---
@@ -775,16 +923,21 @@ STUDIO_UI_JS = r"""
         </div>
       </div>
       ${(() => {
-        const wl = curItem.wearLevel || ((st.propId === 'guardrail' || st.propId === 'parkBench' || st.propId === 'chainFence' || st.propId === 'streetPost') ? 'L3' : 'L2');
+        const rawWl = curItem.wearLevel;
+        const wearStates = typeof curItem.wearStates === 'number' ? curItem.wearStates : null;
+        const wl = rawWl || (wearStates === 0 || wearStates === 1 ? 'none' : (wearStates === 2 ? 'L1' : ((st.propId === 'guardrail' || st.propId === 'parkBench' || st.propId === 'chainFence' || st.propId === 'streetPost') ? 'L3' : 'L2')));
         const mt = curItem.mountType || 'ground';
         const mtLbl = { ground: '地面贴地 (y=0)', wall: '壁挂贴墙 (z=0)', ceiling: '吊顶悬挂 (y=0)', surface: '台面摆放 (y=0)' }[mt] || mt;
+        if (wl === 'none') {
+          return `<div><div class="lbl"><span>放置对齐规范</span><span>${mtLbl}</span></div></div>`;
+        }
         if (wl === 'L1') {
           const isDirty = st.weathering >= 0.5;
           return `<div>
-            <div class="lbl"><span>L1 贴图做旧 (2 态) · ${mtLbl}</span><span id="wVal">${isDirty ? '废土脏污裂纹态' : '日常轻旧态'}</span></div>
+            <div class="lbl"><span>状态切换 (2 态) · ${mtLbl}</span><span id="wVal">${isDirty ? '废土旧化态' : '日常完好态'}</span></div>
             <div class="chips" id="wearTierBar">
-              <button class="chip ${!isDirty ? 'active' : ''}" data-w="0.12" data-t="0">日常态</button>
-              <button class="chip ${isDirty ? 'active' : ''}" data-w="0.88" data-t="3">废土脏污</button>
+              <button class="chip ${!isDirty ? 'active' : ''}" data-w="0.12" data-t="0">日常完好</button>
+              <button class="chip ${isDirty ? 'active' : ''}" data-w="0.88" data-t="3">废土旧化</button>
             </div>
           </div>`;
         }
@@ -984,9 +1137,11 @@ STUDIO_UI_JS = r"""
       stepWildlife(delta);
       return;
     }
-    if (!flatItems.length) return;
-    const idx = (curFlatIdx() + delta + flatItems.length) % flatItems.length;
-    const next = flatItems[idx];
+    const vis = getVisibleFlatItems();
+    const list = vis.length ? vis : flatItems;
+    if (!list.length) return;
+    const idx = (Math.max(0, curFlatIdx()) + delta + list.length) % list.length;
+    const next = list[idx];
     selectItem(next.packId, next.propId, true);
   }
 
@@ -1270,22 +1425,72 @@ STUDIO_UI_JS = r"""
   const wlListEl = document.getElementById('wildlifeList');
   const wlItemEls = new Map();
 
+  function getVisibleWlItems() {
+    const q = (_scopeState.search || '').trim().toLowerCase();
+    return wlFlatItems.filter(x => {
+      if (_scopeState.wildlifeKeys.size > 0 && !_scopeState.wildlifeKeys.has(x.spawnKey)) return false;
+      if (_scopeState.zoneIds.length > 0 && _scopeState.wildlifeKeys.size === 0) return false;
+      if (q) {
+        const hay = `${x.item.label || ''} ${x.spawnKey} ${x.pack.label || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+  const _initVisWl = getVisibleWlItems();
+  if (_initVisWl.length && (!wlState.spawnKey || !_initVisWl.some(x => x.spawnKey === wlState.spawnKey))) {
+    wlState.spawnKey = _initVisWl[0].spawnKey;
+  }
+
   function buildWildlifeCatalogOnce() {
     if (!wlListEl) return;
+    wlItemEls.clear();
     if (!wlPacks.length) {
       wlListEl.innerHTML = '<div style="padding:12px;font-size:12px;opacity:.7;">当前未加载动物动作包。</div>';
       return;
     }
     const modeTag = { ground_waypoints: '地面路点', water_zone: '水域游动', air_perch: '空中栖息' };
-    wlListEl.innerHTML = wlPacks.map(p => `
-      <div class="pack" data-wl-pack="${esc(p.id)}">
-        <div class="pack-h" data-wl-toggle="${esc(p.id)}">
-          <span><span class="p-arrow">▾</span> 🐾 ${esc(p.label)} <span style="opacity:.65;font-weight:600;">(${(p.items || []).length}组)</span></span>
+    const vis = getVisibleWlItems();
+    let groups = [];
+    if (_scopeState.groupBy === 'zone' && zoneUsageList.length) {
+      for (const zu of zoneUsageList) {
+        const wset = new Set(zu.wildlifeSpawns || []);
+        const items = vis.filter(x => wset.has(x.spawnKey));
+        if (!items.length) continue;
+        groups.push({ id: `wlz_${zu.id}`, label: `${String(zu.num || '').padStart(2, '0')} · ${zu.name.split('（')[0].split('・')[0]}`, items });
+      }
+    } else if (_scopeState.groupBy === 'trait') {
+      const mMap = new Map();
+      for (const x of vis) {
+        const m = x.item.movementMode || 'ground_waypoints';
+        const lbl = modeTag[m] || m;
+        if (!mMap.has(m)) mMap.set(m, { id: `wlm_${m}`, label: lbl, items: [] });
+        mMap.get(m).items.push(x);
+      }
+      groups = Array.from(mMap.values());
+    } else {
+      for (const p of wlPacks) {
+        const items = vis.filter(x => x.packId === p.id);
+        if (!items.length) continue;
+        groups.push({ id: p.id, label: p.label, items });
+      }
+    }
+
+    if (!groups.length) {
+      wlListEl.innerHTML = '<div style="padding:14px;font-size:12px;opacity:.7;text-align:center;">当前场景未声明动物或无匹配结果</div>';
+      updateScopeBannerUI();
+      return;
+    }
+
+    wlListEl.innerHTML = groups.map(g => `
+      <div class="pack" data-wl-pack="${esc(g.id)}">
+        <div class="pack-h" data-wl-toggle="${esc(g.id)}">
+          <span><span class="p-arrow">▾</span> 🐾 ${esc(g.label)} <span style="opacity:.65;font-weight:600;">(${g.items.length}组)</span></span>
         </div>
         <div class="pack-l">
-          ${(p.items || []).map(it => `<div class="item" data-spawn="${esc(it.spawnKey)}">
-            <span class="item-name">${esc(it.label)}</span>
-            <span class="item-tag">${esc(modeTag[it.movementMode] || it.movementMode || '动物')}</span>
+          ${g.items.map(x => `<div class="item${x.spawnKey === wlState.spawnKey ? ' active' : ''}" data-spawn="${esc(x.spawnKey)}">
+            <span class="item-name">${esc(x.item.label)}</span>
+            <span class="item-tag">${esc(modeTag[x.item.movementMode] || x.item.movementMode || '动物')}</span>
           </div>`).join('')}
         </div>
       </div>`).join('');
@@ -1301,9 +1506,10 @@ STUDIO_UI_JS = r"""
     });
     wlListEl.querySelectorAll('.item').forEach(el => {
       const sk = el.dataset.spawn;
-      wlItemEls.set(sk, el);
+      if (!wlItemEls.has(sk)) wlItemEls.set(sk, el);
       el.addEventListener('click', () => selectWildlife(sk, false));
     });
+    updateScopeBannerUI();
   }
 
   function clearWildlifeStage() {
@@ -1698,9 +1904,11 @@ STUDIO_UI_JS = r"""
   }
 
   function stepWildlife(delta) {
-    if (!wlFlatItems.length) return;
-    const cur = Math.max(0, wlFlatItems.findIndex(x => x.spawnKey === wlState.spawnKey));
-    const next = wlFlatItems[(cur + delta + wlFlatItems.length) % wlFlatItems.length];
+    const vis = getVisibleWlItems();
+    const list = vis.length ? vis : wlFlatItems;
+    if (!list.length) return;
+    const cur = Math.max(0, list.findIndex(x => x.spawnKey === wlState.spawnKey));
+    const next = list[(cur + delta + list.length) % list.length];
     selectWildlife(next.spawnKey, true);
   }
 
@@ -1723,20 +1931,62 @@ STUDIO_UI_JS = r"""
     if (localFooterEl && isLocalServer) localFooterEl.style.display = isWl ? 'none' : 'flex';
     if (isWl) {
       propWaterStage.group.visible = false;
-      document.getElementById('studioCount').textContent = `${wlPacks.length} 物种包 · ${wlFlatItems.length} 组`;
-      selectWildlife(wlState.spawnKey || (wlFlatItems[0] && wlFlatItems[0].spawnKey), false);
+      const visWl = getVisibleWlItems();
+      const wlList = visWl.length ? visWl : wlFlatItems;
+      document.getElementById('studioCount').textContent = `${new Set(wlList.map(x => x.packId)).size} 物种包 · ${wlList.length} 组`;
+      const pickKey = (wlState.spawnKey && wlList.some(x => x.spawnKey === wlState.spawnKey)) ? wlState.spawnKey : (wlList[0] && wlList[0].spawnKey);
+      if (pickKey) selectWildlife(pickKey, false);
     } else {
       clearWildlifeStage();
       plinthGroup.visible = true;
-      document.getElementById('studioCount').textContent = `${packs.length} 包 · ${flatItems.length} 族`;
+      const visP = getVisibleFlatItems();
+      const pList = visP.length ? visP : flatItems;
+      document.getElementById('studioCount').textContent = `${new Set(pList.map(x => x.packId)).size} 包 · ${pList.length} 族`;
       const idx = curFlatIdx();
-      document.getElementById('navIdx').textContent = `${idx + 1} / ${flatItems.length}`;
+      document.getElementById('navIdx').textContent = `${Math.max(1, idx + 1)} / ${pList.length}`;
       rebuild(true);
       renderInspector();
     }
   }
 
+  // 绑定搜索框、多维分类切换与清除单区筛选按钮
+  const _searchInp = document.getElementById('studioSearchInput');
+  if (_searchInp) {
+    _searchInp.addEventListener('input', () => {
+      _scopeState.search = _searchInp.value || '';
+      buildCatalogOnce();
+      buildWildlifeCatalogOnce();
+    });
+  }
+  document.querySelectorAll('#studioGroupTabs [data-groupby]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      _scopeState.groupBy = btn.dataset.groupby || 'pack';
+      buildCatalogOnce();
+      buildWildlifeCatalogOnce();
+    });
+  });
+  const _clrScopeBtn = document.getElementById('studioScopeClearBtn');
+  if (_clrScopeBtn) {
+    _clrScopeBtn.addEventListener('click', () => {
+      if (isLocalServer) { location.href = '/studio'; return; }
+      _scopeState.zoneIds = [];
+      _scopeState.itemKeys.clear();
+      _scopeState.wildlifeKeys.clear();
+      _scopeState.title = '';
+      buildCatalogOnce();
+      buildWildlifeCatalogOnce();
+    });
+  }
+  // 若仅筛选了动物且没有静态资产，自动切到动物 Tab
+  if (_hasScopedFilter() && getVisibleFlatItems().length === 0 && getVisibleWlItems().length > 0) {
+    setTimeout(() => switchStudioTab('wildlife'), 0);
+  }
+
   document.getElementById('tabPropsBtn').addEventListener('click', () => switchStudioTab('props'));
+  const _expLink = document.getElementById('exportPanelLink');
+  if (_expLink && (location.protocol === 'http:' || location.protocol === 'https:') && (location.hostname === '127.0.0.1' || location.hostname === 'localhost')) {
+    _expLink.style.display = 'inline-flex';
+  }
   document.getElementById('tabWildlifeBtn').addEventListener('click', () => switchStudioTab('wildlife'));
 
   // Direct click interaction on 3D animal in Wildlife Studio tab
@@ -1929,10 +2179,54 @@ STUDIO_UI_JS = r"""
 """
 
 
+def compute_zone_asset_usage() -> list:
+    """扫描所有 zones/*/layout.js 与 zone.meta.json，计算各区实际使用的静态资产族与动物刷点清单。"""
+    manifest = load_manifest()
+    fn_to_key = {}
+    for p in manifest.get("packs", []):
+        for it in p.get("items", []):
+            fn = it.get("fnName") or it.get("fn", "").split("(")[0].replace("HKProps.", "").strip()
+            if fn:
+                fn_to_key[fn] = f"{p['id']}/{it['id']}"
+    zones_dir = ROOT / "zones"
+    out = []
+    if not zones_dir.exists():
+        return out
+    for zdir in sorted(zones_dir.iterdir()):
+        if not zdir.is_dir():
+            continue
+        mp = zdir / "zone.meta.json"
+        lp = zdir / "layout.js"
+        if not mp.exists():
+            continue
+        try:
+            meta = json.loads(mp.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        code = lp.read_text(encoding="utf-8") if lp.exists() else ""
+        used_families = []
+        for fn, fkey in fn_to_key.items():
+            if f"HKProps.{fn}" in code or (fn == "buildGuardrail" and "buildGuardrailUnit" in code):
+                used_families.append(fkey)
+        out.append({
+            "id": meta.get("id", zdir.name),
+            "num": meta.get("num", 99),
+            "name": meta.get("name", zdir.name),
+            "color": meta.get("color", "#7ec88b"),
+            "templateOnly": bool(meta.get("templateOnly", False)),
+            "propPacks": meta.get("propPacks", []),
+            "propFamilies": used_families,
+            "wildlifeSpawns": meta.get("wildlifeSpawns", []),
+        })
+    out.sort(key=lambda x: (x.get("num", 99), x.get("id", "")))
+    return out
+
+
 def render_local_props_studio_html() -> str:
     """供本地 dev_server 提供的统一 60fps 公共资产工坊页面 (/studio)：静态资产库(12包) + 动物动作库(7物种包)。"""
     manifest = load_manifest()
     wl_manifest = load_wildlife_manifest()
+    zone_usage = compute_zone_asset_usage()
     groups = get_studio_script_groups(manifest, include_wildlife=True)
     core_pre_tags = "".join(f'<script src="/{rf}"></script>\n' for rf in groups["core_pre"])
     pre_tags = "\n".join(f'<script src="/{rf}"></script>' for rf in groups["runtime_pre"])
@@ -1948,6 +2242,7 @@ def render_local_props_studio_html() -> str:
         + "window.HIKARI_PROP_STUDIO_MODE = true;\n"
         + "window.HIKARI_STAGE_CONFIG = { kind: 'studio', viewportId: 'viewport' };\n"
         + f"window.HIKARI_WILDLIFE_MANIFEST = {json.dumps(wl_manifest, ensure_ascii=False)};\n"
+        + f"window.HIKARI_ZONE_ASSET_USAGE = {json.dumps(zone_usage, ensure_ascii=False)};\n"
         + "</script>\n"
         + core_pre_tags
         + pre_tags + "\n"
@@ -1963,10 +2258,38 @@ def render_local_props_studio_html() -> str:
     )
 
 
-def export_prop_studio_html(pack_ids: list, out_path: Path, include_wildlife: bool = False, wildlife_pack_ids: list = None) -> dict:
+def export_prop_studio_html(
+    pack_ids: list,
+    out_path: Path,
+    include_wildlife: bool = False,
+    wildlife_pack_ids: list = None,
+    filter_items: list = None,
+    filter_wildlife: list = None,
+    scope_title: str = "",
+) -> dict:
     manifest = load_manifest()
     wl_manifest = load_wildlife_manifest()
+    zone_usage = compute_zone_asset_usage()
     all_packs = manifest.get("packs", [])
+    clean_items = [str(x).strip() for x in (filter_items or []) if str(x).strip()]
+    clean_wl = [str(x).strip() for x in (filter_wildlife or []) if str(x).strip()]
+    if clean_wl:
+        include_wildlife = True
+        if not wildlife_pack_ids:
+            needed_wl_packs = []
+            wl_set_req = set(clean_wl)
+            for wp in wl_manifest.get("packs", []):
+                if any(it.get("spawnKey") in wl_set_req for it in wp.get("items", [])):
+                    needed_wl_packs.append(wp["id"])
+            if needed_wl_packs:
+                wildlife_pack_ids = needed_wl_packs
+    if clean_items and (not pack_ids or pack_ids == ["auto"]):
+        inferred = []
+        for fk in clean_items:
+            pid = fk.split("/")[0]
+            if pid and pid not in inferred:
+                inferred.append(pid)
+        pack_ids = inferred or ["all"]
     if not pack_ids or pack_ids == ["all"]:
         selected = list(all_packs)
         selected_ids = None
@@ -2019,6 +2342,8 @@ def export_prop_studio_html(pack_ids: list, out_path: Path, include_wildlife: bo
         "\n</script>\n",
         "<script>window.HIKARI_PROP_STUDIO_MODE = true; window.HIKARI_STAGE_CONFIG = { kind: 'studio', viewportId: 'viewport' };\n"
         + f"window.HIKARI_WILDLIFE_MANIFEST = {json.dumps(wl_manifest, ensure_ascii=False)};\n"
+        + f"window.HIKARI_ZONE_ASSET_USAGE = {json.dumps(zone_usage, ensure_ascii=False)};\n"
+        + (f"window.HIKARI_STUDIO_INITIAL_FILTER = {json.dumps({'items': clean_items, 'wildlife': clean_wl, 'title': scope_title or ''}, ensure_ascii=False)};\n" if (clean_items or clean_wl) else "")
         + "</script>\n",
         "<script>\n// === [STUDIO_READONLY_ENGINE] ===\n",
     ]

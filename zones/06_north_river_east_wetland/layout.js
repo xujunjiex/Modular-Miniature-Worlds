@@ -1945,6 +1945,7 @@
   const basementWater = mesh(new T.PlaneGeometry(5.52, 8.20), basementWaterMat, northDynamic, false, false);
   basementWater.rotation.x = -Math.PI / 2;
   basementWater.position.set(10.75, -4.21, -3.15);
+  window.__hkBasementWaterOwner = '06_north_river_east_wetland';
 
   // 真实重力抛物线水流网格（贴合圆形管底弧度自然倾泻而下，随水位实时重算抛物线落点！）
   const wfSegU = 14, wfSegV = 14;
@@ -2046,6 +2047,9 @@
     curBaseWaterY = mix(-4.21, Math.min(curWaterY, -1.80), floodK);
     basementWater.position.y = curBaseWaterY;
     basementWater.visible = floodK > 0.01;
+    window.__hkRiverWaterY = curWaterY;
+    if (window.WorldState) window.WorldState.waterY = curWaterY;
+    window.__hkBasementWaterY = floodK > 0.01 ? curBaseWaterY : -999;
 
     curWaterfallOn = overCulvert && (curWaterY > curBaseWaterY + 0.14);
     waterfallMesh.visible = curWaterfallOn;

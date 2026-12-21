@@ -106,6 +106,8 @@ NAV_STATE_JS = r"""(() => ({
   hasOverview: !!(window.HKOverviewInteract && window.HKColliderRegistry && window.HKOverviewCamera),
   hasLifecycle: !!(window.HKRuntime && window.HKRuntime.lifecycle),
   pageErrors: Array.isArray(window.__e2eErrors) ? window.__e2eErrors.slice() : [],
+  loopErrors: Array.isArray(window.__HK_LOOP_ERRORS) ? window.__HK_LOOP_ERRORS.slice() : [],
+  shaderErrors: Array.isArray(window.__HK_SHADER_ERRORS) ? window.__HK_SHADER_ERRORS.slice() : [],
 }))()"""
 
 SCREENSHOT_CAMERA_TEMPLATE = r"""
@@ -155,11 +157,13 @@ def navigate_zone(cdp, url: str, filename: str, min_frames: int = 5, timeout: fl
             f"{filename}: timed out waiting for {min_frames} frames (last state={json.dumps(state, ensure_ascii=False)})"
         )
     page_errors = list(state.get("pageErrors") or [])
+    loop_errors = list(state.get("loopErrors") or [])
+    shader_errors = list(state.get("shaderErrors") or [])
     cdp_errors = page_exceptions_since(cdp, ev_start)
     return {
         "state": state,
         "frames": int(state.get("frames") or 0),
-        "errors": page_errors + cdp_errors,
+        "errors": page_errors + loop_errors + shader_errors + cdp_errors,
     }
 
 

@@ -72,5 +72,15 @@
     "interior_furnishings",
     "industrial_infra",
     "station_campus"
-  ]
+  ],
+  "wildlifeConfig": {
+    "ground": {
+      "catGinger": {
+        "home": [
+          9.85,
+          2.85
+        ]
+      }
+    }
+  }
 }
