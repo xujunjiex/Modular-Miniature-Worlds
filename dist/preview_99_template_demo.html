@@ -245,6 +245,8 @@
     <div class="hud-topbar">
       <div class="clock-readout" id="clockReadout" style="font-size:11.5px;white-space:nowrap;">Day 1 · 13:30 ☀️ 白昼</div>
       <a class="hud-btn" id="studioNavBtn" href="/studio" style="text-decoration:none;white-space:nowrap;" title="打开公共资产库独立 3D 工坊">📦 资产库</a>
+      <a class="hud-btn" id="exportNavBtn" href="/export" target="_blank" style="display:none;text-decoration:none;white-space:nowrap;" title="打开零 WebGL 单 HTML 勾选导出面板">📤 导出HTML</a>
+      <button class="hud-btn" id="modularEditBtn" style="display:none;white-space:nowrap;" title="切换模块化编辑模式（暂停正常交互，高亮选择并导出）">🧩 模块编辑</button>
       <select class="hud-btn" id="zoneSwitchSelect" style="display:none;white-space:nowrap;max-width:148px;" title="实时切换全城或单区预览"></select>
       <button class="hud-btn" id="colliderVisBtn" style="white-space:nowrap;" title="可视化全部物体碰撞盒 (快捷键 B)">🔲 碰撞盒(B)</button>
       <button class="hud-btn" id="hudDrawerToggle" style="white-space:nowrap;" aria-expanded="false">⚙️ 场景控制 ▾</button>
@@ -253,8 +255,84 @@
     <script>
       (function () {
         var btn = document.getElementById('studioNavBtn');
-        if (btn && location.protocol === 'file:') btn.setAttribute('href', 'prop_studio_all.html');
+        var expBtn = document.getElementById('exportNavBtn');
+        var modBtn = document.getElementById('modularEditBtn');
+        var urlZones = new URLSearchParams(location.search || '').get('zones') || '';
+        var zoneList = urlZones.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+        var isSingleOrSubset = zoneList.length > 0;
+
+        if (btn && location.protocol === 'file:') {
+          btn.setAttribute('href', 'prop_studio_all.html');
+        } else if (btn && isSingleOrSubset) {
+          btn.setAttribute('href', '/studio?zone=' + encodeURIComponent(zoneList.join(',')));
+          btn.textContent = '📦 本区资产库';
+          btn.title = '仅查看当前模块用到的静态与动物资产';
+        }
+        if (expBtn && location.protocol !== 'file:') {
+          expBtn.style.display = 'inline-flex';
+          if (isSingleOrSubset) {
+            expBtn.removeAttribute('target');
+            expBtn.setAttribute('href', '#export-current');
+            expBtn.title = '一键直接导出当前模块及其附带资产为单个离线 HTML';
+            expBtn.addEventListener('click', function (ev) {
+              ev.preventDefault();
+              if (expBtn.dataset.busy === '1') return;
+              expBtn.dataset.busy = '1';
+              var origText = expBtn.textContent;
+              expBtn.textContent = '⏳ 导出中…';
+              if (window.HKOverviewInteract && window.HKOverviewInteract.showToast) {
+                window.HKOverviewInteract.showToast('⏳ 正在导出当前模块单 HTML（含附带资产）…', 3000);
+              }
+              fetch('/api/split', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ zones: zoneList, allProps: false, withWildlife: false })
+              }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+                .then(function (res) {
+                  if (!res.ok || !res.data || !res.data.ok) throw new Error((res.data && res.data.error) || '导出失败');
+                  var d = res.data;
+                  var sz = d.sizeBytes >= 1048576 ? (d.sizeBytes / 1048576).toFixed(2) + ' MB' : Math.round(d.sizeBytes / 1024) + ' KB';
+                  if (window.HKOverviewInteract && window.HKOverviewInteract.showToast) {
+                    window.HKOverviewInteract.showToast('✅ 已导出 ' + d.filename + '（' + sz + '）并开始下载', 3800);
+                  }
+                  if (d.downloadUrl) {
+                    var a = document.createElement('a');
+                    a.href = d.downloadUrl;
+                    a.download = d.filename || '';
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                  }
+                })
+                .catch(function (err) {
+                  if (window.HKOverviewInteract && window.HKOverviewInteract.showToast) {
+                    window.HKOverviewInteract.showToast('❌ 导出失败：' + (err && err.message ? err.message : err), 4000);
+                  }
+                })
+                .finally(function () {
+                  expBtn.dataset.busy = '0';
+                  expBtn.textContent = origText;
+                });
+            });
+          }
+        }
         window.addEventListener('DOMContentLoaded', function () {
+          // 场景视角预设仅在主场景全城模式显示；单场景/拆分区隐藏
+          var splitCfg = window.HIKARI_SPLIT_CONFIG;
+          var isSubsetNow = isSingleOrSubset || !!(splitCfg && splitCfg.targetZoneId);
+          if (isSubsetNow) {
+            var camTitle = document.getElementById('camSectionTitle');
+            var camPanel = document.getElementById('camButtons');
+            if (camTitle) camTitle.style.display = 'none';
+            if (camPanel) camPanel.style.display = 'none';
+          }
+          if (modBtn && window.HIKARI_LOCAL_DEV) {
+            modBtn.style.display = 'inline-flex';
+            modBtn.textContent = isSubsetNow ? '🧩 资产编辑' : '🧩 模块编辑';
+            modBtn.title = isSubsetNow
+              ? '资产模块化编辑：标记高亮本区全部资产库物品，点击选择导出资产 HTML'
+              : '全城模块化编辑：暂停正常交互，3D 高亮选择模块并一键导出单 HTML';
+          }
           var sel = document.getElementById('zoneSwitchSelect');
           var ctx = window.WORLD_CONTEXT;
           if (!sel || !window.HIKARI_LOCAL_DEV || !ctx || !Array.isArray(ctx.zones)) return;
@@ -328,7 +406,7 @@
         <input type="range" id="waterLevelSlider" min="-3.50" max="-1.65" step="0.02" value="-2.15" style="flex:1;accent-color:#4b9694;cursor:pointer;" title="拖动调节ひかり川水位（漫过暗渠将倒灌入书店地下室）">
         <span id="waterLevelLabel" style="font-size:11px;color:#3b5a57;min-width:74px;text-align:right;font-variant-numeric:tabular-nums;">平水 -2.15m</span>
       </div>
-      <div class="hud-sec-title">🎥 场景视角</div>
+      <div class="hud-sec-title" id="camSectionTitle">🎥 场景视角</div>
       <div class="hud-panel" id="camButtons">
         <button class="hud-btn" data-cam="front">正视全景</button>
         <button class="hud-btn active" data-cam="iso">等轴测全景</button>
@@ -5292,6 +5370,102 @@ window.WORLD_CONTEXT = {
         "z": 4.8,
         "yaw": 2.35
       },
+      "wildlifeSpawns": [
+        "cat_calico",
+        "sparrow_flock",
+        "sparrow_hero",
+        "koi",
+        "dragonfly",
+        "swallow"
+      ],
+      "wildlifeConfig": {
+        "anchors": {
+          "garden.catPatch": {
+            "x": -4.4,
+            "y": 1.43,
+            "z": 5.02
+          },
+          "shelter.eave": {
+            "x": -4.15,
+            "y": 1.43,
+            "z": 4.65
+          },
+          "sky.swallow": {
+            "x": -2.0,
+            "y": 11.5,
+            "z": -6.0
+          },
+          "sky.swallowB": {
+            "x": -2.0,
+            "y": 11.5,
+            "z": -6.0
+          }
+        },
+        "ground": {
+          "catCalico": {
+            "home": [
+              -2.65,
+              5.35
+            ]
+          }
+        },
+        "air": {
+          "swallow": {
+            "cx": -2.0,
+            "cy": 11.5,
+            "cz": -6.0,
+            "rx": 14.0,
+            "rz": 10.0
+          }
+        },
+        "obstacles": [
+          {
+            "x": -5.25,
+            "z": 4.95,
+            "r": 0.78
+          },
+          {
+            "x": -4.4,
+            "z": 5.0,
+            "r": 0.86
+          },
+          {
+            "x": -3.65,
+            "z": 5.05,
+            "r": 0.75
+          },
+          {
+            "x": -2.15,
+            "z": 3.92,
+            "r": 0.56
+          },
+          {
+            "x": -1.6,
+            "z": 3.96,
+            "r": 0.62
+          },
+          {
+            "x": -1.05,
+            "z": 4.02,
+            "r": 0.56
+          },
+          {
+            "x": 0.25,
+            "z": 2.85,
+            "r": 0.85
+          },
+          {
+            "x": -0.95,
+            "z": 2.85,
+            "r": 0.55
+          },
+          {
+            "x": -6.45,
+            "z": 3.12,
+            "r": 0.55
+          }
+        ]
+      },
       "seams": {
         "north": {
           "neighbor": "06_north_river_east_wetland",
@@ -5352,6 +5526,19 @@ window.WORLD_CONTEXT = {
         "y": 0.08,
         "z": 3.5,
         "yaw": 0.0
+      },
+      "wildlifeSpawns": [
+        "cat_ginger"
+      ],
+      "wildlifeConfig": {
+        "ground": {
+          "catGinger": {
+            "home": [
+              9.85,
+              2.85
+            ]
+          }
+        }
       },
       "seams": {
         "west": {
@@ -5417,6 +5604,8 @@ window.WORLD_CONTEXT = {
         "z": 4.0,
         "yaw": 0.0
       },
+      "wildlifeSpawns": [],
+      "wildlifeConfig": null,
       "seams": {
         "west": {
           "neighbor": "02_east_shops",
@@ -5474,6 +5663,168 @@ window.WORLD_CONTEXT = {
         "y": 0.12,
         "z": 12.0,
         "yaw": 0.0
+      },
+      "wildlifeSpawns": [
+        "butterflies",
+        "salamander",
+        "bat",
+        "underground_fish"
+      ],
+      "wildlifeConfig": {
+        "anchors": {
+          "pond.salamander": {
+            "x": -5.25,
+            "y": -4.009,
+            "z": -5.15,
+            "yaw": 0.5
+          },
+          "pond.butterfly": {
+            "x": -2.65,
+            "y": 0.12,
+            "z": 13.55
+          },
+          "cave.batRoost": {
+            "x": -4.4,
+            "y": -1.62,
+            "z": -3.9
+          },
+          "shelter.pavilion": {
+            "x": -5.25,
+            "y": 0.12,
+            "z": 12.2
+          },
+          "cave.fish": {
+            "x": -3.8,
+            "y": -4.16,
+            "z": -4.2
+          }
+        },
+        "ground": {
+          "salamander": {
+            "home": [
+              -5.25,
+              -5.15
+            ]
+          }
+        },
+        "air": {
+          "bat": {
+            "radius": 1.6,
+            "rise": 0.45
+          }
+        },
+        "obstacles": [
+          {
+            "x": -6.15,
+            "z": 8.45,
+            "r": 0.78
+          },
+          {
+            "x": -6.3,
+            "z": 9.15,
+            "r": 0.55
+          },
+          {
+            "x": -5.45,
+            "z": 9.15,
+            "r": 0.55
+          },
+          {
+            "x": -4.6,
+            "z": 9.15,
+            "r": 0.55
+          },
+          {
+            "x": -3.95,
+            "z": 9.15,
+            "r": 0.45
+          },
+          {
+            "x": -0.15,
+            "z": 9.15,
+            "r": 0.52
+          },
+          {
+            "x": 0.7,
+            "z": 9.15,
+            "r": 0.55
+          },
+          {
+            "x": 1.55,
+            "z": 9.15,
+            "r": 0.55
+          },
+          {
+            "x": 2.4,
+            "z": 9.15,
+            "r": 0.55
+          },
+          {
+            "x": -5.3,
+            "z": 12.6,
+            "r": 0.78
+          },
+          {
+            "x": -4.35,
+            "z": 12.65,
+            "r": 0.78
+          },
+          {
+            "x": -3.45,
+            "z": 12.8,
+            "r": 0.65
+          },
+          {
+            "x": -2.2,
+            "z": 11.4,
+            "r": 1.48
+          },
+          {
+            "x": -0.68,
+            "z": 14.2,
+            "r": 0.55
+          },
+          {
+            "x": 1.95,
+            "z": 14.8,
+            "r": 0.55
+          },
+          {
+            "x": 1.2,
+            "z": 10.6,
+            "r": 0.65
+          },
+          {
+            "x": -3.15,
+            "z": 15.85,
+            "r": 0.82
+          },
+          {
+            "x": -5.95,
+            "z": 14.35,
+            "r": 0.55
+          },
+          {
+            "x": -4.85,
+            "z": 14.55,
+            "r": 0.55
+          },
+          {
+            "x": -4.15,
+            "z": 14.65,
+            "r": 0.48
+          },
+          {
+            "x": -5.55,
+            "z": 16.25,
+            "r": 0.92
+          },
+          {
+            "x": -6.65,
+            "z": 15.35,
+            "r": 0.75
+          }
+        ]
       },
       "seams": {
         "north": {
@@ -5533,6 +5884,46 @@ window.WORLD_CONTEXT = {
         "z": 5.15,
         "yaw": 1.48
       },
+      "wildlifeSpawns": [
+        "fox"
+      ],
+      "wildlifeConfig": {
+        "anchors": {
+          "garden.foxPost": {
+            "x": -15.8,
+            "y": 3.85,
+            "z": -1.2,
+            "terrainY": "west"
+          }
+        },
+        "ground": {
+          "fox": {
+            "home": [
+              -14.6,
+              0.65
+            ],
+            "yaw": 0.65,
+            "wps": [
+              [
+                -14.6,
+                0.65
+              ],
+              [
+                -13.4,
+                1.35
+              ],
+              [
+                -15.6,
+                0.35
+              ],
+              [
+                -14.3,
+                -0.55
+              ]
+            ]
+          }
+        }
+      },
       "seams": {
         "east": {
           "neighbor": "01_core_street",
@@ -5587,6 +5978,182 @@ window.WORLD_CONTEXT = {
         "y": 0.08,
         "z": -10.0,
         "yaw": 0.0
+      },
+      "wildlifeSpawns": [
+        "duck",
+        "duckling",
+        "egret",
+        "kingfisher",
+        "river_fish"
+      ],
+      "wildlifeConfig": {
+        "pond": {
+          "cx": 2.2,
+          "cz": -23.8,
+          "scale": 1.4,
+          "bedY": -3.65,
+          "landY": 0.004,
+          "swim": {
+            "rx": 5.4,
+            "rz": 3.1
+          },
+          "waterZMax": -15.35,
+          "riverBounds": {
+            "x": [
+              -16.6,
+              11.8
+            ],
+            "z": [
+              -30.15,
+              -19.65
+            ]
+          },
+          "clampBounds": {
+            "x": [
+              -16.6,
+              11.8
+            ],
+            "z": [
+              -29.85,
+              -19.65
+            ]
+          },
+          "waterTargetRange": {
+            "x": [
+              -4.1,
+              9.8
+            ],
+            "z": [
+              -27.4,
+              -20.15
+            ]
+          },
+          "landSpots": [
+            [
+              -1.25,
+              -28.35
+            ],
+            [
+              -0.85,
+              -28.35
+            ],
+            [
+              -0.45,
+              -28.28
+            ],
+            [
+              0.25,
+              -28.2
+            ],
+            [
+              0.75,
+              -28.45
+            ],
+            [
+              -1.45,
+              -28.25
+            ]
+          ],
+          "duckSpawns": [
+            [
+              1.8,
+              -23.4
+            ],
+            [
+              0.9,
+              -24.1
+            ]
+          ],
+          "duckShores": [
+            [
+              -1.25,
+              -28.55
+            ],
+            [
+              -0.62,
+              -28.52
+            ]
+          ],
+          "duckSleeps": [
+            [
+              -15.1,
+              -21.58
+            ],
+            [
+              -14.32,
+              -21.62
+            ]
+          ],
+          "reedPerches": [
+            [
+              -1.12,
+              -1.96,
+              -29.06
+            ],
+            [
+              -0.18,
+              -1.98,
+              -28.75
+            ],
+            [
+              -0.4,
+              -1.73,
+              -29.8
+            ]
+          ]
+        },
+        "anchors": {
+          "pond.splash": {
+            "x": -3.45,
+            "z": -25.1,
+            "waterOffset": 0.0
+          },
+          "pond.fishSchool": {
+            "x": 5.2,
+            "z": -23.2,
+            "waterOffset": -0.45
+          },
+          "pond.riverFish": {
+            "x": -0.6,
+            "z": -23.4,
+            "waterOffset": -0.25
+          },
+          "pond.dragonfly": {
+            "x": -0.45,
+            "z": -27.2,
+            "waterOffset": 0.4
+          },
+          "pond.perch": {
+            "x": -5.35,
+            "y": -1.2,
+            "z": -25.8
+          },
+          "pond.egretBank": {
+            "x": 0.75,
+            "z": -29.15,
+            "yaw": -2.4,
+            "riverBed": true
+          },
+          "koi.home": {
+            "x": 2.6,
+            "z": -22.2,
+            "waterOffset": -0.42
+          }
+        },
+        "ground": {
+          "egret": {
+            "home": [
+              0.75,
+              -29.15
+            ]
+          }
+        },
+        "air": {
+          "egret": {
+            "radius": 3.2,
+            "rise": 2.8
+          }
+        }
       },
       "seams": {
         "south_west": {
@@ -5646,6 +6213,116 @@ window.WORLD_CONTEXT = {
         "z": 6.8,
         "yaw": 1.15
       },
+      "wildlifeSpawns": [
+        "rabbit_daifuku",
+        "rabbit_kuri",
+        "rabbit_goma"
+      ],
+      "wildlifeConfig": {
+        "anchors": {
+          "garden.rabbitRun": {
+            "x": 21.05,
+            "y": 0.088,
+            "z": 8.35
+          },
+          "hutch.home": {
+            "x": 21.05,
+            "y": 0.72,
+            "z": 8.35
+          },
+          "hutch.door": {
+            "x": 22.1,
+            "y": 0.08,
+            "z": 8.35
+          }
+        },
+        "ground": {
+          "rabbitA": {
+            "home": [
+              22.95,
+              7.65
+            ],
+            "exit": [
+              23.45,
+              7.35
+            ],
+            "wps": [
+              [
+                22.95,
+                7.65
+              ],
+              [
+                24.3,
+                6.2
+              ],
+              [
+                23.4,
+                4.4
+              ],
+              [
+                25.6,
+                7.8
+              ]
+            ]
+          },
+          "rabbitB": {
+            "home": [
+              24.45,
+              5.2
+            ],
+            "exit": [
+              23.85,
+              8.35
+            ],
+            "wps": [
+              [
+                24.45,
+                5.2
+              ],
+              [
+                26.8,
+                4.8
+              ],
+              [
+                25.2,
+                2.2
+              ],
+              [
+                27.5,
+                7.4
+              ]
+            ]
+          },
+          "rabbitC": {
+            "home": [
+              25.85,
+              9.1
+            ],
+            "exit": [
+              23.55,
+              9.25
+            ],
+            "wps": [
+              [
+                25.85,
+                9.1
+              ],
+              [
+                28.4,
+                8.6
+              ],
+              [
+                27.2,
+                11.4
+              ],
+              [
+                29.4,
+                6.4
+              ]
+            ]
+          }
+        }
+      },
       "seams": {
         "west": {
           "neighbor": "03_viaduct_rail",
@@ -5699,6 +6376,8 @@ window.WORLD_CONTEXT = {
         "z": 25.0,
         "yaw": 0.0
       },
+      "wildlifeSpawns": [],
+      "wildlifeConfig": null,
       "seams": {
         "north": {
           "neighbor": "03_viaduct_rail",
@@ -5750,6 +6429,8 @@ window.WORLD_CONTEXT = {
         "z": 0.0,
         "yaw": 0.0
       },
+      "wildlifeSpawns": [],
+      "wildlifeConfig": null,
       "seams": {},
       "color": "#a8d8b9",
       "status": "template"
@@ -6023,6 +6704,7 @@ opacity: _opacitySafe,
 const paintModeVal = _PAINT_MODE_ID[paint] || 0;
 const windAmpVal = Number(wind) || 0;
 const noSnowVal = noSnow ? 1.0 : 0.0;
+material.userData.__toonOpts = { paint, wind: windAmpVal, side, noSnow: !!noSnow };
 material.customProgramCacheKey = () => 'paint_unified_v1';
 if (_tKey) _toonMatCache.set(_tKey, material);
 material.onBeforeCompile = (program) => {
@@ -6077,7 +6759,7 @@ const unifiedTreatment = `
       }
     `;
 const unifiedSnow = `
-      if (uNoSnow < 0.5) {
+      if (uNoSnow < 0.5 && (uSnowCover > 0.001 || uWetness > 0.001)) {
         float sAbove = smoothstep(-0.22, -0.02, vSite.y);
         float inOrigRoof = uUseWorldShelters * smoothstep(-5.75, -5.25, vSite.x) * (1.0 - smoothstep(0.95, 1.45, vSite.x))
                          * smoothstep(-5.85, -5.35, vSite.z) * (1.0 - smoothstep(0.55, 1.05, vSite.z))
@@ -6102,17 +6784,22 @@ const unifiedSnow = `
       }
     `;
 const unifiedFinish = `
-      if ((uPaintMode > 0.5 && uPaintMode < 3.5) || (uPaintMode > 5.5 && uPaintMode < 6.5)) {
-        vec3 projected = vec3(vSite.x + vSite.y*.41, 2.0, vSite.z - vSite.y*.50);
-        projected.xz += .08*vec2(sin(uTime*.76 + vSite.z), cos(uTime*.63 + vSite.x));
-        float leafPatch = paintNoise(projected*1.59) + .30*paintNoise(projected*5.7);
-        float underTree = 1.0-smoothstep(3.6, 7.5, length((vSite.xz-vec2(-1.45,-.4))*vec2(1.0,.77)));
-        float dapple = smoothstep(.72,.75,leafPatch) * underTree;
-        outgoingLight += diffuseColor.rgb * vec3(.25,.189,.078) * dapple * (1.0-smoothstep(6.4,8.0,vSite.y));
-        float bounceArea = exp(-.47 * dot(vSite.xz-vec2(-.8,-.92), vSite.xz-vec2(-.8,-.92)));
-        bounceArea *= smoothstep(.34,1.3,vSite.y)*(1.0-smoothstep(2.45,2.78,vSite.y));
-        float lace = waterLace(vSite.xz*1.86 + vec2(vSite.y * 1.25,-vSite.y*.61), uTime);
-        outgoingLight += vec3(.29,.54,.39) * bounceArea * (.052 + lace*.47);
+      if (uUseWorldShelters > 0.5 && ((uPaintMode > 0.5 && uPaintMode < 3.5) || (uPaintMode > 5.5 && uPaintMode < 6.5))) {
+        float underTree = 1.0 - smoothstep(3.6, 7.5, length((vSite.xz - vec2(-1.45, -.4)) * vec2(1.0, .77)));
+        if (underTree > 0.001 && vSite.y < 8.0) {
+          vec3 projected = vec3(vSite.x + vSite.y*.41, 2.0, vSite.z - vSite.y*.50);
+          projected.xz += .08*vec2(sin(uTime*.76 + vSite.z), cos(uTime*.63 + vSite.x));
+          float leafPatch = paintNoise(projected*1.59) + .30*paintNoise(projected*5.7);
+          float dapple = smoothstep(.72,.75,leafPatch) * underTree;
+          outgoingLight += diffuseColor.rgb * vec3(.25,.189,.078) * dapple * (1.0-smoothstep(6.4,8.0,vSite.y));
+        }
+        vec2 hkBncD = vSite.xz - vec2(-.8, -.92);
+        float hkBncD2 = dot(hkBncD, hkBncD);
+        if (hkBncD2 < 10.0 && vSite.y > 0.34 && vSite.y < 2.78) {
+          float bounceArea = exp(-.47 * hkBncD2) * smoothstep(.34,1.3,vSite.y)*(1.0-smoothstep(2.45,2.78,vSite.y));
+          float lace = waterLace(vSite.xz*1.86 + vec2(vSite.y * 1.25,-vSite.y*.61), uTime);
+          outgoingLight += vec3(.29,.54,.39) * bounceArea * (.052 + lace*.47);
+        }
       } else if (uPaintMode > 6.5) {
         float rim = pow(1.0-abs(dot(normalize(vViewPosition), normal)), 2.35);
         float translucent = (.65 + .35 * sin(vSite.x*2.4 + vSite.z*2.0));
@@ -7841,10 +8528,44 @@ registeredLights: 0,
 };
 const _registered = new Set();
 const _recByLight = new WeakMap();
+const _poolByScene = new WeakMap();
+const POOL_POINTS = 4;
+const POOL_SPOTS = 2;
 let _records = [];
 let _activeScene = null;
 let _lastCollectAt = -Infinity;
 const _focus = TT ? new TT.Vector3() : { x: 0, y: 0, z: 0 };
+const _tmpTargetPos = TT ? new TT.Vector3() : { x: 0, y: 0, z: 0 };
+function _ensureLightPool(sc) {
+if (stats.mode !== 'world' || !sc || !TT || !TT.PointLight || !TT.SpotLight) return null;
+let pool = _poolByScene.get(sc);
+if (pool) return pool;
+const points = [];
+for (let i = 0; i < POOL_POINTS; i++) {
+const pl = new TT.PointLight(0xffffff, 0, 8, 2.0);
+pl.name = `__hk_pool_point_${i}`;
+pl.castShadow = false;
+pl.visible = true;
+pl.userData.__hkLightPoolSlot = true;
+sc.add(pl);
+points.push(pl);
+}
+const spots = [];
+for (let i = 0; i < POOL_SPOTS; i++) {
+const sl = new TT.SpotLight(0xffffff, 0, 14, Math.PI * 0.25, 0.5, 2.0);
+sl.name = `__hk_pool_spot_${i}`;
+sl.castShadow = false;
+sl.visible = true;
+sl.userData.__hkLightPoolSlot = true;
+sl.target.userData.__hkLightPoolSlot = true;
+sc.add(sl);
+sc.add(sl.target);
+spots.push(sl);
+}
+pool = { points, spots };
+_poolByScene.set(sc, pool);
+return pool;
+}
 function _resolveScene(target) {
 if (target && typeof target.traverse === 'function') return target;
 if (global.scene && typeof global.scene.traverse === 'function') return global.scene;
@@ -7875,6 +8596,7 @@ stats.lowDecayLights = 0;
 const flash = global.fpFlashlight || null;
 sc.traverse((o) => {
 if (!o) return;
+if (o.userData && o.userData.__hkLightPoolSlot) return;
 if (o.isRectAreaLight) stats.rectAreaLights++;
 if (!o.isPointLight && !o.isSpotLight) return;
 if (o.decay != null && o.decay < 1.5) stats.lowDecayLights++;
@@ -7897,10 +8619,13 @@ rec.isFlashlight = (o === flash);
 }
 _records.push(rec);
 });
-if (stats.mode === 'world' && _records.length > 4) {
+if (stats.mode === 'world' && _records.length > 0) {
+_ensureLightPool(sc);
 for (let i = 0; i < _records.length; i++) {
 const L = _records[i].light;
-if (L && L.castShadow) L.castShadow = false;
+if (!L) continue;
+if (L.castShadow) L.castShadow = false;
+if (L.visible) L.visible = false;
 }
 }
 stats.totalLocalLights = _records.length;
@@ -7965,7 +8690,6 @@ stats.flashlightPinned = true;
 }
 rec.lastApplied = rec.targetIntensity;
 L.intensity = rec.targetIntensity;
-if (stats.mode === 'world') L.visible = rec.targetIntensity > 0.001;
 continue;
 }
 if (typeof L.getWorldPosition === 'function' && rec.pos && rec.pos.set) L.getWorldPosition(rec.pos);
@@ -8007,7 +8731,6 @@ if (deltaW > stats.maxLightDelta) stats.maxLightDelta = deltaW;
 rec.weight = nextW;
 rec.lastApplied = nextI;
 rec.light.intensity = nextI;
-if (stats.mode === 'world') rec.light.visible = (nextI > 0.001);
 if (nextI > 0.001) activeCount++;
 }
 if (activeCount > MAX_ACTIVE) {
@@ -8016,12 +8739,47 @@ for (let i = _records.length - 1; i >= 0 && excess > 0; i--) {
 const rec = _records[i];
 if (!rec.isFlashlight && !chosen.has(i) && rec.light && rec.light.intensity > 0.001) {
 rec.light.intensity = 0;
-if (stats.mode === 'world') rec.light.visible = false;
 rec.lastApplied = 0;
 rec.weight = 0;
 excess--;
 activeCount--;
 }
+}
+}
+if (stats.mode === 'world' && _activeScene) {
+const pool = _poolByScene.get(_activeScene) || _ensureLightPool(_activeScene);
+if (pool) {
+let pIdx = 0;
+let sIdx = 0;
+for (let i = 0; i < _records.length; i++) {
+const rec = _records[i];
+const L = rec.light;
+if (!L || rec.lastApplied <= 0.001) continue;
+if (L.isPointLight && pIdx < pool.points.length) {
+const slot = pool.points[pIdx++];
+slot.position.set(rec.pos.x, rec.pos.y, rec.pos.z);
+slot.color.copy(L.color);
+slot.intensity = rec.lastApplied;
+slot.distance = L.distance;
+slot.decay = L.decay;
+} else if (L.isSpotLight && sIdx < pool.spots.length) {
+const slot = pool.spots[sIdx++];
+slot.position.set(rec.pos.x, rec.pos.y, rec.pos.z);
+slot.color.copy(L.color);
+slot.intensity = rec.lastApplied;
+slot.distance = L.distance;
+slot.angle = L.angle;
+slot.penumbra = L.penumbra;
+slot.decay = L.decay;
+if (L.target && typeof L.target.getWorldPosition === 'function') {
+L.target.getWorldPosition(_tmpTargetPos);
+slot.target.position.copy(_tmpTargetPos);
+slot.target.updateMatrixWorld();
+}
+}
+}
+while (pIdx < pool.points.length) pool.points[pIdx++].intensity = 0;
+while (sIdx < pool.spots.length) pool.spots[sIdx++].intensity = 0;
 }
 }
 stats.activeCount = activeCount;
@@ -9347,9 +10105,29 @@ if (Array.isArray(t.meshes)) for (let j = 0; j < t.meshes.length; j++) if (t.mes
 const _skipPropSources = new Set(['foliage_erosion/wallVinesAndIvy', 'foliage_erosion/heroTrees']);
 const _passiveFoliageSources = new Set(['foliage_erosion/groundFlora', 'foliage_erosion/riverbankProps', 'foliage_erosion/landscapeRocks']);
 const _dynUsage = (typeof T !== 'undefined' && T.DynamicDrawUsage !== undefined) ? T.DynamicDrawUsage : 35048;
+const _movingPartNameRe = /pivot|hinge|door|lid|wheel|lever|fan|blade|needle|hand|shutter|drawer|flap|gate|arm|pendulum|swing|seat|rotor|spark|led|screen|bulb|glow|water|steam|handle|knob|switch|button|dial|coin|crank|pedal|bell|sign|lamp|light|neon/i;
+function _collectInteractiveNodes(rootObj, outSet) {
+const ud = rootObj && rootObj.userData;
+if (!ud) return;
+if (Array.isArray(ud.interactables)) {
+for (let i = 0; i < ud.interactables.length; i++) {
+const it = ud.interactables[i];
+if (!it) continue;
+for (const k of ['node', 'pivot', 'mesh', 'target']) {
+if (it[k] && it[k].isObject3D) outSet.add(it[k]);
+}
+}
+}
+const elec = ud.electronic || ud.electronicInteract || ud.electronicFX || null;
+if (elec && Array.isArray(elec.animatedNodes)) {
+for (let i = 0; i < elec.animatedNodes.length; i++) {
+if (elec.animatedNodes[i] && elec.animatedNodes[i].isObject3D) outSet.add(elec.animatedNodes[i]);
+}
+}
+}
 function isInteractiveSubtree(obj) {
 const ud = obj.userData || {};
-if (ud.dynamic || ud.clickTarget || ud.interactTag || ud.noBatch) return true;
+if (ud.dynamic || ud.clickTarget || ud.noBatch) return true;
 if (protectedSet.has(obj)) return true;
 const ps = ud.propSource || '';
 if (ps && _skipPropSources.has(ps)) return true;
@@ -9363,8 +10141,33 @@ if (typeof ud.update === 'function') return true;
 if (ud.noMerge && !ps) return true;
 return false;
 }
+function _isVertexColorBakeable(mat) {
+if (!mat || !mat.isMeshToonMaterial || mat.map || mat.emissiveMap || mat.alphaMap || mat.transparent || mat.alphaTest) return false;
+const emI = Number(mat.emissiveIntensity) || 0;
+if (mat.emissive && emI > 0 && mat.emissive.getHex() !== 0) return false;
+const pk = (typeof mat.customProgramCacheKey === 'function') ? mat.customProgramCacheKey() : '';
+if (pk !== 'paint_unified_v1') return false;
+return Boolean(mat.userData && mat.userData.__toonOpts && !mat.userData.noColorBake && typeof toon === 'function');
+}
 function _matBatchKey(mat) {
 if (!mat) return 'null';
+if (_isVertexColorBakeable(mat)) {
+const o = mat.userData.__toonOpts;
+return `vcol:${o.paint}|${o.wind}|${o.side}|${o.noSnow ? 1 : 0}`;
+}
+if (mat.isMeshToonMaterial && mat.map && !mat.emissiveMap && !mat.alphaMap && !mat.transparent && !mat.alphaTest) {
+const emI = Number(mat.emissiveIntensity) || 0;
+const emH = (mat.emissive && emI > 0) ? mat.emissive.getHex() : 0;
+if (emH === 0) {
+const pk = (typeof mat.customProgramCacheKey === 'function') ? mat.customProgramCacheKey() : '';
+if (!mat.onBeforeCompile || pk === 'paint_unified_v1') {
+const col = mat.color ? mat.color.getHex() : 0xffffff;
+const noSn = (mat.userData && mat.userData.noSnow) ? 1 : 0;
+const o = mat.userData && mat.userData.__toonOpts;
+return `tex:${mat.map.uuid}:${pk}:${col}:${mat.side}:${mat.vertexColors ? 1 : 0}:${noSn}:${o ? o.paint : ''}:${o ? o.wind : 0}`;
+}
+}
+}
 if ((mat.isMeshToonMaterial || mat.isMeshBasicMaterial) && !mat.map && !mat.emissiveMap && !mat.alphaMap && !mat.transparent && !mat.alphaTest) {
 const emI = Number(mat.emissiveIntensity) || 0;
 const emH = (mat.emissive && emI > 0) ? mat.emissive.getHex() : 0;
@@ -9380,38 +10183,47 @@ return `val:${mat.type}:${pk}:${col}:${mat.side}:${mat.vertexColors ? 1 : 0}:${n
 }
 return mat.uuid;
 }
-function collectLocalSiblings(object) {
+function collectLocalSiblings(object, animNodes) {
 if (!object || object.visible === false) return;
 if (object.name === 'wildlife_v3_root' || object.name === '共享水、阳光和微风' || object.name === '静态场景几何') return;
 if (object.name === 'GlobalColliderVisualizer' || object.name === '__HK_COLLIDER_REGISTRY_VIS__' || object.name === '__HK_OVERVIEW_DEBUG__') return;
+if (!animNodes) {
+animNodes = new Set();
+_collectInteractiveNodes(object, animNodes);
+} else {
+_collectInteractiveNodes(object, animNodes);
+}
 const kids = object.children;
 if (!kids || !kids.length) return;
 for (let i = 0; i < kids.length; i++) {
 const ch = kids[i];
 if (!ch || ch.visible === false) continue;
-if (ch.isMesh && !ch.isInstancedMesh && !ch.isSkinnedMesh && !Array.isArray(ch.material) && ch.material && !ch.material.transparent && ch.children.length === 0) {
 const ud = ch.userData || {};
+const isNamedMovable = Boolean(ch.name && _movingPartNameRe.test(ch.name));
+if (ch.isMesh && !ch.isInstancedMesh && !ch.isSkinnedMesh && !Array.isArray(ch.material) && ch.material && !ch.material.transparent && ch.children.length === 0) {
 const emI = Number(ch.material.emissiveIntensity) || 0;
 const hasEm = Boolean(ch.material.emissive && emI > 0 && ch.material.emissive.getHex() !== 0);
-if (!ud.dynamic && !ud.clickTarget && !ud.interactTag && !ud.noBatch && !protectedSet.has(ch) && !hasEm) {
+if (!ud.dynamic && !ud.clickTarget && !ud.noBatch && !protectedSet.has(ch) && !animNodes.has(ch) && !isNamedMovable && !hasEm) {
 const g = ch.geometry;
 const attrs = g && g.attributes;
 const posAttr = attrs && attrs.position;
 if (posAttr && posAttr.count > 0 && posAttr.usage !== _dynUsage && !attrs.aPivot && !attrs.aDrop) {
 ch.updateMatrix();
 if (ch.matrix.determinant() > 0) {
-const colSize = attrs.color ? attrs.color.itemSize : 0;
+const bakeCol = _isVertexColorBakeable(ch.material);
+const colSize = bakeCol ? 3 : (attrs.color ? attrs.color.itemSize : 0);
 const swaySize = attrs.aSway ? attrs.aSway.itemSize : 0;
 const isIdx = Boolean(g.index);
 const depthId = ch.customDepthMaterial ? ch.customDepthMaterial.uuid : '';
-const key = [object.uuid, _matBatchKey(ch.material), depthId, ch.castShadow ? 1 : 0, ch.receiveShadow ? 1 : 0, colSize, swaySize, isIdx ? 1 : 0].join('/');
+const iTag = ud.interactTag ? String(typeof ud.interactTag === 'string' ? ud.interactTag : (ud.interactTag.tag || ud.interactTag.id || 'tag')) : '';
+const key = [object.uuid, _matBatchKey(ch.material), depthId, iTag, ch.castShadow ? 1 : 0, ch.receiveShadow ? 1 : 0, colSize, swaySize, isIdx ? 1 : 0].join('/');
 if (!localBuckets.has(key)) localBuckets.set(key, { parent: object, items: [] });
 localBuckets.get(key).items.push(ch);
 }
 }
 }
 }
-if (ch.children && ch.children.length) collectLocalSiblings(ch);
+if (ch.children && ch.children.length) collectLocalSiblings(ch, animNodes);
 }
 }
 function collect(object, inHeroDetail) {
@@ -9448,7 +10260,8 @@ const posAttr = attrs && attrs.position;
 if (posAttr && posAttr.count > 0 && posAttr.usage !== _dynUsage && !attrs.aPivot && !attrs.aDrop) {
 if (object.matrixWorld.determinant() > 0) {
 const type = object.isMesh ? 'mesh' : 'line';
-const colSize = attrs.color ? attrs.color.itemSize : 0;
+const bakeCol = (type === 'mesh') && _isVertexColorBakeable(object.material);
+const colSize = bakeCol ? 3 : (attrs.color ? attrs.color.itemSize : 0);
 const swaySize = attrs.aSway ? attrs.aSway.itemSize : 0;
 const isIdx = Boolean(g.index);
 const depthId = object.customDepthMaterial ? object.customDepthMaterial.uuid : '';
@@ -9470,7 +10283,8 @@ function _mergeBucket(items, targetParent, useLocalMatrix) {
 const first = items[0];
 const isMesh = Boolean(first.isMesh);
 const firstG = first.geometry;
-const colSize = (firstG.attributes && firstG.attributes.color) ? firstG.attributes.color.itemSize : 0;
+const bakeCol = isMesh && _isVertexColorBakeable(first.material);
+const colSize = bakeCol ? 3 : ((firstG.attributes && firstG.attributes.color) ? firstG.attributes.color.itemSize : 0);
 const swaySize = (firstG.attributes && firstG.attributes.aSway) ? firstG.attributes.aSway.itemSize : 0;
 const isIdx = Boolean(firstG.index);
 let totalVerts = 0;
@@ -9565,7 +10379,25 @@ outUv[o2] = uvAttr.getX(j); outUv[o2 + 1] = uvAttr.getY(j);
 }
 if (outCol) {
 const cAttr = g.attributes.color;
-if (cAttr && !cAttr.isInterleavedBufferAttribute && cAttr.itemSize === colSize && !cAttr.normalized) {
+if (bakeCol) {
+const mc = obj.material && obj.material.color ? obj.material.color : { r: 1, g: 1, b: 1 };
+const mr = mc.r, mg = mc.g, mb = mc.b;
+if (cAttr && obj.material && obj.material.vertexColors) {
+for (let j = 0; j < vc; j++) {
+const oc = (vOff + j) * 3;
+outCol[oc] = cAttr.getX(j) * mr;
+outCol[oc + 1] = cAttr.getY(j) * mg;
+outCol[oc + 2] = cAttr.getZ(j) * mb;
+}
+} else {
+for (let j = 0; j < vc; j++) {
+const oc = (vOff + j) * 3;
+outCol[oc] = mr;
+outCol[oc + 1] = mg;
+outCol[oc + 2] = mb;
+}
+}
+} else if (cAttr && !cAttr.isInterleavedBufferAttribute && cAttr.itemSize === colSize && !cAttr.normalized) {
 outCol.set(cAttr.array.subarray(0, vc * colSize), vOff * colSize);
 } else if (cAttr) {
 for (let j = 0; j < vc; j++) {
@@ -9603,13 +10435,19 @@ if (outUv) merged.setAttribute('uv', new T.BufferAttribute(outUv, 2));
 if (outCol) merged.setAttribute('color', new T.BufferAttribute(outCol, colSize));
 if (outSway) merged.setAttribute('aSway', new T.BufferAttribute(outSway, swaySize));
 if (outIdx) merged.setIndex(new T.BufferAttribute(outIdx, 1));
+let batchMat = first.material;
+if (bakeCol && first.material && first.material.userData && first.material.userData.__toonOpts && typeof toon === 'function') {
+const o = first.material.userData.__toonOpts;
+batchMat = toon(0xffffff, { paint: o.paint, wind: o.wind, vertices: true, side: o.side, noSnow: o.noSnow });
+}
 const batch = isMesh
-? mesh(merged, first.material, targetParent, first.castShadow, first.receiveShadow)
-: new T.LineSegments(merged, first.material);
+? mesh(merged, batchMat, targetParent, first.castShadow, first.receiveShadow)
+: new T.LineSegments(merged, batchMat);
 if (first.isLineSegments) targetParent.add(batch);
 if (first.customDepthMaterial) batch.customDepthMaterial = first.customDepthMaterial;
 if (first.userData && first.userData.propSource) batch.userData.propSource = first.userData.propSource;
-batch.name = first.material.name || (first.parent ? first.parent.name : 'batched');
+if (useLocalMatrix && first.userData && first.userData.interactTag) batch.userData.interactTag = first.userData.interactTag;
+batch.name = (useLocalMatrix ? 'local_batch_' : '') + (batchMat.name || (first.parent ? first.parent.name : 'batched'));
 for (let i = 0; i < items.length; i++) {
 const item = items[i];
 if (!useLocalMatrix && item.children.length) {
@@ -10449,7 +11287,7 @@ function _onPointerUp(e) {
 if (!_downActive) return;
 _downActive = false;
 if (e.button !== 0) return;
-if (window.__hkBinocularActive) return;
+if (window.__hkBinocularActive || window.__HK_MODULAR_EDIT_ACTIVE) return;
 const dx = e.clientX - _downX, dy = e.clientY - _downY;
 if (dx * dx + dy * dy > 36) return; // drag, not a click
 const hit = _raycastAtClientXY(e.clientX, e.clientY, false);
@@ -10460,7 +11298,7 @@ const handled = _performClassified(cls, hit.object, hit);
 if (handled) _hideTip();
 }
 function _onPointerMove(e) {
-if (window.__hkBinocularActive) { _hideTip(); return; }
+if (window.__hkBinocularActive || window.__HK_MODULAR_EDIT_ACTIVE) { _hideTip(); return; }
 if (_downActive && (Math.abs(e.clientX - _downX) > 6 || Math.abs(e.clientY - _downY) > 6)) {
 _hideTip();
 return;
@@ -12405,7 +13243,6 @@ unique: true,
 transparent,
 opacity,
 };
-if (noSnow && paint === 'plain' && !wind) toonOpts.wind = 0.000001;
 let mat;
 if (typeof toon === 'function') {
 mat = toon(baseColor, toonOpts);
@@ -17006,14 +17843,38 @@ return HKP.finalizeProp(root, { sack: sackG }, 'scene_interiors_waterfront/coffe
 }
 // ==========================================================================
 // ==========================================================================
+const _helperTexCache = new Map();
+function _memoTex(tag, fn) {
+return function memoizedHelperTex(seed, ...rest) {
+const seedSlot = window.HIKARI_PROP_STUDIO_MODE ? (Number(seed) || 0) : ((Math.abs(Number(seed) || 0) | 0) % 2);
+const key = `${tag}|${seedSlot}|${rest.join('|')}`;
+if (_helperTexCache.has(key)) return _helperTexCache.get(key);
+const tex = fn(seedSlot, ...rest);
+if (_helperTexCache.size < 1024) _helperTexCache.set(key, tex);
+return tex;
+};
+}
 HKP.buildMilkBottle = buildMilkBottle;
 HKP.buildCellarOakBarrel = buildCellarOakBarrel;
 HKP.buildCoffeeBurlapSack = buildCoffeeBurlapSack;
 window._HKPackHelpers = {
 _wbRng,
-_psRng, _psMetalTex, _psSteelSlideTex, _psWoodTex, _psStoneTex, _psLeafyVine, _psBindColliders, _psTag,
-_slRng, _slMetalTex, _slWoodTex, _slLacquerTex, _slStoneTex, _slLeafyVine, _slGlowSprite, _slBindColliders, _slTag,
-_iwRng, _iwPlankTex, _iwMetalTex, _iwBindColliders, _iwTag,
+_psRng,
+_psMetalTex: _memoTex('psM', _psMetalTex),
+_psSteelSlideTex: _memoTex('psS', _psSteelSlideTex),
+_psWoodTex: _memoTex('psW', _psWoodTex),
+_psStoneTex: _memoTex('psSt', _psStoneTex),
+_psLeafyVine, _psBindColliders, _psTag,
+_slRng,
+_slMetalTex: _memoTex('slM', _slMetalTex),
+_slWoodTex: _memoTex('slW', _slWoodTex),
+_slLacquerTex: _memoTex('slL', _slLacquerTex),
+_slStoneTex: _memoTex('slSt', _slStoneTex),
+_slLeafyVine, _slGlowSprite, _slBindColliders, _slTag,
+_iwRng,
+_iwPlankTex: _memoTex('iwP', _iwPlankTex),
+_iwMetalTex: _memoTex('iwM', _iwMetalTex),
+_iwBindColliders, _iwTag,
 _aRng, _toonMat, buildMilkBottle,
 _createBarrelMeshRig, buildCellarOakBarrel, _COFFEE_ORIGINS, _createSculptedBurlapSack, buildCoffeeBurlapSack,
 };
@@ -34275,6 +35136,62 @@ if (window.HKColliderRegistry && typeof window.HKColliderRegistry.syncScene === 
 try { window.HKColliderRegistry.syncScene((typeof scene !== 'undefined') ? scene : null); } catch (err) { console.error('[HKRenderLoop] collider sync error:', err); }
 }
 const _isStudioBoot = !!(window.HIKARI_STAGE_CONFIG && window.HIKARI_STAGE_CONFIG.kind === 'studio');
+if (!_isStudioBoot && window.HIKARI_LOCAL_DEV && typeof world !== 'undefined' && world && typeof T !== 'undefined' && T.Box3) {
+try {
+world.updateMatrixWorld(true);
+const _propSnaps = [];
+const _tmpBox = new T.Box3();
+const _packLabelMap = new Map();
+if (window.HKProps && typeof window.HKProps.listPacks === 'function') {
+const _pks = window.HKProps.listPacks();
+for (let pi = 0; pi < _pks.length; pi++) {
+const pk = _pks[pi];
+for (let ii = 0; ii < (pk.items || []).length; ii++) {
+const it = pk.items[ii];
+_packLabelMap.set(`${pk.id}/${it.id}`, { label: it.label || it.id, packLabel: pk.label || pk.id });
+}
+}
+}
+const _walkSnap = (node) => {
+if (!node || node.visible === false) return;
+const ud = node.userData || {};
+const ps = ud.propSource;
+if (ps && typeof ps === 'string' && ps.includes('/')) {
+_tmpBox.setFromObject(node);
+if (!_tmpBox.isEmpty()) {
+const sx = _tmpBox.max.x - _tmpBox.min.x;
+const sy = _tmpBox.max.y - _tmpBox.min.y;
+const sz = _tmpBox.max.z - _tmpBox.min.z;
+if (sx > 0.01 && sy > 0.01 && sz > 0.01 && sx < 45 && sz < 45) {
+const parts = ps.split('/');
+const info = _packLabelMap.get(ps);
+_propSnaps.push({
+idx: _propSnaps.length,
+propSource: ps,
+packId: parts[0],
+propId: parts[1],
+variant: ud.variant || ud.hkVariant || 'default',
+label: (info && info.label) || ud.label || parts[1],
+packLabel: (info && info.packLabel) || parts[0],
+zoneId: ud.__hikariZoneId || null,
+min: [+_tmpBox.min.x.toFixed(3), +_tmpBox.min.y.toFixed(3), +_tmpBox.min.z.toFixed(3)],
+max: [+_tmpBox.max.x.toFixed(3), +_tmpBox.max.y.toFixed(3), +_tmpBox.max.z.toFixed(3)],
+});
+}
+}
+return; // do not descend into child meshes of an already captured prop root
+}
+const ch = node.children;
+if (ch && ch.length) {
+for (let i = 0; i < ch.length; i++) _walkSnap(ch[i]);
+}
+};
+_walkSnap(world);
+window.__HK_SCENE_PROP_INSTANCES = _propSnaps;
+} catch (err) {
+console.warn('[HKRenderLoop] prop instance snapshot warning:', err);
+}
+}
 if (typeof batchStatic === 'function') {
 if (!_isStudioBoot && typeof world !== 'undefined' && world && world.children && world.children.length > 0) {
 batchStatic([world]);
@@ -34282,9 +35199,21 @@ batchStatic([world]);
 batchStatic(staticRoots);
 }
 }
+if (!_isStudioBoot && window.HKLightBudgetGovernor && typeof window.HKLightBudgetGovernor.collectLocalLights === 'function' && typeof scene !== 'undefined') {
+try { window.HKLightBudgetGovernor.collectLocalLights(scene); } catch (_e) {}
+}
 let dirty = true;
 let pixelRatio = 1;
 const _isStudioLoop = !!(window.HIKARI_STAGE_CONFIG && window.HIKARI_STAGE_CONFIG.kind === 'studio');
+const _isIntegratedGPU = (() => {
+try {
+const gl = renderer && typeof renderer.getContext === 'function' ? renderer.getContext() : null;
+if (!gl) return false;
+const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+const ren = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : String(gl.getParameter(gl.RENDERER) || '');
+return /Intel|UHD|Iris|HD Graphics|SwiftShader|llvmpipe|Software/i.test(ren);
+} catch (_e) { return false; }
+})();
 function resize() {
 if (_isStudioLoop && typeof window.__hkStudioResize === 'function') {
 try { window.__hkStudioResize(); } catch (_e) {}
@@ -34307,7 +35236,9 @@ camera.top = visible * .5;
 camera.bottom = -visible * .5;
 }
 camera.updateProjectionMatrix();
-pixelRatio = Math.min(window.devicePixelRatio || 1, _isStudioLoop ? 1.75 : 1.25, Math.sqrt((_isStudioLoop ? 3100000 : 1850000) / (width * height)));
+const maxDpr = _isStudioLoop ? (_isIntegratedGPU ? 1.35 : 1.75) : (_isIntegratedGPU ? 1.0 : 1.25);
+const pxBudget = _isStudioLoop ? (_isIntegratedGPU ? 2200000 : 3100000) : (_isIntegratedGPU ? 1350000 : 1850000);
+pixelRatio = Math.min(window.devicePixelRatio || 1, maxDpr, Math.sqrt(pxBudget / (width * height)));
 renderer.setPixelRatio(pixelRatio);
 renderer.setSize(width, height, false);
 dirty = true;
@@ -34430,10 +35361,11 @@ window.__HIKARI_FRAME_ID = (window.__HIKARI_FRAME_ID || 0) + 1;
 const _rawFrameDt = lastRender > 0 ? Math.max(0.001, (now - lastRender) * 0.001) : 0.016;
 const _interactDt = Math.min(0.35, _rawFrameDt);
 const frameDt = Math.min(0.05, _rawFrameDt);
-const elapsed = still ? 3.85 : (now - started) / 1000;
+const _paused = !!window.__HK_MODULAR_EDIT_PAUSED;
+const elapsed = (still || _paused) ? (_lastElapsed || 3.85) : (now - started) / 1000;
 _lastElapsed = elapsed;
 if (typeof clockUniform !== 'undefined' && clockUniform) clockUniform.value = elapsed;
-if (!_isStudioLoop) {
+if (!_isStudioLoop && !_paused) {
 if (typeof TimeSystem !== 'undefined' && TimeSystem && typeof TimeSystem.tick === 'function') {
 try { TimeSystem.tick(frameDt); } catch (err) { console.error('[HKRenderLoop] TimeSystem error:', err); }
 }
@@ -34442,6 +35374,7 @@ try { WeatherSystem.tick(frameDt, elapsed); } catch (err) { console.error('[HKRe
 }
 }
 _publishEnvironmentSnapshot(elapsed);
+if (!_paused) {
 if (RT && RT.lifecycle && typeof RT.lifecycle.tickUpdaters === 'function') {
 const playerPos = (typeof controls !== 'undefined' && controls && controls.target)
 ? { x: controls.target.x, y: controls.target.y, z: controls.target.z }
@@ -34451,13 +35384,17 @@ try { RT.lifecycle.tickUpdaters(frameDt, { elapsed, still: false, playerPos }); 
 if (RT && RT.overviewInteract && typeof RT.overviewInteract.tick === 'function') {
 try { RT.overviewInteract.tick(_interactDt); } catch (err) { console.error('[HKRenderLoop] overviewInteract tick error:', err); }
 }
-if (RT && RT.colliderRegistry && typeof RT.colliderRegistry.tick === 'function') {
-try { RT.colliderRegistry.tick(frameDt); } catch (err) { console.error('[HKRenderLoop] colliderRegistry tick error:', err); }
-}
 if (typeof animators !== 'undefined' && Array.isArray(animators)) {
 for (let ai = 0; ai < animators.length; ai++) {
 try { animators[ai](elapsed); } catch (_e) {}
 }
+}
+}
+if (RT && RT.colliderRegistry && typeof RT.colliderRegistry.tick === 'function') {
+try { RT.colliderRegistry.tick(frameDt); } catch (err) { console.error('[HKRenderLoop] colliderRegistry tick error:', err); }
+}
+if (window.HKModularEdit && typeof window.HKModularEdit.tick === 'function') {
+try { window.HKModularEdit.tick(now * 0.001); } catch (_e) {}
 }
 if (typeof viewScale !== 'undefined' && viewScale && viewScale.value != null) {
 const vh = (typeof viewport !== 'undefined' && viewport) ? viewport.clientHeight : 400;
@@ -34475,6 +35412,6 @@ _scheduleFrame();
 }
 window.HKRenderLoop.start();
 </script>
-<!-- HIKARI_READONLY_SHA256: ed2ccc885890741a34d8a5e35d19e98026f90bbfc286b1626acec14c86008c34 -->
+<!-- HIKARI_READONLY_SHA256: f39c5185fb540757c61235139070989f4a98570f5eccf2e2f5ea173f903d44de -->
 </body>
 </html>

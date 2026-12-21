@@ -146,6 +146,7 @@
   <button class="btn" id="waterStageToggle" title="切换工坊光学水池（联动底部「🌊 河道水位」滑块，预览木舟/酒窖/鱼类等水位响应）">🌊 水池</button>
   <button class="btn" id="colliderToggle" title="快捷键 B：实时预览 3D 碰撞盒（橙=实心 / 青蓝=真中空墙 / 翠绿=动态门 / 灰=开门放行）">📦 碰撞盒(B)</button>
   <button class="btn" id="snowToggle" title="手动切换积雪覆盖">❄️ 雪</button>
+  <a class="btn" id="exportPanelLink" href="/export" target="_blank" style="text-decoration:none;display:none;" title="打开零 WebGL 轻量模块/资产单 HTML 勾选导出面板">📤 导出HTML</a>
 </div>
 <aside id="sidebar" class="panel">
   <div class="hd">
@@ -155,6 +156,18 @@
   <div id="studioTabBar" style="display:flex;gap:5px;padding:6px 10px;border-bottom:1px solid rgba(52,72,66,0.14);">
     <button class="btn on" id="tabPropsBtn" style="flex:1;justify-content:center;">📦 静态资产库</button>
     <button class="btn" id="tabWildlifeBtn" style="flex:1;justify-content:center;">🐾 动物动作库</button>
+  </div>
+  <div id="studioScopeBanner" style="display:none;padding:6px 10px;background:rgba(47,108,90,0.12);border-bottom:1px solid rgba(47,108,90,0.22);font-size:11px;align-items:center;justify-content:space-between;gap:6px;">
+    <span id="studioScopeText" style="font-weight:700;color:#214e40;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
+    <button class="btn" id="studioScopeClearBtn" style="padding:2px 7px;font-size:10.5px;white-space:nowrap;">🌐 全部资产</button>
+  </div>
+  <div id="studioFilterBar" style="padding:6px 10px;border-bottom:1px solid rgba(52,72,66,0.12);display:flex;flex-direction:column;gap:5px;">
+    <input id="studioSearchInput" type="search" placeholder="🔍 搜索资产名 / ID / 所属包…" style="width:100%;box-sizing:border-box;padding:5px 8px;border-radius:7px;border:1px solid rgba(52,72,66,0.22);background:rgba(255,255,255,0.82);font-size:11.5px;color:#253a34;outline:none;" />
+    <div id="studioGroupTabs" style="display:flex;gap:4px;">
+      <button class="btn on" data-groupby="pack" style="flex:1;justify-content:center;padding:3px 6px;font-size:10.5px;">📦 按类型</button>
+      <button class="btn" data-groupby="zone" style="flex:1;justify-content:center;padding:3px 6px;font-size:10.5px;">🗺️ 按模块</button>
+      <button class="btn" data-groupby="trait" style="flex:1;justify-content:center;padding:3px 6px;font-size:10.5px;">🎛️ 按属性</button>
+    </div>
   </div>
   <div class="nav-bar">
     <div class="row">
@@ -4433,6 +4446,7 @@ void main() {
 </script>
 <script>window.HIKARI_PROP_STUDIO_MODE = true; window.HIKARI_STAGE_CONFIG = { kind: 'studio', viewportId: 'viewport' };
 window.HIKARI_WILDLIFE_MANIFEST = {"schemaVersion": "1.0", "libraryName": "光坂町公共动物动作资产库（HKWildlife v1.0 · 7 生态包 / 20 刷点组）", "updatedAt": "2026-12-20", "baseFiles": ["core/wildlife/wildlife_base.js"], "worldAdapterFile": "core/wildlife/world_adapter.js", "movementModes": {"ground_waypoints": "地面安全路点网 + 点间随机抽选 + 原地随机动作 + 轻量静态碰撞盒避让 & 卡死自救", "water_zone": "水域安全多边形/椭圆内平滑随机游动 + 岸边歇息", "air_perch": "栖息锚点（电线/木桩/洞口）+ 平滑闭合椭圆航线 + 轻微随机高度扰动"}, "actionLabels": {"crouch_hop": "蹲跳巡游", "stand_alert": "后腿直立警戒", "groom_face": "前爪洗脸", "forage_nibble": "低头觅食", "loaf_nap": "团身打盹", "flee_dash": "受惊冲刺", "cat_prowl_walk": "轻步巡游", "cat_sit_watch": "端坐张望", "cat_groom_paw": "舔爪理毛", "cat_stretch_bow": "弓背伸懒腰", "cat_loaf_nap": "揣手打盹", "cat_pet_purr": "轻抚呼噜", "cat_startle_arch": "炸毛弓背", "cat_belly_roll": "翻肚皮撒娇", "fox_trot_patrol": "轻快巡山", "fox_sit_listen": "端坐倾听", "fox_groom_tail": "梳理蓬尾", "fox_snow_pounce": "高跃扑雪", "fox_tail_sleep": "蜷尾小憩", "fox_shrine_bow": "稻荷行礼", "fox_happy_spin": "欢快转圈", "fox_startle_leap": "惊跃转身", "swim_glide": "水面悠游", "dabble_dive": "扎头觅食", "waddle_walk": "摇摆上岸", "shore_sleep": "岸边小憩", "wing_flap_shake": "拍翅抖水", "duckling_follow": "列队跟随", "duckling_peep": "啾啾鸣叫", "duckling_bob_dive": "小鸡啄水", "duckling_huddle": "挤团贴贴", "duckling_chirp_hop": "欢快跳水", "stalk_walk": "浅滩漫步", "one_leg_rest": "单足静立", "strike_peck": "闪电啄鱼", "soar_circle": "展翅盘旋起降", "perch_bob": "栖枝轻晃", "tail_flick": "翘尾点动", "hover_scan": "悬停扫视", "arrow_dive": "箭冲扎水", "head_tilt": "歪头张望", "wire_hop": "电线横跳", "fluff_shake": "蓬羽抖毛", "scatter_fly": "惊飞散开", "zapped_fall": "触电坠落", "hero_lookout": "枝头瞭望", "hero_chest_sing": "挺胸高歌", "electric_dodge": "敏捷躲电", "flutter_loop": "振翅滑翔巡飞", "dusk_flyover": "黄昏加速掠过", "cruise_swim": "水流悠游", "hover_pause": "悬停摆尾", "burst_dart": "疾速冲刺", "surface_breach": "跃水冒泡", "panic_dart": "受惊疾逃", "stranded_flop": "搁浅扑腾", "gill_flutter": "外鳃轻颤", "laze_crawl": "湿石慢爬", "water_swim": "潜游摆尾", "bubble_yawn": "吐泡打哈欠", "dive_hide": "潜底躲避", "spiral_dance": "螺旋双舞", "land_rest": "落花合翅", "scatter_flutter": "惊飞四散", "hover_patrol": "悬停巡水", "skim_water": "蜻蜓点水", "reed_rest": "停落芦苇", "dart_evade": "闪身疾避", "hang_sway": "倒挂轻晃", "ear_twitch_peek": "动耳窥探", "wing_stretch": "舒展膜翼", "panic_flap": "惊起扑翼", "bat_fly_away": "出洞盘旋"}, "packs": [{"id": "mammals_pets", "label": "宠物猫兔包", "file": "core/wildlife/species/mammals_pets.js", "description": "街道/商店三花猫与书店大橘猫 + 校园草坪三只骨骼小兔（大福/栗子/芝麻）", "items": [{"spawnKey": "cat_calico", "entityId": "cat_calico", "label": "三花猫（全身骨骼精模）", "species": "cat", "variant": "calico", "movementMode": "ground_waypoints", "habitat": "ground", "loopActions": ["cat_prowl_walk", "cat_sit_watch", "cat_groom_paw", "cat_stretch_bow", "cat_loaf_nap"], "interactActions": ["cat_pet_purr", "cat_startle_arch", "cat_belly_roll"], "studioCamDist": 1.65, "studioTargetY": 0.24}, {"spawnKey": "cat_ginger", "entityId": "cat_ginger", "label": "书店大橘猫（全身骨骼精模）", "species": "cat", "variant": "ginger", "movementMode": "ground_waypoints", "habitat": "ground", "loopActions": ["cat_prowl_walk", "cat_sit_watch", "cat_groom_paw", "cat_stretch_bow", "cat_loaf_nap"], "interactActions": ["cat_pet_purr", "cat_startle_arch", "cat_belly_roll"], "studioCamDist": 1.65, "studioTargetY": 0.24}, {"spawnKey": "rabbit_daifuku", "entityId": "rabbit_daifuku", "label": "大福（奶油白·立耳兔）", "species": "rabbit", "variant": "daifuku_upright", "movementMode": "ground_waypoints", "habitat": "ground", "loopActions": ["crouch_hop", "stand_alert", "groom_face", "forage_nibble", "loaf_nap"], "interactActions": ["flee_dash"], "studioCamDist": 1.35, "studioTargetY": 0.18}, {"spawnKey": "rabbit_kuri", "entityId": "rabbit_kuri", "label": "栗子（浅棕·垂耳兔）", "species": "rabbit", "variant": "kuri_lop", "movementMode": "ground_waypoints", "habitat": "ground", "loopActions": ["crouch_hop", "stand_alert", "groom_face", "forage_nibble", "loaf_nap"], "interactActions": ["flee_dash"], "studioCamDist": 1.35, "studioTargetY": 0.18}, {"spawnKey": "rabbit_goma", "entityId": "rabbit_goma", "label": "芝麻（灰白花斑·立耳兔）", "species": "rabbit", "variant": "goma_spotted", "movementMode": "ground_waypoints", "habitat": "ground", "loopActions": ["crouch_hop", "stand_alert", "groom_face", "forage_nibble", "loaf_nap"], "interactActions": ["flee_dash"], "studioCamDist": 1.35, "studioTargetY": 0.18}]}, {"id": "mammals_wild", "label": "神社野兽包", "file": "core/wildlife/species/mammals_wild.js", "description": "西山稻荷神社红狐（多骨蓬松大尾 + 稻荷行礼/扑雪/巡山状态机）", "items": [{"spawnKey": "fox", "entityId": "fox_shrine", "label": "神社小狐狸（稻荷红狐）", "species": "fox", "variant": "shrine_red", "movementMode": "ground_waypoints", "habitat": "ground", "loopActions": ["fox_trot_patrol", "fox_sit_listen", "fox_groom_tail", "fox_snow_pounce", "fox_tail_sleep"], "interactActions": ["fox_shrine_bow", "fox_happy_spin", "fox_startle_leap"], "studioCamDist": 2.15, "studioTargetY": 0.34}]}, {"id": "waterfowl", "label": "河岸水禽包", "file": "core/wildlife/species/waterfowl.js", "description": "北岸湿地绿头鸭群、幼年小黄鸭群与河畔白鹭（水陆两栖+盘旋起降）", "items": [{"spawnKey": "duck", "entityId": "duck_flock", "label": "绿头鸭群（双只水陆两栖）", "species": "duck", "variant": "mallard_pair", "movementMode": "water_zone", "habitat": "waterfowl", "loopActions": ["swim_glide", "dabble_dive", "waddle_walk", "shore_sleep"], "interactActions": ["wing_flap_shake"], "studioCamDist": 2.35, "studioTargetY": 0.22}, {"spawnKey": "duckling", "entityId": "duckling_yellow", "label": "幼年小黄鸭群（3 只萌雏）", "species": "duckling", "variant": "yellow_trio", "movementMode": "water_zone", "habitat": "waterfowl", "loopActions": ["duckling_follow", "duckling_peep", "duckling_bob_dive", "duckling_huddle"], "interactActions": ["duckling_chirp_hop"], "studioCamDist": 1.85, "studioTargetY": 0.14}, {"spawnKey": "egret", "entityId": "egret_bird", "label": "河畔白鹭（涉水觅食+盘旋起飞）", "species": "egret", "variant": "white_egret", "movementMode": "air_perch", "habitat": "waterfowl", "loopActions": ["stalk_walk", "one_leg_rest", "strike_peck"], "interactActions": ["soar_circle"], "studioCamDist": 2.6, "studioTargetY": 0.55}]}, {"id": "perching_birds", "label": "栖枝飞鸟包", "file": "core/wildlife/species/perching_birds.js", "description": "电线小麻雀群、主角大麻雀与北岸木桩翡翠翠鸟（双态叠羽飞翼）", "items": [{"spawnKey": "kingfisher", "entityId": "kingfisher_bird", "label": "翡翠翠鸟（栖木+箭冲扎水）", "species": "kingfisher", "variant": "azure", "movementMode": "air_perch", "habitat": "water", "loopActions": ["perch_bob", "tail_flick", "hover_scan"], "interactActions": ["arrow_dive"], "studioCamDist": 1.75, "studioTargetY": 0.85}, {"spawnKey": "sparrow_flock", "entityId": "sparrow_wire_flock", "label": "电线小麻雀群", "species": "sparrow", "variant": "wire_flock", "movementMode": "air_perch", "habitat": "wire", "loopActions": ["perch_bob", "head_tilt", "wire_hop", "fluff_shake"], "interactActions": ["scatter_fly", "zapped_fall"], "studioCamDist": 2.2, "studioTargetY": 1.32}, {"spawnKey": "sparrow_hero", "entityId": "sparrow_hero", "label": "主角大麻雀（放声歌唱）", "species": "sparrow", "variant": "hero_singer", "movementMode": "air_perch", "habitat": "wire", "loopActions": ["hero_lookout", "hero_chest_sing"], "interactActions": ["scatter_fly", "electric_dodge"], "studioCamDist": 1.45, "studioTargetY": 1.32}]}, {"id": "sky_birds", "label": "天空群鸟包", "file": "core/wildlife/species/sky_birds.js", "description": "黄昏归巢家燕群（5 只高展弦比镰刀弯月翼 + 闭合椭圆滑翔航线）", "items": [{"spawnKey": "swallow", "entityId": "dusk_bird_silhouette", "label": "黄昏归巢家燕群（5 只家燕）", "species": "swallow", "variant": "dusk_flock", "movementMode": "air_perch", "habitat": "air", "loopActions": ["flutter_loop"], "interactActions": ["dusk_flyover"], "studioCamDist": 3.8, "studioTargetY": 1.35}]}, {"id": "aquatic", "label": "水生鱼螈包", "file": "core/wildlife/species/aquatic.js", "description": "北岸溪鱼群、光坂锦鲤、地下溶洞蓝斑水蝾螈与暗河鱼群", "items": [{"spawnKey": "river_fish", "entityId": "pond_fish_school", "label": "北岸溪鱼群", "species": "fish", "variant": "river_school", "movementMode": "water_zone", "habitat": "water", "loopActions": ["cruise_swim", "hover_pause"], "interactActions": ["burst_dart", "surface_breach"], "studioCamDist": 2.1, "studioTargetY": -0.15}, {"spawnKey": "koi", "entityId": "koi_fish_school", "label": "光坂锦鲤（红白/昭和三色）", "species": "koi", "variant": "classic_koi", "movementMode": "water_zone", "habitat": "water", "loopActions": ["cruise_swim", "hover_pause"], "interactActions": ["burst_dart", "surface_breach"], "studioCamDist": 2.1, "studioTargetY": -0.15}, {"spawnKey": "salamander", "entityId": "cave_salamander_bats", "label": "溶洞蓝斑水蝾螈（6 骨精模）", "species": "salamander", "variant": "blue_spotted", "movementMode": "water_zone", "habitat": "amphibian", "loopActions": ["gill_flutter", "laze_crawl", "water_swim"], "interactActions": ["bubble_yawn", "dive_hide"], "studioCamDist": 1.35, "studioTargetY": 0.08}, {"spawnKey": "underground_fish", "entityId": "underground_fish", "label": "地下溶洞暗河鱼", "species": "fish", "variant": "cave_translucent", "movementMode": "water_zone", "habitat": "water", "loopActions": ["cruise_swim", "hover_pause"], "interactActions": ["panic_dart"], "studioCamDist": 1.9, "studioTargetY": -0.2}]}, {"id": "insects_cave", "label": "昆虫与溶洞包", "file": "core/wildlife/species/insects_cave.js", "description": "口袋公园三渲二彩蝶群、河畔蜻蜓群与地下溶洞真膜翼蝙蝠群", "items": [{"spawnKey": "butterflies", "entityId": "insects_and_dusk_flock", "label": "三渲二彩蝶群（4 变体）", "species": "butterfly", "variant": "garden_quartet", "movementMode": "air_perch", "habitat": "ground", "loopActions": ["flutter_loop", "spiral_dance", "land_rest"], "interactActions": ["scatter_flutter"], "studioCamDist": 2.1, "studioTargetY": 0.55}, {"spawnKey": "dragonfly", "entityId": "dragonfly_pond", "label": "三渲二蜻蜓群（3 变体）", "species": "dragonfly", "variant": "pond_trio", "movementMode": "air_perch", "habitat": "water", "loopActions": ["hover_patrol", "skim_water", "reed_rest"], "interactActions": ["dart_evade"], "studioCamDist": 2.1, "studioTargetY": 0.45}, {"spawnKey": "bat", "entityId": "cave_bat", "label": "溶洞蝙蝠群（3 只真膜翼精模）", "species": "bat", "variant": "cave_roost", "movementMode": "air_perch", "habitat": "cave", "loopActions": ["hang_sway", "ear_twitch_peek", "wing_stretch"], "interactActions": ["panic_flap", "bat_fly_away"], "studioCamDist": 2.25, "studioTargetY": 1.3}]}]};
+window.HIKARI_ZONE_ASSET_USAGE = [{"id": "01_core_street", "num": 1, "name": "核心老街（巨榕・みずき商店・旧红车・陨石水坑）", "color": "#7ec88b", "templateOnly": false, "propPacks": ["foliage_erosion", "street_municipal", "containers_debris", "vehicles_mobility", "interior_furnishings", "industrial_infra", "atomic_food_drink"], "propFamilies": ["atomic_food_drink/bottlesAndCans", "containers_debris/cratesAndBoxes", "containers_debris/utilityBins", "containers_debris/cleaningAndPaper", "containers_debris/debrisScatter", "foliage_erosion/wallVinesAndIvy", "foliage_erosion/groundFlora", "foliage_erosion/bioMushrooms", "foliage_erosion/landscapeRocks", "foliage_erosion/aquaticFlora", "foliage_erosion/blossomVine", "foliage_erosion/wildflowerPatch", "street_municipal/guardrail", "street_municipal/streetPost", "street_municipal/vendingMachine", "street_municipal/roadSurfaceProps", "street_municipal/trafficSignal", "street_municipal/retroSignboard", "street_municipal/newsKiosk", "street_municipal/concretePlanter", "street_municipal/roadBollard", "vehicles_mobility/bicycle", "vehicles_mobility/vintageCar", "interior_furnishings/tablesAndDesks", "interior_furnishings/seating", "interior_furnishings/shelvingAndStorage", "interior_furnishings/retroAppliances", "interior_furnishings/oldPiano", "interior_furnishings/chestFreezer", "industrial_infra/pipesAndValves", "industrial_infra/acOutdoorUnit", "industrial_infra/wallUtilities", "industrial_infra/railAndWorkYard"], "wildlifeSpawns": ["cat_calico", "sparrow_flock", "sparrow_hero", "koi", "dragonfly", "swallow"]}, {"id": "02_east_shops", "num": 2, "name": "东侧商铺（純喫茶「ひかり」& 古書「ひかり堂」）", "color": "#e6b87d", "templateOnly": false, "propPacks": ["atomic_food_drink", "foliage_erosion", "street_municipal", "containers_debris", "interior_furnishings", "industrial_infra", "station_campus"], "propFamilies": ["atomic_food_drink/bottlesAndCans", "atomic_food_drink/cafeDessertSet", "containers_debris/cratesAndBoxes", "containers_debris/utilityBins", "containers_debris/cellarStorageItems", "containers_debris/cleaningAndPaper", "foliage_erosion/wallVinesAndIvy", "foliage_erosion/groundFlora", "foliage_erosion/bioMushrooms", "foliage_erosion/landscapeRocks", "street_municipal/guardrail", "street_municipal/retroSignboard", "interior_furnishings/tablesAndDesks", "interior_furnishings/seating", "interior_furnishings/shelvingAndStorage", "interior_furnishings/retroAppliances", "interior_furnishings/cafeShowcase", "industrial_infra/pipesAndValves", "industrial_infra/acOutdoorUnit", "industrial_infra/wallUtilities", "station_campus/campusStationery"], "wildlifeSpawns": ["cat_ginger"]}, {"id": "03_viaduct_rail", "num": 3, "name": "纵贯高架铁路、双断桥与悬空电车", "color": "#c98a7c", "templateOnly": false, "propPacks": ["atomic_food_drink", "foliage_erosion", "street_municipal", "containers_debris", "vehicles_mobility", "interior_furnishings", "industrial_infra"], "propFamilies": ["atomic_food_drink/bottlesAndCans", "containers_debris/cratesAndBoxes", "containers_debris/utilityBins", "containers_debris/cleaningAndPaper", "foliage_erosion/wallVinesAndIvy", "foliage_erosion/groundFlora", "foliage_erosion/bioMushrooms", "foliage_erosion/landscapeRocks", "street_municipal/guardrail", "street_municipal/parkBench", "vehicles_mobility/bicycle", "vehicles_mobility/shoppingCart", "vehicles_mobility/handTruck", "interior_furnishings/seating", "industrial_infra/concretePipes", "industrial_infra/railAndWorkYard"], "wildlifeSpawns": []}, {"id": "04_south_park_subway", "num": 4, "name": "南侧破败口袋公园・地铁南口・地下站台与溶洞剖面", "color": "#89c2a3", "templateOnly": false, "propPacks": ["atomic_food_drink", "foliage_erosion", "street_municipal", "containers_debris", "industrial_infra", "park_playground", "station_campus"], "propFamilies": ["atomic_food_drink/bottlesAndCans", "containers_debris/cratesAndBoxes", "containers_debris/utilityBins", "containers_debris/cleaningAndPaper", "containers_debris/debrisScatter", "foliage_erosion/groundFlora", "foliage_erosion/bioMushrooms", "foliage_erosion/heroTrees", "foliage_erosion/landscapeRocks", "street_municipal/guardrail", "street_municipal/parkBench", "street_municipal/streetPost", "street_municipal/phoneBooth", "street_municipal/retroSignboard", "industrial_infra/pipesAndValves", "park_playground/parkSwing", "park_playground/parkSlide", "station_campus/stationGateAndTicket", "station_campus/paHornSpeaker", "station_campus/trainControlDesk"], "wildlifeSpawns": ["butterflies", "salamander", "bat", "underground_fish"]}, {"id": "05_west_shrine", "num": 5, "name": "西山神社「ひかり稲荷」・鸟居石阶・观景台・防空洞", "color": "#d9a95b", "templateOnly": false, "propPacks": ["foliage_erosion", "street_municipal", "containers_debris", "interior_furnishings", "industrial_infra", "shrine_heritage", "water_facilities", "atomic_food_drink", "park_playground", "station_campus"], "propFamilies": ["atomic_food_drink/bottlesAndCans", "atomic_food_drink/cafeDessertSet", "containers_debris/cratesAndBoxes", "containers_debris/utilityBins", "containers_debris/cellarStorageItems", "foliage_erosion/groundFlora", "foliage_erosion/bioMushrooms", "foliage_erosion/heroTrees", "foliage_erosion/riverbankProps", "foliage_erosion/landscapeRocks", "street_municipal/parkBench", "street_municipal/streetPost", "street_municipal/streetLandmarks", "interior_furnishings/shelvingAndStorage", "interior_furnishings/retroAppliances", "industrial_infra/pipesAndValves", "park_playground/coinTelescope", "shrine_heritage/toriiGate", "shrine_heritage/stoneLantern", "shrine_heritage/emaRack", "shrine_heritage/jizoAndFox", "shrine_heritage/stoneStairs", "station_campus/noticeBoard", "station_campus/campusStationery", "water_facilities/chozubachi", "water_facilities/waterPumpWell"], "wildlifeSpawns": ["fox"]}, {"id": "06_north_river_east_wetland", "num": 6, "name": "北岸ひかり川・沿河公路・钢桁架桥・西北里山・东岸湿地与3号脱轨车", "color": "#6ba8c9", "templateOnly": false, "propPacks": ["foliage_erosion", "street_municipal", "containers_debris", "vehicles_mobility", "industrial_infra", "shrine_heritage", "water_facilities"], "propFamilies": ["containers_debris/cratesAndBoxes", "containers_debris/utilityBins", "containers_debris/debrisScatter", "foliage_erosion/wallVinesAndIvy", "foliage_erosion/groundFlora", "foliage_erosion/heroTrees", "foliage_erosion/riverbankProps", "foliage_erosion/landscapeRocks", "street_municipal/guardrail", "street_municipal/parkBench", "street_municipal/streetPost", "street_municipal/streetLandmarks", "street_municipal/roadSurfaceProps", "vehicles_mobility/bicycle", "industrial_infra/railAndWorkYard", "shrine_heritage/stoneLantern", "water_facilities/woodenRowboat"], "wildlifeSpawns": ["duck", "duckling", "egret", "kingfisher", "river_fish"]}, {"id": "07_east_school", "num": 7, "name": "东侧废弃昭和小学・操场・L型校舍与兔笼", "color": "#c996b8", "templateOnly": false, "propPacks": ["foliage_erosion", "street_municipal", "containers_debris", "vehicles_mobility", "interior_furnishings", "industrial_infra", "station_campus", "composite_assemblies"], "propFamilies": ["containers_debris/cratesAndBoxes", "containers_debris/utilityBins", "containers_debris/cleaningAndPaper", "containers_debris/debrisScatter", "foliage_erosion/wallVinesAndIvy", "foliage_erosion/groundFlora", "foliage_erosion/heroTrees", "foliage_erosion/landscapeRocks", "street_municipal/parkBench", "vehicles_mobility/bicycle", "interior_furnishings/tablesAndDesks", "interior_furnishings/seating", "interior_furnishings/shelvingAndStorage", "interior_furnishings/retroAppliances", "industrial_infra/pipesAndValves", "industrial_infra/acOutdoorUnit", "industrial_infra/wallUtilities", "station_campus/noticeBoard", "station_campus/schoolClockTower", "station_campus/paHornSpeaker", "station_campus/campusStationery", "station_campus/uwabakiShoes", "station_campus/sportsEquipmentBox", "station_campus/campusSportsGear", "composite_assemblies/schoolWashbasin"], "wildlifeSpawns": ["rabbit_daifuku", "rabbit_kuri", "rabbit_goma"]}, {"id": "08_south_canal", "num": 8, "name": "南侧运河废墟", "color": "#a8d8b9", "templateOnly": false, "propPacks": [], "propFamilies": [], "wildlifeSpawns": []}, {"id": "99_template_demo", "num": 99, "name": "零核心改动无限扩展模板演示区", "color": "#a8d8b9", "templateOnly": true, "propPacks": ["street_municipal", "containers_debris", "foliage_erosion"], "propFamilies": ["containers_debris/utilityBins", "foliage_erosion/groundFlora", "street_municipal/parkBench", "street_municipal/streetPost", "street_municipal/phoneBooth"], "wildlifeSpawns": []}];
 </script>
 <script>
 // === [STUDIO_READONLY_ENGINE] ===
@@ -4596,14 +4610,14 @@ vec4 hkWp = vec4(transformed, 1.0);
 vWorldPos = (modelMatrix * hkWp).xyz;`);
   }
   if (!shader.fragmentShader.includes('float hkSnowNoise')) {
+    const _declSnow = shader.fragmentShader.includes('uniform float uSnowCover;') ? '' : 'uniform float uSnowCover;\n';
+    const _declWet  = shader.fragmentShader.includes('uniform float uWetness;') ? '' : 'uniform float uWetness;\n';
+    const _declPar  = shader.fragmentShader.includes('uniform vec3 uSnowParams;') ? '' : 'uniform vec3 uSnowParams;\n';
+    const _declWN   = shader.fragmentShader.includes('varying vec3 vWorldNorm;') ? '' : 'varying vec3 vWorldNorm;\n';
+    const _declWP   = shader.fragmentShader.includes('varying vec3 vWorldPos;') ? '' : 'varying vec3 vWorldPos;\n';
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
-uniform float uSnowCover;
-uniform float uWetness;
-uniform vec3 uSnowParams;
-varying vec3 vWorldNorm;
-varying vec3 vWorldPos;
-${extraFragCommon}
+${_declSnow}${_declWet}${_declPar}${_declWN}${_declWP}${extraFragCommon}
 float hkSnowNoise(vec3 p) {
   float n1 = sin(p.x * 4.6 + sin(p.z * 4.1 + p.y * 2.4)) * cos(p.z * 4.9 - cos(p.x * 3.8));
   float n2 = sin(p.x * 15.2 + p.z * 13.4 + p.y * 7.5) * cos(p.z * 14.8 - p.x * 12.6);
@@ -4719,6 +4733,7 @@ function toon(color, options = {}) {
   const paintModeVal = _PAINT_MODE_ID[paint] || 0;
   const windAmpVal = Number(wind) || 0;
   const noSnowVal = noSnow ? 1.0 : 0.0;
+  material.userData.__toonOpts = { paint, wind: windAmpVal, side, noSnow: !!noSnow };
   material.customProgramCacheKey = () => 'paint_unified_v1';
   if (_tKey) _toonMatCache.set(_tKey, material);
   material.onBeforeCompile = (program) => {
@@ -4773,7 +4788,7 @@ function toon(color, options = {}) {
       }
     `;
     const unifiedSnow = `
-      if (uNoSnow < 0.5) {
+      if (uNoSnow < 0.5 && (uSnowCover > 0.001 || uWetness > 0.001)) {
         float sAbove = smoothstep(-0.22, -0.02, vSite.y);
         float inOrigRoof = uUseWorldShelters * smoothstep(-5.75, -5.25, vSite.x) * (1.0 - smoothstep(0.95, 1.45, vSite.x))
                          * smoothstep(-5.85, -5.35, vSite.z) * (1.0 - smoothstep(0.55, 1.05, vSite.z))
@@ -4798,17 +4813,22 @@ function toon(color, options = {}) {
       }
     `;
     const unifiedFinish = `
-      if ((uPaintMode > 0.5 && uPaintMode < 3.5) || (uPaintMode > 5.5 && uPaintMode < 6.5)) {
-        vec3 projected = vec3(vSite.x + vSite.y*.41, 2.0, vSite.z - vSite.y*.50);
-        projected.xz += .08*vec2(sin(uTime*.76 + vSite.z), cos(uTime*.63 + vSite.x));
-        float leafPatch = paintNoise(projected*1.59) + .30*paintNoise(projected*5.7);
-        float underTree = 1.0-smoothstep(3.6, 7.5, length((vSite.xz-vec2(-1.45,-.4))*vec2(1.0,.77)));
-        float dapple = smoothstep(.72,.75,leafPatch) * underTree;
-        outgoingLight += diffuseColor.rgb * vec3(.25,.189,.078) * dapple * (1.0-smoothstep(6.4,8.0,vSite.y));
-        float bounceArea = exp(-.47 * dot(vSite.xz-vec2(-.8,-.92), vSite.xz-vec2(-.8,-.92)));
-        bounceArea *= smoothstep(.34,1.3,vSite.y)*(1.0-smoothstep(2.45,2.78,vSite.y));
-        float lace = waterLace(vSite.xz*1.86 + vec2(vSite.y * 1.25,-vSite.y*.61), uTime);
-        outgoingLight += vec3(.29,.54,.39) * bounceArea * (.052 + lace*.47);
+      if (uUseWorldShelters > 0.5 && ((uPaintMode > 0.5 && uPaintMode < 3.5) || (uPaintMode > 5.5 && uPaintMode < 6.5))) {
+        float underTree = 1.0 - smoothstep(3.6, 7.5, length((vSite.xz - vec2(-1.45, -.4)) * vec2(1.0, .77)));
+        if (underTree > 0.001 && vSite.y < 8.0) {
+          vec3 projected = vec3(vSite.x + vSite.y*.41, 2.0, vSite.z - vSite.y*.50);
+          projected.xz += .08*vec2(sin(uTime*.76 + vSite.z), cos(uTime*.63 + vSite.x));
+          float leafPatch = paintNoise(projected*1.59) + .30*paintNoise(projected*5.7);
+          float dapple = smoothstep(.72,.75,leafPatch) * underTree;
+          outgoingLight += diffuseColor.rgb * vec3(.25,.189,.078) * dapple * (1.0-smoothstep(6.4,8.0,vSite.y));
+        }
+        vec2 hkBncD = vSite.xz - vec2(-.8, -.92);
+        float hkBncD2 = dot(hkBncD, hkBncD);
+        if (hkBncD2 < 10.0 && vSite.y > 0.34 && vSite.y < 2.78) {
+          float bounceArea = exp(-.47 * hkBncD2) * smoothstep(.34,1.3,vSite.y)*(1.0-smoothstep(2.45,2.78,vSite.y));
+          float lace = waterLace(vSite.xz*1.86 + vec2(vSite.y * 1.25,-vSite.y*.61), uTime);
+          outgoingLight += vec3(.29,.54,.39) * bounceArea * (.052 + lace*.47);
+        }
       } else if (uPaintMode > 6.5) {
         float rim = pow(1.0-abs(dot(normalize(vViewPosition), normal)), 2.35);
         float translucent = (.65 + .35 * sin(vSite.x*2.4 + vSite.z*2.0));
@@ -6701,10 +6721,45 @@ const glowStemMat = toon(0xd8efe6);
 
   const _registered = new Set();
   const _recByLight = new WeakMap();
+  const _poolByScene = new WeakMap();
+  const POOL_POINTS = 4;
+  const POOL_SPOTS = 2;
   let _records = [];
   let _activeScene = null;
   let _lastCollectAt = -Infinity;
   const _focus = TT ? new TT.Vector3() : { x: 0, y: 0, z: 0 };
+  const _tmpTargetPos = TT ? new TT.Vector3() : { x: 0, y: 0, z: 0 };
+
+  function _ensureLightPool(sc) {
+    if (stats.mode !== 'world' || !sc || !TT || !TT.PointLight || !TT.SpotLight) return null;
+    let pool = _poolByScene.get(sc);
+    if (pool) return pool;
+    const points = [];
+    for (let i = 0; i < POOL_POINTS; i++) {
+      const pl = new TT.PointLight(0xffffff, 0, 8, 2.0);
+      pl.name = `__hk_pool_point_${i}`;
+      pl.castShadow = false;
+      pl.visible = true;
+      pl.userData.__hkLightPoolSlot = true;
+      sc.add(pl);
+      points.push(pl);
+    }
+    const spots = [];
+    for (let i = 0; i < POOL_SPOTS; i++) {
+      const sl = new TT.SpotLight(0xffffff, 0, 14, Math.PI * 0.25, 0.5, 2.0);
+      sl.name = `__hk_pool_spot_${i}`;
+      sl.castShadow = false;
+      sl.visible = true;
+      sl.userData.__hkLightPoolSlot = true;
+      sl.target.userData.__hkLightPoolSlot = true;
+      sc.add(sl);
+      sc.add(sl.target);
+      spots.push(sl);
+    }
+    pool = { points, spots };
+    _poolByScene.set(sc, pool);
+    return pool;
+  }
 
   function _resolveScene(target) {
     if (target && typeof target.traverse === 'function') return target;
@@ -6738,6 +6793,7 @@ const glowStemMat = toon(0xd8efe6);
     const flash = global.fpFlashlight || null;
     sc.traverse((o) => {
       if (!o) return;
+      if (o.userData && o.userData.__hkLightPoolSlot) return;
       if (o.isRectAreaLight) stats.rectAreaLights++;
       if (!o.isPointLight && !o.isSpotLight) return;
       if (o.decay != null && o.decay < 1.5) stats.lowDecayLights++;
@@ -6760,13 +6816,17 @@ const glowStemMat = toon(0xd8efe6);
       }
       _records.push(rec);
     });
-    // In full/zone world scenes (>4 local lights), only the global sun DirectionalLight
-    // casts shadows: disabling local SpotLight/PointLight castShadow avoids compiling
-    // NUM_SPOT_LIGHT_SHADOWS into every D3D11/WebGL shader and skips redundant shadow passes.
-    if (stats.mode === 'world' && _records.length > 4) {
+    // Zero-Recompile Fixed GPU Light Pool (world mode):
+    // Keep a constant pool of 4 PointLights + 2 SpotLights permanently visible=true and hide all
+    // scattered source local lights permanently once on collection. Toggling light.visible per frame
+    // changes Three.js #define NUM_POINT_LIGHTS/NUM_SPOT_LIGHTS and stalls D3D11 HLSL compilation for 5-8s!
+    if (stats.mode === 'world' && _records.length > 0) {
+      _ensureLightPool(sc);
       for (let i = 0; i < _records.length; i++) {
         const L = _records[i].light;
-        if (L && L.castShadow) L.castShadow = false;
+        if (!L) continue;
+        if (L.castShadow) L.castShadow = false;
+        if (L.visible) L.visible = false;
       }
     }
     stats.totalLocalLights = _records.length;
@@ -6836,7 +6896,6 @@ const glowStemMat = toon(0xd8efe6);
         }
         rec.lastApplied = rec.targetIntensity;
         L.intensity = rec.targetIntensity;
-        if (stats.mode === 'world') L.visible = rec.targetIntensity > 0.001;
         continue;
       }
       if (typeof L.getWorldPosition === 'function' && rec.pos && rec.pos.set) L.getWorldPosition(rec.pos);
@@ -6880,7 +6939,6 @@ const glowStemMat = toon(0xd8efe6);
       rec.weight = nextW;
       rec.lastApplied = nextI;
       rec.light.intensity = nextI;
-      if (stats.mode === 'world') rec.light.visible = (nextI > 0.001);
       if (nextI > 0.001) activeCount++;
     }
 
@@ -6890,12 +6948,48 @@ const glowStemMat = toon(0xd8efe6);
         const rec = _records[i];
         if (!rec.isFlashlight && !chosen.has(i) && rec.light && rec.light.intensity > 0.001) {
           rec.light.intensity = 0;
-          if (stats.mode === 'world') rec.light.visible = false;
           rec.lastApplied = 0;
           rec.weight = 0;
           excess--;
           activeCount--;
         }
+      }
+    }
+    // Sync active lights into the fixed GPU light pool (zero runtime shader recompilation!)
+    if (stats.mode === 'world' && _activeScene) {
+      const pool = _poolByScene.get(_activeScene) || _ensureLightPool(_activeScene);
+      if (pool) {
+        let pIdx = 0;
+        let sIdx = 0;
+        for (let i = 0; i < _records.length; i++) {
+          const rec = _records[i];
+          const L = rec.light;
+          if (!L || rec.lastApplied <= 0.001) continue;
+          if (L.isPointLight && pIdx < pool.points.length) {
+            const slot = pool.points[pIdx++];
+            slot.position.set(rec.pos.x, rec.pos.y, rec.pos.z);
+            slot.color.copy(L.color);
+            slot.intensity = rec.lastApplied;
+            slot.distance = L.distance;
+            slot.decay = L.decay;
+          } else if (L.isSpotLight && sIdx < pool.spots.length) {
+            const slot = pool.spots[sIdx++];
+            slot.position.set(rec.pos.x, rec.pos.y, rec.pos.z);
+            slot.color.copy(L.color);
+            slot.intensity = rec.lastApplied;
+            slot.distance = L.distance;
+            slot.angle = L.angle;
+            slot.penumbra = L.penumbra;
+            slot.decay = L.decay;
+            if (L.target && typeof L.target.getWorldPosition === 'function') {
+              L.target.getWorldPosition(_tmpTargetPos);
+              slot.target.position.copy(_tmpTargetPos);
+              slot.target.updateMatrixWorld();
+            }
+          }
+        }
+        while (pIdx < pool.points.length) pool.points[pIdx++].intensity = 0;
+        while (sIdx < pool.spots.length) pool.spots[sIdx++].intensity = 0;
       }
     }
     stats.activeCount = activeCount;
@@ -8339,9 +8433,34 @@ function batchStatic(roots) {
   const _passiveFoliageSources = new Set(['foliage_erosion/groundFlora', 'foliage_erosion/riverbankProps', 'foliage_erosion/landscapeRocks']);
   const _dynUsage = (typeof T !== 'undefined' && T.DynamicDrawUsage !== undefined) ? T.DynamicDrawUsage : 35048;
 
+  const _movingPartNameRe = /pivot|hinge|door|lid|wheel|lever|fan|blade|needle|hand|shutter|drawer|flap|gate|arm|pendulum|swing|seat|rotor|spark|led|screen|bulb|glow|water|steam|handle|knob|switch|button|dial|coin|crank|pedal|bell|sign|lamp|light|neon/i;
+
+  function _collectInteractiveNodes(rootObj, outSet) {
+    const ud = rootObj && rootObj.userData;
+    if (!ud) return;
+    if (Array.isArray(ud.interactables)) {
+      for (let i = 0; i < ud.interactables.length; i++) {
+        const it = ud.interactables[i];
+        if (!it) continue;
+        for (const k of ['node', 'pivot', 'mesh', 'target']) {
+          if (it[k] && it[k].isObject3D) outSet.add(it[k]);
+        }
+      }
+    }
+    const elec = ud.electronic || ud.electronicInteract || ud.electronicFX || null;
+    if (elec && Array.isArray(elec.animatedNodes)) {
+      for (let i = 0; i < elec.animatedNodes.length; i++) {
+        if (elec.animatedNodes[i] && elec.animatedNodes[i].isObject3D) outSet.add(elec.animatedNodes[i]);
+      }
+    }
+  }
+
   function isInteractiveSubtree(obj) {
     const ud = obj.userData || {};
-    if (ud.dynamic || ud.clickTarget || ud.interactTag || ud.noBatch) return true;
+    // Note: ud.interactTag alone (e.g. static uwabakiShoes / stationery metadata) does NOT make
+    // a non-electronic, non-mechanical prop dynamic; overview_interact only uses hitTag when
+    // the prop root has electronic or interactables.
+    if (ud.dynamic || ud.clickTarget || ud.noBatch) return true;
     if (protectedSet.has(obj)) return true;
     const ps = ud.propSource || '';
     if (ps && _skipPropSources.has(ps)) return true;
@@ -8356,8 +8475,35 @@ function batchStatic(roots) {
     return false;
   }
 
+  function _isVertexColorBakeable(mat) {
+    if (!mat || !mat.isMeshToonMaterial || mat.map || mat.emissiveMap || mat.alphaMap || mat.transparent || mat.alphaTest) return false;
+    const emI = Number(mat.emissiveIntensity) || 0;
+    if (mat.emissive && emI > 0 && mat.emissive.getHex() !== 0) return false;
+    const pk = (typeof mat.customProgramCacheKey === 'function') ? mat.customProgramCacheKey() : '';
+    if (pk !== 'paint_unified_v1') return false;
+    return Boolean(mat.userData && mat.userData.__toonOpts && !mat.userData.noColorBake && typeof toon === 'function');
+  }
+
   function _matBatchKey(mat) {
     if (!mat) return 'null';
+    if (_isVertexColorBakeable(mat)) {
+      const o = mat.userData.__toonOpts;
+      return `vcol:${o.paint}|${o.wind}|${o.side}|${o.noSnow ? 1 : 0}`;
+    }
+    // Deduplicate textured opaque non-emissive toon materials sharing the exact same CanvasTexture map
+    if (mat.isMeshToonMaterial && mat.map && !mat.emissiveMap && !mat.alphaMap && !mat.transparent && !mat.alphaTest) {
+      const emI = Number(mat.emissiveIntensity) || 0;
+      const emH = (mat.emissive && emI > 0) ? mat.emissive.getHex() : 0;
+      if (emH === 0) {
+        const pk = (typeof mat.customProgramCacheKey === 'function') ? mat.customProgramCacheKey() : '';
+        if (!mat.onBeforeCompile || pk === 'paint_unified_v1') {
+          const col = mat.color ? mat.color.getHex() : 0xffffff;
+          const noSn = (mat.userData && mat.userData.noSnow) ? 1 : 0;
+          const o = mat.userData && mat.userData.__toonOpts;
+          return `tex:${mat.map.uuid}:${pk}:${col}:${mat.side}:${mat.vertexColors ? 1 : 0}:${noSn}:${o ? o.paint : ''}:${o ? o.wind : 0}`;
+        }
+      }
+    }
     // Deduplicate identical untextured non-emissive toon/basic materials created by different zones/props
     if ((mat.isMeshToonMaterial || mat.isMeshBasicMaterial) && !mat.map && !mat.emissiveMap && !mat.alphaMap && !mat.transparent && !mat.alphaTest) {
       const emI = Number(mat.emissiveIntensity) || 0;
@@ -8367,7 +8513,6 @@ function batchStatic(roots) {
         const col = mat.color ? mat.color.getHex() : 0xffffff;
         const noSn = (mat.userData && mat.userData.noSnow) ? 1 : 0;
         const pMode = (mat.userData && mat.userData.paint) ? mat.userData.paint : '';
-        // Only merge untextured materials whose shader key is plain/standard (not wind-custom unless same key)
         if (!mat.onBeforeCompile || pk === 'paint_unified_v1' || pk.startsWith('vine_wave_')) {
           return `val:${mat.type}:${pk}:${col}:${mat.side}:${mat.vertexColors ? 1 : 0}:${noSn}:${pMode}`;
         }
@@ -8376,39 +8521,69 @@ function batchStatic(roots) {
     return mat.uuid;
   }
 
-  function collectLocalSiblings(object) {
+  function collectLocalSiblings(object, animNodes) {
     if (!object || object.visible === false) return;
     if (object.name === 'wildlife_v3_root' || object.name === '共享水、阳光和微风' || object.name === '静态场景几何') return;
     if (object.name === 'GlobalColliderVisualizer' || object.name === '__HK_COLLIDER_REGISTRY_VIS__' || object.name === '__HK_OVERVIEW_DEBUG__') return;
+    if (!animNodes) {
+      animNodes = new Set();
+      _collectInteractiveNodes(object, animNodes);
+    } else {
+      _collectInteractiveNodes(object, animNodes);
+    }
     const kids = object.children;
     if (!kids || !kids.length) return;
     for (let i = 0; i < kids.length; i++) {
       const ch = kids[i];
       if (!ch || ch.visible === false) continue;
+      const ud = ch.userData || {};
+      const isNamedMovable = Boolean(ch.name && _movingPartNameRe.test(ch.name));
       if (ch.isMesh && !ch.isInstancedMesh && !ch.isSkinnedMesh && !Array.isArray(ch.material) && ch.material && !ch.material.transparent && ch.children.length === 0) {
-        const ud = ch.userData || {};
         const emI = Number(ch.material.emissiveIntensity) || 0;
         const hasEm = Boolean(ch.material.emissive && emI > 0 && ch.material.emissive.getHex() !== 0);
-        if (!ud.dynamic && !ud.clickTarget && !ud.interactTag && !ud.noBatch && !protectedSet.has(ch) && !hasEm) {
+        if (!ud.dynamic && !ud.clickTarget && !ud.noBatch && !protectedSet.has(ch) && !animNodes.has(ch) && !isNamedMovable && !hasEm) {
           const g = ch.geometry;
           const attrs = g && g.attributes;
           const posAttr = attrs && attrs.position;
           if (posAttr && posAttr.count > 0 && posAttr.usage !== _dynUsage && !attrs.aPivot && !attrs.aDrop) {
             ch.updateMatrix();
             if (ch.matrix.determinant() > 0) {
-              const colSize = attrs.color ? attrs.color.itemSize : 0;
+              const bakeCol = _isVertexColorBakeable(ch.material);
+              const colSize = bakeCol ? 3 : (attrs.color ? attrs.color.itemSize : 0);
               const swaySize = attrs.aSway ? attrs.aSway.itemSize : 0;
               const isIdx = Boolean(g.index);
               const depthId = ch.customDepthMaterial ? ch.customDepthMaterial.uuid : '';
-              const key = [object.uuid, _matBatchKey(ch.material), depthId, ch.castShadow ? 1 : 0, ch.receiveShadow ? 1 : 0, colSize, swaySize, isIdx ? 1 : 0].join('/');
+              const iTag = ud.interactTag ? String(typeof ud.interactTag === 'string' ? ud.interactTag : (ud.interactTag.tag || ud.interactTag.id || 'tag')) : '';
+              const key = [object.uuid, _matBatchKey(ch.material), depthId, iTag, ch.castShadow ? 1 : 0, ch.receiveShadow ? 1 : 0, colSize, swaySize, isIdx ? 1 : 0].join('/');
               if (!localBuckets.has(key)) localBuckets.set(key, { parent: object, items: [] });
               localBuckets.get(key).items.push(ch);
             }
           }
         }
       }
-      if (ch.children && ch.children.length) collectLocalSiblings(ch);
+      if (ch.children && ch.children.length) collectLocalSiblings(ch, animNodes);
     }
+  }
+
+  const _localZoneSplit = !!window.HIKARI_LOCAL_DEV;
+  const _localPropSplit = Boolean(window.HIKARI_LOCAL_DEV && window.HIKARI_SPLIT_CONFIG && window.HIKARI_SPLIT_CONFIG.targetZoneId);
+
+  function _resolveZoneId(obj) {
+    let cur = obj;
+    while (cur) {
+      if (cur.userData && cur.userData.__hikariZoneId) return cur.userData.__hikariZoneId;
+      cur = cur.parent;
+    }
+    return '';
+  }
+
+  function _resolvePropSource(obj) {
+    let cur = obj;
+    while (cur) {
+      if (cur.userData && cur.userData.propSource) return cur.userData.propSource;
+      cur = cur.parent;
+    }
+    return '';
   }
 
   function collect(object, inHeroDetail) {
@@ -8447,11 +8622,14 @@ function batchStatic(roots) {
         // Skip negative-scale mirrored meshes so triangle winding never inverts.
         if (object.matrixWorld.determinant() > 0) {
           const type = object.isMesh ? 'mesh' : 'line';
-          const colSize = attrs.color ? attrs.color.itemSize : 0;
+          const bakeCol = (type === 'mesh') && _isVertexColorBakeable(object.material);
+          const colSize = bakeCol ? 3 : (attrs.color ? attrs.color.itemSize : 0);
           const swaySize = attrs.aSway ? attrs.aSway.itemSize : 0;
           const isIdx = Boolean(g.index);
           const depthId = object.customDepthMaterial ? object.customDepthMaterial.uuid : '';
-          const key = [_matBatchKey(object.material), depthId, type, object.castShadow ? 1 : 0, object.receiveShadow ? 1 : 0, colSize, swaySize, isIdx ? 1 : 0].join('/');
+          const zKey = _localZoneSplit ? _resolveZoneId(object) : '';
+          const pKey = _localPropSplit ? _resolvePropSource(object) : '';
+          const key = [_matBatchKey(object.material), depthId, type, object.castShadow ? 1 : 0, object.receiveShadow ? 1 : 0, colSize, swaySize, isIdx ? 1 : 0, zKey, pKey].join('/');
           if (!buckets.has(key)) buckets.set(key, []);
           buckets.get(key).push(object);
         }
@@ -8471,7 +8649,8 @@ function batchStatic(roots) {
     const first = items[0];
     const isMesh = Boolean(first.isMesh);
     const firstG = first.geometry;
-    const colSize = (firstG.attributes && firstG.attributes.color) ? firstG.attributes.color.itemSize : 0;
+    const bakeCol = isMesh && _isVertexColorBakeable(first.material);
+    const colSize = bakeCol ? 3 : ((firstG.attributes && firstG.attributes.color) ? firstG.attributes.color.itemSize : 0);
     const swaySize = (firstG.attributes && firstG.attributes.aSway) ? firstG.attributes.aSway.itemSize : 0;
     const isIdx = Boolean(firstG.index);
 
@@ -8573,7 +8752,25 @@ function batchStatic(roots) {
 
       if (outCol) {
         const cAttr = g.attributes.color;
-        if (cAttr && !cAttr.isInterleavedBufferAttribute && cAttr.itemSize === colSize && !cAttr.normalized) {
+        if (bakeCol) {
+          const mc = obj.material && obj.material.color ? obj.material.color : { r: 1, g: 1, b: 1 };
+          const mr = mc.r, mg = mc.g, mb = mc.b;
+          if (cAttr && obj.material && obj.material.vertexColors) {
+            for (let j = 0; j < vc; j++) {
+              const oc = (vOff + j) * 3;
+              outCol[oc] = cAttr.getX(j) * mr;
+              outCol[oc + 1] = cAttr.getY(j) * mg;
+              outCol[oc + 2] = cAttr.getZ(j) * mb;
+            }
+          } else {
+            for (let j = 0; j < vc; j++) {
+              const oc = (vOff + j) * 3;
+              outCol[oc] = mr;
+              outCol[oc + 1] = mg;
+              outCol[oc + 2] = mb;
+            }
+          }
+        } else if (cAttr && !cAttr.isInterleavedBufferAttribute && cAttr.itemSize === colSize && !cAttr.normalized) {
           outCol.set(cAttr.array.subarray(0, vc * colSize), vOff * colSize);
         } else if (cAttr) {
           for (let j = 0; j < vc; j++) {
@@ -8615,13 +8812,22 @@ function batchStatic(roots) {
     if (outSway) merged.setAttribute('aSway', new T.BufferAttribute(outSway, swaySize));
     if (outIdx) merged.setIndex(new T.BufferAttribute(outIdx, 1));
 
+    let batchMat = first.material;
+    if (bakeCol && first.material && first.material.userData && first.material.userData.__toonOpts && typeof toon === 'function') {
+      const o = first.material.userData.__toonOpts;
+      batchMat = toon(0xffffff, { paint: o.paint, wind: o.wind, vertices: true, side: o.side, noSnow: o.noSnow });
+    }
     const batch = isMesh
-      ? mesh(merged, first.material, targetParent, first.castShadow, first.receiveShadow)
-      : new T.LineSegments(merged, first.material);
+      ? mesh(merged, batchMat, targetParent, first.castShadow, first.receiveShadow)
+      : new T.LineSegments(merged, batchMat);
     if (first.isLineSegments) targetParent.add(batch);
     if (first.customDepthMaterial) batch.customDepthMaterial = first.customDepthMaterial;
-    if (first.userData && first.userData.propSource) batch.userData.propSource = first.userData.propSource;
-    batch.name = first.material.name || (first.parent ? first.parent.name : 'batched');
+    const _ps = _resolvePropSource(first);
+    if (_ps) batch.userData.propSource = _ps;
+    const _zid = _resolveZoneId(first);
+    if (_zid) batch.userData.__hikariZoneId = _zid;
+    if (useLocalMatrix && first.userData && first.userData.interactTag) batch.userData.interactTag = first.userData.interactTag;
+    batch.name = (useLocalMatrix ? 'local_batch_' : '') + (batchMat.name || (first.parent ? first.parent.name : 'batched'));
 
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
@@ -9562,7 +9768,7 @@ function batchStatic(roots) {
     if (!_downActive) return;
     _downActive = false;
     if (e.button !== 0) return;
-    if (window.__hkBinocularActive) return;
+    if (window.__hkBinocularActive || window.__HK_MODULAR_EDIT_ACTIVE) return;
     const dx = e.clientX - _downX, dy = e.clientY - _downY;
     if (dx * dx + dy * dy > 36) return; // drag, not a click
     const hit = _raycastAtClientXY(e.clientX, e.clientY, false);
@@ -9574,7 +9780,7 @@ function batchStatic(roots) {
   }
 
   function _onPointerMove(e) {
-    if (window.__hkBinocularActive) { _hideTip(); return; }
+    if (window.__hkBinocularActive || window.__HK_MODULAR_EDIT_ACTIVE) { _hideTip(); return; }
     if (_downActive && (Math.abs(e.clientX - _downX) > 6 || Math.abs(e.clientY - _downY) > 6)) {
       // dragging orbit: hide hover tooltip while moving camera
       _hideTip();
@@ -11726,9 +11932,8 @@ function batchStatic(roots) {
       transparent,
       opacity,
     };
-    // toon() 对 noSnow+plain 的无风快路径会跳过 paint_unified_v1 着色器；使用低于顶点形变阈值
-    // (uWindAmp > 0.0001) 的极小 wind 值绕过快路径，保持零形变但统一挂载着色器钩子。
-    if (noSnow && paint === 'plain' && !wind) toonOpts.wind = 0.000001;
+    // engine_core toon() unconditionally attaches paint_unified_v1 even when noSnow+plain+wind=0;
+    // keep wind=0 so batchStatic() can merge untextured materials cleanly.
     let mat;
     if (typeof toon === 'function') {
       mat = toon(baseColor, toonOpts);
@@ -16759,14 +16964,41 @@ const EM = {
   //     接入全局「🌊 河道水位」：空桶/酒杯/酒瓶箱随水位淹没浮起漂离，退水后搁浅散落，需手动捡回原位！
   // ==========================================================================
 
+  // Texture memoization for procedural pack helpers (avoids regenerating hundreds of identical
+  // Canvas2D textures at boot and enables batchStatic() to merge repeated prop instances).
+  const _helperTexCache = new Map();
+  function _memoTex(tag, fn) {
+    return function memoizedHelperTex(seed, ...rest) {
+      const seedSlot = window.HIKARI_PROP_STUDIO_MODE ? (Number(seed) || 0) : ((Math.abs(Number(seed) || 0) | 0) % 2);
+      const key = `${tag}|${seedSlot}|${rest.join('|')}`;
+      if (_helperTexCache.has(key)) return _helperTexCache.get(key);
+      const tex = fn(seedSlot, ...rest);
+      if (_helperTexCache.size < 1024) _helperTexCache.set(key, tex);
+      return tex;
+    };
+  }
+
   HKP.buildMilkBottle = buildMilkBottle;
   HKP.buildCellarOakBarrel = buildCellarOakBarrel;
   HKP.buildCoffeeBurlapSack = buildCoffeeBurlapSack;
   window._HKPackHelpers = {
     _wbRng,
-    _psRng, _psMetalTex, _psSteelSlideTex, _psWoodTex, _psStoneTex, _psLeafyVine, _psBindColliders, _psTag,
-    _slRng, _slMetalTex, _slWoodTex, _slLacquerTex, _slStoneTex, _slLeafyVine, _slGlowSprite, _slBindColliders, _slTag,
-    _iwRng, _iwPlankTex, _iwMetalTex, _iwBindColliders, _iwTag,
+    _psRng,
+    _psMetalTex: _memoTex('psM', _psMetalTex),
+    _psSteelSlideTex: _memoTex('psS', _psSteelSlideTex),
+    _psWoodTex: _memoTex('psW', _psWoodTex),
+    _psStoneTex: _memoTex('psSt', _psStoneTex),
+    _psLeafyVine, _psBindColliders, _psTag,
+    _slRng,
+    _slMetalTex: _memoTex('slM', _slMetalTex),
+    _slWoodTex: _memoTex('slW', _slWoodTex),
+    _slLacquerTex: _memoTex('slL', _slLacquerTex),
+    _slStoneTex: _memoTex('slSt', _slStoneTex),
+    _slLeafyVine, _slGlowSprite, _slBindColliders, _slTag,
+    _iwRng,
+    _iwPlankTex: _memoTex('iwP', _iwPlankTex),
+    _iwMetalTex: _memoTex('iwM', _iwMetalTex),
+    _iwBindColliders, _iwTag,
     _aRng, _toonMat, buildMilkBottle,
     _createBarrelMeshRig, buildCellarOakBarrel, _COFFEE_ORIGINS, _createSculptedBurlapSack, buildCoffeeBurlapSack,
   };
@@ -17112,9 +17344,9 @@ const EM = {
       },
       {
         "id": "landscapeRocks",
+        "fnName": "buildLandscapeRocks",
         "fn": "HKProps.buildLandscapeRocks(parent, opts)",
         "mountType": "ground",
-        "fnName": "buildLandscapeRocks",
         "label": "自然景观岩石（青苔巨石 / 塌方棱角巨岩）",
         "variants": [
           "mossBoulder",
@@ -17124,6 +17356,57 @@ const EM = {
         "parts": [
           "rock",
           "detail"
+        ]
+      },
+      {
+        "id": "aquaticFlora",
+        "fnName": "buildAquaticFlora",
+        "fn": "HKProps.buildAquaticFlora(parent, opts)",
+        "mountType": "water",
+        "label": "水坑睡莲与浅水草簇",
+        "variants": [
+          "lilyPadCluster",
+          "pondReeds"
+        ],
+        "parts": [
+          "pads",
+          "blossoms",
+          "reeds"
+        ]
+      },
+      {
+        "id": "blossomVine",
+        "fnName": "buildBlossomVine",
+        "fn": "HKProps.buildBlossomVine(parent, opts)",
+        "mountType": "wall",
+        "label": "高饱和花簇攀墙 / 电线垂藤",
+        "variants": [
+          "facadeBlossom",
+          "wireDrape",
+          "bridgeHang"
+        ],
+        "parts": [
+          "stems",
+          "leaves",
+          "flowers"
+        ]
+      },
+      {
+        "id": "wildflowerPatch",
+        "fnName": "buildWildflowerPatch",
+        "fn": "HKProps.buildWildflowerPatch(parent, opts)",
+        "mountType": "ground",
+        "label": "昭和野花丛与饱满蕨簇（白雏菊 / 粉野花 / 金花 / 蕨类）",
+        "variants": [
+          "daisyPatch",
+          "pinkWildflower",
+          "goldWildflower",
+          "lushFern"
+        ],
+        "parts": [
+          "stems",
+          "foliage",
+          "blossoms"
         ]
       }
     ]
@@ -17325,6 +17608,56 @@ const EM = {
           "frame",
           "panel"
         ]
+      },
+      {
+        "id": "newsKiosk",
+        "fnName": "buildNewsKiosk",
+        "fn": "HKProps.buildNewsKiosk(parent, opts)",
+        "mountType": "ground",
+        "label": "昭和街角报刊亭（藤蔓吞没 / 标准）",
+        "variants": [
+          "overgrown",
+          "standard"
+        ],
+        "parts": [
+          "body",
+          "awning",
+          "magazines",
+          "foliage"
+        ]
+      },
+      {
+        "id": "concretePlanter",
+        "fnName": "buildConcretePlanter",
+        "fn": "HKProps.buildConcretePlanter(parent, opts)",
+        "mountType": "ground",
+        "label": "混凝土街边花坛（长条 / 窄长 / 宽长）",
+        "variants": [
+          "longBox",
+          "narrowBox",
+          "wideBox"
+        ],
+        "parts": [
+          "walls",
+          "soil",
+          "flora"
+        ]
+      },
+      {
+        "id": "roadBollard",
+        "fnName": "buildRoadBollard",
+        "fn": "HKProps.buildRoadBollard(parent, opts)",
+        "mountType": "ground",
+        "label": "路边警示防撞柱（倾斜锈蚀 / 直立）",
+        "variants": [
+          "rustedPost",
+          "straightPost"
+        ],
+        "parts": [
+          "post",
+          "band",
+          "cap"
+        ]
       }
     ],
     "usesAssets": [
@@ -17401,6 +17734,24 @@ const EM = {
           "bed",
           "wheels",
           "handle"
+        ]
+      },
+      {
+        "id": "vintageCar",
+        "fnName": "buildVintageCar",
+        "fn": "HKProps.buildVintageCar(parent, opts)",
+        "mountType": "ground",
+        "label": "昭和复古旧轿车（半埋生态车顶 / 锈蚀停放）",
+        "variants": [
+          "sedanBuried",
+          "sedanRust"
+        ],
+        "parts": [
+          "body",
+          "cabin",
+          "wheels",
+          "roofGarden",
+          "details"
         ]
       }
     ],
@@ -23328,7 +23679,10 @@ const EM = {
   // ==========================================================================
   function _injectVineWindShader(mat, includeFragWeather = true, isHingedLeaf = false, enableDrop = false, floatUp = false) {
     const wx = _getWxUniforms();
-    const prevCompile = mat.onBeforeCompile;
+    // Skip chaining paint_unified_v1 when _injectVineWindShader installs its own applyHKSnowV2Shader,
+    // preventing duplicate uSnowCover/uWetness GLSL declarations and double snow/wetness darkening.
+    const _isUnified = typeof mat.customProgramCacheKey === 'function' && mat.customProgramCacheKey() === 'paint_unified_v1';
+    const prevCompile = (includeFragWeather && _isUnified) ? null : mat.onBeforeCompile;
     const keyTag = `vine_wave_v9_rootrel_${includeFragWeather ? 'F' : 'D'}_${isHingedLeaf ? 'L' : 'S'}_${enableDrop ? 'R' : 'N'}_${floatUp ? 'U' : 'D'}`;
 
     mat.onBeforeCompile = (shader) => {
@@ -29770,10 +30124,248 @@ float hkCanopyNoise(vec3 p) {
     return res;
   }
 
+  // ==================== 7. 水坑睡莲与水生植物簇（aquaticFlora · lilyPadCluster / pondReeds） ====================
+  function buildAquaticFlora(parent, opts = {}) {
+    const seed = opts.seed ?? 907;
+    const weathering = HKP.quantizeWeathering(opts.weathering ?? 0.32);
+    const variant = opts.variant || 'lilyPadCluster'; // lilyPadCluster | pondReeds
+    const rn = HKP.makeRng(seed + 709);
+    const rr = (a, b) => a + (b - a) * rn();
+
+    const root = HKP.createPropRoot(parent, opts, opts.name || `水生植被_${variant}`, 'foliage_erosion/aquaticFlora');
+    const padsG = group(root, 0, 0, 0, 'aq_pads');
+    const blossomsG = group(root, 0, 0, 0, 'aq_blossoms');
+    const reedsG = group(root, 0, 0, 0, 'aq_reeds');
+
+    const padColor = (typeof greens !== 'undefined' && greens.length > 2) ? greens[2] : new T.Color(0x528848);
+    const padDark = (typeof greens !== 'undefined' && greens.length > 1) ? greens[1] : new T.Color(0x3a6a38);
+    const padMat = HKP.makeWeatheredMat(0x508446, { seed: seed + 1, weathering: weathering * 0.6, style: 'paint', side: T.DoubleSide });
+    const stemMat = (typeof stemM !== 'undefined') ? stemM : HKP.makeWeatheredMat(0x4a6f3a, { seed: seed + 2, weathering: 0.3, style: 'wood' });
+
+    if (variant === 'lilyPadCluster') {
+      const sz = opts.padRadius ?? rr(0.14, 0.24);
+      const padCount = opts.count ?? 3;
+      const fBuf = (typeof foliageBuffer === 'function') ? foliageBuffer() : null;
+      const pinkCol = (typeof berryPetal !== 'undefined') ? berryPetal : new T.Color(0xec8aa2);
+      const creamCol = (typeof creamPetal !== 'undefined') ? creamPetal : new T.Color(0xf8efd4);
+
+      for (let p = 0; p < padCount; p++) {
+        const ang = (p * TAU) / Math.max(1, padCount) + rr(-0.4, 0.4);
+        const dist = p === 0 ? 0 : sz * rr(1.15, 1.85);
+        const px = Math.cos(ang) * dist;
+        const pz = Math.sin(ang) * dist;
+        const r = sz * (p === 0 ? 1.0 : rr(0.62, 0.92));
+        const notch = rr(0, TAU);
+        // 带缺口的圆弧睡莲叶（CircleGeometry thetaLength < TAU）
+        const padGeo = new T.CircleGeometry(r, 16, notch + 0.22, TAU - 0.44);
+        const padMesh = mesh(padGeo, padMat, padsG, false, true);
+        padMesh.position.set(px, 0.008 + p * 0.002, pz);
+        padMesh.rotation.x = -Math.PI / 2;
+        padMesh.scale.set(1.0, rr(0.76, 0.94), 1.0);
+
+        // 大片睡莲叶上点缀粉色水莲花
+        if (fBuf && typeof leaf === 'function' && (p === 0 || r > 0.175)) {
+          const top = V(px, 0.045, pz);
+          const rot = rr(0, TAU);
+          for (let k = 0; k < 6; k++) {
+            const ka = (k * TAU) / 6 + rot;
+            const tip = top.clone().add(V(Math.cos(ka) * r * 0.42, 0.038, Math.sin(ka) * r * 0.42));
+            leaf(fBuf, top, tip, r * 0.26, k % 2 ? pinkCol : creamCol, UP, 'round');
+          }
+          leaf(fBuf, top, top.clone().add(V(0.01, 0.042, 0.01)), r * 0.14, new T.Color(0xf0b848), UP, 'round');
+        }
+      }
+      if (fBuf && typeof flushLeaves === 'function' && typeof leafM !== 'undefined') {
+        flushLeaves(fBuf, leafM, blossomsG, false);
+      }
+    } else {
+      // pondReeds：浅水草簇
+      const gArr = (typeof fernGreens !== 'undefined' && fernGreens.length)
+        ? fernGreens
+        : [padDark, padColor, new T.Color(0x6ea84d), new T.Color(0x88b85a)];
+      const sz = opts.tuftSize ?? 0.38;
+      if (typeof foliageBuffer === 'function' && typeof leaf === 'function' && typeof flushLeaves === 'function' && typeof leafM !== 'undefined') {
+        const buf = foliageBuffer();
+        for (let i = 0; i < 14; i++) {
+          const a = rr(0, TAU), h = sz * rr(0.45, 1.18), out = sz * rr(0.16, 0.62);
+          const st = V(rr(-0.08, 0.08), -0.04, rr(-0.08, 0.08));
+          const tp = st.clone().add(V(Math.cos(a) * out, h, Math.sin(a) * out));
+          leaf(buf, st, tp, sz * 0.13, gArr[i % gArr.length], V(Math.cos(a), 0.25, Math.sin(a)));
+        }
+        flushLeaves(buf, leafM, reedsG);
+      } else {
+        for (let i = 0; i < 8; i++) {
+          const a = (i * TAU) / 8;
+          cylinder(reedsG, stemMat, [0, 0, 0], [Math.cos(a) * 0.14, sz * rr(0.5, 1.0), Math.sin(a) * 0.14], 0.012, 5);
+        }
+      }
+    }
+
+    return HKP.finalizeProp(root, { pads: padsG, blossoms: blossomsG, reeds: reedsG }, 'foliage_erosion/aquaticFlora', seed, weathering);
+  }
+
+  // ==================== 8. 高饱和花簇攀墙/垂挂藤蔓（blossomVine · facadeBlossom / wireDrape / bridgeHang） ====================
+  function buildBlossomVine(parent, opts = {}) {
+    const seed = opts.seed ?? 908;
+    const weathering = HKP.quantizeWeathering(opts.weathering ?? 0.28);
+    const variant = opts.variant || 'facadeBlossom'; // facadeBlossom | wireDrape | bridgeHang
+    const rn = HKP.makeRng(seed + 733);
+    const rr = (a, b) => a + (b - a) * rn();
+
+    const root = HKP.createPropRoot(parent, opts, opts.name || `花簇藤蔓_${variant}`, 'foliage_erosion/blossomVine');
+    const stemsG = group(root, 0, 0, 0, 'bv_stems');
+    const leavesG = group(root, 0, 0, 0, 'bv_leaves');
+    const flowersG = group(root, 0, 0, 0, 'bv_flowers');
+
+    const sMat = (typeof stemM !== 'undefined') ? stemM : HKP.makeWeatheredMat(0x526b3b, { seed: seed + 1, weathering: 0.30, style: 'wood' });
+    const gArr = (typeof greens !== 'undefined' && greens.length) ? greens : [new T.Color(0x3a6c3a), new T.Color(0x508a42), new T.Color(0x6da64d), new T.Color(0x88bf5b)];
+    const rArr = (typeof roseColors !== 'undefined' && roseColors.length) ? roseColors : [new T.Color(0xe6728e), new T.Color(0xf49eb4), new T.Color(0xd85576), new T.Color(0xf8bfd0)];
+    const cPetal = (typeof creamPetal !== 'undefined') ? creamPetal : new T.Color(0xf9f0d8);
+
+    // 默认路径（如未传自定义 points）
+    const defaultPts = variant === 'wireDrape'
+      ? [[0, 0, 0], [0.16, -0.08, 0.04], [0.28, -0.22, 0.02], [0.36, -0.44, 0.06], [0.28, -0.72, 0.04], [0.40, -0.96, 0.05]]
+      : (variant === 'bridgeHang'
+        ? [[0, 0, 0], [0.22, -0.28, 0.08], [0.14, -0.72, 0.14], [0.32, -1.25, 0.10], [0.24, -1.78, 0.16]]
+        : [[0, 0, 0], [0.18, 0.55, 0.03], [-0.12, 1.18, 0.05], [0.22, 1.85, 0.04], [-0.08, 2.48, 0.06]]);
+
+    const pts = (Array.isArray(opts.points) && opts.points.length >= 2) ? opts.points : defaultPts;
+    const face = opts.face || V(0.18, 0.22, 1).normalize();
+    const width = opts.width ?? (variant === 'wireDrape' ? 0.12 : 0.175);
+    const flowerDensity = opts.flowerDensity ?? (variant === 'wireDrape' ? 0.14 : 0.34);
+
+    if (typeof taper === 'function') {
+      const r0 = opts.r0 ?? (variant === 'wireDrape' ? 0.014 : 0.024);
+      const r1 = opts.r1 ?? 0.006;
+      const radii = pts.map((_, idx) => r0 + (r1 - r0) * (idx / Math.max(1, pts.length - 1)));
+      taper(stemsG, sMat, pts, radii, { sides: 6 });
+    }
+
+    if (typeof foliageBuffer === 'function' && typeof leaf === 'function' && typeof flushLeaves === 'function' && typeof leafM !== 'undefined') {
+      const lBuf = foliageBuffer();
+      const fBuf = foliageBuffer();
+      const path = new T.CatmullRomCurve3(pts.map(p => V(p[0], p[1], p[2])));
+      const walk = path.getLength();
+      const cnt = Math.max(12, Math.ceil((walk / width) * 1.65));
+      const sideVec = new T.Vector3().crossVectors(face, UP);
+      if (sideVec.lengthSq() < 1e-4) sideVec.set(1, 0, 0);
+      sideVec.normalize();
+
+      for (let i = 0; i < cnt; i++) {
+        const k = i / cnt;
+        const ctr = path.getPointAt(k);
+        const sgn = i % 2 ? -1 : 1;
+        const op = width * rr(0.74, 1.28) * (1 - 0.34 * k);
+        const pt = ctr.clone().addScaledVector(sideVec, rr(0.12, 0.56) * op * sgn);
+        const tp = pt.clone().addScaledVector(sideVec, op * rr(0.35, 0.82) * sgn).add(V(0, rr(-0.32, 0.18) * op, 0));
+        const col = gArr[Math.min(gArr.length - 1, 1 + Math.floor(rn() * Math.max(1, gArr.length - 1)))];
+        leaf(lBuf, pt, tp, op * 0.78, col, face, 'ivy');
+        if (i % 3 === 0) {
+          const tp2 = ctr.clone().addScaledVector(sideVec, -op * 0.62 * sgn).addScaledVector(face, 0.04);
+          leaf(lBuf, ctr, tp2, op * 0.62, gArr[Math.min(gArr.length - 1, 2 + (i % 3))], face, 'ivy');
+        }
+        if (rn() < flowerDensity) {
+          const fc = rArr[Math.floor(rn() * rArr.length)];
+          const mag = width * rr(0.46, 0.86);
+          const spot = tp.clone().lerp(pt, 0.45).addScaledVector(face, 0.055);
+          const turn = rr(0, TAU);
+          for (let j = 0; j < 3; j++) {
+            const a = (j * TAU) / 3 + turn + rr(-0.25, 0.25);
+            const end = spot.clone().addScaledVector(sideVec, Math.cos(a) * mag).add(V(0, Math.sin(a) * mag, 0));
+            leaf(fBuf, spot, end, mag * rr(0.76, 1.02), fc, face, 'ivy');
+          }
+          leaf(fBuf, spot, spot.clone().addScaledVector(face, 0.048).add(V(0, 0.03, 0)), 0.025, cPetal, face, 'round');
+        }
+      }
+      flushLeaves(lBuf, leafM, leavesG);
+      flushLeaves(fBuf, leafM, flowersG, false);
+    }
+
+    if (root.userData) root.userData.hkGroundExempt = { reason: 'wall_or_wire_mounted', note: '攀墙/悬垂花簇藤蔓' };
+    return HKP.finalizeProp(root, { stems: stemsG, leaves: leavesG, flowers: flowersG }, 'foliage_erosion/blossomVine', seed, weathering);
+  }
+
+  // ==================== 9. 昭和野花丛与饱满蕨簇（wildflowerPatch · daisyPatch / pinkWildflower / goldWildflower / lushFern） ====================
+  function buildWildflowerPatch(parent, opts = {}) {
+    const seed = opts.seed ?? 909;
+    const weathering = HKP.quantizeWeathering(opts.weathering ?? 0.28);
+    const variant = opts.variant || 'daisyPatch'; // daisyPatch | pinkWildflower | goldWildflower | lushFern
+    const rn = HKP.makeRng(seed + 761);
+    const rr = (a, b) => a + (b - a) * rn();
+
+    const root = HKP.createPropRoot(parent, opts, opts.name || `野花蕨簇_${variant}`, 'foliage_erosion/wildflowerPatch');
+    const stemsG = group(root, 0, 0, 0, 'wf_stems');
+    const foliageG = group(root, 0, 0, 0, 'wf_foliage');
+    const blossomsG = group(root, 0, 0, 0, 'wf_blossoms');
+
+    const sz = opts.size ?? (variant === 'lushFern' ? 0.58 : 0.44);
+    const gArr = (typeof fernGreens !== 'undefined' && fernGreens.length)
+      ? fernGreens
+      : [new T.Color(0x3a6d3b), new T.Color(0x528d45), new T.Color(0x6ea84d), new T.Color(0x8bc05a)];
+    const sMat = (typeof stemM !== 'undefined') ? stemM : HKP.makeWeatheredMat(0x4f6d3b, { seed: seed + 1, weathering: 0.3, style: 'wood' });
+
+    if (typeof foliageBuffer === 'function' && typeof leaf === 'function' && typeof flushLeaves === 'function' && typeof leafM !== 'undefined') {
+      const fBuf = foliageBuffer();
+      const bBuf = foliageBuffer();
+
+      if (variant === 'lushFern') {
+        const off = rr(0, TAU);
+        const fronds = 5 + Math.floor(rn() * 3);
+        for (let i = 0; i < fronds; i++) {
+          const a = (i * TAU) / fronds + off + rr(-0.24, 0.24);
+          const spread = sz * rr(0.55, 1.02), rise = sz * rr(0.46, 0.84);
+          const fp = (p) => V(Math.cos(a) * p * spread, Math.sin(p * 1.83) * rise, Math.sin(a) * p * spread);
+          const arm = V(-Math.sin(a), 0.03, Math.cos(a));
+          const col = gArr[1 + (i % Math.max(1, gArr.length - 1))];
+          for (let j = 0; j < 9; j++) {
+            const k = 0.12 + j * 0.092;
+            const orig = fp(k);
+            const lw = (Math.sin(k * Math.PI) * 0.24 + 0.025) * sz * (1 - 0.36 * k);
+            for (const sgn of [-1, 1]) {
+              leaf(fBuf, orig, fp(k + 0.10).addScaledVector(arm, lw * sgn).add(V(0, -0.03 * sz, 0)), sz * 0.092, col, UP);
+            }
+          }
+          leaf(fBuf, fp(0.88), fp(1.08), sz * 0.07, gArr[Math.min(gArr.length - 1, 3)], UP);
+        }
+      } else {
+        // 底部绿叶托簇
+        for (let i = 0; i < 10; i++) {
+          const a = rr(0, TAU), h = sz * rr(0.28, 0.66), out = sz * rr(0.18, 0.62);
+          const st = V(rr(-0.04, 0.04) * sz, 0, rr(-0.04, 0.04) * sz);
+          leaf(fBuf, st, st.clone().add(V(Math.cos(a) * out, h, Math.sin(a) * out)), sz * 0.15, gArr[1 + (i % Math.max(1, gArr.length - 1))], V(Math.cos(a), 0.4, Math.sin(a)));
+        }
+        // 多朵彩色野花
+        const wCol = (typeof whitePetal !== 'undefined') ? whitePetal : new T.Color(0xf8f6ec);
+        const yCol = (typeof softYellow !== 'undefined') ? softYellow : new T.Color(0xf6dc6c);
+        const pCol = (typeof berryPetal !== 'undefined') ? berryPetal : new T.Color(0xe67894);
+        const cCol = new T.Color(variant === 'goldWildflower' ? 0xc98639 : 0xe8ae3d);
+        const count = 5 + Math.floor(rn() * 4);
+        for (let i = 0; i < count; i++) {
+          const a = rr(0, TAU), rad = sz * rr(0.12, 0.74);
+          const top = V(Math.cos(a) * rad, sz * rr(0.32, 0.96), Math.sin(a) * rad);
+          const st = V(rr(-0.08, 0.08) * sz, 0, rr(-0.08, 0.08) * sz);
+          cylinder(stemsG, sMat, [st.x, st.y, st.z], [top.x, top.y, top.z], 0.008, 4);
+          const bloom = sz * rr(0.14, 0.21), rot = rr(0, TAU);
+          const petals = variant === 'daisyPatch' ? 7 : 5;
+          const petalCol = variant === 'daisyPatch' ? wCol : (variant === 'goldWildflower' ? yCol : pCol);
+          for (let p = 0; p < petals; p++) {
+            const pa = (p * TAU) / petals + rot;
+            leaf(bBuf, top, top.clone().add(V(Math.cos(pa) * bloom, 0.012, Math.sin(pa) * bloom)), bloom * 0.56, petalCol, UP, 'round');
+          }
+          leaf(bBuf, top, top.clone().add(V(0.015, 0.02, 0.01)), bloom * 0.34, cCol, UP, 'round');
+        }
+      }
+      flushLeaves(fBuf, leafM, foliageG);
+      flushLeaves(bBuf, leafM, blossomsG, false);
+    }
+
+    return HKP.finalizeProp(root, { stems: stemsG, foliage: foliageG, blossoms: blossomsG }, 'foliage_erosion/wildflowerPatch', seed, weathering);
+  }
+
   HKP.registerPack({
     id: 'foliage_erosion',
     label: '废土生态侵蚀包',
-    description: '光坂町默认常驻画风基因：攀墙/悬垂藤蔓、地表草蕨灌木、荧光菌菇群、破砖/外露钢筋',
+    description: '光坂町默认常驻画风基因：攀墙/悬垂藤蔓、地表草蕨灌木、荧光菌菇群、水生睡莲、花簇藤蔓与野花丛',
     defaultEnabled: true,
     items: [
       {
@@ -29812,8 +30404,26 @@ float hkCanopyNoise(vec3 p) {
         parts: ['rock', 'detail'], wearLevel: 'L2', mountType: 'ground',
         usageNote: '多球体 sphere 精确贴合碰撞簇，支持 climbable（可踩踏眺望）与 solid（实心阻挡）两种物理语义。',
       },
+      {
+        id: 'aquaticFlora', fnName: 'buildAquaticFlora', label: '水坑睡莲与浅水草簇',
+        variants: ['lilyPadCluster', 'pondReeds'], approxSize: [0.65, 0.38, 0.65],
+        parts: ['pads', 'blossoms', 'reeds'], wearLevel: 'L2', mountType: 'water',
+        usageNote: '带缺口圆弧睡莲叶（大叶附粉色水莲花）与浅水草丛，供水坑与滨水区复用。',
+      },
+      {
+        id: 'blossomVine', fnName: 'buildBlossomVine', label: '高饱和花簇攀墙 / 电线垂藤',
+        variants: ['facadeBlossom', 'wireDrape', 'bridgeHang'], approxSize: [1.20, 2.50, 0.45],
+        parts: ['stems', 'leaves', 'flowers'], wearLevel: 'L2', mountType: 'wall',
+        usageNote: '支持自定义路径 points 贴壁攀爬、架空电线垂挂与断桥悬垂，附高饱和粉/玫瑰花簇与零悬空叶片。',
+      },
+      {
+        id: 'wildflowerPatch', fnName: 'buildWildflowerPatch', label: '昭和野花丛与饱满蕨簇（白雏菊 / 粉野花 / 金花 / 蕨类）',
+        variants: ['daisyPatch', 'pinkWildflower', 'goldWildflower', 'lushFern'], approxSize: [0.68, 0.56, 0.68],
+        parts: ['stems', 'foliage', 'blossoms'], wearLevel: 'L2', mountType: 'ground',
+        usageNote: '高饱和三渲二野花点缀与多层拱形蕨簇，用于台阶缝、花坛边缘、路面裂隙与水坑沿岸。',
+      },
     ],
-  }, { buildWallVinesAndIvy, buildGroundFlora, buildBioMushrooms, buildHeroTrees, buildRiverbankProps, buildLandscapeRocks });
+  }, { buildWallVinesAndIvy, buildGroundFlora, buildBioMushrooms, buildHeroTrees, buildRiverbankProps, buildLandscapeRocks, buildAquaticFlora, buildBlossomVine, buildWildflowerPatch });
 })();
 // === [SLOT:PROP_PACK_END:foliage_erosion] ===
 </script>
@@ -34535,6 +35145,250 @@ float hkCanopyNoise(vec3 p) {
     return HKP.finalizeProp(root, { frame: frameG, panel: panelG }, 'street_municipal/retroSignboard', seed, weathering);
   }
 
+  // ==================== 11. 昭和街角报刊亭（newsKiosk · overgrown / standard · 零随机） ====================
+  function buildNewsKiosk(parent, opts = {}) {
+    const seed = opts.seed ?? 111;
+    const weathering = opts.weathering ?? 0.65;
+    const variant = opts.variant || 'overgrown'; // overgrown | standard
+    const rn = HKP.makeRng(seed + 511);
+    const rr = (a, b) => a + (b - a) * rn();
+
+    const root = HKP.createPropRoot(parent, opts, opts.name || `prop_kiosk_${variant}`, 'street_municipal/newsKiosk');
+    const bodyG = group(root, 0, 0, 0, 'nk_body');
+    const awningG = group(root, 0, 0, 0, 'nk_awning');
+    const magG = group(root, 0, 0, 0, 'nk_magazines');
+    const floraG = group(root, 0, 0, 0, 'nk_foliage');
+
+    const woodMat = HKP.makeWeatheredMat(0x7c5b40, { seed: seed + 1, weathering, style: 'wood' });
+    const oakMat = HKP.makeWeatheredMat(0xa57c50, { seed: seed + 2, weathering, style: 'wood' });
+    const jadeMat = HKP.makeWeatheredMat(0x4b7462, { seed: seed + 3, weathering, style: 'paint' });
+    const creamMat = HKP.makeWeatheredMat(0xe4dac0, { seed: seed + 4, weathering, style: 'paint' });
+    const paperMat = HKP.makeWeatheredMat(0xdcd4be, { seed: seed + 5, weathering, style: 'paper' });
+    const steelMat = HKP.makeWeatheredMat(0x889098, { seed: seed + 6, weathering, style: 'metal' });
+    const rustMat = HKP.makeWeatheredMat(0x7d4c35, { seed: seed + 7, weathering, style: 'metal' });
+    const darkMat = HKP.makeWeatheredMat(0x232629, { seed: seed + 8, weathering, style: 'metal', noSnow: true });
+
+    // 亭体 + 货窗铁格栅 + 柜台 + 波纹顶棚
+    rounded(bodyG, woodMat, 0, 0.64, 0, 1.44, 1.27, 0.91, 0.042);
+    box(bodyG, jadeMat, 0, 0.335, 0.468, 1.43, 0.65, 0.063, true);
+    box(bodyG, darkMat, 0, 0.946, 0.461, 1.25, 0.479, 0.035);
+    for (let i = 0; i < 12; i++) {
+      box(bodyG, i % 4 ? steelMat : rustMat, -0.613 + i * 0.11, 0.999, 0.477, 0.049, 0.456, 0.028);
+    }
+    for (let col = 0; col < 5; col++) {
+      const sq = box(magG, col % 2 ? paperMat : creamMat, -0.478 + col * 0.235, 0.743, 0.496, 0.174, 0.284, 0.033);
+      sq.rotation.z = rr(-0.15, 0.14);
+      for (let i = 0; i < 5; i++) {
+        box(magG, col % 2 ? jadeMat : woodMat, -0.478 + col * 0.235, 0.805 - i * 0.028, 0.515, 0.118, 0.009, 0.003);
+      }
+    }
+    box(bodyG, oakMat, 0, 0.615, 0.598, 1.50, 0.064, 0.25, true);
+    const roofRidge = box(bodyG, steelMat, 0, 1.355, 0, 1.65, 0.12, 1.12, true);
+    roofRidge.rotation.x = 0.055;
+    for (let i = 0; i < 16; i++) {
+      const rid = box(bodyG, i % 5 ? jadeMat : rustMat, -0.81 + i * 0.107, 1.424, -0.012, 0.056, 0.041, 1.14);
+      rid.rotation.x = 0.055;
+    }
+    const awning = group(awningG, 0, 1.295, 0.46);
+    awning.rotation.x = 0.255;
+    for (let i = 0; i < 9; i++) {
+      box(awning, i % 2 ? creamMat : oakMat, -0.716 + i * 0.179, 0, 0.240, 0.175, 0.033, 0.486);
+      box(awning, i % 2 ? creamMat : oakMat, -0.716 + i * 0.179, -0.055, 0.486, 0.173, 0.096, 0.025);
+    }
+    if (typeof plaque === 'function' && typeof vintagePrint === 'function') {
+      plaque(bodyG, 1.03, 0.181, 0, 1.182, 0.468, vintagePrint('新聞・雑誌', '', '#d4bd88', '#586b56', true, 400, 104));
+    }
+
+    // 顶棚青苔 + 5 条带粉花垂挂藤蔓（overgrown 变体）
+    if (variant === 'overgrown') {
+      const mossPalette = (typeof mossM !== 'undefined' && mossM.length)
+        ? mossM
+        : [HKP.makeWeatheredMat(0x5b8247, { seed: seed + 12, weathering: 0.35, style: 'concrete' })];
+      for (let i = 0; i < 12; i++) {
+        const mx = rr(-0.65, 0.70), mz = rr(-0.38, 0.34), ms = rr(0.08, 0.20);
+        ellipsoid(floraG, mossPalette[i % mossPalette.length], mx, 1.453, mz, ms, ms * 0.26, ms * 0.88, typeof smoothStone !== 'undefined' ? smoothStone : undefined);
+      }
+      if (typeof foliageBuffer === 'function' && typeof leaf === 'function' && typeof flushLeaves === 'function' && typeof leafM !== 'undefined') {
+        const gArr = (typeof greens !== 'undefined' && greens.length) ? greens : [new T.Color(0x4b7f42), new T.Color(0x699f4d), new T.Color(0x88b85a)];
+        const rArr = (typeof roseColors !== 'undefined' && roseColors.length) ? roseColors : [new T.Color(0xe67c94), new T.Color(0xf2a5b6), new T.Color(0xd85c78)];
+        const vineSpecs = [
+          { o: [ 0.53, 1.42,  0.58], pts: [[0,0,0],[0.34,0.02,-0.05],[0.61,-0.13,0.02],[0.69,-0.50,0.10],[0.60,-0.82,0.08]], w: 0.148, fp: 0.16, face: V(0.1, 0.22, 1) },
+          { o: [-0.70, 1.45,  0.34], pts: [[0,0,0],[0.36,0.08,0.12],[0.37,-0.28,0.22],[0.09,-0.59,0.19],[0.19,-0.97,0.15]], w: 0.147, fp: 0.14, face: V(0.1, 0.22, 1) },
+          { o: [-0.56, 1.43,  0.40], pts: [[0,0,0],[0.39,-0.10,0.01],[0.72,-0.18,0.14],[1.01,-0.27,0.09]], w: 0.152, fp: 0.18, face: V(0.2, 0.43, 1) },
+          { o: [ 0.47, 1.45, -0.36], pts: [[0,0,0],[0.22,0.008,0.14],[0.34,0.023,0.53],[0.39,-0.27,0.80],[0.40,-0.69,0.78],[0.42,-1.18,0.75]], w: 0.182, fp: 0.20, face: V(0.78, 0.28, 0.39) },
+          { o: [-0.45, 1.46, -0.32], pts: [[0,0,0],[0.02,0.012,0.24],[-0.13,-0.017,0.56],[0.04,-0.12,0.83],[0.19,-0.34,0.96],[0.36,-0.67,0.91]], w: 0.168, fp: 0.18, face: V(0.07, 0.58, 0.80) },
+        ];
+        const sMat = (typeof stemM !== 'undefined') ? stemM : HKP.makeWeatheredMat(0x526b3b, { seed: seed + 15, weathering: 0.35, style: 'wood' });
+        for (const vs of vineSpecs) {
+          const vg = group(floraG, vs.o[0], vs.o[1], vs.o[2]);
+          const path = new T.CatmullRomCurve3(vs.pts.map(p => V(p[0], p[1], p[2])));
+          if (typeof taper === 'function') {
+            taper(vg, sMat, vs.pts, vs.pts.map((_, idx) => 0.018 * (1 - idx * 0.11)), { sides: 5 });
+          }
+          const lBuf = foliageBuffer(), fBuf = foliageBuffer();
+          const cnt = Math.max(10, Math.ceil((path.getLength() / vs.w) * 1.55));
+          const sideVec = new T.Vector3().crossVectors(vs.face, UP).normalize();
+          for (let i = 0; i < cnt; i++) {
+            const k = i / cnt;
+            const ctr = path.getPointAt(k);
+            const sgn = i % 2 ? -1 : 1;
+            const op = vs.w * rr(0.72, 1.24) * (1 - 0.38 * k);
+            const pt = ctr.clone().addScaledVector(sideVec, rr(0.18, 0.62) * op * sgn);
+            const tp = pt.clone().addScaledVector(sideVec, op * rr(0.32, 0.76) * sgn).add(V(0, -op * 0.25, 0));
+            leaf(lBuf, pt, tp, op * 0.72, gArr[Math.min(gArr.length - 1, 1 + Math.floor(rn() * (gArr.length - 1)))], vs.face, 'ivy');
+            if (rn() < vs.fp) {
+              const fc = rArr[Math.floor(rn() * rArr.length)];
+              const spot = tp.clone().lerp(pt, 0.48).addScaledVector(vs.face, 0.04);
+              const mag = vs.w * rr(0.42, 0.76);
+              for (let j = 0; j < 3; j++) {
+                const a = (j * TAU) / 3 + rr(0, TAU);
+                const end = spot.clone().addScaledVector(sideVec, Math.cos(a) * mag).add(V(0, Math.sin(a) * mag, 0));
+                leaf(fBuf, spot, end, mag * 0.85, fc, vs.face, 'ivy');
+              }
+            }
+          }
+          flushLeaves(lBuf, leafM, vg);
+          flushLeaves(fBuf, leafM, vg, false);
+        }
+      }
+    }
+
+    HKP.bindColliders(root, [
+      { id: 'nk_hull', type: 'box', center: [0, 0.72, 0], size: [1.56, 1.44, 1.06] },
+    ]);
+    HKP.snapToGround(root, opts.y || 0);
+    return HKP.finalizeProp(root, { body: bodyG, awning: awningG, magazines: magG, foliage: floraG }, 'street_municipal/newsKiosk', seed, weathering);
+  }
+
+  // ==================== 12. 混凝土街边花坛（concretePlanter · longBox / narrowBox / wideBox · 含蕨类野花） ====================
+  function buildConcretePlanter(parent, opts = {}) {
+    const seed = opts.seed ?? 112;
+    const weathering = opts.weathering ?? 0.55;
+    const variant = opts.variant || 'longBox'; // longBox | narrowBox | wideBox
+    const withFlora = opts.withFlora !== false;
+    const rn = HKP.makeRng(seed + 523);
+    const rr = (a, b) => a + (b - a) * rn();
+
+    const defSize = variant === 'narrowBox' ? [0.59, 1.25] : (variant === 'wideBox' ? [0.53, 2.30] : [1.63, 0.51]);
+    const W = opts.width ?? defSize[0];
+    const D = opts.depth ?? defSize[1];
+    const H = opts.height ?? 0.43;
+
+    const root = HKP.createPropRoot(parent, opts, opts.name || `prop_planter_${variant}`, 'street_municipal/concretePlanter');
+    const wallsG = group(root, 0, 0, 0, 'cp_walls');
+    const soilG = group(root, 0, 0, 0, 'cp_soil');
+    const floraG = group(root, 0, 0, 0, 'cp_flora');
+
+    const slabMat = (typeof M !== 'undefined' && M.slab)
+      ? M.slab
+      : HKP.makeWeatheredMat(0xb6b2a4, { seed: seed + 1, weathering, style: 'concrete' });
+    const earthMat = (typeof M !== 'undefined' && M.earth)
+      ? M.earth
+      : HKP.makeWeatheredMat(0x6b5a44, { seed: seed + 2, weathering, style: 'concrete' });
+
+    box(soilG, earthMat, 0, H * 0.54, 0, Math.max(0.18, W - 0.15), H * 0.68, Math.max(0.18, D - 0.13));
+    box(wallsG, slabMat, 0, H * 0.49, -D * 0.5, W, H, 0.12, true);
+    box(wallsG, slabMat, 0, H * 0.49,  D * 0.5, W, H, 0.12, true);
+    box(wallsG, slabMat, -W * 0.5, H * 0.51, 0, 0.12, H + 0.01, D);
+    box(wallsG, slabMat,  W * 0.5, H * 0.44, 0, 0.12, H - 0.05, D);
+
+    if (withFlora && typeof foliageBuffer === 'function' && typeof leaf === 'function' && typeof flushLeaves === 'function' && typeof leafM !== 'undefined') {
+      const gArr = (typeof fernGreens !== 'undefined' && fernGreens.length)
+        ? fernGreens
+        : [new T.Color(0x3b6e3c), new T.Color(0x528d45), new T.Color(0x6ea84d), new T.Color(0x8bc05a)];
+      const fBuf = foliageBuffer();
+      const bBuf = foliageBuffer();
+      const soilTop = H * 0.84;
+      const spanX = Math.max(0.12, W * 0.36);
+      const spanZ = Math.max(0.12, D * 0.36);
+      const fernCount = Math.max(2, Math.round(Math.max(W, D) * 2.2));
+
+      // 蕨类与野草簇
+      for (let fi = 0; fi < fernCount; fi++) {
+        const t = fernCount === 1 ? 0 : (fi / (fernCount - 1) - 0.5) * 1.75;
+        const fx = W >= D ? t * spanX : rr(-spanX * 0.5, spanX * 0.5);
+        const fz = D > W ? t * spanZ : rr(-spanZ * 0.5, spanZ * 0.5);
+        const sz = rr(0.36, 0.54);
+        const fronds = 6;
+        const off = rr(0, TAU);
+        for (let i = 0; i < fronds; i++) {
+          const a = (i * TAU) / fronds + off + rr(-0.25, 0.25);
+          const spread = sz * rr(0.55, 0.96), rise = sz * rr(0.45, 0.80);
+          const fp = (p) => V(fx + Math.cos(a) * p * spread, soilTop + Math.sin(p * 1.83) * rise, fz + Math.sin(a) * p * spread);
+          const arm = V(-Math.sin(a), 0.03, Math.cos(a));
+          const col = gArr[1 + (i % Math.max(1, gArr.length - 1))];
+          for (let j = 0; j < 7; j++) {
+            const k = 0.15 + j * 0.105;
+            const orig = fp(k);
+            const lw = (Math.sin(k * Math.PI) * 0.24 + 0.025) * sz * (1 - 0.35 * k);
+            for (const sgn of [-1, 1]) {
+              leaf(fBuf, orig, fp(k + 0.11).addScaledVector(arm, lw * sgn).add(V(0, -0.025 * sz, 0)), sz * 0.085, col, UP);
+            }
+          }
+        }
+      }
+      // 花坛白雏菊/金黄/粉野花点缀
+      const petalCols = [
+        (typeof whitePetal !== 'undefined') ? whitePetal : new T.Color(0xf8f6ec),
+        (typeof softYellow !== 'undefined') ? softYellow : new T.Color(0xf4d86e),
+        (typeof berryPetal !== 'undefined') ? berryPetal : new T.Color(0xe67c94),
+      ];
+      const centerCol = new T.Color(0xe8ae3d);
+      const flowerCount = Math.max(6, Math.round(Math.max(W, D) * 5.5));
+      for (let i = 0; i < flowerCount; i++) {
+        const bx = rr(-spanX, spanX), bz = rr(-spanZ, spanZ);
+        const top = V(bx + rr(-0.08, 0.08), soilTop + rr(0.18, 0.38), bz + rr(-0.08, 0.08));
+        if (typeof stemM !== 'undefined') cylinder(floraG, stemM, [bx, soilTop, bz], [top.x, top.y, top.z], 0.007, 4);
+        const bloom = rr(0.055, 0.085), rot = rr(0, TAU);
+        const pCol = petalCols[i % petalCols.length];
+        for (let p = 0; p < 6; p++) {
+          const pa = (p * TAU) / 6 + rot;
+          leaf(bBuf, top, top.clone().add(V(Math.cos(pa) * bloom, 0.01, Math.sin(pa) * bloom)), bloom * 0.56, pCol, UP, 'round');
+        }
+        leaf(bBuf, top, top.clone().add(V(0.015, 0.018, 0.01)), bloom * 0.32, centerCol, UP, 'round');
+      }
+      flushLeaves(fBuf, leafM, floraG);
+      flushLeaves(bBuf, leafM, floraG, false);
+    }
+
+    HKP.bindColliders(root, [
+      { id: 'cp_box', type: 'box', center: [0, H * 0.5, 0], size: [W + 0.08, H, D + 0.08] },
+    ]);
+    HKP.snapToGround(root, opts.y || 0);
+    return HKP.finalizeProp(root, { walls: wallsG, soil: soilG, flora: floraG }, 'street_municipal/concretePlanter', seed, weathering);
+  }
+
+  // ==================== 13. 路边警示防撞柱（roadBollard · rustedPost / straightPost） ====================
+  function buildRoadBollard(parent, opts = {}) {
+    const seed = opts.seed ?? 113;
+    const weathering = opts.weathering ?? 0.65;
+    const variant = opts.variant || 'rustedPost'; // rustedPost | straightPost
+    const rn = HKP.makeRng(seed + 541);
+
+    const root = HKP.createPropRoot(parent, opts, opts.name || `prop_bollard_${variant}`, 'street_municipal/roadBollard');
+    const postG = group(root, 0, 0, 0, 'rb_post');
+    const bandG = group(root, 0, 0, 0, 'rb_band');
+    const capG = group(root, 0, 0, 0, 'rb_cap');
+
+    const rustMat = HKP.makeWeatheredMat(0x7c4c34, { seed: seed + 1, weathering, style: 'metal' });
+    const yellowMat = HKP.makeWeatheredMat(0xdca838, { seed: seed + 2, weathering: weathering * 0.7, style: 'paint' });
+    const steelMat = HKP.makeWeatheredMat(0x8c949c, { seed: seed + 3, weathering, style: 'metal' });
+
+    const tiltZ = opts.rz !== undefined ? 0 : (variant === 'rustedPost' ? (rn() - 0.5) * 0.34 : 0);
+    postG.rotation.z = tiltZ;
+    bandG.rotation.z = tiltZ;
+    capG.rotation.z = tiltZ;
+
+    cylinder(postG, rustMat, [0, 0, 0], [0, 0.54, 0], 0.056, 10);
+    cylinder(bandG, yellowMat, [0, 0.368, 0], [0, 0.442, 0], 0.059, 10);
+    ellipsoid(capG, steelMat, 0, 0.55, 0, 0.060, 0.039, 0.060, typeof smoothStone !== 'undefined' ? smoothStone : undefined);
+
+    HKP.bindColliders(root, [
+      HKP.colliderCylinder('rb_cyl', [0, 0, 0], [0, 0.58, 0], 0.065),
+    ]);
+    HKP.snapToGround(root, opts.y || 0);
+    return HKP.finalizeProp(root, { post: postG, band: bandG, cap: capG }, 'street_municipal/roadBollard', seed, weathering);
+  }
 
   HKP.registerPack({
     id: 'street_municipal',
@@ -34604,8 +35458,26 @@ float hkCanopyNoise(vec3 p) {
         variantMountTypes: { kissaNeon: 'ground', kawamatsuriPoster: 'ground', subwayPylon: 'ground', busStop: 'ground', cafeSign: 'wall', storefront: 'wall' },
         usageNote: '喫茶霓虹灯管牌、川まつり海报牌、ひかり坂駅地铁立牌、公交站牌、純喫茶 ひかり与みずき商店招牌。',
       },
+      {
+        id: 'newsKiosk', fnName: 'buildNewsKiosk', label: '昭和街角报刊亭（藤蔓吞没 / 标准）',
+        variants: ['overgrown', 'standard'], approxSize: [1.65, 1.52, 1.15],
+        parts: ['body', 'awning', 'magazines', 'foliage'], wearLevel: 'L2', mountType: 'ground',
+        usageNote: '含条纹布篷、铁格窗、报刊陈列架与「新聞・雑誌」旧匾额；overgrown 变体自带顶棚青苔与 5 条带粉花垂藤。',
+      },
+      {
+        id: 'concretePlanter', fnName: 'buildConcretePlanter', label: '混凝土街边花坛（长条 / 窄长 / 宽长）',
+        variants: ['longBox', 'narrowBox', 'wideBox'], approxSize: [1.63, 0.85, 0.55],
+        parts: ['walls', 'soil', 'flora'], wearLevel: 'L2', mountType: 'ground',
+        usageNote: '带混凝土围壁、腐殖土床与茂密蕨类/雏菊/粉黄野花丛的街边花坛，支持自定义 width/depth。',
+      },
+      {
+        id: 'roadBollard', fnName: 'buildRoadBollard', label: '路边警示防撞柱（倾斜锈蚀 / 直立）',
+        variants: ['rustedPost', 'straightPost'], approxSize: [0.14, 0.58, 0.14],
+        parts: ['post', 'band', 'cap'], wearLevel: 'L2', mountType: 'ground',
+        usageNote: '锈蚀圆钢防撞柱配黄色反光警示带与圆顶钢帽，适用于人行道转角与路口防护。',
+      },
     ],
-  }, { buildGuardrail, buildParkBench, buildChainFence, buildStreetPost, buildVendingMachine, buildStreetLandmarks, buildPhoneBooth, buildRoadSurfaceProps, buildTrafficSignal, buildRetroSignboard: (p, o) => (window.HKProps && window.HKProps.buildRetroSignboardHero ? window.HKProps.buildRetroSignboardHero(p, o) : buildRetroSignboard(p, o)) });
+  }, { buildGuardrail, buildParkBench, buildChainFence, buildStreetPost, buildVendingMachine, buildStreetLandmarks, buildPhoneBooth, buildRoadSurfaceProps, buildTrafficSignal, buildRetroSignboard: (p, o) => (window.HKProps && window.HKProps.buildRetroSignboardHero ? window.HKProps.buildRetroSignboardHero(p, o) : buildRetroSignboard(p, o)), buildNewsKiosk, buildConcretePlanter, buildRoadBollard });
 })();
 
 // ============================================================================
@@ -36624,10 +37496,233 @@ float hkCanopyNoise(vec3 p) {
     return HKP.finalizeProp(root, { frame: frameG, bed: bedG, wheels: wheelsG, handle: handleG }, 'vehicles_mobility/handTruck', seed, weathering);
   }
 
+  // ==================== 4. 昭和复古旧轿车（vintageCar · 2款 · 半埋车顶生态花园 / 锈蚀停放） ====================
+  function buildVintageCar(parent, opts = {}) {
+    const seed = opts.seed ?? 104;
+    const weathering = opts.weathering ?? 0.68;
+    const variant = opts.variant || 'sedanBuried'; // sedanBuried | sedanRust
+    const roofGarden = opts.roofGarden !== undefined ? opts.roofGarden : (variant === 'sedanBuried');
+    const rn = HKP.makeRng(seed + 407);
+    const rr = (a, b) => a + (b - a) * rn();
+
+    const root = HKP.createPropRoot(parent, opts, opts.name || `prop_vintage_car_${variant}`, 'vehicles_mobility/vintageCar');
+    const bodyG = group(root, 0, 0, 0, 'vc_body');
+    const cabinG = group(root, 0, 0, 0, 'vc_cabin');
+    const wheelsG = group(root, 0, 0, 0, 'vc_wheels');
+    const gardenG = group(root, 0, 0, 0, 'vc_roofGarden');
+    const detailG = group(root, 0, 0, 0, 'vc_details');
+
+    const bodyPaint = HKP.makeWeatheredMat(0xb96e52, { seed: seed + 1, weathering, style: 'paint' });
+    const roofPaint = HKP.makeWeatheredMat(0xc3a375, { seed: seed + 2, weathering, style: 'paint' });
+    const trimCream = HKP.makeWeatheredMat(0xdcd3be, { seed: seed + 3, weathering, style: 'paint' });
+    const steelMat = HKP.makeWeatheredMat(0x8e959c, { seed: seed + 4, weathering, style: 'metal' });
+    const rustMat = HKP.makeWeatheredMat(0x7d4c35, { seed: seed + 5, weathering, style: 'metal' });
+    const rubberMat = HKP.makeWeatheredMat(0x282a2e, { seed: seed + 6, weathering, style: 'rubber' });
+    const darkMat = HKP.makeWeatheredMat(0x1f2226, { seed: seed + 7, weathering, style: 'metal', noSnow: true });
+    const coralMat = HKP.makeWeatheredMat(0xc85842, { seed: seed + 8, weathering: weathering * 0.6, style: 'paint' });
+    const glassMat = (typeof M !== 'undefined' && M.pane)
+      ? M.pane
+      : HKP.makeWeatheredMat(0x6e8b92, { seed: seed + 9, weathering: weathering * 0.5, style: 'glass', transparent: true, opacity: 0.58 });
+    const earthMat = (typeof M !== 'undefined' && M.earth)
+      ? M.earth
+      : HKP.makeWeatheredMat(0x6e5c45, { seed: seed + 10, weathering, style: 'concrete' });
+
+    // 1) 放样车体（下车身 / 玻璃座舱 / 奶油色车顶）
+    const loftHull = (target, widths, sections, material) => {
+      const vertices = [];
+      for (let s = 0; s < sections.length - 1; s++) {
+        const [x, bottom, shoulder, top] = sections[s];
+        const [xx, bb, ss, tt] = sections[s + 1];
+        const ring = (u, a, b, c, w) => [
+          [u, a, -w * 0.82], [u, b, -w], [u, c, -w * 0.78],
+          [u, c,  w * 0.78], [u, b,  w], [u, a,  w * 0.82],
+        ];
+        const left = ring(x, bottom, shoulder, top, widths[s]);
+        const right = ring(xx, bb, ss, tt, widths[s + 1]);
+        for (let j = 0; j < 6; j++) {
+          const k = (j + 1) % 6;
+          vertices.push(...left[j], ...left[k], ...right[j], ...right[j], ...left[k], ...right[k]);
+        }
+        if (s === 0) for (let j = 1; j < 5; j++) vertices.push(...left[0], ...left[j + 1], ...left[j]);
+        if (s === sections.length - 2) for (let j = 1; j < 5; j++) vertices.push(...right[0], ...right[j], ...right[j + 1]);
+      }
+      const geo = (typeof arbitraryGeometry === 'function')
+        ? arbitraryGeometry(vertices)
+        : (() => {
+            const g = new T.BufferGeometry();
+            g.setAttribute('position', new T.Float32BufferAttribute(vertices, 3));
+            g.computeVertexNormals();
+            return g;
+          })();
+      const body = mesh(geo, material, target);
+      if (typeof outline === 'function' && typeof lineInk !== 'undefined') outline(body, lineInk, 33);
+      return body;
+    };
+
+    const yOff = variant === 'sedanBuried' ? 0.0 : 0.27;
+    const bodyWrap = group(bodyG, 0, yOff, 0);
+    const cabWrap = group(cabinG, 0, yOff, 0);
+    const whWrap = group(wheelsG, 0, yOff, 0);
+    const dtWrap = group(detailG, 0, yOff, 0);
+    const gdWrap = group(gardenG, 0, yOff, 0);
+
+    loftHull(bodyWrap, [0.65, 0.73, 0.74, 0.74, 0.73, 0.66], [
+      [-1.65, 0.049, 0.425, 0.503], [-1.45, -0.02, 0.522, 0.597], [-0.89, -0.06, 0.559, 0.633],
+      [ 0.74, -0.045, 0.548, 0.615], [ 1.43, -0.047, 0.484, 0.555], [ 1.64, 0.055, 0.372, 0.465],
+    ], bodyPaint);
+    loftHull(cabWrap, [0.565, 0.572, 0.562, 0.55, 0.565], [
+      [-1.12, 0.579, 0.615, 0.631], [-0.75, 0.594, 0.793, 1.044], [-0.54, 0.614, 0.916, 1.111],
+      [ 0.52, 0.612, 0.930, 1.105], [ 1.06, 0.583, 0.619, 0.646],
+    ], glassMat);
+    loftHull(cabWrap, [0.456, 0.510, 0.510, 0.455], [
+      [-0.77, 1.027, 1.060, 1.071], [-0.58, 1.072, 1.126, 1.138],
+      [ 0.47, 1.067, 1.123, 1.136], [ 0.59, 1.024, 1.038, 1.054],
+    ], roofPaint);
+
+    // 2) 四轮轮胎 + 胎纹 + 轮毂螺丝
+    const buildCarTire = (target, x, y, z, r) => {
+      const tg = group(target, x, y, z);
+      torus(tg, rubberMat, 0, 0, 0, r * 0.78, r * 0.24, 24);
+      for (let i = 0; i < 20; i++) {
+        const a = (i * TAU) / 20;
+        const tread = box(tg, darkMat, Math.cos(a) * r * 0.95, Math.sin(a) * r * 0.95, 0, r * 0.126, r * 0.129, r * 0.252);
+        tread.rotation.z = a;
+      }
+      return tg;
+    };
+    for (const side of [-1, 1]) {
+      for (const x of [-1.05, 1.03]) {
+        buildCarTire(whWrap, x, 0.075, side * 0.689, 0.348);
+        cylinder(whWrap, steelMat, [x, 0.075, side * 0.701], [x, 0.075, side * 0.753], 0.164, 16);
+        cylinder(whWrap, rustMat, [x, 0.075, side * 0.754], [x, 0.075, side * 0.772], 0.088, 12);
+        for (let j = 0; j < 5; j++) {
+          const a = (j * TAU) / 5;
+          cylinder(whWrap, darkMat, [x + Math.sin(a) * 0.109, 0.075 + Math.cos(a) * 0.109, side * 0.773], [x + Math.sin(a) * 0.109, 0.075 + Math.cos(a) * 0.109, side * 0.788], 0.022, 6);
+        }
+      }
+      for (const [a, b, c, d] of [[-1.09, 0.613, -0.68, 1.061], [-0.255, 0.615, -0.249, 1.10], [0.945, 0.603, 0.50, 1.067]]) {
+        cylinder(cabWrap, trimCream, [a, b, side * 0.551], [c, d, side * 0.435], 0.019, 6);
+      }
+      const rocker = box(dtWrap, trimCream, -0.04, 0.383, side * 0.723, 2.93, 0.034, 0.025);
+      rocker.rotation.z = -0.023;
+      for (const x of [-0.62, 0.29]) {
+        box(dtWrap, rustMat, x, 0.272, side * 0.702, 0.014, 0.218, 0.015);
+        box(dtWrap, steelMat, x - 0.16, 0.493, side * 0.737, 0.154, 0.031, 0.024);
+      }
+      ellipsoid(dtWrap, steelMat, 0.79, 0.630, side * 0.741, 0.118, 0.073, 0.056, typeof smoothStone !== 'undefined' ? smoothStone : undefined);
+      cylinder(dtWrap, darkMat, [0.72, 0.61, side * 0.583], [0.79, 0.622, side * 0.744], 0.015, 6);
+      ellipsoid(dtWrap, coralMat, -1.627, 0.354, side * 0.484, 0.038, 0.083, 0.118, typeof smoothStone !== 'undefined' ? smoothStone : undefined);
+    }
+
+    // 3) 车头大灯 + 保险杠 + 格栅 + 玻璃裂纹
+    const carLampMat = new T.MeshBasicMaterial({ color: 0xffe6a0 });
+    const carHeadlamps = [];
+    for (const z of [-0.433, 0.433]) {
+      cylinder(dtWrap, trimCream, [1.617, 0.342, z], [1.657, 0.342, z], 0.113, 16);
+      cylinder(dtWrap, glassMat, [1.655, 0.342, z], [1.676, 0.342, z], 0.081, 16);
+      const hl = mesh(new T.SphereGeometry(0.062, 10, 8), carLampMat, dtWrap, false, false);
+      hl.position.set(1.705, 0.342, z);
+      hl.visible = false;
+      hl.userData.noMerge = true;
+      carHeadlamps.push(hl);
+    }
+    rounded(dtWrap, steelMat,  1.638, 0.194, 0, 0.088, 0.105, 1.366, 0.041);
+    rounded(dtWrap, steelMat, -1.618, 0.183, 0, 0.088, 0.098, 1.350, 0.037);
+    box(dtWrap, rubberMat, 1.676, 0.327, 0, 0.029, 0.161, 0.608, true);
+    for (let j = 0; j < 5; j++) box(dtWrap, steelMat, 1.697, 0.267 + j * 0.037, 0, 0.016, 0.009, 0.541);
+    box(dtWrap, trimCream, 1.699, 0.156, 0, 0.031, 0.106, 0.287, true);
+    if (typeof line === 'function' && typeof glassInk !== 'undefined') {
+      line(dtWrap, [[-0.59, 1.024, 0.459], [-0.654, 0.881, 0.492], [-0.465, 0.724, 0.542], [-0.538, 0.691, 0.551]], glassInk);
+      line(dtWrap, [[0.579, 1.038, 0.452], [0.706, 0.918, 0.467], [0.655, 0.843, 0.492], [0.927, 0.705, 0.542]], glassInk);
+    }
+
+    // 4) 车顶泥土与生态花园（蕨类 + 灌叶 + 白雏菊 + 粉野花，100% 确定性种子）
+    if (roofGarden) {
+      for (let i = 0; i < 14; i++) {
+        cobble(gdWrap, rr(-0.60, 0.49), rr(1.103, 1.135), rr(-0.28, 0.29), rr(0.12, 0.28), earthMat, 0.30, true);
+      }
+      if (typeof foliageBuffer === 'function' && typeof leaf === 'function' && typeof flushLeaves === 'function' && typeof leafM !== 'undefined') {
+        const gColors = (typeof fernGreens !== 'undefined' && fernGreens.length)
+          ? fernGreens
+          : [new T.Color(0x3b6e3c), new T.Color(0x528d45), new T.Color(0x6ea84d), new T.Color(0x8bc05a)];
+        const vBuf = foliageBuffer();
+        const fBuf = foliageBuffer();
+        // 车顶草丛
+        for (let i = 0; i < 12; i++) {
+          const tx = rr(-0.56, 0.46), tz = rr(-0.30, 0.30);
+          const sz = rr(0.18, 0.32);
+          for (let k = 0; k < 8; k++) {
+            const ax = rr(0, TAU), h = sz * rr(0.35, 1.05), out = sz * rr(0.16, 0.65);
+            const st = V(tx + rr(-0.03, 0.03), 1.13, tz + rr(-0.03, 0.03));
+            const tp = st.clone().add(V(Math.cos(ax) * out, h, Math.sin(ax) * out));
+            leaf(vBuf, st, tp, sz * 0.14, gColors[k % gColors.length], V(Math.cos(ax), 0.35, Math.sin(ax)));
+          }
+        }
+        // 车顶 2 丛蕨类
+        for (const [fx, fy, fz, fsz] of [[-0.202, 1.16, -0.04, 0.46], [0.334, 1.13, 0.04, 0.32]]) {
+          const offset = rr(0, TAU);
+          const fronds = 6;
+          for (let i = 0; i < fronds; i++) {
+            const a = (i * TAU) / fronds + offset + rr(-0.22, 0.22);
+            const spread = fsz * rr(0.58, 0.98), rise = fsz * rr(0.48, 0.82);
+            const fp = (p) => V(fx + Math.cos(a) * p * spread, fy + Math.sin(p * 1.83) * rise, fz + Math.sin(a) * p * spread);
+            const arm = V(-Math.sin(a), 0.03, Math.cos(a));
+            const col = gColors[1 + (i % Math.max(1, gColors.length - 1))];
+            for (let j = 0; j < 8; j++) {
+              const k = 0.14 + j * 0.095;
+              const orig = fp(k);
+              const w = (Math.sin(k * Math.PI) * 0.24 + 0.025) * fsz * (1 - 0.35 * k);
+              for (const sgn of [-1, 1]) {
+                const tp = fp(k + 0.10).addScaledVector(arm, w * sgn).add(V(0, -0.03 * fsz, 0));
+                leaf(vBuf, orig, tp, fsz * 0.09, col, UP);
+              }
+            }
+          }
+        }
+        // 车顶 60 片簇生圆叶
+        for (let i = 0; i < 60; i++) {
+          const a = rr(0, TAU), reach = rr(0.06, 0.22), u = rr(0.06, 0.24);
+          const axis = V(Math.cos(a), rr(0.21, 0.65), Math.sin(a)).normalize();
+          const st = V(-0.27 + Math.cos(a) * reach, 1.175 + u * (0.99 - reach), -0.10 + Math.sin(a) * reach);
+          leaf(vBuf, st, st.clone().addScaledVector(axis, rr(0.056, 0.136)), rr(0.036, 0.067), gColors[i % gColors.length], UP, 'round');
+        }
+        // 车顶白雏菊 + 粉野花
+        const wCol = (typeof whitePetal !== 'undefined') ? whitePetal : new T.Color(0xf8f6ec);
+        const pCol = (typeof berryPetal !== 'undefined') ? berryPetal : new T.Color(0xe67c94);
+        const cCol = new T.Color(0xe8ae3d);
+        for (const [bx, by, bz, bsz, isDaisy] of [[-0.39, 1.14, 0.063, 0.36, true], [0.32, 1.15, 0.093, 0.31, false]]) {
+          for (let i = 0; i < 6; i++) {
+            const a = rr(0, TAU), rad = bsz * rr(0.12, 0.72);
+            const top = V(bx + Math.cos(a) * rad, by + bsz * rr(0.32, 0.92), bz + Math.sin(a) * rad);
+            const st = V(bx + rr(-0.04, 0.04), by, bz + rr(-0.04, 0.04));
+            if (typeof stemM !== 'undefined') cylinder(gdWrap, stemM, [st.x, st.y, st.z], [top.x, top.y, top.z], 0.008, 4);
+            const bloom = bsz * rr(0.13, 0.20), rot = rr(0, TAU);
+            const petals = isDaisy ? 7 : 5;
+            for (let p = 0; p < petals; p++) {
+              const pa = (p * TAU) / petals + rot;
+              const tip = top.clone().add(V(Math.cos(pa) * bloom, 0.012, Math.sin(pa) * bloom));
+              leaf(fBuf, top, tip, bloom * 0.56, isDaisy ? wCol : pCol, UP, 'round');
+            }
+            leaf(fBuf, top, top.clone().add(V(0.02, 0.02, 0.01)), bloom * 0.32, cCol, UP, 'round');
+          }
+        }
+        flushLeaves(vBuf, leafM, gdWrap);
+        flushLeaves(fBuf, leafM, gdWrap, false);
+      }
+    }
+
+    root.userData.headlamps = carHeadlamps;
+    HKP.bindColliders(root, [
+      { id: 'vc_chassis', type: 'box', center: [0, yOff + 0.56, 0], size: [3.32, 1.12, 1.48] },
+    ]);
+    if (variant !== 'sedanBuried') HKP.snapToGround(root, opts.y || 0);
+    return HKP.finalizeProp(root, { body: bodyG, cabin: cabinG, wheels: wheelsG, roofGarden: gardenG, details: detailG }, 'vehicles_mobility/vintageCar', seed, weathering);
+  }
+
   HKP.registerPack({
     id: 'vehicles_mobility',
     label: '载具与移动器械包',
-    description: '昭和街角、商店街与工地高频载具：4 款通勤自行车、超市手推车/提篮、平板/独轮手推车',
+    description: '昭和街角、商店街与工地高频载具：4 款通勤自行车、超市手推车/提篮、平板/独轮手推车、昭和复古旧轿车',
     defaultEnabled: true,
     items: [
       {
@@ -36649,8 +37744,14 @@ float hkCanopyNoise(vec3 p) {
         parts: ['frame', 'bed', 'wheels', 'handle'], wearLevel: 'L2', mountType: 'ground',
         usageNote: '蓝色折把平板车、L 型立式搬运拉货车、独轮铁斗工地推车，L2 四级做旧。',
       },
+      {
+        id: 'vintageCar', fnName: 'buildVintageCar', label: '昭和复古旧轿车（半埋生态车顶 / 锈蚀停放）',
+        variants: ['sedanBuried', 'sedanRust'], approxSize: [3.34, 1.48, 1.52],
+        parts: ['body', 'cabin', 'wheels', 'roofGarden', 'details'], wearLevel: 'L2', mountType: 'ground',
+        usageNote: '珊瑚红/奶油顶昭和老轿车，sedanBuried 内置车顶泥土、蕨类、雏菊与粉野花花园，带车灯交互节点，L2 做旧。',
+      },
     ],
-  }, { buildBicycle, buildShoppingCart, buildHandTruck });
+  }, { buildBicycle, buildShoppingCart, buildHandTruck, buildVintageCar });
 })();
 // === [SLOT:PROP_PACK_END:vehicles_mobility] ===
 </script>
@@ -67890,11 +68991,53 @@ HKAnimalCtx.reg(__bat_exports);             // 让后续模块能通过 ctx 拿�
   for (const p of packs) {
     for (const it of p.items) flatItems.push({ packId: p.id, propId: it.id, pack: p, item: it });
   }
+  const zoneUsageList = Array.isArray(window.HIKARI_ZONE_ASSET_USAGE) ? window.HIKARI_ZONE_ASSET_USAGE : [];
   const isLocalServer = !!window.HIKARI_PROP_STUDIO_LOCAL;
+
+  // 解析单区筛选 (?zone=01_core_street) / 指定资产筛选 (?items=pack/id,...&wildlife=key,...) / 导出内嵌筛选
+  const _urlParams = new URLSearchParams(location.search || '');
+  const _initFilter = window.HIKARI_STUDIO_INITIAL_FILTER || null;
+  const _scopeState = {
+    zoneIds: (_urlParams.get('zone') || '').split(',').map(s => s.trim()).filter(Boolean),
+    itemKeys: new Set(((_urlParams.get('items') || '').split(',').map(s => s.trim()).filter(Boolean))
+      .concat(_initFilter && Array.isArray(_initFilter.items) ? _initFilter.items : [])),
+    wildlifeKeys: new Set(((_urlParams.get('wildlife') || '').split(',').map(s => s.trim()).filter(Boolean))
+      .concat(_initFilter && Array.isArray(_initFilter.wildlife) ? _initFilter.wildlife : [])),
+    title: (_initFilter && _initFilter.title) || '',
+    groupBy: 'pack',
+    search: '',
+  };
+  if (_scopeState.zoneIds.length && zoneUsageList.length) {
+    const zNames = [];
+    for (const zid of _scopeState.zoneIds) {
+      const zu = zoneUsageList.find(z => z.id === zid);
+      if (!zu) continue;
+      zNames.push(`${String(zu.num || '').padStart(2, '0')}·${zu.name.split('（')[0].split('・')[0]}`);
+      for (const fk of (zu.propFamilies || [])) _scopeState.itemKeys.add(fk);
+      for (const wk of (zu.wildlifeSpawns || [])) _scopeState.wildlifeKeys.add(wk);
+    }
+    if (zNames.length && !_scopeState.title) _scopeState.title = `📍 ${zNames.join(' + ')}`;
+  }
+  const _hasScopedFilter = () => (_scopeState.zoneIds.length > 0 || _scopeState.itemKeys.size > 0 || _scopeState.wildlifeKeys.size > 0);
+  function getVisibleFlatItems() {
+    const q = (_scopeState.search || '').trim().toLowerCase();
+    return flatItems.filter(x => {
+      const fullKey = `${x.packId}/${x.propId}`;
+      if (_scopeState.itemKeys.size > 0 && !_scopeState.itemKeys.has(fullKey)) return false;
+      if (_scopeState.zoneIds.length > 0 && _scopeState.itemKeys.size === 0) return false;
+      if (q) {
+        const hay = `${x.item.label || ''} ${x.propId} ${x.packId} ${x.pack.label || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+  const _initialVisibleProps = getVisibleFlatItems();
+  const _firstItem = _initialVisibleProps[0] || flatItems[0] || null;
   const st = {
-    packId: flatItems[0] ? flatItems[0].packId : '',
-    propId: flatItems[0] ? flatItems[0].propId : '',
-    variant: (flatItems[0] && flatItems[0].item.variants && flatItems[0].item.variants[0]) || 'default',
+    packId: _firstItem ? _firstItem.packId : '',
+    propId: _firstItem ? _firstItem.propId : '',
+    variant: (_firstItem && _firstItem.item.variants && _firstItem.item.variants[0]) || 'default',
     seed: 101,
     bioMode: 'bio',
     bioSpecies: 'auto',
@@ -67927,8 +69070,13 @@ HKAnimalCtx.reg(__bat_exports);             // 让后续模块能通过 ctx 拿�
     const backBtn = document.createElement('a');
     backBtn.className = 'btn';
     backBtn.id = 'backToWorldBtn';
-    backBtn.href = isLocalServer ? '/' : 'hikarizaka_world_merged.html';
-    backBtn.textContent = '🗺️ 返回主场景';
+    if (isLocalServer && _scopeState.zoneIds.length) {
+      backBtn.href = '/?zones=' + encodeURIComponent(_scopeState.zoneIds.join(','));
+      backBtn.textContent = '🗺️ 返回当前模块';
+    } else {
+      backBtn.href = isLocalServer ? '/' : 'hikarizaka_world_merged.html';
+      backBtn.textContent = '🗺️ 返回主场景';
+    }
     backBtn.style.textDecoration = 'none';
     document.getElementById('envBar').prepend(backBtn);
     if (isLocalServer) {
@@ -67937,7 +69085,11 @@ HKAnimalCtx.reg(__bat_exports);             // 让后续模块能通过 ctx 拿�
   }
 
   function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c])); }
-  function curFlatIdx() { return flatItems.findIndex(x => x.packId === st.packId && x.propId === st.propId); }
+  function curFlatIdx() {
+    const vis = getVisibleFlatItems();
+    const list = vis.length ? vis : flatItems;
+    return list.findIndex(x => x.packId === st.packId && x.propId === st.propId);
+  }
   function curMeta() {
     const curPack = packs.find(p => p.id === st.packId) || packs[0];
     const curItem = curPack && (curPack.items.find(i => i.id === st.propId) || curPack.items[0]);
@@ -67955,26 +69107,109 @@ HKAnimalCtx.reg(__bat_exports);             // 让后续模块能通过 ctx 拿�
     document.body.appendChild(a); a.click(); a.remove();
   }
 
-  // 1. 左侧目录 DOM 仅首次构建一次，后续切换资产/改参数绝不重建 DOM、绝不重置滚动条
+  // 1. 左侧目录 DOM 支持多维分类（按类型包 / 按场景模块 / 按属性）与单区/关键词筛选
   const packListEl = document.getElementById('packList');
   const itemEls = new Map();
   const packSections = new Map();
 
+  function _propTraitGroup(entry) {
+    const it = entry.item || {};
+    const mt = it.mountType || 'ground';
+    const pid = entry.packId || '';
+    if (pid === 'water_facilities' || it.id === 'woodenRowboat' || it.id === 'cellarBarrelStack' || it.id === 'cellarOakBarrel') return { id: 'trait_water', label: '🌊 水体与河岸设施' };
+    if (pid === 'foliage_erosion') return { id: 'trait_foliage', label: '🌿 植物、藤蔓与地貌' };
+    if (mt === 'wall' || mt === 'ceiling' || mt === 'hanging') return { id: 'trait_mounted', label: '🧱 壁挂 / 吊装 / 悬空件' };
+    if (mt === 'surface') return { id: 'trait_surface', label: '🍽️ 桌面 / 台面小组件' };
+    return { id: 'trait_ground', label: '🏗️ 地面设施、建筑与家具' };
+  }
+
+  function updateScopeBannerUI() {
+    const banner = document.getElementById('studioScopeBanner');
+    const txt = document.getElementById('studioScopeText');
+    const clrBtn = document.getElementById('studioScopeClearBtn');
+    const grpTabs = document.getElementById('studioGroupTabs');
+    if (!banner || !txt) return;
+    if (_hasScopedFilter()) {
+      const pCnt = getVisibleFlatItems().length;
+      const wCnt = typeof getVisibleWlItems === 'function' ? getVisibleWlItems().length : 0;
+      const label = _scopeState.title || `🎯 已筛选资产`;
+      txt.textContent = `${label}（${pCnt}族静态 · ${wCnt}组动物）`;
+      banner.style.display = 'flex';
+      if (clrBtn) clrBtn.style.display = isLocalServer ? 'inline-flex' : 'none';
+    } else {
+      banner.style.display = 'none';
+    }
+    if (grpTabs) {
+      grpTabs.querySelectorAll('[data-groupby]').forEach(b => {
+        b.classList.toggle('on', b.dataset.groupby === _scopeState.groupBy);
+      });
+    }
+  }
+
   function buildCatalogOnce() {
-    document.getElementById('studioCount').textContent = `${packs.length} 包 · ${flatItems.length} 族`;
-    packListEl.innerHTML = packs.map(p => `
-      <div class="pack" data-pack-box="${esc(p.id)}">
-        <div class="pack-h" data-toggle-pack="${esc(p.id)}">
-          <span><span class="p-arrow">▾</span> ${esc(p.label)} <span style="opacity:.65;font-weight:600;">(${p.items.length}族)</span></span>
-          ${isLocalServer ? `<label class="exp-lbl" style="display:flex;align-items:center;gap:4px;font-size:10.5px;font-weight:600;cursor:pointer;" title="勾选导出此资产包"><input type="checkbox" class="exp-cb" data-pack="${esc(p.id)}" checked> 导出</label>` : ''}
+    itemEls.clear();
+    packSections.clear();
+    const vis = getVisibleFlatItems();
+    const activePackIds = new Set(vis.map(x => x.packId));
+    document.getElementById('studioCount').textContent = `${activePackIds.size} 包 · ${vis.length} 族`;
+
+    let groups = [];
+    if (_scopeState.groupBy === 'zone' && zoneUsageList.length) {
+      const assigned = new Set();
+      for (const zu of zoneUsageList) {
+        const fset = new Set(zu.propFamilies || []);
+        const items = vis.filter(x => fset.has(`${x.packId}/${x.propId}`));
+        if (!items.length) continue;
+        items.forEach(x => assigned.add(`${x.packId}/${x.propId}`));
+        groups.push({
+          id: `zone_${zu.id}`,
+          label: `${String(zu.num || '').padStart(2, '0')} · ${zu.name.split('（')[0].split('・')[0]}`,
+          exportPackId: null,
+          items,
+        });
+      }
+      const rest = vis.filter(x => !assigned.has(`${x.packId}/${x.propId}`));
+      if (rest.length) {
+        groups.push({ id: 'zone_unassigned', label: '📦 通用 / 尚未布景资产', exportPackId: null, items: rest });
+      }
+    } else if (_scopeState.groupBy === 'trait') {
+      const map = new Map();
+      for (const x of vis) {
+        const tg = _propTraitGroup(x);
+        if (!map.has(tg.id)) map.set(tg.id, { id: tg.id, label: tg.label, exportPackId: null, items: [] });
+        map.get(tg.id).items.push(x);
+      }
+      groups = Array.from(map.values());
+    } else {
+      for (const p of packs) {
+        const items = vis.filter(x => x.packId === p.id);
+        if (!items.length) continue;
+        groups.push({ id: p.id, label: p.label, exportPackId: p.id, items });
+      }
+    }
+
+    if (!groups.length) {
+      packListEl.innerHTML = '<div style="padding:14px;font-size:12px;opacity:.7;text-align:center;">未匹配到静态资产</div>';
+      updateScopeBannerUI();
+      return;
+    }
+
+    packListEl.innerHTML = groups.map(g => {
+      const isCol = st.collapsedPacks.has(g.id);
+      return `
+      <div class="pack" data-pack-box="${esc(g.id)}">
+        <div class="pack-h" data-toggle-pack="${esc(g.id)}">
+          <span><span class="p-arrow">${isCol ? '▸' : '▾'}</span> ${esc(g.label)} <span style="opacity:.65;font-weight:600;">(${g.items.length}族)</span></span>
+          ${(isLocalServer && g.exportPackId) ? `<label class="exp-lbl" style="display:flex;align-items:center;gap:4px;font-size:10.5px;font-weight:600;cursor:pointer;" title="勾选导出此资产包"><input type="checkbox" class="exp-cb" data-pack="${esc(g.exportPackId)}" ${st.exportPacks.has(g.exportPackId) ? 'checked' : ''}> 导出</label>` : ''}
         </div>
-        <div class="pack-l" data-pack-list="${esc(p.id)}">
-          ${p.items.map(it => `<div class="item" data-p="${esc(p.id)}" data-i="${esc(it.id)}">
-            <span class="item-name">${esc(it.label)}</span>
-            <span class="item-tag">${it.variants && it.variants.length > 1 ? it.variants.length + '变体' : '基础款'}</span>
+        <div class="pack-l${isCol ? ' collapsed' : ''}" data-pack-list="${esc(g.id)}">
+          ${g.items.map(x => `<div class="item" data-p="${esc(x.packId)}" data-i="${esc(x.propId)}">
+            <span class="item-name">${esc(x.item.label)}</span>
+            <span class="item-tag">${x.item.variants && x.item.variants.length > 1 ? x.item.variants.length + '变体' : '基础款'}</span>
           </div>`).join('')}
         </div>
-      </div>`).join('');
+      </div>`;
+    }).join('');
 
     packListEl.querySelectorAll('.pack').forEach(box => {
       const pid = box.dataset.packBox;
@@ -67997,12 +69232,13 @@ HKAnimalCtx.reg(__bat_exports);             // 让后续模块能通过 ctx 拿�
 
     packListEl.querySelectorAll('.item').forEach(el => {
       const key = `${el.dataset.p}::${el.dataset.i}`;
-      itemEls.set(key, el);
+      if (!itemEls.has(key)) itemEls.set(key, el);
       el.addEventListener('click', () => {
-        // 用户直接点击目录项：绝不滚动目录，原位切换高亮
         selectItem(el.dataset.p, el.dataset.i, false);
       });
     });
+    syncActiveInCatalog(false);
+    updateScopeBannerUI();
   }
 
   let _activeItemEl = null;
@@ -68019,7 +69255,6 @@ HKAnimalCtx.reg(__bat_exports);             // 让后续模块能通过 ctx 拿�
           st.collapsedPacks.delete(st.packId);
           sec.arrow.textContent = '▾';
         }
-        // 仅当目标项超出可视区域时微调滚动，绝不跳回顶部
         const listRect = packListEl.getBoundingClientRect();
         const itemRect = el.getBoundingClientRect();
         if (itemRect.top < listRect.top + 8 || itemRect.bottom > listRect.bottom - 8) {
@@ -68028,8 +69263,10 @@ HKAnimalCtx.reg(__bat_exports);             // 让后续模块能通过 ctx 拿�
       }
     }
     _activeItemEl = el;
+    const vis = getVisibleFlatItems();
+    const list = vis.length ? vis : flatItems;
     const fIdx = curFlatIdx();
-    document.getElementById('navIdx').textContent = `${fIdx + 1} / ${flatItems.length}`;
+    document.getElementById('navIdx').textContent = `${Math.max(1, fIdx + 1)} / ${list.length}`;
   }
 
   // --- 工坊预览参考墙/屋檐（仅在预览墙面/垂帘资产时显示，绝不污染资产本体） ---
@@ -68275,16 +69512,21 @@ HKAnimalCtx.reg(__bat_exports);             // 让后续模块能通过 ctx 拿�
         </div>
       </div>
       ${(() => {
-        const wl = curItem.wearLevel || ((st.propId === 'guardrail' || st.propId === 'parkBench' || st.propId === 'chainFence' || st.propId === 'streetPost') ? 'L3' : 'L2');
+        const rawWl = curItem.wearLevel;
+        const wearStates = typeof curItem.wearStates === 'number' ? curItem.wearStates : null;
+        const wl = rawWl || (wearStates === 0 || wearStates === 1 ? 'none' : (wearStates === 2 ? 'L1' : ((st.propId === 'guardrail' || st.propId === 'parkBench' || st.propId === 'chainFence' || st.propId === 'streetPost') ? 'L3' : 'L2')));
         const mt = curItem.mountType || 'ground';
         const mtLbl = { ground: '地面贴地 (y=0)', wall: '壁挂贴墙 (z=0)', ceiling: '吊顶悬挂 (y=0)', surface: '台面摆放 (y=0)' }[mt] || mt;
+        if (wl === 'none') {
+          return `<div><div class="lbl"><span>放置对齐规范</span><span>${mtLbl}</span></div></div>`;
+        }
         if (wl === 'L1') {
           const isDirty = st.weathering >= 0.5;
           return `<div>
-            <div class="lbl"><span>L1 贴图做旧 (2 态) · ${mtLbl}</span><span id="wVal">${isDirty ? '废土脏污裂纹态' : '日常轻旧态'}</span></div>
+            <div class="lbl"><span>状态切换 (2 态) · ${mtLbl}</span><span id="wVal">${isDirty ? '废土旧化态' : '日常完好态'}</span></div>
             <div class="chips" id="wearTierBar">
-              <button class="chip ${!isDirty ? 'active' : ''}" data-w="0.12" data-t="0">日常态</button>
-              <button class="chip ${isDirty ? 'active' : ''}" data-w="0.88" data-t="3">废土脏污</button>
+              <button class="chip ${!isDirty ? 'active' : ''}" data-w="0.12" data-t="0">日常完好</button>
+              <button class="chip ${isDirty ? 'active' : ''}" data-w="0.88" data-t="3">废土旧化</button>
             </div>
           </div>`;
         }
@@ -68484,9 +69726,11 @@ HKAnimalCtx.reg(__bat_exports);             // 让后续模块能通过 ctx 拿�
       stepWildlife(delta);
       return;
     }
-    if (!flatItems.length) return;
-    const idx = (curFlatIdx() + delta + flatItems.length) % flatItems.length;
-    const next = flatItems[idx];
+    const vis = getVisibleFlatItems();
+    const list = vis.length ? vis : flatItems;
+    if (!list.length) return;
+    const idx = (Math.max(0, curFlatIdx()) + delta + list.length) % list.length;
+    const next = list[idx];
     selectItem(next.packId, next.propId, true);
   }
 
@@ -68770,22 +70014,72 @@ HKAnimalCtx.reg(__bat_exports);             // 让后续模块能通过 ctx 拿�
   const wlListEl = document.getElementById('wildlifeList');
   const wlItemEls = new Map();
 
+  function getVisibleWlItems() {
+    const q = (_scopeState.search || '').trim().toLowerCase();
+    return wlFlatItems.filter(x => {
+      if (_scopeState.wildlifeKeys.size > 0 && !_scopeState.wildlifeKeys.has(x.spawnKey)) return false;
+      if (_scopeState.zoneIds.length > 0 && _scopeState.wildlifeKeys.size === 0) return false;
+      if (q) {
+        const hay = `${x.item.label || ''} ${x.spawnKey} ${x.pack.label || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+  const _initVisWl = getVisibleWlItems();
+  if (_initVisWl.length && (!wlState.spawnKey || !_initVisWl.some(x => x.spawnKey === wlState.spawnKey))) {
+    wlState.spawnKey = _initVisWl[0].spawnKey;
+  }
+
   function buildWildlifeCatalogOnce() {
     if (!wlListEl) return;
+    wlItemEls.clear();
     if (!wlPacks.length) {
       wlListEl.innerHTML = '<div style="padding:12px;font-size:12px;opacity:.7;">当前未加载动物动作包。</div>';
       return;
     }
     const modeTag = { ground_waypoints: '地面路点', water_zone: '水域游动', air_perch: '空中栖息' };
-    wlListEl.innerHTML = wlPacks.map(p => `
-      <div class="pack" data-wl-pack="${esc(p.id)}">
-        <div class="pack-h" data-wl-toggle="${esc(p.id)}">
-          <span><span class="p-arrow">▾</span> 🐾 ${esc(p.label)} <span style="opacity:.65;font-weight:600;">(${(p.items || []).length}组)</span></span>
+    const vis = getVisibleWlItems();
+    let groups = [];
+    if (_scopeState.groupBy === 'zone' && zoneUsageList.length) {
+      for (const zu of zoneUsageList) {
+        const wset = new Set(zu.wildlifeSpawns || []);
+        const items = vis.filter(x => wset.has(x.spawnKey));
+        if (!items.length) continue;
+        groups.push({ id: `wlz_${zu.id}`, label: `${String(zu.num || '').padStart(2, '0')} · ${zu.name.split('（')[0].split('・')[0]}`, items });
+      }
+    } else if (_scopeState.groupBy === 'trait') {
+      const mMap = new Map();
+      for (const x of vis) {
+        const m = x.item.movementMode || 'ground_waypoints';
+        const lbl = modeTag[m] || m;
+        if (!mMap.has(m)) mMap.set(m, { id: `wlm_${m}`, label: lbl, items: [] });
+        mMap.get(m).items.push(x);
+      }
+      groups = Array.from(mMap.values());
+    } else {
+      for (const p of wlPacks) {
+        const items = vis.filter(x => x.packId === p.id);
+        if (!items.length) continue;
+        groups.push({ id: p.id, label: p.label, items });
+      }
+    }
+
+    if (!groups.length) {
+      wlListEl.innerHTML = '<div style="padding:14px;font-size:12px;opacity:.7;text-align:center;">当前场景未声明动物或无匹配结果</div>';
+      updateScopeBannerUI();
+      return;
+    }
+
+    wlListEl.innerHTML = groups.map(g => `
+      <div class="pack" data-wl-pack="${esc(g.id)}">
+        <div class="pack-h" data-wl-toggle="${esc(g.id)}">
+          <span><span class="p-arrow">▾</span> 🐾 ${esc(g.label)} <span style="opacity:.65;font-weight:600;">(${g.items.length}组)</span></span>
         </div>
         <div class="pack-l">
-          ${(p.items || []).map(it => `<div class="item" data-spawn="${esc(it.spawnKey)}">
-            <span class="item-name">${esc(it.label)}</span>
-            <span class="item-tag">${esc(modeTag[it.movementMode] || it.movementMode || '动物')}</span>
+          ${g.items.map(x => `<div class="item${x.spawnKey === wlState.spawnKey ? ' active' : ''}" data-spawn="${esc(x.spawnKey)}">
+            <span class="item-name">${esc(x.item.label)}</span>
+            <span class="item-tag">${esc(modeTag[x.item.movementMode] || x.item.movementMode || '动物')}</span>
           </div>`).join('')}
         </div>
       </div>`).join('');
@@ -68801,9 +70095,10 @@ HKAnimalCtx.reg(__bat_exports);             // 让后续模块能通过 ctx 拿�
     });
     wlListEl.querySelectorAll('.item').forEach(el => {
       const sk = el.dataset.spawn;
-      wlItemEls.set(sk, el);
+      if (!wlItemEls.has(sk)) wlItemEls.set(sk, el);
       el.addEventListener('click', () => selectWildlife(sk, false));
     });
+    updateScopeBannerUI();
   }
 
   function clearWildlifeStage() {
@@ -69198,9 +70493,11 @@ HKAnimalCtx.reg(__bat_exports);             // 让后续模块能通过 ctx 拿�
   }
 
   function stepWildlife(delta) {
-    if (!wlFlatItems.length) return;
-    const cur = Math.max(0, wlFlatItems.findIndex(x => x.spawnKey === wlState.spawnKey));
-    const next = wlFlatItems[(cur + delta + wlFlatItems.length) % wlFlatItems.length];
+    const vis = getVisibleWlItems();
+    const list = vis.length ? vis : wlFlatItems;
+    if (!list.length) return;
+    const cur = Math.max(0, list.findIndex(x => x.spawnKey === wlState.spawnKey));
+    const next = list[(cur + delta + list.length) % list.length];
     selectWildlife(next.spawnKey, true);
   }
 
@@ -69223,20 +70520,62 @@ HKAnimalCtx.reg(__bat_exports);             // 让后续模块能通过 ctx 拿�
     if (localFooterEl && isLocalServer) localFooterEl.style.display = isWl ? 'none' : 'flex';
     if (isWl) {
       propWaterStage.group.visible = false;
-      document.getElementById('studioCount').textContent = `${wlPacks.length} 物种包 · ${wlFlatItems.length} 组`;
-      selectWildlife(wlState.spawnKey || (wlFlatItems[0] && wlFlatItems[0].spawnKey), false);
+      const visWl = getVisibleWlItems();
+      const wlList = visWl.length ? visWl : wlFlatItems;
+      document.getElementById('studioCount').textContent = `${new Set(wlList.map(x => x.packId)).size} 物种包 · ${wlList.length} 组`;
+      const pickKey = (wlState.spawnKey && wlList.some(x => x.spawnKey === wlState.spawnKey)) ? wlState.spawnKey : (wlList[0] && wlList[0].spawnKey);
+      if (pickKey) selectWildlife(pickKey, false);
     } else {
       clearWildlifeStage();
       plinthGroup.visible = true;
-      document.getElementById('studioCount').textContent = `${packs.length} 包 · ${flatItems.length} 族`;
+      const visP = getVisibleFlatItems();
+      const pList = visP.length ? visP : flatItems;
+      document.getElementById('studioCount').textContent = `${new Set(pList.map(x => x.packId)).size} 包 · ${pList.length} 族`;
       const idx = curFlatIdx();
-      document.getElementById('navIdx').textContent = `${idx + 1} / ${flatItems.length}`;
+      document.getElementById('navIdx').textContent = `${Math.max(1, idx + 1)} / ${pList.length}`;
       rebuild(true);
       renderInspector();
     }
   }
 
+  // 绑定搜索框、多维分类切换与清除单区筛选按钮
+  const _searchInp = document.getElementById('studioSearchInput');
+  if (_searchInp) {
+    _searchInp.addEventListener('input', () => {
+      _scopeState.search = _searchInp.value || '';
+      buildCatalogOnce();
+      buildWildlifeCatalogOnce();
+    });
+  }
+  document.querySelectorAll('#studioGroupTabs [data-groupby]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      _scopeState.groupBy = btn.dataset.groupby || 'pack';
+      buildCatalogOnce();
+      buildWildlifeCatalogOnce();
+    });
+  });
+  const _clrScopeBtn = document.getElementById('studioScopeClearBtn');
+  if (_clrScopeBtn) {
+    _clrScopeBtn.addEventListener('click', () => {
+      if (isLocalServer) { location.href = '/studio'; return; }
+      _scopeState.zoneIds = [];
+      _scopeState.itemKeys.clear();
+      _scopeState.wildlifeKeys.clear();
+      _scopeState.title = '';
+      buildCatalogOnce();
+      buildWildlifeCatalogOnce();
+    });
+  }
+  // 若仅筛选了动物且没有静态资产，自动切到动物 Tab
+  if (_hasScopedFilter() && getVisibleFlatItems().length === 0 && getVisibleWlItems().length > 0) {
+    setTimeout(() => switchStudioTab('wildlife'), 0);
+  }
+
   document.getElementById('tabPropsBtn').addEventListener('click', () => switchStudioTab('props'));
+  const _expLink = document.getElementById('exportPanelLink');
+  if (_expLink && (location.protocol === 'http:' || location.protocol === 'https:') && (location.hostname === '127.0.0.1' || location.hostname === 'localhost')) {
+    _expLink.style.display = 'inline-flex';
+  }
   document.getElementById('tabWildlifeBtn').addEventListener('click', () => switchStudioTab('wildlife'));
 
   // Direct click interaction on 3D animal in Wildlife Studio tab
@@ -69455,6 +70794,64 @@ if (window.HKColliderRegistry && typeof window.HKColliderRegistry.syncScene === 
   try { window.HKColliderRegistry.syncScene((typeof scene !== 'undefined') ? scene : null); } catch (err) { console.error('[HKRenderLoop] collider sync error:', err); }
 }
 const _isStudioBoot = !!(window.HIKARI_STAGE_CONFIG && window.HIKARI_STAGE_CONFIG.kind === 'studio');
+// Local dev: snapshot every HKProps root's exact world Box3 BEFORE batchStatic merges static meshes away,
+// so Single-Zone Modular Asset Edit Mode can highlight & click-select every static AND interactive asset in 3D!
+if (!_isStudioBoot && window.HIKARI_LOCAL_DEV && typeof world !== 'undefined' && world && typeof T !== 'undefined' && T.Box3) {
+  try {
+    world.updateMatrixWorld(true);
+    const _propSnaps = [];
+    const _tmpBox = new T.Box3();
+    const _packLabelMap = new Map();
+    if (window.HKProps && typeof window.HKProps.listPacks === 'function') {
+      const _pks = window.HKProps.listPacks();
+      for (let pi = 0; pi < _pks.length; pi++) {
+        const pk = _pks[pi];
+        for (let ii = 0; ii < (pk.items || []).length; ii++) {
+          const it = pk.items[ii];
+          _packLabelMap.set(`${pk.id}/${it.id}`, { label: it.label || it.id, packLabel: pk.label || pk.id });
+        }
+      }
+    }
+    const _walkSnap = (node) => {
+      if (!node || node.visible === false) return;
+      const ud = node.userData || {};
+      const ps = ud.propSource;
+      if (ps && typeof ps === 'string' && ps.includes('/')) {
+        _tmpBox.setFromObject(node);
+        if (!_tmpBox.isEmpty()) {
+          const sx = _tmpBox.max.x - _tmpBox.min.x;
+          const sy = _tmpBox.max.y - _tmpBox.min.y;
+          const sz = _tmpBox.max.z - _tmpBox.min.z;
+          if (sx > 0.01 && sy > 0.01 && sz > 0.01 && sx < 45 && sz < 45) {
+            const parts = ps.split('/');
+            const info = _packLabelMap.get(ps);
+            _propSnaps.push({
+              idx: _propSnaps.length,
+              propSource: ps,
+              packId: parts[0],
+              propId: parts[1],
+              variant: ud.variant || ud.hkVariant || 'default',
+              label: (info && info.label) || ud.label || parts[1],
+              packLabel: (info && info.packLabel) || parts[0],
+              zoneId: ud.__hikariZoneId || null,
+              min: [+_tmpBox.min.x.toFixed(3), +_tmpBox.min.y.toFixed(3), +_tmpBox.min.z.toFixed(3)],
+              max: [+_tmpBox.max.x.toFixed(3), +_tmpBox.max.y.toFixed(3), +_tmpBox.max.z.toFixed(3)],
+            });
+          }
+        }
+        return; // do not descend into child meshes of an already captured prop root
+      }
+      const ch = node.children;
+      if (ch && ch.length) {
+        for (let i = 0; i < ch.length; i++) _walkSnap(ch[i]);
+      }
+    };
+    _walkSnap(world);
+    window.__HK_SCENE_PROP_INSTANCES = _propSnaps;
+  } catch (err) {
+    console.warn('[HKRenderLoop] prop instance snapshot warning:', err);
+  }
+}
 if (typeof batchStatic === 'function') {
   if (!_isStudioBoot && typeof world !== 'undefined' && world && world.children && world.children.length > 0) {
     batchStatic([world]);
@@ -69462,10 +70859,24 @@ if (typeof batchStatic === 'function') {
     batchStatic(staticRoots);
   }
 }
+// Pre-initialize the fixed GPU light pool BEFORE the very first renderer.render()
+// so Frame 1 compiles shaders with constant NUM_POINT_LIGHTS / NUM_SPOT_LIGHTS (zero recompile stalls!).
+if (!_isStudioBoot && window.HKLightBudgetGovernor && typeof window.HKLightBudgetGovernor.collectLocalLights === 'function' && typeof scene !== 'undefined') {
+  try { window.HKLightBudgetGovernor.collectLocalLights(scene); } catch (_e) {}
+}
 
 let dirty = true;
 let pixelRatio = 1;
 const _isStudioLoop = !!(window.HIKARI_STAGE_CONFIG && window.HIKARI_STAGE_CONFIG.kind === 'studio');
+const _isIntegratedGPU = (() => {
+  try {
+    const gl = renderer && typeof renderer.getContext === 'function' ? renderer.getContext() : null;
+    if (!gl) return false;
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    const ren = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : String(gl.getParameter(gl.RENDERER) || '');
+    return /Intel|UHD|Iris|HD Graphics|SwiftShader|llvmpipe|Software/i.test(ren);
+  } catch (_e) { return false; }
+})();
 
 function resize() {
   if (_isStudioLoop && typeof window.__hkStudioResize === 'function') {
@@ -69489,7 +70900,9 @@ function resize() {
     camera.bottom = -visible * .5;
   }
   camera.updateProjectionMatrix();
-  pixelRatio = Math.min(window.devicePixelRatio || 1, _isStudioLoop ? 1.75 : 1.25, Math.sqrt((_isStudioLoop ? 3100000 : 1850000) / (width * height)));
+  const maxDpr = _isStudioLoop ? (_isIntegratedGPU ? 1.35 : 1.75) : (_isIntegratedGPU ? 1.0 : 1.25);
+  const pxBudget = _isStudioLoop ? (_isIntegratedGPU ? 2200000 : 3100000) : (_isIntegratedGPU ? 1350000 : 1850000);
+  pixelRatio = Math.min(window.devicePixelRatio || 1, maxDpr, Math.sqrt(pxBudget / (width * height)));
   renderer.setPixelRatio(pixelRatio);
   renderer.setSize(width, height, false);
   dirty = true;
@@ -69623,12 +71036,13 @@ function frame(now) {
     const _rawFrameDt = lastRender > 0 ? Math.max(0.001, (now - lastRender) * 0.001) : 0.016;
     const _interactDt = Math.min(0.35, _rawFrameDt);
     const frameDt = Math.min(0.05, _rawFrameDt);
-    const elapsed = still ? 3.85 : (now - started) / 1000;
+    const _paused = !!window.__HK_MODULAR_EDIT_PAUSED;
+    const elapsed = (still || _paused) ? (_lastElapsed || 3.85) : (now - started) / 1000;
     _lastElapsed = elapsed;
     if (typeof clockUniform !== 'undefined' && clockUniform) clockUniform.value = elapsed;
 
     // ---- world environment (time -> lighting, weather -> state targets) ----
-    if (!_isStudioLoop) {
+    if (!_isStudioLoop && !_paused) {
       if (typeof TimeSystem !== 'undefined' && TimeSystem && typeof TimeSystem.tick === 'function') {
         try { TimeSystem.tick(frameDt); } catch (err) { console.error('[HKRenderLoop] TimeSystem error:', err); }
       }
@@ -69639,22 +71053,27 @@ function frame(now) {
     _publishEnvironmentSnapshot(elapsed);
 
     // ---- prop lifecycle / interactions / colliders / animators ----
-    if (RT && RT.lifecycle && typeof RT.lifecycle.tickUpdaters === 'function') {
-      const playerPos = (typeof controls !== 'undefined' && controls && controls.target)
-        ? { x: controls.target.x, y: controls.target.y, z: controls.target.z }
-        : null;
-      try { RT.lifecycle.tickUpdaters(frameDt, { elapsed, still: false, playerPos }); } catch (err) { console.error('[HKRenderLoop] lifecycle tick error:', err); }
-    }
-    if (RT && RT.overviewInteract && typeof RT.overviewInteract.tick === 'function') {
-      try { RT.overviewInteract.tick(_interactDt); } catch (err) { console.error('[HKRenderLoop] overviewInteract tick error:', err); }
+    if (!_paused) {
+      if (RT && RT.lifecycle && typeof RT.lifecycle.tickUpdaters === 'function') {
+        const playerPos = (typeof controls !== 'undefined' && controls && controls.target)
+          ? { x: controls.target.x, y: controls.target.y, z: controls.target.z }
+          : null;
+        try { RT.lifecycle.tickUpdaters(frameDt, { elapsed, still: false, playerPos }); } catch (err) { console.error('[HKRenderLoop] lifecycle tick error:', err); }
+      }
+      if (RT && RT.overviewInteract && typeof RT.overviewInteract.tick === 'function') {
+        try { RT.overviewInteract.tick(_interactDt); } catch (err) { console.error('[HKRenderLoop] overviewInteract tick error:', err); }
+      }
+      if (typeof animators !== 'undefined' && Array.isArray(animators)) {
+        for (let ai = 0; ai < animators.length; ai++) {
+          try { animators[ai](elapsed); } catch (_e) {}
+        }
+      }
     }
     if (RT && RT.colliderRegistry && typeof RT.colliderRegistry.tick === 'function') {
       try { RT.colliderRegistry.tick(frameDt); } catch (err) { console.error('[HKRenderLoop] colliderRegistry tick error:', err); }
     }
-    if (typeof animators !== 'undefined' && Array.isArray(animators)) {
-      for (let ai = 0; ai < animators.length; ai++) {
-        try { animators[ai](elapsed); } catch (_e) {}
-      }
+    if (window.HKModularEdit && typeof window.HKModularEdit.tick === 'function') {
+      try { window.HKModularEdit.tick(now * 0.001); } catch (_e) {}
     }
     if (typeof viewScale !== 'undefined' && viewScale && viewScale.value != null) {
       const vh = (typeof viewport !== 'undefined' && viewport) ? viewport.clientHeight : 400;
@@ -69674,6 +71093,6 @@ function frame(now) {
 // Auto-start (all bundles: studio / world / split / sandbox). HKRenderLoop.start() remains idempotent.
 window.HKRenderLoop.start();
 </script>
-<!-- HIKARI_PROP_STUDIO_SHA256: dd2a74fdde004110b6b6556485b9b27fd2b4834c6e818995a9a49a1104f45f13 -->
+<!-- HIKARI_PROP_STUDIO_SHA256: 2249c32b6e132477492e0cc62ceb8d0e4d676cc88c8bbb18e4c35a9428d7ef0b -->
 </body>
 </html>
