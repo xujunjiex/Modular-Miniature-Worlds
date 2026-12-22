@@ -651,7 +651,7 @@ HKProps.buildRetroAppliances(furniture, {
 // [v3.2 公共资产还原] 1F 商店搪瓷吊灯（noWallSwitch，吸顶 maxY 精确贴 2F 楼板底面 y=2.37）
 HKProps.buildRetroAppliances(furniture, {
   variant: 'pendantLamp', noWallSwitch: true, x: -0.45, y: 2.37, z: -3.35, ry: 0,
-  seed: 146, weathering: 0.45, name: '商店搪瓷吊灯',
+  seed: 146, weathering: 0.78, name: '商店搪瓷吊灯',
 });
 
 // [Batch 3] 1F 西墙饮料货架：改为 HKProps 标准角钢货架 + 静态瓶罐陈列（彻底移除旧随机 FP 可拾取物生成器）
@@ -1042,7 +1042,8 @@ for (const [x,y,z,rx,ry,rz,shade] of crownPositions) {
     leaf(crownBuffer,base,tip,range(.13,.23),greens[clamp(shade-1,0,5)],V(Math.cos(a),.4,Math.sin(a)),'round');
   }
 }
-flushLeaves(crownCore,canopyM);
+// 内核球簇不投射密闭死影，由 13,860 片独立外层叶片 (crownBuffer) + 枝干 + 气根投射真实树叶斑驳缝隙阴影（木漏れ日）
+flushLeaves(crownCore,canopyM,vegetation,false);
 flushLeaves(crownBuffer,crownM);
 
 const aerialData=[
@@ -1294,24 +1295,24 @@ for (const [x,top,z,floor,period,offset] of [
   });
 }
 
-// Phase 2 全局光效引擎：彻底淘汰 5 根手摆圆柱，改为 sun.shadow.map 真实几何遮挡的体积丁达尔空间盒
+// 复刻原版 hikarizaka-modular 的 5 根丝绸圆台光锥美感（第 5 根收束至东墙 x<=1.28 内，杜绝高架上空悬空光束），
+// 并由 HKLightingFX.addCanopyShafts 补齐 uSceneDepth 软深度遮挡、Alpha-Safe 纯加色混合与 ±15° 安全跟随摆动
 const lightVolumes=[
-  { top:[-3.96,7.76,-.57], low:[-2.49,2.695,-2.16], r:[.11,.54] },
-  { top:[-2.86,7.61,1.13], low:[-1.11,.404,-1.51], r:[.10,.40] },
-  { top:[-1.92,7.69,1.06], low:[.37,.38,-1.03], r:[.15,.66] },
-  { top:[-.46,7.58,-.67], low:[1.02,.385,-2.90], r:[.10,.46] },
-  { top:[1.32,7.08,-.38], low:[3.06,.17,-2.54], r:[.12,.50] },
+  { top:[-3.96,7.76,-.57], low:[-2.49,2.695,-2.16], r:[.13,.60], power:.40 },
+  { top:[-2.86,7.61,1.13], low:[-1.11,.404,-1.51], r:[.12,.43], power:.32 },
+  { top:[-1.92,7.69,1.06], low:[.37,.38,-1.03], r:[.185,.74], power:.42 },
+  { top:[-.46,7.58,-.67], low:[1.02,.385,-2.90], r:[.12,.51], power:.25 },
+  { top:[0.45,7.22,-.58], low:[1.18,.38,-2.35], r:[.13,.50], power:.26 },
 ];
-if (window.HKLightingFX && typeof window.HKLightingFX.addVolumetricZone === 'function') {
-  window.HKLightingFX.addVolumetricZone({
-    id: 'zone01_banyan_atrium',
+if (window.HKLightingFX && typeof window.HKLightingFX.addCanopyShafts === 'function') {
+  window.HKLightingFX.addCanopyShafts({
+    id: 'zone01_banyan_shafts',
     parent: effects,
-    bounds: { min: [-5.50, 0.14, -4.35], max: [4.45, 7.55, 2.65] },
-    density: 0.90,
-    striation: 0.55,
-    heightFalloff: 0.26,
-    power: 0.86,
-    angleWindow: { minElevDeg: 20, maxElevDeg: 68 },
+    shafts: lightVolumes,
+    nightAtten: 0.58,
+    maxSwingDeg: 15,
+    maxX: 1.28,
+    angleWindow: { minElevDeg: 16, maxElevDeg: 72 },
   });
 }
 

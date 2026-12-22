@@ -779,8 +779,23 @@ function runTimeLightingGate() {
   if (/addApertureRays/.test(z2Src) || /addApertureRays/.test(z1Src15)) {
     failures.push('Gate 16d (Floating 2D Ribbon Regression): 一区或二区仍残留悬空 2D 假光片 addApertureRays');
   }
-  if (!/roofClip\s*:/.test(z2Src) || !/uRoofClip/.test(lfxSrc16)) {
-    failures.push('Gate 16d (Roof Sky Overflow): 二区体积光缺少 roofClip 屋顶人字坡裁切面，光盒高出屋顶污染天空');
+  if (!/roofClip\s*:/.test(z2Src) || !/uRoofClip/.test(lfxSrc16) || !/flatRoofClip\s*:/.test(z2Src) || !/uFlatRoofClip/.test(lfxSrc16)) {
+    failures.push('Gate 16d (Roof Sky Overflow): 二区体积光缺少 roofClip / flatRoofClip 分段屋顶裁切面，水塔或屋顶上方会溢光');
+  }
+  if (!/hkSampleSurroundDark/.test(lfxSrc16) || !/uShapeMode/.test(lfxSrc16) || (!/addCanopyShafts/.test(z1Src15) && !/shape\s*:\s*['"]cylinder['"]/.test(z1Src15))) {
+    failures.push('Gate 16d (Box Cutout Artifact): 缺少邻域阴影对比度门控 (hkSampleSurroundDark) 或一区光锥/圆柱包络，露天空气会出现发白方盒');
+  }
+  const loopSrc16 = fs.readFileSync(path.join(ROOT, 'core/overview/render_loop.js'), 'utf8');
+  if (!/uniform sampler2D uSceneDepth/.test(lfxSrc16) || !/hkRayBoxIntersect/.test(lfxSrc16) || !/THREE_REF\.BackSide/.test(lfxSrc16) || !/renderWithDepthTruncation/.test(lfxSrc16) || !/renderWithDepthTruncation/.test(loopSrc16)) {
+    failures.push('Gate 16e (Scene Depth Buffer Truncation): 缺少真实场景深度缓冲截断 (uSceneDepth + BackSide + renderWithDepthTruncation)，体积光会穿墙、穿完整屋顶与穿楼板');
+  }
+  const z1VolM = z1Src15.match(/id\s*:\s*['"]zone01_banyan_shafts['"][\s\S]{0,360}maxX\s*:\s*([-\d.]+)/) || z1Src15.match(/id\s*:\s*['"]zone01_banyan_atrium['"][\s\S]{0,360}max\s*:\s*\[\s*([-\d.]+)/);
+  if (!z1VolM || parseFloat(z1VolM[1]) > 1.52) {
+    failures.push(`Gate 16e (Zone01 East Wall Overhang): zone01_banyan_shafts maxX=${z1VolM ? z1VolM[1] : 'missing'} 超出建筑东墙 (x=1.55)，会在高架上方悬空发光`);
+  }
+  const z2VolM = z2Src.match(/id\s*:\s*['"]zone02_bookstore_roof['"][\s\S]{0,360}max\s*:\s*\[\s*([-\d.]+)[\s\S]{0,160}ridgeY\s*:\s*([\d.]+)/);
+  if (!z2VolM || parseFloat(z2VolM[1]) > 12.05 || parseFloat(z2VolM[2]) > 6.86) {
+    failures.push(`Gate 16e (Zone02 Intact Roof Bounds): zone02_bookstore_roof maxX=${z2VolM ? z2VolM[1] : 'missing'} 或 ridgeY=${z2VolM ? z2VolM[2] : 'missing'} 未严格收在东山墙与屋顶板下表面以内`);
   }
   const mushProfM = lfxSrc16.match(/bio_mushroom\s*:\s*\{[\s\S]{0,260}\}/);
   const mushDistM = mushProfM && mushProfM[0].match(/distance\s*:\s*([\d.]+)/);
@@ -817,6 +832,12 @@ function runTimeLightingGate() {
   }
   if (!/_applyVisibilityRecursive/.test(uBusSrc16)) {
     failures.push('Gate 17a (Cutaway Outline Visibility): uniform_bus.js 的 HKCutaway 未递归同步子节点与描边线显隐');
+  }
+  if (/HKCutaway\.register\s*\(\s*eastOuter/.test(z2Src) || /group\s*:\s*['"]exterior['"]/.test(z2Src)) {
+    failures.push('Gate 17a (Surface Wall Cutaway Leak): zones/02_east_shops/layout.js 严禁将地表 1F-3F 外墙注册进 HKCutaway');
+  }
+  if (/box\s*\(\s*bnG\s*,\s*WP\.stoneMoss/.test(z2Src) || /cylinder\s*\(\s*bnG\s*,\s*WP\.(?:rustMetal|ironDark)/.test(z2Src)) {
+    failures.push('Gate 17a (Basement Cutaway Floating Attachments): 二区地下室北墙苔藓裙板/石阶/管道仍挂在 bnG 而非 bnWallCutawayG，隐藏后会残留浮空物体');
   }
 
   // =========================================================================
@@ -898,8 +919,8 @@ function runTimeLightingGate() {
     failures.push('Gate 18b (Missing Shadow-Map Volumetric Shader): core/engine/lighting_fx.js 尚未实现采样 sun.shadow.map + sun.shadow.matrix + uIsOrtho 的真实遮挡体积丁达尔着色器');
   }
   const z4Src18b = fs.readFileSync(path.join(ROOT, 'zones/04_south_park_subway/layout.js'), 'utf8');
-  if (!/addVolumetricZone/.test(z1Src15) || /lightVolumes\.forEach\(lightShaft\)/.test(z1Src15)) {
-    failures.push('Gate 18b (Zone 01 Still Cylinders): zones/01_core_street/layout.js 尚未将 5 根手摆 lightShaft 圆柱替换为 HKLightingFX.addVolumetricZone');
+  if ((!/addCanopyShafts/.test(z1Src15) && !/addVolumetricZone/.test(z1Src15)) || /lightVolumes\.forEach\(lightShaft\)/.test(z1Src15)) {
+    failures.push('Gate 18b (Zone 01 Still Cylinders): zones/01_core_street/layout.js 尚未将 5 根手摆 lightShaft 圆柱迁移至 HKLightingFX.addCanopyShafts / addVolumetricZone');
   }
   if (!/addVolumetricZone/.test(z2Src) || /lightShaft\s*\(\s*\{/.test(z2Src)) {
     failures.push('Gate 18b (Zone 02 Still Cylinder): zones/02_east_shops/layout.js 尚未将破屋顶手摆 lightShaft 圆柱替换为 HKLightingFX.addVolumetricZone');

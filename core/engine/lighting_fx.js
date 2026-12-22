@@ -103,6 +103,7 @@
 
   const _emitters = [];
   const _volumetricZones = [];
+  const _canopyShaftSystems = [];
   const _apertureRaySystems = [];
   const _shadowBoundMaterials = [];
   let _quality = 'high'; // 'high' (28 steps) | 'medium' (18 steps) | 'off' (0)
@@ -471,9 +472,18 @@
     uniform vec3 uSunUp;
     uniform vec3 uCamForward;
     uniform float uIsOrtho;
+    uniform float uCamNear;
+    uniform float uCamFar;
+    uniform sampler2D uSceneDepth;
+    uniform float uHasSceneDepth;
+    uniform vec2 uDepthRes;
     uniform vec3 uBoxMin;
     uniform vec3 uBoxMax;
     uniform vec4 uRoofClip;
+    uniform vec4 uFlatRoofClip;
+    uniform float uShapeMode;
+    uniform float uCrepuscular;
+    uniform float uBottomFade;
     uniform vec3 uTint;
     uniform float uStrength;
     uniform float uDensity;
@@ -503,16 +513,20 @@
       #endif
     }
 
-    float hkBoxExitDist(vec3 ro, vec3 rd, vec3 bMin, vec3 bMax) {
+    vec2 hkRayBoxIntersect(vec3 ro, vec3 rd, vec3 bMin, vec3 bMax) {
       vec3 safeRd = vec3(
         abs(rd.x) < 0.00001 ? 0.00001 : rd.x,
         abs(rd.y) < 0.00001 ? 0.00001 : rd.y,
         abs(rd.z) < 0.00001 ? 0.00001 : rd.z
       );
-      float tx = (safeRd.x > 0.0 ? (bMax.x - ro.x) : (bMin.x - ro.x)) / safeRd.x;
-      float ty = (safeRd.y > 0.0 ? (bMax.y - ro.y) : (bMin.y - ro.y)) / safeRd.y;
-      float tz = (safeRd.z > 0.0 ? (bMax.z - ro.z) : (bMin.z - ro.z)) / safeRd.z;
-      return max(0.0, min(tx, min(ty, tz)));
+      vec3 invD = 1.0 / safeRd;
+      vec3 t0 = (bMin - ro) * invD;
+      vec3 t1 = (bMax - ro) * invD;
+      vec3 tSmall = min(t0, t1);
+      vec3 tBig = max(t0, t1);
+      float tNear = max(max(tSmall.x, tSmall.y), tSmall.z);
+      float tFar = min(min(tBig.x, tBig.y), tBig.z);
+      return vec2(tNear, tFar);
     }
 
     float hkHGPhase(float cosTheta, float g) {
@@ -521,16 +535,59 @@
       return (1.0 - g2) / (4.0 * 3.14159265 * denom);
     }
 
+    // 紧邻域阴影对比度探测（半径 0.65m）：排除空旷露天空气，防止建筑外侧误触发
+    float hkSampleSurroundDark(vec3 p) {
+      float r = 0.65;
+      float s0 = hkSampleShadowLit(p + uSunRight * r);
+      float s1 = hkSampleShadowLit(p - uSunRight * r);
+      float s2 = hkSampleShadowLit(p + uSunUp * r);
+      float s3 = hkSampleShadowLit(p - uSunUp * r);
+      float avgLit = 0.25 * (s0 + s1 + s2 + s3);
+      return clamp(1.0 - avgLit, 0.0, 1.0);
+    }
+
     void main() {
       int iSteps = int(uSteps + 0.5);
       if (iSteps <= 0 || uStrength < 0.005) discard;
 
-      vec3 rayDir = (uIsOrtho > 0.5)
-        ? normalize(uCamForward)
-        : normalize(vWorldPos - cameraPosition);
+      vec3 rayOrigin;
+      vec3 rayDir;
+      float tStart;
+      float tEnd;
 
-      float rayLen = hkBoxExitDist(vWorldPos, rayDir, uBoxMin, uBoxMax);
-      if (rayLen < 0.05) discard;
+      if (uIsOrtho > 0.5) {
+        rayDir = normalize(uCamForward);
+        float fragViewDist = mix(uCamNear, uCamFar, gl_FragCoord.z);
+        rayOrigin = vWorldPos - rayDir * fragViewDist;
+        vec2 hit = hkRayBoxIntersect(rayOrigin, rayDir, uBoxMin, uBoxMax);
+        tStart = max(uCamNear, hit.x);
+        tEnd = min(fragViewDist, hit.y);
+        if (uHasSceneDepth > 0.5) {
+          vec2 screenUv = gl_FragCoord.xy / max(uDepthRes, vec2(1.0));
+          float rawDepth = texture2D(uSceneDepth, screenUv).r;
+          float sceneViewDist = mix(uCamNear, uCamFar, rawDepth);
+          tEnd = min(tEnd, sceneViewDist - 0.045);
+        }
+      } else {
+        vec3 camToFrag = vWorldPos - cameraPosition;
+        float fragRayDist = length(camToFrag);
+        rayDir = camToFrag / max(fragRayDist, 0.0001);
+        rayOrigin = cameraPosition;
+        vec2 hit = hkRayBoxIntersect(rayOrigin, rayDir, uBoxMin, uBoxMax);
+        float cosAlpha = max(0.001, dot(rayDir, normalize(uCamForward)));
+        tStart = max(uCamNear / cosAlpha, hit.x);
+        tEnd = min(fragRayDist, hit.y);
+        if (uHasSceneDepth > 0.5) {
+          vec2 screenUv = gl_FragCoord.xy / max(uDepthRes, vec2(1.0));
+          float rawDepth = texture2D(uSceneDepth, screenUv).r;
+          float sceneViewZ = perspectiveDepthToViewZ(rawDepth, uCamNear, uCamFar);
+          float sceneRayDist = (-sceneViewZ) / cosAlpha;
+          tEnd = min(tEnd, sceneRayDist - 0.045);
+        }
+      }
+
+      float rayLen = tEnd - tStart;
+      if (rayLen < 0.04) discard;
 
       vec3 sunN = normalize(uSunDir);
       float viewDotSun = abs(dot(rayDir, sunN));
@@ -541,45 +598,97 @@
       vec3 boxSpan = max(uBoxMax - uBoxMin, vec3(0.05));
       float jitter = hkIgnNoise(gl_FragCoord.xy);
       float stepLen = rayLen / float(iSteps);
-      float stepWeight = stepLen * 0.32;
+      float stepWeight = stepLen * 0.34;
       float drift = uTime * 0.09;
 
       float accum = 0.0;
       for (int i = 0; i < 40; i++) {
         if (i >= iSteps) break;
-        float dist = (float(i) + jitter) * stepLen;
-        vec3 p = vWorldPos + rayDir * dist;
+        float curT = tStart + (float(i) + jitter) * stepLen;
+        vec3 p = rayOrigin + rayDir * curT;
 
-        // 屋顶人字坡包络面硬裁切：绝不渲染屋顶上方天空像素
+        // 分段屋顶包络面硬裁切：人字坡段 + 东侧平屋顶（水塔下方）严格零溢光
+        if (uFlatRoofClip.z > 0.5 && p.x > uFlatRoofClip.x && p.y > uFlatRoofClip.y) {
+          continue;
+        }
         if (uRoofClip.w > 0.5) {
           float roofMaxY = uRoofClip.y - abs(p.z - uRoofClip.x) * uRoofClip.z;
           if (p.y > roofMaxY) continue;
         }
 
+        // 树冠体积光（uShapeMode > 0.5）：用沿太阳垂直平面的 3-tap 柔化采样，把细碎树叶针孔融合成柔和厚实的电影感斜射光柱，彻底告别「细灰雨丝/条形码刮痕」
         float lit = hkSampleShadowLit(p);
-        if (lit > 0.02) {
+        if (uShapeMode > 0.5) {
+          float lr = 0.24;
+          float litA = hkSampleShadowLit(p + uSunRight * lr);
+          float litB = hkSampleShadowLit(p - uSunRight * lr);
+          float litC = hkSampleShadowLit(p + uSunUp * (lr * 0.65));
+          float litD = hkSampleShadowLit(p - uSunUp * (lr * 0.65));
+          lit = lit * 0.36 + (litA + litB) * 0.20 + (litC + litD) * 0.12;
+        }
+        if (lit > 0.025) {
           vec3 uvw = clamp((p - uBoxMin) / boxSpan, 0.0, 1.0);
-          vec3 edge = smoothstep(vec3(0.0), vec3(0.11), uvw) * (1.0 - smoothstep(vec3(0.89), vec3(1.0), uvw));
-          float edgeFade = edge.x * edge.y * edge.z;
-          // 顶部破口处更清透集中，向下自然过渡到室内地面
-          float vGrad = mix(1.0 - uHeightFalloff, 1.32, pow(uvw.y, 0.65));
+          float edgeNoise = 0.05 * sin(p.x * 1.45 + p.z * 1.20) * cos(p.y * 1.15 - p.x * 0.85);
+          float horizFade;
+          float shaftShape = 1.0;
+          if (uShapeMode > 0.5) {
+            // 沿光线方向反推回树冠入射平面 (y = uBoxMax.y)：
+            // 仅允许真正透过树冠缝隙斜射下来的光线显现，彻底杜绝垂直圆柱切斜光导致的「顶部暗、半空亮」悬空感
+            float dyTop = max(0.0, uBoxMax.y - p.y);
+            vec2 pCanopyXZ = p.xz + sunN.xz * (dyTop / max(0.28, sunN.y));
+            vec2 canopyUv = (pCanopyXZ - uBoxMin.xz) / max(boxSpan.xz, vec2(0.05));
+            vec2 centered = (canopyUv - vec2(0.5)) * 2.0;
+            float rDist = length(centered) + edgeNoise;
+            horizFade = 1.0 - smoothstep(0.52, 0.96, rDist);
+            vec2 boxEdge = smoothstep(vec2(0.0), vec2(0.10), uvw.xz) * (1.0 - smoothstep(vec2(0.90), vec2(1.0), uvw.xz));
+            horizFade *= boxEdge.x * boxEdge.y;
 
-          // 3D 空气微尘自然密度起伏（无生硬 2D 窗帘条纹）
+            // 在树冠平面投影空间塑形 3~4 束宽柔主光柱（拉开亮柱与暗隙的层次，而不是糊成灰雾或碎成细丝）
+            float cCoord = dot(pCanopyXZ - (uBoxMin.xz + uBoxMax.xz) * 0.5, normalize(uSunRight.xz + vec2(0.0001)));
+            float beamA = pow(0.5 + 0.5 * sin(cCoord * 2.15 + 0.6 + drift * 0.12), 2.4);
+            float beamB = pow(0.5 + 0.5 * sin(cCoord * 3.85 - 1.3 - drift * 0.08), 3.0);
+            shaftShape = 0.28 + 0.72 * clamp(beamA * 0.68 + beamB * 0.42, 0.0, 1.0);
+          } else {
+            vec2 ex = smoothstep(vec2(0.0), vec2(0.18), uvw.xz + vec2(edgeNoise))
+                    * (1.0 - smoothstep(vec2(0.82), vec2(1.0), uvw.xz - vec2(edgeNoise)));
+            horizFade = ex.x * ex.y;
+          }
+          float botFade = smoothstep(0.0, max(0.14, uBottomFade), uvw.y + edgeNoise * 0.5);
+          float topFade = 1.0 - smoothstep(0.91, 1.0, uvw.y - edgeNoise * 0.5);
+          float sdfFade = horizFade * botFade * topFade;
+          if (sdfFade < 0.005) continue;
+
+          // 邻域阴影对比度门控：仅在真正穿过树冠/破屋顶进入暗部的光束区域显现
+          float crepK = 1.0;
+          if (uCrepuscular > 0.01) {
+            float surroundDark = hkSampleSurroundDark(p);
+            crepK = mix(1.0, smoothstep(0.10, 0.44, surroundDark), uCrepuscular);
+            if (crepK < 0.01) continue;
+          }
+
+          float vGrad = mix(1.0 - uHeightFalloff, 1.38, pow(uvw.y, 0.62));
+
           float su = dot(p, uSunRight);
           float sv = dot(p, uSunUp);
-          float haze = 0.78 + 0.22 * sin(su * 1.85 + drift) * cos(sv * 1.65 - drift * 0.7);
-          float micro = 0.86 + 0.14 * sin(su * 3.90 - sv * 2.10 + drift * 0.5);
-          float modVal = mix(1.0, haze * micro, uStriation * 0.65);
+          float haze = 0.74 + 0.26 * sin(su * 1.45 + drift) * cos(sv * 1.35 - drift * 0.7);
+          float modVal = mix(1.0, haze, uStriation * 0.50) * shaftShape;
 
-          accum += lit * edgeFade * vGrad * modVal * stepWeight;
+          // 对细碎针孔做柔和非线性提纯：暗缝沉下去、主光柱亮起来
+          float litShaped = (uShapeMode > 0.5) ? smoothstep(0.08, 0.78, lit) : lit;
+          accum += litShaped * sdfFade * crepK * vGrad * modVal * stepWeight;
         }
       }
 
       float optical = accum * uDensity * uStrength * axialFade * hg;
-      float energy = clamp((1.0 - exp(-optical * 2.15)) * 0.42, 0.0, 0.38);
-      if (energy < 0.002) discard;
-      // Alpha 输出严格为 0.0，配合 CustomBlending (ONE/ONE RGB, ZERO/ONE Alpha) 实现天空零污染
-      gl_FragColor = vec4(uTint * energy, 0.0);
+      // Clean toe removes muddy grey veil; brighter peak gives crisp luminous shafts
+      float rawE = 1.0 - exp(-optical * 2.85);
+      float energy = (uShapeMode > 0.5)
+        ? clamp(smoothstep(0.04, 0.92, rawE) * 0.58, 0.0, 0.54)
+        : clamp(rawE * 0.46, 0.0, 0.42);
+      if (energy < 0.003) discard;
+      // 丝芯混入清透高光白，消除暗蓝灰污浊感（Alpha 严格 0.0，绝不污染帧缓冲）
+      vec3 coreTint = mix(uTint, vec3(0.95, 0.985, 1.0), clamp(energy * 0.62, 0.0, 0.36));
+      gl_FragColor = vec4(coreTint * energy, 0.0);
     }
   `;
 
@@ -612,6 +721,13 @@
     const roofClipVec = rc
       ? new THREE_REF.Vector4(Number(rc.ridgeZ) || 0, Number(rc.ridgeY) || 7.0, Number(rc.slope) || 0, 1.0)
       : new THREE_REF.Vector4(0, 999.0, 0, 0.0);
+    const frc = spec.flatRoofClip || null;
+    const flatRoofClipVec = frc
+      ? new THREE_REF.Vector4(Number(frc.splitX) || 12.0, Number(frc.maxY) || 6.0, 1.0, 0.0)
+      : new THREE_REF.Vector4(999.0, 999.0, 0.0, 0.0);
+    const shapeModeVal = (spec.shape === 'cylinder' || spec.shape === 'ellipsoid') ? 1.0 : 0.0;
+    const crepVal = Number.isFinite(spec.crepuscular) ? Number(spec.crepuscular) : 1.0;
+    const botFadeVal = Number.isFinite(spec.bottomFade) ? Number(spec.bottomFade) : 0.26;
 
     const customUniforms = {
       uTime: { value: 0.0 },
@@ -622,9 +738,18 @@
       uSunUp: { value: new THREE_REF.Vector3(0, 1, 0) },
       uCamForward: { value: new THREE_REF.Vector3(0, -0.5, -0.866).normalize() },
       uIsOrtho: { value: 1.0 },
+      uCamNear: { value: 0.1 },
+      uCamFar: { value: 130.0 },
+      uSceneDepth: { value: null },
+      uHasSceneDepth: { value: 0.0 },
+      uDepthRes: { value: new THREE_REF.Vector2(1, 1) },
       uBoxMin: { value: new THREE_REF.Vector3(bMin[0], bMin[1], bMin[2]) },
       uBoxMax: { value: new THREE_REF.Vector3(bMax[0], bMax[1], bMax[2]) },
       uRoofClip: { value: roofClipVec },
+      uFlatRoofClip: { value: flatRoofClipVec },
+      uShapeMode: { value: shapeModeVal },
+      uCrepuscular: { value: crepVal },
+      uBottomFade: { value: botFadeVal },
       uTint: { value: new THREE_REF.Color(0xfff2cf) },
       uStrength: { value: Number.isFinite(spec.power) ? Number(spec.power) : 0.48 },
       uDensity: { value: Number.isFinite(spec.density) ? Number(spec.density) : 0.65 },
@@ -645,8 +770,8 @@
       vertexShader: VOLUMETRIC_VERTEX_SHADER,
       fragmentShader: VOLUMETRIC_FRAGMENT_SHADER,
       lights: true,
-      depthTest: true,
-      side: THREE_REF.FrontSide,
+      depthTest: false,
+      side: THREE_REF.BackSide,
     }), THREE_REF);
 
     const geo = new THREE_REF.BoxGeometry(sx, sy, sz);
@@ -672,10 +797,13 @@
       material,
       uniforms,
       basePower: Number.isFinite(spec.power) ? Number(spec.power) : 0.48,
+      dayScale: Number.isFinite(spec.dayScale) ? Number(spec.dayScale) : 0.62,
+      nightScale: Number.isFinite(spec.nightScale) ? Number(spec.nightScale) : 1.18,
       timeWindows: Array.isArray(spec.timeWindows) ? spec.timeWindows : null,
       angleWindow: spec.angleWindow || null,
       bounds: { min: bMin, max: bMax },
       roofClip: rc,
+      flatRoofClip: frc,
       dispose() {
         const idx = _volumetricZones.indexOf(rec);
         if (idx >= 0) _volumetricZones.splice(idx, 1);
@@ -1102,8 +1230,186 @@
     return material;
   }
 
+  // ===========================================================================
+  // 子系统 A3：原版丝绸圆台光锥 + 软深度裁切 + Alpha-Safe 纯加色 (addCanopyShafts)
+  //   复刻 hikarizaka-modular lightShaft 美学（pow(abs(vNormal.z), 2.1) + 纵向羽化 + 暖金/暮橘/银蓝色温），
+  //   补齐 uSceneDepth 软深度遮挡、Alpha 隔离、24h/天气门控与 ±15° 安全跟随摆动。
+  // ===========================================================================
+  const CANOPY_SHAFT_VERTEX_SHADER = `
+    varying vec2 vUv;
+    varying vec3 vNormal;
+    varying vec3 vWorldPos;
+    void main() {
+      vUv = uv;
+      vec4 wp = modelMatrix * vec4(position, 1.0);
+      vWorldPos = wp.xyz;
+      vNormal = normalize(normalMatrix * normal);
+      gl_Position = projectionMatrix * viewMatrix * wp;
+    }
+  `;
+
+  const CANOPY_SHAFT_FRAGMENT_SHADER = `
+    #include <packing>
+    varying vec2 vUv;
+    varying vec3 vNormal;
+    varying vec3 vWorldPos;
+    uniform float uTime;
+    uniform float uStrength;
+    uniform float uPhase;
+    uniform float uNightK;
+    uniform float uSunsetK;
+    uniform float uShaftFade;
+    uniform float uNightAtten;
+    uniform float uIsOrtho;
+    uniform float uCamNear;
+    uniform float uCamFar;
+    uniform vec3 uCamForward;
+    uniform sampler2D uSceneDepth;
+    uniform float uHasSceneDepth;
+    uniform vec2 uDepthRes;
+
+    void main() {
+      if (uStrength < 0.003 || uShaftFade < 0.004) discard;
+
+      // 软深度裁切：前景树干、气根、楼板自然遮挡后方光柱，落地处丝滑消融
+      float depthFade = 1.0;
+      if (uHasSceneDepth > 0.5) {
+        vec2 screenUv = gl_FragCoord.xy / max(uDepthRes, vec2(1.0));
+        float rawDepth = texture2D(uSceneDepth, screenUv).r;
+        float fragDist;
+        float sceneDist;
+        if (uIsOrtho > 0.5) {
+          fragDist = mix(uCamNear, uCamFar, gl_FragCoord.z);
+          sceneDist = mix(uCamNear, uCamFar, rawDepth);
+        } else {
+          float cosAlpha = max(0.001, dot(normalize(vWorldPos - cameraPosition), normalize(uCamForward)));
+          fragDist = (-perspectiveDepthToViewZ(gl_FragCoord.z, uCamNear, uCamFar)) / cosAlpha;
+          sceneDist = (-perspectiveDepthToViewZ(rawDepth, uCamNear, uCamFar)) / cosAlpha;
+        }
+        float gap = sceneDist - fragDist;
+        if (gap <= 0.0) discard;
+        depthFade = smoothstep(0.0, 0.36, gap);
+      }
+
+      float crossSection = pow(abs(normalize(vNormal).z), 2.1);
+      float fades = smoothstep(0.0, 0.145, vUv.y) * (1.0 - smoothstep(0.57, 1.0, vUv.y));
+      float pollen = 0.88 + 0.12 * sin(vUv.y * 13.0 + uTime * 0.52 + uPhase);
+      float brightness = 0.79 + 0.21 * sin(uTime * 0.41 + uPhase);
+
+      vec3 dayCol = mix(vec3(0.99, 0.87, 0.56), vec3(1.0, 0.64, 0.36), uSunsetK * 0.72);
+      vec3 moonCol = vec3(0.56, 0.78, 0.98);
+      vec3 beamCol = mix(dayCol, moonCol, uNightK);
+      float nightAtten = mix(1.0, uNightAtten, uNightK);
+
+      float energy = crossSection * fades * pollen * brightness * uStrength * 0.58 * nightAtten * uShaftFade * depthFade;
+      if (energy < 0.002) discard;
+      // Alpha-Safe 纯加色混合：严格输出 alpha = 0.0，绝不污染透明画布
+      gl_FragColor = vec4(beamCol * energy, 0.0);
+    }
+  `;
+
+  function addCanopyShafts(spec) {
+    if (!spec || typeof spec !== 'object') return null;
+    const THREE_REF = _getTHREE();
+    if (!THREE_REF || !THREE_REF.CylinderGeometry || !THREE_REF.ShaderMaterial) return null;
+    _ensureScratch(THREE_REF);
+
+    const id = spec.id || `canopy_shafts_${_canopyShaftSystems.length}`;
+    const existing = _canopyShaftSystems.find((s) => s.id === id);
+    if (existing) return existing;
+
+    const list = Array.isArray(spec.shafts) ? spec.shafts : [];
+    if (list.length === 0) return null;
+
+    const root = new THREE_REF.Group();
+    root.name = `hkfx_canopy_${id}`;
+    root.userData = { hkCanopyShafts: id, noBatch: true };
+    const parent = spec.parent || ((typeof effects !== 'undefined' && effects) ? effects : ((typeof scene !== 'undefined' && scene) ? scene : null));
+    if (parent && typeof parent.add === 'function') parent.add(root);
+
+    const nightAtten = Number.isFinite(spec.nightAtten) ? Number(spec.nightAtten) : 0.58;
+    const maxSwingRad = (Number.isFinite(spec.maxSwingDeg) ? Number(spec.maxSwingDeg) : 15) * (Math.PI / 180);
+    const maxX = Number.isFinite(spec.maxX) ? Number(spec.maxX) : Infinity;
+    const upAxis = new THREE_REF.Vector3(0, 1, 0);
+    const shafts = [];
+
+    for (let i = 0; i < list.length; i++) {
+      const data = list[i];
+      const top = new THREE_REF.Vector3(data.top[0], data.top[1], data.top[2]);
+      const low = new THREE_REF.Vector3(data.low[0], data.low[1], data.low[2]);
+      const span = top.clone().sub(low);
+      const baseLen = span.length();
+      const baseDir = span.clone().normalize();
+      const rTop = Array.isArray(data.r) ? data.r[0] : 0.13;
+      const rBot = Array.isArray(data.r) ? data.r[1] : 0.55;
+      const power = Number.isFinite(data.power) ? Number(data.power) : 0.34;
+
+      const uniforms = {
+        uTime: (typeof clockUniform !== 'undefined' && clockUniform) ? clockUniform : { value: 0.0 },
+        uStrength: { value: power },
+        uPhase: { value: i * 1.6 },
+        uNightK: { value: 0.0 },
+        uSunsetK: { value: 0.0 },
+        uShaftFade: { value: 1.0 },
+        uNightAtten: { value: nightAtten },
+        uIsOrtho: { value: 1.0 },
+        uCamNear: { value: 0.1 },
+        uCamFar: { value: 130.0 },
+        uCamForward: { value: new THREE_REF.Vector3(0, -0.5, -0.866).normalize() },
+        uSceneDepth: { value: null },
+        uHasSceneDepth: { value: 0.0 },
+        uDepthRes: { value: new THREE_REF.Vector2(1, 1) },
+      };
+
+      const mat = _applyAlphaSafeAdditive(new THREE_REF.ShaderMaterial({
+        uniforms,
+        vertexShader: CANOPY_SHAFT_VERTEX_SHADER,
+        fragmentShader: CANOPY_SHAFT_FRAGMENT_SHADER,
+        side: THREE_REF.DoubleSide,
+        depthTest: true,
+        depthWrite: false,
+      }), THREE_REF);
+
+      const geo = new THREE_REF.CylinderGeometry(rTop, rBot, baseLen, 36, 1, true);
+      const cone = new THREE_REF.Mesh(geo, mat);
+      cone.position.copy(top).lerp(low, 0.5);
+      cone.quaternion.setFromUnitVectors(upAxis, baseDir);
+      cone.renderOrder = 5;
+      cone.castShadow = false;
+      cone.receiveShadow = false;
+      cone.userData = { hkCanopyShaft: `${id}_${i}`, noBatch: true };
+      root.add(cone);
+
+      shafts.push({
+        cone, geo, mat, uniforms,
+        anchorTop: top,
+        baseDir,
+        baseLen,
+        basePower: power,
+      });
+    }
+
+    const rec = {
+      id,
+      root,
+      shafts,
+      maxSwingRad,
+      maxX,
+      timeWindows: Array.isArray(spec.timeWindows) ? spec.timeWindows : null,
+      angleWindow: spec.angleWindow || null,
+      dispose() {
+        const idx = _canopyShaftSystems.indexOf(rec);
+        if (idx >= 0) _canopyShaftSystems.splice(idx, 1);
+        shafts.forEach((s) => { s.geo.dispose(); s.mat.dispose(); });
+        if (root.parent) root.parent.remove(root);
+      },
+    };
+    _canopyShaftSystems.push(rec);
+    return rec;
+  }
+
   function _tickVolumetrics(t, env) {
-    if (_volumetricZones.length === 0 && _apertureRaySystems.length === 0 && _shadowBoundMaterials.length === 0) return;
+    if (_volumetricZones.length === 0 && _canopyShaftSystems.length === 0 && _apertureRaySystems.length === 0 && _shadowBoundMaterials.length === 0) return;
     const THREE_REF = _getTHREE();
     if (!THREE_REF) return;
     _ensureScratch(THREE_REF);
@@ -1165,12 +1471,62 @@
 
       const timeK = _evalTimeWindow(env.hour, z.timeWindows);
       const angleK = _evalAngleWindow(elevDeg, z.angleWindow);
+      const nightWeight = _smoothstep(0.15, 0.85, env.nMix);
+      const dayNightScale = z.dayScale + (z.nightScale - z.dayScale) * nightWeight;
       const zoneMul = weatherFade * timeK * angleK;
       if (zoneMul > maxZoneMul) maxZoneMul = zoneMul;
 
-      u.uStrength.value = z.basePower * zoneMul;
+      u.uStrength.value = z.basePower * dayNightScale * zoneMul;
       u.uSteps.value = stepCount;
       z.mesh.visible = (stepCount > 0 && zoneMul > 0.01);
+    }
+
+    // 更新原版风格丝绸树冠光锥（±15° 安全跟随太阳倾斜 + 东墙内侧钳位）
+    if (_canopyShaftSystems.length > 0 && THREE_REF.Vector3) {
+      const upY = new THREE_REF.Vector3(0, 1, 0);
+      const swingDir = new THREE_REF.Vector3();
+      const qSwing = new THREE_REF.Quaternion();
+      for (let i = 0; i < _canopyShaftSystems.length; i++) {
+        const sys = _canopyShaftSystems[i];
+        const timeK = _evalTimeWindow(env.hour, sys.timeWindows);
+        const angleK = _evalAngleWindow(elevDeg, sys.angleWindow);
+        const zoneMul = (_quality === 'off') ? 0.0 : (weatherFade * timeK * angleK);
+        if (zoneMul > maxZoneMul) maxZoneMul = zoneMul;
+        sys.root.visible = zoneMul > 0.01;
+        if (!sys.root.visible) continue;
+
+        for (let j = 0; j < sys.shafts.length; j++) {
+          const s = sys.shafts[j];
+          swingDir.copy(s.baseDir).lerp(_tmpSunDir, 0.28).normalize();
+          const dotBase = Math.max(-1, Math.min(1, s.baseDir.dot(swingDir)));
+          const ang = Math.acos(dotBase);
+          if (ang > sys.maxSwingRad && ang > 0.0001) {
+            qSwing.setFromUnitVectors(s.baseDir, swingDir);
+            qSwing.slerp(new THREE_REF.Quaternion(), 1.0 - sys.maxSwingRad / ang);
+            swingDir.copy(s.baseDir).applyQuaternion(qSwing).normalize();
+          }
+          const halfLen = s.baseLen * 0.5;
+          const lowX = s.anchorTop.x - swingDir.x * s.baseLen;
+          if (lowX > sys.maxX && Math.abs(swingDir.x) > 0.001) {
+            const clampX = (s.anchorTop.x - sys.maxX) / s.baseLen;
+            swingDir.x = Math.min(swingDir.x, clampX);
+            swingDir.normalize();
+          }
+          const cx = s.anchorTop.x - swingDir.x * halfLen;
+          const cy = s.anchorTop.y - swingDir.y * halfLen;
+          const cz = s.anchorTop.z - swingDir.z * halfLen;
+          s.cone.position.set(cx, cy, cz);
+          s.cone.quaternion.setFromUnitVectors(upY, swingDir);
+
+          const u = s.uniforms;
+          if (u.uTime && (typeof clockUniform === 'undefined' || u.uTime !== clockUniform)) u.uTime.value = t;
+          u.uNightK.value = env.nMix;
+          u.uSunsetK.value = env.sunsetK;
+          u.uShaftFade.value = zoneMul;
+          u.uIsOrtho.value = isOrtho ? 1.0 : 0.0;
+          u.uCamForward.value.copy(_tmpCamFwd);
+        }
+      }
     }
 
     // 更新所有新海诚电影感破口多缕光丝 + 受光浮尘
@@ -1223,6 +1579,210 @@
     }
   }
 
+  // ===========================================================================
+  // 真实场景深度缓冲截断管线 (Option A: DepthTexture Pre-Pass vs Option B: MSAA RT Blit)
+  // ===========================================================================
+  let _depthMode = 'prepass'; // 'prepass' | 'msaa_rt'
+  let _depthPrepassRT = null;
+  let _msaaRT = null;
+  let _drawBufSize = null;
+  let _blitScene = null;
+  let _blitCam = null;
+  let _blitMat = null;
+
+  function _ensureDepthRT(THREE_REF, w, h) {
+    if (_depthPrepassRT && _depthPrepassRT.width === w && _depthPrepassRT.height === h) {
+      return _depthPrepassRT;
+    }
+    if (_depthPrepassRT) {
+      if (_depthPrepassRT.depthTexture) _depthPrepassRT.depthTexture.dispose();
+      _depthPrepassRT.dispose();
+      _depthPrepassRT = null;
+    }
+    const depthTex = new THREE_REF.DepthTexture(w, h, THREE_REF.UnsignedIntType);
+    depthTex.format = THREE_REF.DepthFormat;
+    depthTex.minFilter = THREE_REF.NearestFilter;
+    depthTex.magFilter = THREE_REF.NearestFilter;
+    _depthPrepassRT = new THREE_REF.WebGLRenderTarget(w, h, {
+      minFilter: THREE_REF.NearestFilter,
+      magFilter: THREE_REF.NearestFilter,
+      depthBuffer: true,
+      stencilBuffer: false,
+      depthTexture: depthTex,
+    });
+    return _depthPrepassRT;
+  }
+
+  function _ensureMsaaRT(THREE_REF, w, h) {
+    if (_msaaRT && _msaaRT.width === w && _msaaRT.height === h) {
+      return _msaaRT;
+    }
+    if (_msaaRT) {
+      _msaaRT.dispose();
+      _msaaRT = null;
+    }
+    _msaaRT = new THREE_REF.WebGLRenderTarget(w, h, {
+      minFilter: THREE_REF.LinearFilter,
+      magFilter: THREE_REF.LinearFilter,
+      depthBuffer: true,
+      stencilBuffer: false,
+      samples: 4,
+    });
+    if (!_blitScene) {
+      _blitScene = new THREE_REF.Scene();
+      _blitCam = new THREE_REF.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+      _blitMat = new THREE_REF.ShaderMaterial({
+        uniforms: { tDiffuse: { value: null } },
+        vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+        fragmentShader: 'uniform sampler2D tDiffuse; varying vec2 vUv; void main(){ gl_FragColor = texture2D(tDiffuse, vUv); }',
+        depthTest: false,
+        depthWrite: false,
+        transparent: true,
+        toneMapped: false,
+      });
+      _blitScene.add(new THREE_REF.Mesh(new THREE_REF.PlaneGeometry(2, 2), _blitMat));
+    }
+    return _msaaRT;
+  }
+
+  function _bindDepthUniforms(depthTex, w, h, cam) {
+    const camNear = (cam && Number.isFinite(cam.near)) ? cam.near : 0.1;
+    const camFar = (cam && Number.isFinite(cam.far)) ? cam.far : 130.0;
+    for (let i = 0; i < _volumetricZones.length; i++) {
+      const u = _volumetricZones[i].uniforms;
+      if (u.uSceneDepth) u.uSceneDepth.value = depthTex || null;
+      if (u.uHasSceneDepth) u.uHasSceneDepth.value = depthTex ? 1.0 : 0.0;
+      if (u.uDepthRes && u.uDepthRes.value) u.uDepthRes.value.set(w, h);
+      if (u.uCamNear) u.uCamNear.value = camNear;
+      if (u.uCamFar) u.uCamFar.value = camFar;
+    }
+    for (let i = 0; i < _canopyShaftSystems.length; i++) {
+      const sys = _canopyShaftSystems[i];
+      for (let j = 0; j < sys.shafts.length; j++) {
+        const u = sys.shafts[j].uniforms;
+        if (u.uSceneDepth) u.uSceneDepth.value = depthTex || null;
+        if (u.uHasSceneDepth) u.uHasSceneDepth.value = depthTex ? 1.0 : 0.0;
+        if (u.uDepthRes && u.uDepthRes.value) u.uDepthRes.value.set(w, h);
+        if (u.uCamNear) u.uCamNear.value = camNear;
+        if (u.uCamFar) u.uCamFar.value = camFar;
+      }
+    }
+  }
+
+  function renderWithDepthTruncation(renderer, scene, cam) {
+    if (!renderer || !scene || !cam) return;
+    const THREE_REF = _getTHREE();
+    let hasActiveVol = false;
+    for (let i = 0; i < _volumetricZones.length; i++) {
+      if (_volumetricZones[i].mesh && _volumetricZones[i].mesh.visible) {
+        hasActiveVol = true;
+        break;
+      }
+    }
+    if (!hasActiveVol) {
+      for (let i = 0; i < _canopyShaftSystems.length; i++) {
+        if (_canopyShaftSystems[i].root && _canopyShaftSystems[i].root.visible) {
+          hasActiveVol = true;
+          break;
+        }
+      }
+    }
+    if (!hasActiveVol || _quality === 'off' || !THREE_REF || !THREE_REF.DepthTexture || !THREE_REF.WebGLRenderTarget) {
+      _bindDepthUniforms(null, 1, 1, cam);
+      renderer.render(scene, cam);
+      return;
+    }
+
+    if (!_drawBufSize) _drawBufSize = new THREE_REF.Vector2(1, 1);
+    renderer.getDrawingBufferSize(_drawBufSize);
+    const w = Math.max(1, Math.floor(_drawBufSize.x));
+    const h = Math.max(1, Math.floor(_drawBufSize.y));
+
+    const prevVis = [];
+    for (let i = 0; i < _volumetricZones.length; i++) {
+      prevVis.push(_volumetricZones[i].mesh.visible);
+    }
+    const prevCanopyVis = [];
+    for (let i = 0; i < _canopyShaftSystems.length; i++) {
+      prevCanopyVis.push(_canopyShaftSystems[i].root.visible);
+    }
+
+    const depthRT = _ensureDepthRT(THREE_REF, w, h);
+    const prevAutoUpdate = renderer.shadowMap ? renderer.shadowMap.autoUpdate : false;
+
+    if (_depthMode === 'msaa_rt' && renderer.capabilities && renderer.capabilities.isWebGL2) {
+      const gl = renderer.getContext();
+      const msaaRT = _ensureMsaaRT(THREE_REF, w, h);
+      renderer.setRenderTarget(depthRT);
+      renderer.clear(false, true, false);
+      for (let i = 0; i < _volumetricZones.length; i++) _volumetricZones[i].mesh.visible = false;
+      for (let i = 0; i < _canopyShaftSystems.length; i++) _canopyShaftSystems[i].root.visible = false;
+      renderer.setRenderTarget(msaaRT);
+      renderer.clear(true, true, false);
+      renderer.render(scene, cam);
+
+      const msaaProps = renderer.properties && renderer.properties.get ? renderer.properties.get(msaaRT) : null;
+      const depthProps = renderer.properties && renderer.properties.get ? renderer.properties.get(depthRT) : null;
+      const srcFbo = msaaProps && (msaaProps.__webglMultisampledFramebuffer || msaaProps.__webglFramebuffer);
+      const dstFbo = depthProps && depthProps.__webglFramebuffer;
+      if (srcFbo && dstFbo && typeof gl.blitFramebuffer === 'function') {
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, srcFbo);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, dstFbo);
+        gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+        _bindDepthUniforms(depthRT.depthTexture, w, h, cam);
+        renderer.setRenderTarget(null);
+        renderer.clear(true, true, false);
+        _blitMat.uniforms.tDiffuse.value = msaaRT.texture;
+        renderer.render(_blitScene, _blitCam);
+        for (let i = 0; i < _volumetricZones.length; i++) _volumetricZones[i].mesh.visible = prevVis[i];
+        for (let i = 0; i < _canopyShaftSystems.length; i++) _canopyShaftSystems[i].root.visible = prevCanopyVis[i];
+        const prevAutoClear = renderer.autoClear;
+        renderer.autoClear = false;
+        if (renderer.shadowMap) renderer.shadowMap.autoUpdate = false;
+        const hiddenNonVol = [];
+        scene.traverse((obj) => {
+          if (obj && obj.isMesh && !(obj.userData && (obj.userData.hkVolumetricZone || obj.userData.hkCanopyShaft)) && obj.visible) {
+            obj.visible = false;
+            hiddenNonVol.push(obj);
+          }
+        });
+        renderer.render(scene, cam);
+        for (let i = 0; i < hiddenNonVol.length; i++) hiddenNonVol[i].visible = true;
+        if (renderer.shadowMap) renderer.shadowMap.autoUpdate = prevAutoUpdate;
+        renderer.autoClear = prevAutoClear;
+        return;
+      }
+      renderer.setRenderTarget(null);
+    }
+
+    // Option A (默认): 独立 DepthTexture 深度预通道（colorMask=false 零颜色带宽）+ 原生 MSAA 主渲染
+    for (let i = 0; i < _volumetricZones.length; i++) _volumetricZones[i].mesh.visible = false;
+    for (let i = 0; i < _canopyShaftSystems.length; i++) _canopyShaftSystems[i].root.visible = false;
+    if (renderer.shadowMap) renderer.shadowMap.autoUpdate = false;
+
+    const colorBuf = renderer.state && renderer.state.buffers && renderer.state.buffers.color;
+    const gl = renderer.getContext();
+    renderer.setRenderTarget(depthRT);
+    renderer.clear(false, true, false);
+    if (colorBuf && typeof colorBuf.setMask === 'function') colorBuf.setMask(false);
+    else if (gl) gl.colorMask(false, false, false, false);
+
+    renderer.render(scene, cam);
+
+    if (colorBuf && typeof colorBuf.setMask === 'function') colorBuf.setMask(true);
+    else if (gl) gl.colorMask(true, true, true, true);
+    renderer.setRenderTarget(null);
+
+    if (renderer.shadowMap) renderer.shadowMap.autoUpdate = prevAutoUpdate;
+    for (let i = 0; i < _volumetricZones.length; i++) _volumetricZones[i].mesh.visible = prevVis[i];
+    for (let i = 0; i < _canopyShaftSystems.length; i++) _canopyShaftSystems[i].root.visible = prevCanopyVis[i];
+
+    _bindDepthUniforms(depthRT.depthTexture, w, h, cam);
+    renderer.render(scene, cam);
+  }
+
   function tick(dt, elapsed, _ev) {
     const t = Number.isFinite(elapsed) ? elapsed : 0;
     const env = _getEnvState();
@@ -1233,15 +1793,23 @@
   }
 
   const api = {
-    version: '3.0.0',
+    version: '3.1.0',
     EMITTER_PROFILES,
     DEFAULT_TIME_WINDOWS,
     registerEmitter,
     addVolumetricZone,
+    addCanopyShafts,
     addApertureRays,
     bindShadowUniforms,
+    renderWithDepthTruncation,
+    setDepthMode(mode) {
+      if (mode === 'prepass' || mode === 'msaa_rt') _depthMode = mode;
+      return _depthMode;
+    },
+    getDepthMode() { return _depthMode; },
     getEmitters() { return _emitters.slice(); },
     getVolumetricZones() { return _volumetricZones.slice(); },
+    getCanopyShaftSystems() { return _canopyShaftSystems.slice(); },
     getApertureRaySystems() { return _apertureRaySystems.slice(); },
     setQuality(q) {
       if (q === 'high' || q === 'medium' || q === 'off') _quality = q;
