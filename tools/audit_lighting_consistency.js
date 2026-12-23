@@ -131,7 +131,7 @@ function runGateL2Consistency(zonesToCheck) {
     const underQuota = targetUnderMatch ? Number(targetUnderMatch[2]) : 2;
 
     const foliageSrc = fs.readFileSync(path.join(ROOT, 'core', 'props', 'foliage_erosion.js'), 'utf8');
-    const bioMushHasRealLight = /if\s*\(\s*isBio\s*&&\s*!opts\.noLocalLight\s*\)/.test(foliageSrc);
+    const bioMushHasRealLight = /if\s*\(\s*isBio(?:\s*&&\s*!opts\.noLocalLight)?\s*\)\s*\{[\s\S]{0,1100}registerEmitter\s*\(\s*root\s*,\s*['"]bio_mushroom['"]/.test(foliageSrc);
     const waterSrc = fs.readFileSync(path.join(ROOT, 'core', 'props', 'water_facilities.js'), 'utf8');
     const bioFishDefaultLight = /function\s+buildBioFish[\s\S]*?if\s*\(\s*!opts\.noLocalLight\s*\)/.test(waterSrc);
 
@@ -166,7 +166,7 @@ function runGateL3Tier1Parity() {
   if (!/sporesG\.userData\.__bounceMat\s*=/.test(foliageSrc)) {
     violations.push('foliage_erosion/bioMushrooms 缺少贴地柔光反光盘 (__bounceMat)');
   }
-  if (!/if\s*\(\s*isBio\s*&&\s*!opts\.noLocalLight\s*\)/.test(foliageSrc)) {
+  if (!/if\s*\(\s*isBio(?:\s*&&\s*!opts\.noLocalLight)?\s*\)\s*\{[\s\S]{0,1100}registerEmitter\s*\(\s*root\s*,\s*['"]bio_mushroom['"]/.test(foliageSrc)) {
     violations.push('foliage_erosion/bioMushrooms 未原生绑定真实 3D PointLight，无法照亮周边立体岩壁/物体');
   }
   if (!/glowG\.userData\.__waterGlowMat\s*=/.test(waterSrc)) {
@@ -202,6 +202,80 @@ function runGateL4NicheSeparation() {
   return violations;
 }
 
+function runGateL5AssetNativeLighting(zonesToCheck) {
+  const violations = [];
+
+  // 1) 严禁任何分区给生物发光资产（buildBioMushrooms 非 normal / buildFireflySwarm）传 noLocalLight:true 或过度压暗 intensityScale < 0.85
+  for (const zoneId of zonesToCheck) {
+    const layoutFile = path.join(ROOT, 'zones', zoneId, 'layout.js');
+    if (!fs.existsSync(layoutFile)) continue;
+    const txt = fs.readFileSync(layoutFile, 'utf8');
+    const callRe = /HKProps\.(buildBioMushrooms|buildFireflySwarm)\s*\([^,]+,\s*(\{[\s\S]*?\})\s*\)/g;
+    let m;
+    while ((m = callRe.exec(txt)) !== null) {
+      const fnName = m[1];
+      const argObj = m[2];
+      const isNormalMush = fnName === 'buildBioMushrooms' && /mode\s*:\s*['"]normal['"]/.test(argObj);
+      if (!isNormalMush && /noLocalLight\s*:\s*true/.test(argObj)) {
+        violations.push(`zones/${zoneId}/layout.js: ${fnName} 禁止传 noLocalLight: true（会剥离资产库原生场景实光导致“只自发光不照地”）；若不需发光请改用 mode:'normal'`);
+      }
+      if (fnName === 'buildFireflySwarm') {
+        const scaleM = argObj.match(/intensityScale\s*:\s*([0-9.]+)/);
+        if (scaleM && Number(scaleM[1]) < 0.85) {
+          violations.push(`zones/${zoneId}/layout.js: buildFireflySwarm 传入过低 intensityScale=${scaleM[1]} (<0.85)，会压灭萤火虫场景实光；请直接沿用资产库默认强度或 >=0.85`);
+        }
+      }
+    }
+  }
+
+  // 2) 资产库本身不得保留 noLocalLight 剥离后门，且 buildFireflySwarm 严禁贪心选最高粒子 (py > bestY) 导致实光悬空照不到地
+  const foliageSrc = fs.readFileSync(path.join(ROOT, 'core', 'props', 'foliage_erosion.js'), 'utf8');
+  if (/if\s*\(\s*isBio\s*&&\s*!opts\.noLocalLight\s*\)/.test(foliageSrc)) {
+    violations.push('core/props/foliage_erosion.js: buildBioMushrooms 仍保留 !opts.noLocalLight 逃生后门，请改为 if (isBio) 强制绑定原生场景实光');
+  }
+  const ffFnMatch = foliageSrc.match(/function\s+buildFireflySwarm[\s\S]*?return\s+HKP\.finalizeProp/);
+  if (ffFnMatch) {
+    const ffBody = ffFnMatch[0];
+    if (/if\s*\(\s*!opts\.noLocalLight\s*\)/.test(ffBody)) {
+      violations.push('core/props/foliage_erosion.js: buildFireflySwarm 仍保留 !opts.noLocalLight 逃生后门，请强制绑定原生 bio_firefly 场景实光');
+    }
+    if (/if\s*\(\s*py\s*>\s*bestY\s*\)/.test(ffBody)) {
+      violations.push('core/props/foliage_erosion.js: buildFireflySwarm 仍贪心选取最高粒子 (py > bestY) 作为唯一实光锚点，会导致实光悬在 2m+ 高空照不到地面与周边道具；请改按黄金高度带 (estFloorY + 0.92m) 选点并钳位上限');
+    }
+  }
+
+  // 3) shared_props.js 回退 LIGHT_PROFILES 必须与 lighting_fx.js 同源（禁止 decay < 1.5 或极暗 maxIntensity 导致回退灭灯）
+  const sharedSrc = fs.readFileSync(path.join(ROOT, 'core', 'props', 'shared_props.js'), 'utf8');
+  const ffProfM = sharedSrc.match(/firefly_swarm\s*:\s*\{([^}]+)\}/);
+  if (ffProfM) {
+    const decM = ffProfM[1].match(/decay\s*:\s*([0-9.]+)/);
+    const intM = ffProfM[1].match(/maxIntensity\s*:\s*([0-9.]+)/);
+    if (decM && Number(decM[1]) < 1.5) {
+      violations.push(`core/props/shared_props.js: LIGHT_PROFILES.firefly_swarm.decay=${decM[1]} (<1.5)，踩穿物理衰减红线；请同步为 1.75`);
+    }
+    if (intM && Number(intM[1]) < 1.0) {
+      violations.push(`core/props/shared_props.js: LIGHT_PROFILES.firefly_swarm.maxIntensity=${intM[1]} (<1.0)，回退环境几乎无场景光照；请同步为 1.15`);
+    }
+  }
+  const mushProfM = sharedSrc.match(/bio_mushroom\s*:\s*\{([^}]+)\}/);
+  if (mushProfM) {
+    const decM = mushProfM[1].match(/decay\s*:\s*([0-9.]+)/);
+    if (decM && Number(decM[1]) < 1.5) {
+      violations.push(`core/props/shared_props.js: LIGHT_PROFILES.bio_mushroom.decay=${decM[1]} (<1.5)，踩穿物理衰减红线`);
+    }
+  }
+  const lfxSrc = fs.readFileSync(path.join(ROOT, 'core', 'engine', 'lighting_fx.js'), 'utf8');
+  const lfxMushM = lfxSrc.match(/bio_mushroom\s*:\s*\{([^}]+)\}/);
+  if (lfxMushM) {
+    const intM = lfxMushM[1].match(/maxIntensity\s*:\s*([0-9.]+)/);
+    if (intM && Number(intM[1]) < 2.0) {
+      violations.push(`core/engine/lighting_fx.js: EMITTER_PROFILES.bio_mushroom.maxIntensity=${intM[1]} (<2.0)，主世界荧光菌菇场景实光过暗`);
+    }
+  }
+
+  return violations;
+}
+
 function main() {
   const zonesDir = path.join(ROOT, 'zones');
   const zones = fs.readdirSync(zonesDir).filter((d) => fs.existsSync(path.join(zonesDir, d, 'layout.js'))).sort();
@@ -210,6 +284,7 @@ function main() {
   const l2 = runGateL2Consistency(zones);
   const l3 = runGateL3Tier1Parity();
   const l4 = runGateL4NicheSeparation();
+  const l5 = runGateL5AssetNativeLighting(zones);
 
   console.log('=== GLOBAL LIGHTING CONSISTENCY & ZERO-BARE-LIGHT AUDIT ===');
   console.log(`[Gate L1] Bare PointLight/SpotLight violations : ${l1.length}`);
@@ -224,7 +299,10 @@ function main() {
   console.log(`[Gate L4] Water/Land Niche Separation violations: ${l4.length}`);
   l4.forEach((msg) => console.log(`  ✗ ${msg}`));
 
-  const total = l1.length + l2.violations.length + l3.length + l4.length;
+  console.log(`[Gate L5] Asset-Native Scene Light violations  : ${l5.length}`);
+  l5.forEach((msg) => console.log(`  ✗ ${msg}`));
+
+  const total = l1.length + l2.violations.length + l3.length + l4.length + l5.length;
   console.log(`TOTAL LIGHTING VIOLATIONS = ${total}`);
   process.exit(total > 0 ? 1 : 0);
 }

@@ -2142,8 +2142,8 @@
   // ==================== Class T 统一分层局部实光工厂（杜绝“只自发光不照亮周围”） ====================
   // 不同类型夜晚发光体拥有各自鲜明的色温、物理衰减半径与呼吸/闪烁波形，全部纳入 HKLightBudgetGovernor 管理。
   const LIGHT_PROFILES = Object.freeze({
-    bio_mushroom:   { color: 0x34f2dc, distance: 1.55, decay: 2.0, maxIntensity: 0.36, priority: 1, mode: 'breathe', freq: 1.15, minMul: 0.78, rainDim: 1.0 },
-    firefly_swarm:  { color: 0xd8ff72, distance: 3.60, decay: 1.35, maxIntensity: 0.24, priority: 1, mode: 'twinkle', freq: 1.75, minMul: 0.28, drift: 0.30, rainDim: 0.28 },
+    bio_mushroom:   { color: 0x3ef5dc, distance: 1.80, decay: 2.0,  maxIntensity: 0.46, priority: 2, mode: 'breathe', freq: 1.05, minMul: 0.80, rainDim: 1.0 },
+    firefly_swarm:  { color: 0xe6ff7a, distance: 3.20, decay: 1.75, maxIntensity: 1.15, priority: 2, mode: 'twinkle', freq: 1.75, minMul: 0.45, drift: 0.28, rainDim: 0.28 },
     warm_window:    { color: 0xffbe6b, distance: 3.40, decay: 2.0, maxIntensity: 1.45, priority: 2, mode: 'steady',  freq: 0.0,  minMul: 1.00, rainDim: 1.0 },
     electric_spark: { color: 0x8ce2ff, distance: 2.20, decay: 2.0, maxIntensity: 2.10, priority: 2, mode: 'spark',   freq: 46.0, minMul: 0.25, rainDim: 1.0 },
   });

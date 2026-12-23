@@ -4318,8 +4318,8 @@ void main() {
       sporesG.userData.__bounceMat = bounceMat;
     }
 
-    // 资产库原生绑定真实 3D 荧光实光（配合 16 槽非阴影 PointLight 池 + Gate L2 零饥饿门禁，每簇菌菇都能真实照亮周围岩壁/地面/物体，且同屏 100% 一致不抽签）
-    if (isBio && !opts.noLocalLight) {
+    // 资产库原生绑定真实 3D 荧光实光（架构强制：所有 bio 菌菇必带实光，禁止 noLocalLight 旁路；不需要发光请使用 mode:'normal'）
+    if (isBio) {
       const sc = Number(opts.scale) || 1.0;
       const mLightOpts = {
         pos: [0, 0.38, 0],
@@ -7400,6 +7400,7 @@ float hkCanopyNoise(vec3 p) {
     const ownTime = (typeof clockUniform === 'undefined' || !clockUniform);
     const scaleUni = (typeof viewScale !== 'undefined' && viewScale) ? viewScale : { value: 4.5 };
     const opacityUni = { value: 0.0 };
+    const scatterUni = { value: 0.0 };
     const driftAmp = cfg.driftAmp;
     const pointMul = cfg.pointMul;
 
@@ -7408,6 +7409,7 @@ float hkCanopyNoise(vec3 p) {
         uTime: timeUni,
         uOpacity: opacityUni,
         uScale: scaleUni,
+        uScatter: scatterUni,
       },
       transparent: true,
       depthWrite: false,
@@ -7415,7 +7417,7 @@ float hkCanopyNoise(vec3 p) {
       vertexShader: `
         attribute vec3 aSeed;
         attribute float aBio;
-        uniform float uTime, uScale;
+        uniform float uTime, uScale, uScatter;
         varying float vPulse;
         varying float vBio;
         void main() {
@@ -7423,10 +7425,15 @@ float hkCanopyNoise(vec3 p) {
           p.x += ${driftAmp.toFixed(2)} * sin(uTime * 0.46 * aSeed.y + aSeed.x);
           p.y += ${(driftAmp * 0.76).toFixed(2)} * cos(uTime * 0.64 * aSeed.y + aSeed.x * 1.3);
           p.z += ${(driftAmp * 0.90).toFixed(2)} * sin(uTime * 0.40 * aSeed.y + aSeed.x * 2.1);
+          if (uScatter > 0.001) {
+            vec3 outDir = normalize(vec3(cos(aSeed.x * 3.1), 0.35 + 0.45 * sin(aSeed.x * 5.7), sin(aSeed.x * 3.1)));
+            p += outDir * uScatter * (0.95 + 0.55 * aSeed.z);
+          }
           vPulse = 0.28 + 0.72 * pow(0.5 + 0.5 * sin(uTime * 1.75 * aSeed.z + aSeed.x), 2.0);
+          vPulse = min(1.0, vPulse + uScatter * 0.45);
           vBio = aBio;
           gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
-          gl_PointSize = clamp(uScale * ${pointMul.toFixed(2)} * aSeed.z, 3.8, 22.0);
+          gl_PointSize = clamp(uScale * ${pointMul.toFixed(2)} * aSeed.z * (1.0 + uScatter * 0.25), 3.8, 24.0);
         }
       `,
       fragmentShader: `
@@ -7448,29 +7455,52 @@ float hkCanopyNoise(vec3 p) {
     pts.name = `${root.name}_particles`;
     pts.renderOrder = 8;
     pts.frustumCulled = false;
+    pts.userData.noBatch = true;
+    pts.userData.noMerge = true;
     root.add(pts);
     root.userData.hkGroundExempt = { reason: 'airborne_particles', note: '空中悬浮萤火虫粒子群' };
 
-    // Phase 1 全局光效引擎接入：移除静止贴地质心 PointLight，改由 HKLightingFX.registerEmitter('bio_firefly')
-    // 驱动领航萤火虫跟飞极微柔光 + 最小离地净空软化，彻底根治地面荧光绿死斑
-    const boundLights = [];
-    if (!opts.noLocalLight) {
-      const isCaveSpores = (variant === 'caveSpores');
-      // 挑选高度处于中上层的真实萤火虫粒子作为领航光源，避免贴地
-      let leadIdx = 0;
-      let bestY = -Infinity;
-      for (let i = 0; i < count; i++) {
-        const py = ffPos[i * 3 + 1];
-        if (py > bestY) { bestY = py; leadIdx = i; }
+    // 统一接入总览交互总线（严禁私自绑定 window pointerup/click）：点击惊散萤火虫并缓慢聚拢
+    let scatterVel = 0;
+    const triggerScatter = () => {
+      scatterUni.value = Math.min(1.0, Math.max(scatterUni.value, 0.95));
+      scatterVel = 0.28;
+      if (typeof window !== 'undefined' && typeof window.showToast === 'function') {
+        window.showToast('轻触萤火虫群：点点萤光受惊四散，随后又在夜风中缓缓聚拢。', 2600);
       }
-      const leadAnchor = count > 0
-        ? [ffPos[leadIdx * 3], ffPos[leadIdx * 3 + 1], ffPos[leadIdx * 3 + 2]]
-        : [0, Math.max(cfg.baseY, 1.15), 0];
-      const leadSeed = count > 0
-        ? [ffSeed[leadIdx * 3], ffSeed[leadIdx * 3 + 1], ffSeed[leadIdx * 3 + 2]]
-        : [(seed * 1.6180339) % (Math.PI * 2), 0.82, 0.90];
+      return true;
+    };
+    if (opts.interactive !== false) {
+      const hitR = Math.max(0.75, Math.min(1.65, Math.max(spread[0], spread[2]) * 0.42));
+      const hitSphere = new T.Mesh(
+        new T.SphereGeometry(hitR, 8, 6),
+        new T.MeshBasicMaterial({ transparent: true, opacity: 0.0, depthWrite: false })
+      );
+      hitSphere.name = `${root.name}_hitProxy`;
+      hitSphere.position.set(0, cfg.baseY, 0);
+      hitSphere.userData.allowTransparentRaycast = true;
+      hitSphere.userData.__hkHitProxy = true;
+      hitSphere.userData.noCollider = true;
+      hitSphere.userData.ignoreBounds = true;
+      hitSphere.userData.noBatch = true;
+      hitSphere.userData.noMerge = true;
+      root.add(hitSphere);
+      if (typeof window !== 'undefined' && window.HKOverviewInteract && typeof window.HKOverviewInteract.registerClickTarget === 'function') {
+        window.HKOverviewInteract.registerClickTarget(`firefly_${seed}_${variant}`, {
+          label: opts.label || '夏夜萤火虫群',
+          category: 'wildlife',
+          objects: [hitSphere],
+          onClick: triggerScatter,
+        });
+      }
+    }
 
-      // 计算该萤火虫群的基准地面高度（保证领航光源至少高出基准地面 floorClearance）
+    // Phase 1 全局光效引擎接入（架构强制：萤火虫群必带原生领航实光，禁止 noLocalLight 旁路）：
+    // 领航粒子按离地黄金高度带 [estFloorY + floorClearance, estFloorY + 1.25m] 优选并钳制，
+    // 既杜绝贴地绿斑（D3），又彻底根治以往挑最高粒子导致光源悬空 >2m 照不到草地与道具的衰减失效。
+    const boundLights = [];
+    {
+      const isCaveSpores = (variant === 'caveSpores');
       let minAnchorY = Infinity;
       for (let i = 0; i < count; i++) {
         if (ffPos[i * 3 + 1] < minAnchorY) minAnchorY = ffPos[i * 3 + 1];
@@ -7478,6 +7508,29 @@ float hkCanopyNoise(vec3 p) {
       const estFloorY = Number.isFinite(opts.floorY)
         ? Number(opts.floorY)
         : (Number.isFinite(minAnchorY) ? Math.min(0, minAnchorY - 0.25) : 0.0);
+      const floorClearance = isCaveSpores ? 0.85 : 0.58;
+      const targetLeadY = estFloorY + (isCaveSpores ? 1.05 : 0.92);
+      const maxLeadY = estFloorY + (isCaveSpores ? 1.35 : 1.25);
+
+      let leadIdx = 0;
+      let bestDist = Infinity;
+      for (let i = 0; i < count; i++) {
+        const py = ffPos[i * 3 + 1];
+        const d = Math.abs(py - targetLeadY);
+        if (d < bestDist) { bestDist = d; leadIdx = i; }
+      }
+      const clampedLeadY = count > 0
+        ? Math.min(maxLeadY, Math.max(estFloorY + floorClearance, ffPos[leadIdx * 3 + 1]))
+        : Math.min(maxLeadY, Math.max(estFloorY + floorClearance, cfg.baseY));
+      const leadAnchor = count > 0
+        ? [ffPos[leadIdx * 3], clampedLeadY, ffPos[leadIdx * 3 + 2]]
+        : [0, clampedLeadY, 0];
+      const leadSeed = count > 0
+        ? [ffSeed[leadIdx * 3], ffSeed[leadIdx * 3 + 1], ffSeed[leadIdx * 3 + 2]]
+        : [(seed * 1.6180339) % (Math.PI * 2), 0.82, 0.90];
+      const safeIntensityScale = opts.intensityScale != null
+        ? Math.max(0.85, Number(opts.intensityScale))
+        : 1.0;
 
       if (typeof window !== 'undefined' && window.HKLightingFX && typeof window.HKLightingFX.registerEmitter === 'function') {
         const lRef = window.HKLightingFX.registerEmitter(root, 'bio_firefly', {
@@ -7485,9 +7538,9 @@ float hkCanopyNoise(vec3 p) {
           leadSeed,
           driftAmp,
           floorY: estFloorY,
-          floorClearance: isCaveSpores ? 0.85 : 0.58,
+          floorClearance,
           seed,
-          intensityScale: opts.intensityScale != null ? Number(opts.intensityScale) : 1.0,
+          intensityScale: safeIntensityScale,
           color: opts.lightColor != null ? opts.lightColor : (isCaveSpores ? 0x64f0da : undefined),
           distance: opts.lightDistance != null ? Number(opts.lightDistance) : undefined,
           priority: opts.lightPriority != null ? Number(opts.lightPriority) : undefined,
@@ -7496,9 +7549,9 @@ float hkCanopyNoise(vec3 p) {
         if (lRef) boundLights.push(lRef);
       } else if (typeof HKP.attachTypedLocalLight === 'function') {
         const lRef = HKP.attachTypedLocalLight(root, 'firefly_swarm', {
-          pos: [leadAnchor[0], Math.max(leadAnchor[1], estFloorY + 1.15), leadAnchor[2]],
+          pos: [leadAnchor[0], clampedLeadY, leadAnchor[2]],
           seed,
-          intensityScale: opts.intensityScale != null ? Math.min(1.0, Number(opts.intensityScale)) : 1.0,
+          intensityScale: safeIntensityScale,
           color: opts.lightColor != null ? opts.lightColor : (isCaveSpores ? 0x64f0da : undefined),
           distance: opts.lightDistance != null ? Number(opts.lightDistance) : undefined,
           priority: opts.lightPriority != null ? Number(opts.lightPriority) : undefined,
@@ -7512,8 +7565,15 @@ float hkCanopyNoise(vec3 p) {
       || (HKP.LIGHT_PROFILES && HKP.LIGHT_PROFILES.firefly_swarm)
       || { rainDim: 0.28 };
     const rainDimVal = Number.isFinite(prof.rainDim) ? prof.rainDim : 0.28;
+    let lastFfT = 0;
     const stepFireflies = (tSec) => {
-      if (ownTime) timeUni.value = Number(tSec) || 0;
+      const nowT = Number(tSec) || 0;
+      const dt = Math.min(0.05, Math.max(0.008, lastFfT > 0 ? (nowT - lastFfT) : 0.016));
+      lastFfT = nowT;
+      if (ownTime) timeUni.value = nowT;
+      if (scatterUni.value > 0.001) {
+        scatterUni.value = Math.max(0, scatterUni.value - dt * (scatterVel || 0.30));
+      }
       const wx = (typeof window !== 'undefined') ? window.HKWeatherUniforms : null;
       const nMix = (wx && wx.uNightMix) ? (Number(wx.uNightMix.value) || 0) : 0;
       const wMode = (typeof window !== 'undefined' && window.WorldState && window.WorldState._weatherMode) || 'clear';
@@ -7533,6 +7593,7 @@ float hkCanopyNoise(vec3 p) {
 
     root.userData.colliders = [];
     root.userData.boundLights = boundLights;
+    root.userData.triggerScatter = triggerScatter;
     return HKP.finalizeProp(
       root,
       { particles: pts },
@@ -7542,10 +7603,410 @@ float hkCanopyNoise(vec3 p) {
     );
   }
 
+  // ==================== Class V 统一资产库：水下冷青蓝荧光水草丛（3D V脊带叶 + 卵石固着根 + 夜晚荧光微泡与水底透光） ====================
+  function buildBioWaterweed(parent, opts = {}) {
+    const seed = Number.isFinite(opts.seed) ? opts.seed : 781;
+    const variant = (opts.variant === 'fanFrond' || opts.variant === 'driftingCurtain') ? opts.variant : 'kelpRibbon';
+    const weathering = HKP.quantizeWeathering(opts.weathering != null ? opts.weathering : 0.35);
+    const sc = opts.scale != null ? Number(opts.scale) : 1.0;
+    const rn = HKP.makeRng(seed + 59);
+
+    const root = HKP.createPropRoot(parent, opts, opts.name || `荧光水草_${variant}`, 'foliage_erosion/bioWaterweed');
+    const holdfastG = group(root, 0, 0, 0, 'bw_holdfast');
+    const frondsG = group(root, 0, 0, 0, 'bw_fronds');
+    const sporesG = group(root, 0, 0, 0, 'bw_spores');
+
+    // 1) 水底卵石与暗泥固着基座（确保零悬空扎根河床）
+    const pebbleMat = HKP.makeWeatheredMat(0x3a4644, { seed: seed + 3, weathering: 0.72, style: 'stone', noSnow: true });
+    const siltMat = HKP.makeWeatheredMat(0x2d3a36, { seed: seed + 7, weathering: 0.75, style: 'soil', noSnow: true });
+    const siltPad = mesh(new T.CylinderGeometry(0.24 * sc, 0.34 * sc, 0.06 * sc, 10), siltMat, holdfastG, false, true);
+    siltPad.position.y = 0.025 * sc;
+    const pebbleCount = 5;
+    for (let i = 0; i < pebbleCount; i++) {
+      const a = (i / pebbleCount) * TAU + (rn() - 0.5) * 0.45;
+      const rr = (0.08 + rn() * 0.16) * sc;
+      const pb = ellipsoid(holdfastG, pebbleMat, Math.cos(a) * rr, 0.032 * sc, Math.sin(a) * rr,
+        (0.06 + rn() * 0.05) * sc, (0.032 + rn() * 0.022) * sc, (0.05 + rn() * 0.04) * sc, smoothStone);
+      pb.rotation.set((rn() - 0.5) * 0.3, rn() * TAU, (rn() - 0.5) * 0.3);
+    }
+
+    // 2) 多株 3D V脊波浪水草叶带（白天深青绿，夜晚叶脉与叶梢亮起冷青蓝自发光）
+    const bladeCount = opts.count != null ? Math.max(5, Math.min(20, Number(opts.count))) : (variant === 'driftingCurtain' ? 13 : (variant === 'fanFrond' ? 11 : 12));
+    const maxH = (opts.height != null ? Number(opts.height) : (variant === 'driftingCurtain' ? 1.18 : 0.92)) * sc;
+    const cRoot = new T.Color(0x164640);
+    const cMid = new T.Color(0x237e76);
+    const cTip = new T.Color(0x46fff0);
+    const bPos = [], bCol = [], bIdx = [];
+
+    const pushRibbonBlade = (ox, oz, yaw, len, halfW, leanDist, waveFreq, waveAmp, phase) => {
+      const segs = 10;
+      const baseV = bPos.length / 3;
+      const cy = Math.cos(yaw), sy = Math.sin(yaw);
+      const rx = -sy, rz = cy; // 叶宽横轴
+      for (let s = 0; s <= segs; s++) {
+        const t = s / segs;
+        const y = 0.03 * sc + t * len;
+        const sway = Math.sin(t * Math.PI * waveFreq + phase) * waveAmp * t * sc;
+        const drift = leanDist * Math.pow(t, 1.45) * sc;
+        const cx = ox + cy * drift + rx * sway;
+        const cz = oz + sy * drift + rz * sway;
+        // 叶宽随高度先微展后尖削
+        const w = halfW * sc * Math.sin(Math.pow(t, 0.65) * Math.PI * 0.92 + 0.14) * (1.0 - 0.25 * t);
+        const ridge = 0.012 * sc * (1.0 - t * 0.65); // 中心 V 脊立体折痕
+        const col = t < 0.45
+          ? cRoot.clone().lerp(cMid, t / 0.45)
+          : cMid.clone().lerp(cTip, (t - 0.45) / 0.55);
+        const colMid = col.clone().lerp(cTip, 0.25 + 0.35 * t);
+
+        // 左缘、中脊、右缘 3 顶点
+        bPos.push(cx - rx * w, y, cz - rz * w);
+        bCol.push(col.r, col.g, col.b);
+        bPos.push(cx + cy * ridge, y, cz + sy * ridge);
+        bCol.push(colMid.r, colMid.g, colMid.b);
+        bPos.push(cx + rx * w, y, cz + rz * w);
+        bCol.push(col.r, col.g, col.b);
+      }
+      for (let s = 0; s < segs; s++) {
+        const r0 = baseV + s * 3;
+        const r1 = baseV + (s + 1) * 3;
+        bIdx.push(r0, r0 + 1, r1, r0 + 1, r1 + 1, r1);
+        bIdx.push(r0 + 1, r0 + 2, r1 + 1, r0 + 2, r1 + 2, r1 + 1);
+      }
+    };
+
+    for (let i = 0; i < bladeCount; i++) {
+      const ang = (i / bladeCount) * TAU + (rn() - 0.5) * 0.45;
+      const rr = (0.02 + rn() * 0.18) * sc;
+      const ox = Math.cos(ang) * rr;
+      const oz = Math.sin(ang) * rr;
+      const len = maxH * (0.58 + rn() * 0.46);
+      const halfW = (variant === 'kelpRibbon' ? 0.042 : (variant === 'driftingCurtain' ? 0.036 : 0.026)) * (0.85 + rn() * 0.35);
+      const lean = variant === 'driftingCurtain' ? (0.42 + rn() * 0.26) : (0.14 + rn() * 0.16);
+      const yaw = variant === 'driftingCurtain' ? ((rn() - 0.5) * 0.55) : ang;
+      pushRibbonBlade(ox, oz, yaw, len, halfW, lean, 1.35 + rn() * 0.8, 0.065 + rn() * 0.04, rn() * TAU);
+
+      // fanFrond 羽状分枝：沿主茎两侧补小侧叶
+      if (variant === 'fanFrond') {
+        for (let k = 0; k < 2; k++) {
+          const subYaw = yaw + (k === 0 ? 0.65 : -0.65);
+          pushRibbonBlade(ox, oz, subYaw, len * (0.55 + k * 0.18), halfW * 0.72, lean * 1.15, 1.6, 0.045, rn() * TAU);
+        }
+      }
+    }
+
+    const bladeGeo = new T.BufferGeometry();
+    bladeGeo.setAttribute('position', new T.Float32BufferAttribute(bPos, 3));
+    bladeGeo.setAttribute('color', new T.Float32BufferAttribute(bCol, 3));
+    bladeGeo.setIndex(bIdx);
+    bladeGeo.computeVertexNormals();
+    const bladeMat = new T.MeshStandardMaterial({
+      vertexColors: true,
+      emissive: new T.Color(0x32f5e8),
+      emissiveIntensity: 0.12,
+      roughness: 0.52,
+      metalness: 0.04,
+      side: T.DoubleSide,
+      toneMapped: false,
+    });
+    const bladeMesh = new T.Mesh(bladeGeo, bladeMat);
+    bladeMesh.castShadow = false;
+    bladeMesh.receiveShadow = true;
+    bladeMesh.userData.noBatch = true;
+    bladeMesh.userData.noMerge = true;
+    frondsG.add(bladeMesh);
+
+    // 3) 水下发光微泡/孢子珠 + 柔和向上冷青水底光晕（全实例 100% 一致发光，零分槽割裂）
+    const bubbleMat = new T.MeshBasicMaterial({ color: 0x7afff6, transparent: true, opacity: 0.78, toneMapped: false });
+    const bubbles = [];
+    const bGeo = new T.SphereGeometry(0.015 * sc, 6, 5);
+    for (let bi = 0; bi < 8; bi++) {
+      const bm = new T.Mesh(bGeo, bubbleMat);
+      const bx = (rn() - 0.5) * 0.42 * sc;
+      const bz = (rn() - 0.5) * 0.42 * sc;
+      const by0 = (0.14 + rn() * 0.78) * maxH;
+      bm.position.set(bx, by0, bz);
+      bm.userData.noBatch = true;
+      bm.userData.noMerge = true;
+      bm.userData.noCollider = true;
+      bm.userData.ignoreBounds = true;
+      sporesG.add(bm);
+      bubbles.push({ m: bm, bx, bz, ph: rn() * TAU, spd: 0.16 + rn() * 0.14, hMax: maxH * 1.15 });
+    }
+
+    let haloMat = null;
+    let bedGlowMat = null;
+    if (typeof document !== 'undefined') {
+      if (!window.__hkBioHaloTex) {
+        const hc = document.createElement('canvas'); hc.width = 96; hc.height = 96;
+        const hctx = hc.getContext('2d');
+        const hg = hctx.createRadialGradient(48, 48, 3, 48, 48, 46);
+        hg.addColorStop(0.0, 'rgba(255,255,255,0.92)');
+        hg.addColorStop(0.38, 'rgba(130,255,244,0.44)');
+        hg.addColorStop(1.0, 'rgba(60,240,232,0.0)');
+        hctx.fillStyle = hg; hctx.fillRect(0, 0, 96, 96);
+        const ht = new T.CanvasTexture(hc); ht.colorSpace = T.SRGBColorSpace;
+        window.__hkBioHaloTex = ht;
+      }
+      haloMat = new T.SpriteMaterial({
+        map: window.__hkBioHaloTex,
+        color: 0x42fff2,
+        transparent: true,
+        opacity: 0.45,
+        blending: T.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+      });
+      const haloSp = new T.Sprite(haloMat);
+      haloSp.position.set(0, maxH * 0.55, 0);
+      haloSp.scale.set(1.55 * sc, 1.05 * sc, 1);
+      haloSp.renderOrder = 6;
+      haloSp.userData.noCollider = true;
+      haloSp.userData.ignoreBounds = true;
+      haloSp.userData.noBatch = true;
+      haloSp.userData.noMerge = true;
+      sporesG.add(haloSp);
+
+      bedGlowMat = new T.MeshBasicMaterial({
+        map: window.__hkBioHaloTex,
+        color: 0x38f6e8,
+        transparent: true,
+        opacity: 0.36,
+        blending: T.AdditiveBlending,
+        depthWrite: false,
+        side: T.DoubleSide,
+        toneMapped: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      });
+      const bedDisc = new T.Mesh(new T.CircleGeometry(1.18 * sc, 20), bedGlowMat);
+      bedDisc.rotation.x = -Math.PI * 0.5;
+      bedDisc.position.set(0, 0.045, 0);
+      bedDisc.renderOrder = 5;
+      bedDisc.userData.noCollider = true;
+      bedDisc.userData.ignoreBounds = true;
+      bedDisc.userData.noBatch = true;
+      bedDisc.userData.noMerge = true;
+      sporesG.add(bedDisc);
+    }
+
+    // 水流摇曳 + 昼夜荧光呼吸动画
+    let bwPh = (seed * 0.91) % TAU;
+    root.userData.update = (dt) => {
+      const stepDt = Math.min(0.05, Math.max(0.001, dt || 0.016));
+      bwPh += stepDt * 1.35;
+      frondsG.rotation.z = Math.sin(bwPh * 0.85) * 0.065;
+      frondsG.rotation.x = Math.cos(bwPh * 0.62) * 0.045;
+
+      const wx = (typeof window !== 'undefined') ? window.HKWeatherUniforms : null;
+      const uNight = (wx && wx.uNightMix) ? (Number(wx.uNightMix.value) || 0) : 0;
+      const isStudio = (typeof window !== 'undefined') && !!(window.__HK_STUDIO_MODE || window.__hkStudio);
+      const nMix = isStudio ? 0.90 : Math.max(0, Math.min(1, (uNight - 0.10) / 0.45));
+      const pulse = 0.84 + 0.16 * Math.sin(bwPh * 1.1);
+
+      bladeMat.emissiveIntensity = (0.04 + 1.55 * nMix) * pulse;
+      bubbleMat.opacity = (0.12 + 0.78 * nMix) * pulse;
+      if (haloMat) haloMat.opacity = (0.03 + 0.62 * nMix) * pulse;
+      if (bedGlowMat) bedGlowMat.opacity = (0.02 + 0.48 * nMix) * pulse;
+
+      for (let i = 0; i < bubbles.length; i++) {
+        const b = bubbles[i];
+        let ny = b.m.position.y + stepDt * b.spd;
+        if (ny > b.hMax) ny = 0.08 * sc;
+        b.m.position.set(b.bx + Math.sin(bwPh * 1.4 + b.ph) * 0.04 * sc, ny, b.bz + Math.cos(bwPh * 1.1 + b.ph) * 0.04 * sc);
+      }
+    };
+
+    root.userData.hkGroundExempt = { reason: 'underwater_riverbed', note: '水下荧光水草丛' };
+    root.userData.colliders = [
+      HKP.colliderCylinder('waterweed_trigger', [0, 0, 0], [0, maxH * 0.75, 0], 0.34 * sc, { kind: 'trigger' }),
+    ];
+    return HKP.finalizeProp(root, { holdfast: holdfastG, fronds: frondsG, spores: sporesG }, 'foliage_erosion/bioWaterweed', seed, weathering);
+  }
+
+  // ==================== Class W 统一资产库：水面夜光睡莲（3D 杯状叶脉浮叶 + 3层重瓣立体莲花 + 荧光花蕊与水面柔光） ====================
+  function buildBioWaterLily(parent, opts = {}) {
+    const seed = Number.isFinite(opts.seed) ? opts.seed : 793;
+    const variant = opts.variant === 'amberDew' ? 'amberDew' : 'moonLotus';
+    const isAmber = variant === 'amberDew';
+    const weathering = HKP.quantizeWeathering(opts.weathering != null ? opts.weathering : 0.25);
+    const sc = opts.scale != null ? Number(opts.scale) : 1.0;
+    const rn = HKP.makeRng(seed + 83);
+
+    const root = HKP.createPropRoot(parent, opts, opts.name || `夜光睡莲_${variant}`, 'foliage_erosion/bioWaterLily');
+    const padsG = group(root, 0, 0, 0, 'bwl_pads');
+    const blossomG = group(root, 0, 0, 0, 'bwl_blossom');
+    const stemsG = group(root, 0, 0, 0, 'bwl_stems');
+
+    const padCount = opts.count != null ? Math.max(2, Math.min(7, Number(opts.count))) : 4;
+    const baseR = (opts.padRadius != null ? Number(opts.padRadius) : 0.19) * sc;
+    const padAcc = { pos: [], col: [], idx: [] };
+    const stemAcc = { pos: [], norm: [], uv: [], sway: [], idx: [] };
+    const stemMat = HKP.makeWeatheredMat(0x2e5236, { seed: seed + 11, weathering, style: 'wood', noSnow: true });
+    const cCenter = new T.Color(0x285c44);
+    const cMid = new T.Color(0x3a7a54);
+    const cRim = new T.Color(isAmber ? 0x6ea660 : 0x56a68c);
+
+    const pushPad = (cx, cy, cz, rad, notchAng) => {
+      const segU = 22, segR = 3;
+      const span = TAU - 0.44;
+      const startA = notchAng + (TAU - span) * 0.5;
+      const baseIdx = padAcc.pos.length / 3;
+      padAcc.pos.push(cx, cy - 0.004, cz);
+      padAcc.col.push(cCenter.r, cCenter.g, cCenter.b);
+      for (let r = 1; r <= segR; r++) {
+        const frac = r / segR;
+        for (let s = 0; s <= segU; s++) {
+          const u = s / segU;
+          const a = startA + u * span;
+          const vein = Math.sin(u * Math.PI * 12) * 0.0028 * frac * sc;
+          const curl = (r === segR ? 0.012 : frac * 0.005) * sc;
+          const rr = rad * frac;
+          padAcc.pos.push(cx + Math.cos(a) * rr, cy + curl + vein, cz + Math.sin(a) * rr * 0.94);
+          const col = cCenter.clone().lerp(cMid, Math.min(1, frac * 1.15)).lerp(cRim, Math.max(0, (frac - 0.55) * 2.2));
+          padAcc.col.push(col.r, col.g, col.b);
+        }
+      }
+      const stride = segU + 1;
+      for (let s = 0; s < segU; s++) padAcc.idx.push(baseIdx, baseIdx + 1 + s + 1, baseIdx + 1 + s);
+      for (let r = 0; r < segR - 1; r++) {
+        const row0 = baseIdx + 1 + r * stride;
+        const row1 = baseIdx + 1 + (r + 1) * stride;
+        for (let s = 0; s < segU; s++) {
+          padAcc.idx.push(row0 + s, row0 + s + 1, row1 + s, row0 + s + 1, row1 + s + 1, row1 + s);
+        }
+      }
+    };
+
+    const petalMat = new T.MeshStandardMaterial({
+      color: isAmber ? 0xf7e6c4 : 0xdbf8f6,
+      emissive: new T.Color(isAmber ? 0xffc660 : 0x54fff2),
+      emissiveIntensity: 0.15,
+      roughness: 0.36,
+      side: T.DoubleSide,
+      toneMapped: false,
+    });
+    const stamenMat = new T.MeshBasicMaterial({ color: isAmber ? 0xffe484 : 0x98fff8, toneMapped: false });
+
+    const addGlowingLotus = (cx, cy, cz, fRad) => {
+      const pPos = [], pIdx = [];
+      const rings = [
+        { n: 8, len: fRad * 1.05, w: fRad * 0.44, tilt: 0.36, yOff: 0.008 },
+        { n: 7, len: fRad * 0.86, w: fRad * 0.38, tilt: 0.72, yOff: 0.015 },
+        { n: 6, len: fRad * 0.64, w: fRad * 0.30, tilt: 1.08, yOff: 0.022 },
+      ];
+      const rot0 = rn() * TAU;
+      for (const rg of rings) {
+        for (let k = 0; k < rg.n; k++) {
+          const a = rot0 + (k / rg.n) * TAU + rg.n * 0.21;
+          const ca = Math.cos(a), sa = Math.sin(a);
+          const rx = -sa * rg.w * 0.5, rz = ca * rg.w * 0.5;
+          const pBase = pPos.length / 3;
+          const midR = rg.len * 0.54, midY = rg.yOff + Math.sin(rg.tilt) * rg.len * 0.48;
+          const tipR = rg.len * Math.cos(rg.tilt * 0.52), tipY = rg.yOff + Math.sin(rg.tilt) * rg.len;
+          pPos.push(cx, cy + rg.yOff, cz);
+          pPos.push(cx + ca * midR + rx, cy + midY, cz + sa * midR + rz);
+          pPos.push(cx + ca * tipR, cy + tipY, cz + sa * tipR);
+          pPos.push(cx + ca * midR - rx, cy + midY, cz + sa * midR - rz);
+          pIdx.push(pBase, pBase + 1, pBase + 2, pBase, pBase + 2, pBase + 3);
+        }
+      }
+      const pGeo = new T.BufferGeometry();
+      pGeo.setAttribute('position', new T.Float32BufferAttribute(pPos, 3));
+      pGeo.setIndex(pIdx);
+      pGeo.computeVertexNormals();
+      const pm = new T.Mesh(pGeo, petalMat);
+      pm.userData.noBatch = true;
+      pm.userData.noMerge = true;
+      blossomG.add(pm);
+
+      const core = mesh(new T.SphereGeometry(fRad * 0.24, 10, 8), stamenMat, blossomG, false, false);
+      core.position.set(cx, cy + 0.028 * sc, cz);
+      core.scale.set(1, 0.78, 1);
+      core.userData.noBatch = true;
+      core.userData.noMerge = true;
+    };
+
+    for (let p = 0; p < padCount; p++) {
+      const ang = (p / Math.max(1, padCount)) * TAU + (rn() - 0.5) * 0.50;
+      const dist = p === 0 ? 0 : baseR * (1.28 + rn() * 0.65);
+      const px = Math.cos(ang) * dist;
+      const pz = Math.sin(ang) * dist;
+      const py = 0.008 + p * 0.0025;
+      const r = baseR * (p === 0 ? 1.0 : (0.68 + rn() * 0.28));
+      pushPad(px, py, pz, r, rn() * TAU);
+      const sCrv = new T.CatmullRomCurve3([
+        V(px, py - 0.005, pz),
+        V(px * 0.80, -0.14 * sc, pz * 0.80),
+        V(px * 0.55, -0.34 * sc, pz * 0.55),
+      ]);
+      _pushTaperedTube(stemAcc, sCrv, 6, 4, () => 0.007 * sc, () => 0, 1.0, false);
+      if (p === 0 || (p === 2 && padCount >= 4)) {
+        addGlowingLotus(px + (rn() - 0.5) * r * 0.16, py + 0.006, pz + (rn() - 0.5) * r * 0.16, r * 0.52);
+      }
+    }
+
+    if (padAcc.pos.length) {
+      const g = new T.BufferGeometry();
+      g.setAttribute('position', new T.Float32BufferAttribute(padAcc.pos, 3));
+      g.setAttribute('color', new T.Float32BufferAttribute(padAcc.col, 3));
+      g.setIndex(padAcc.idx);
+      g.computeVertexNormals();
+      const padMat = HKP.makeToonMat({ vertexColors: true, gradientMap: toonRamp, side: T.DoubleSide, noSnow: true });
+      const pm = new T.Mesh(g, padMat);
+      pm.receiveShadow = true;
+      padsG.add(pm);
+    }
+    _buildTubeAccMesh(stemAcc, stemMat, stemsG, false);
+
+    // 水面发光柔光环（AdditiveBlending，零分槽割裂）
+    let waterGlowMat = null;
+    if (typeof document !== 'undefined' && window.__hkBioHaloTex) {
+      waterGlowMat = new T.MeshBasicMaterial({
+        map: window.__hkBioHaloTex,
+        color: isAmber ? 0xffcf6e : 0x52fff4,
+        transparent: true,
+        opacity: 0.42,
+        blending: T.AdditiveBlending,
+        depthWrite: false,
+        side: T.DoubleSide,
+        toneMapped: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      });
+      const disc = new T.Mesh(new T.CircleGeometry(baseR * 2.55, 20), waterGlowMat);
+      disc.rotation.x = -Math.PI * 0.5;
+      disc.position.set(0, 0.016, 0);
+      disc.renderOrder = 6;
+      disc.userData.noCollider = true;
+      disc.userData.ignoreBounds = true;
+      disc.userData.noBatch = true;
+      disc.userData.noMerge = true;
+      blossomG.add(disc);
+    }
+
+    let wlPh = (seed * 1.17) % TAU;
+    root.userData.update = (dt) => {
+      wlPh += Math.min(0.05, Math.max(0.001, dt || 0.016)) * 1.25;
+      const wx = (typeof window !== 'undefined') ? window.HKWeatherUniforms : null;
+      const uNight = (wx && wx.uNightMix) ? (Number(wx.uNightMix.value) || 0) : 0;
+      const isStudio = (typeof window !== 'undefined') && !!(window.__HK_STUDIO_MODE || window.__hkStudio);
+      const nMix = isStudio ? 0.90 : Math.max(0, Math.min(1, (uNight - 0.12) / 0.45));
+      const pulse = 0.86 + 0.14 * Math.sin(wlPh);
+      petalMat.emissiveIntensity = (0.04 + 1.45 * nMix) * pulse;
+      if (waterGlowMat) waterGlowMat.opacity = (0.02 + 0.52 * nMix) * pulse;
+    };
+
+    root.userData.hkGroundExempt = { reason: 'water_surface_mounted', note: '浮水夜光睡莲簇' };
+    root.userData.colliders = [HKP.colliderCylinder('biolily_trigger', [0, -0.02, 0], [0, 0.10, 0], baseR * 2.2, { kind: 'trigger' })];
+    return HKP.finalizeProp(root, { pads: padsG, blossom: blossomG, stems: stemsG }, 'foliage_erosion/bioWaterLily', seed, weathering);
+  }
+
   HKP.registerPack({
     id: 'foliage_erosion',
     label: '废土生态侵蚀包',
-    description: '光坂町默认常驻画风基因：攀墙/悬垂藤蔓（含花簇垂藤）、地表草蕨野花灌木、荧光菌菇群、夏夜萤火虫群、英雄树种、水岸自然小件（含睡莲叶簇）与自然岩石',
+    description: '光坂町默认常驻画风基因：攀墙/悬垂藤蔓（含花簇垂藤）、地表草蕨野花灌木、荧光菌菇群、荧光水草、夜光睡莲、夏夜萤火虫群、英雄树种、水岸自然小件与自然岩石',
     defaultEnabled: true,
     items: [
       {
@@ -7567,10 +8028,22 @@ float hkCanopyNoise(vec3 p) {
         usageNote: '支持 mode: bio（洞穴/桥底/阴湿墙角荧光态·自动绑定 LIGHT_PROFILES.bio_mushroom 实光与飘浮孢子）与 mode: normal（户外普通野生菌·无荧光·完整积雪 v2.0 联动）。',
       },
       {
-        id: 'fireflySwarm', fnName: 'buildFireflySwarm', label: '夏夜萤火虫群（含配套微光）',
+        id: 'bioWaterweed', fnName: 'buildBioWaterweed', label: '水下冷青蓝荧光水草丛',
+        variants: ['kelpRibbon', 'fanFrond', 'driftingCurtain'], approxSize: [0.76, 1.05, 0.76],
+        parts: ['holdfast', 'fronds', 'spores'], mountType: 'ground',
+        usageNote: '卵石固着根基 + 多株 3D V脊波浪水草叶带 + 水流摇曳 + 夜晚冷青蓝荧光叶脉与上升微泡/水底透光盘，全实例一致性零分槽割裂。',
+      },
+      {
+        id: 'bioWaterLily', fnName: 'buildBioWaterLily', label: '水面夜光睡莲簇',
+        variants: ['moonLotus', 'amberDew'], approxSize: [0.84, 0.16, 0.84],
+        parts: ['pads', 'blossom', 'stems'], mountType: 'water',
+        usageNote: '3D 杯状叶脉浮叶 + 水下弯曲叶柄 + 三层重瓣立体莲花 + 夜晚荧光花蕊与水面柔光晕。',
+      },
+      {
+        id: 'fireflySwarm', fnName: 'buildFireflySwarm', label: '夏夜萤火虫群（含配套微光与点击惊散交互）',
         variants: ['meadow', 'canopy', 'ruinCorner', 'caveSpores'], approxSize: [1.8, 1.4, 1.8],
         parts: ['particles'], mountType: 'ground',
-        usageNote: '统一夏夜萤火虫与荧光孢子资产：GPU 缓漂闪烁粒子 + 自动绑定 LIGHT_PROFILES.firefly_swarm 暖黄绿漂移实光，随 uNightMix 与雨雪天气全局联动。',
+        usageNote: '统一夏夜萤火虫与荧光孢子资产：GPU 缓漂闪烁粒子 + 自动绑定 LIGHT_PROFILES.firefly_swarm 暖黄绿漂移实光，接入 HKOverviewInteract 点击惊散与缓慢聚拢。',
       },
       {
         id: 'heroTrees', fnName: 'buildHeroTrees', label: '英雄树种（古银杏 / 苍松 / 枯死老树 / 老樱树 / 红枫）',
@@ -7592,5 +8065,5 @@ float hkCanopyNoise(vec3 p) {
         usageNote: '多球体 sphere 精确贴合碰撞簇，支持 climbable（可踩踏眺望）与 solid（实心阻挡）两种物理语义。',
       },
     ],
-  }, { buildWallVinesAndIvy, buildGroundFlora, buildBioMushrooms, buildFireflySwarm, buildHeroTrees, buildRiverbankProps, buildLandscapeRocks });
+  }, { buildWallVinesAndIvy, buildGroundFlora, buildBioMushrooms, buildBioWaterweed, buildBioWaterLily, buildFireflySwarm, buildHeroTrees, buildRiverbankProps, buildLandscapeRocks });
 })();

@@ -1537,5 +1537,114 @@
     { id: 'zone07_class_ewall_s',   x0: 34.08, x1: 34.34, y0: 0.05, y1: 2.04, z0: 18.40, z1: 19.32 },
   ];
   for (let bi = 0; bi < ZONE07_SHELL_BOXES.length; bi++) zone07RegisterShellBox(ZONE07_SHELL_BOXES[bi]);
+
+  // ---------------------------------------------------------------------------
+  // 7) 07 区废土世界观纯自然夜景光影（零电力：银杏树冠月光光锥 + 校舍屋顶破洞体积月光
+  //    + 大银杏/兔笼草坪原生实光萤火虫群 ×2 + 室内定向防漏光荧光菌菇 ×2 + 室外原生实光荧光菌菇 ×2）
+  //    总实光占 6/16 槽位（4 PointLight + 2 inward_spotlight），全部由资产库原生驱动，零 noLocalLight 旁路。
+  // ---------------------------------------------------------------------------
+  (function buildZone07NightLighting() {
+    // 7A. 大银杏树冠丝绸月光光锥（零 raymarch 开销，自带 uSceneDepth 软深度裁切，晴夜自动转 #9ec8ff 银蓝月光）
+    if (window.HKLightingFX && typeof window.HKLightingFX.addCanopyShafts === 'function') {
+      window.HKLightingFX.addCanopyShafts({
+        id: 'zone07_ginkgo_canopy',
+        parent: eastDynamic,
+        nightAtten: 0.72,
+        maxSwingDeg: 12,
+        shafts: [
+          { top: [22.10, 4.75, 2.95], low: [23.35, 0.10, 4.15], r: [0.24, 0.82], power: 0.34 },
+          { top: [23.15, 4.95, 3.55], low: [24.40, 0.10, 4.85], r: [0.22, 0.74], power: 0.30 },
+          { top: [22.35, 4.45, 4.20], low: [23.45, 0.10, 5.55], r: [0.20, 0.66], power: 0.26 },
+        ],
+      });
+    }
+
+    // 7B. L 型校舍南翼屋顶破洞 #2 真实阴影体积月光盒（roofClip 严格低于铁皮屋顶下表面 0.02m，零溢光）
+    if (window.HKLightingFX && typeof window.HKLightingFX.addVolumetricZone === 'function') {
+      window.HKLightingFX.addVolumetricZone({
+        id: 'zone07_school_roof_hole',
+        parent: eastDynamic,
+        bounds: { min: [25.60, 0.35, 16.35], max: [28.75, 4.56, 19.25] },
+        roofClip: { ridgeZ: 19.30, ridgeY: 4.56, slope: 0.493 },
+        shape: 'softbox',
+        crepuscular: 1.0,
+        bottomFade: 0.36,
+        density: 0.84,
+        striation: 0.54,
+        heightFalloff: 0.26,
+        power: 0.70,
+        dayScale: 0.56,
+        nightScale: 1.18,
+        angleWindow: { minElevDeg: 20, maxElevDeg: 70 },
+      });
+    }
+
+    // 7C. 主焦点暖黄绿萤火虫群 ×2（沿用资产库黄金高度带原生领航实光，自然照亮银杏树干、草坪、钟楼与兔笼周边）
+    const ginkgoFireflyAnchors = [
+      [21.65, 0.92, 2.55, 0.04], [22.25, 1.35, 2.25, 0.08], [23.35, 1.15, 2.45, 0.02],
+      [24.15, 0.98, 2.95, 0.10], [21.85, 1.55, 3.65, 0.06], [23.85, 1.45, 3.80, 0.04],
+      [24.55, 1.05, 4.25, 0.12], [22.55, 0.96, 4.55, 0.05], [23.25, 1.38, 4.90, 0.08],
+      [21.95, 0.88, 5.05, 0.03], [24.20, 1.22, 5.30, 0.09], [22.95, 1.62, 3.15, 0.05],
+      [23.55, 0.95, 3.35, 0.06], [22.05, 1.25, 4.15, 0.10], [24.40, 1.42, 3.45, 0.04],
+      [22.80, 1.10, 5.45, 0.07],
+    ];
+    zone07Adopt(eastDynamic, HKProps.buildFireflySwarm(eastDynamic, {
+      variant: 'meadow',
+      anchors: ginkgoFireflyAnchors,
+      floorY: 0.088,
+      lightPriority: 2,
+      seed: 761,
+      name: '大银杏树下夏夜萤火虫群',
+    }));
+
+    const hutchLawnFireflyAnchors = [
+      [22.55, 0.92, 7.10, 0.05], [23.35, 1.18, 7.35, 0.08], [24.25, 1.02, 7.60, 0.03],
+      [22.75, 1.35, 8.15, 0.10], [23.65, 0.96, 8.45, 0.04], [24.65, 1.28, 8.40, 0.08],
+      [22.95, 1.08, 9.15, 0.06], [24.10, 1.42, 9.35, 0.12], [25.05, 1.05, 9.65, 0.05],
+      [23.55, 0.90, 9.80, 0.07], [24.85, 1.32, 10.25, 0.09], [23.20, 1.52, 7.90, 0.04],
+    ];
+    zone07Adopt(eastDynamic, HKProps.buildFireflySwarm(eastDynamic, {
+      variant: 'meadow',
+      anchors: hutchLawnFireflyAnchors,
+      floorY: 0.088,
+      lightPriority: 2,
+      seed: 762,
+      name: '兔笼草坪夏夜萤火虫群',
+    }));
+
+    // 7D. 室内暗角定向幽青荧光菌菇 ×2（自动升级为 inward_spotlight，外墙背面 0 漏光）
+    const z7WestWingBounds = { minX: 21.02, maxX: 25.18, minZ: 9.92, maxZ: 22.28 };
+    const z7EastWingBounds = { minX: 25.30, maxX: 34.08, minZ: 16.32, maxZ: 22.28 };
+    zone07Adopt(eastScene, HKProps.buildBioMushrooms(eastScene, {
+      mode: 'bio', variant: 'cluster',
+      x: 21.22, y: 0.35, z: 14.35, ry: 0.45, scale: 0.64,
+      distance: 4.0, maxIntensity: 1.65,
+      inwardDir: [0.92, -0.34, 0.15],
+      wallSafeBounds: z7WestWingBounds,
+      seed: 763, weathering: 0.64, name: '西翼走廊阴湿墙角荧光菌菇',
+    }));
+    zone07Adopt(eastScene, HKProps.buildBioMushrooms(eastScene, {
+      mode: 'bio', variant: 'cluster',
+      x: 33.80, y: 0.35, z: 21.92, ry: -2.35, scale: 0.68,
+      distance: 4.0, maxIntensity: 1.60,
+      inwardDir: [-0.78, -0.34, -0.52],
+      wallSafeBounds: z7EastWingBounds,
+      seed: 764, weathering: 0.66, name: '东翼塌方教室墙角荧光菌菇',
+    }));
+
+    // 7E. 室外湿润阴影荧光菌菇 ×2（资产库原生 3D 荧光实光 + 贴地反光盘，真实照亮银杏树根草地与洗手池基座）
+    zone07Adopt(eastScene, HKProps.buildBioMushrooms(eastScene, {
+      mode: 'bio', variant: 'bellLantern',
+      x: 21.72, y: 0.088, z: 3.12, ry: 0.60, scale: 0.60,
+      distance: 4.2, maxIntensity: 2.20,
+      seed: 765, weathering: 0.68, name: '大银杏树根阴湿荧光菌菇',
+    }));
+    zone07Adopt(eastScene, HKProps.buildBioMushrooms(eastScene, {
+      mode: 'bio', variant: 'cluster',
+      x: 21.18, y: 0.088, z: 0.68, ry: 0.95, scale: 0.56,
+      distance: 4.2, maxIntensity: 2.20,
+      seed: 766, weathering: 0.70, name: '洗手池南侧阴湿墙根荧光菌菇',
+    }));
+  })();
 })();
 })();
