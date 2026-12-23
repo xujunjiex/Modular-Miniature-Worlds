@@ -4600,6 +4600,7 @@ const globalWeatherUniforms = {
   uSnowCover:    snowCoverUniform,
   uStudioSnow:   snowCoverUniform,
   uNightMix:     globalNightK,
+  uLowQuality:   { value: 0.0 },
 };
 window.HKWeatherUniforms = globalWeatherUniforms;
 const HK_SNOW_SOLID_PARAMS   = { value: new T.Vector3(0.24, 0.96, 0.20) };
@@ -4725,6 +4726,15 @@ float waterLace(vec2 p, float time) {
   float b = sin(p.y * 4.1 + sin(p.x * 1.49 - time * .49) * 2.4);
   return pow(clamp((a + b) * .5, 0.0, 1.0), 11.0);
 }
+// [Batch 3] Low-quality path: skip the expensive 3D value-noise lattice (8 grainHash taps)
+// and fall back to two cheap hashes so UHD iGPU can keep its fill-rate budget.
+float hkPaintNoise(vec3 p) {
+  if (uLowQuality > 0.5) {
+    vec3 q = floor(p);
+    return grainHash(q + 0.5) * 0.55 + grainHash(q * 1.37 + 7.3) * 0.45;
+  }
+  return paintNoise(p);
+}
 `;
 
 // 方向光保留 6 阶 toonRamp 三渲二色阶；局部 PointLight/SpotLight 改用平滑连续漫反射，彻底消除平地同心圆光斑
@@ -4777,6 +4787,7 @@ function toon(color, options = {}) {
     program.uniforms.uSnowCover = snowCoverUniform;
     program.uniforms.uWetness = wetnessUniform;
     program.uniforms.uNightMix = globalNightK;
+    program.uniforms.uLowQuality = globalWeatherUniforms.uLowQuality;
     program.uniforms.uRainLevel = globalWeatherUniforms.uRainLevel;
     program.uniforms.uPaintMode = { value: paintModeVal };
     program.uniforms.uWindAmp = { value: windAmpVal };
@@ -4809,8 +4820,8 @@ function toon(color, options = {}) {
     const unifiedTreatment = `
       if (uPaintMode > 0.5 && uPaintMode < 6.5) {
         vec3 pScale = uPaintMode > 5.5 ? vec3(7.5,.65,7.5) : (uPaintMode > 4.5 ? vec3(7.2,2.4,7.2) : vec3(1.7,2.05,1.7));
-        float paintPatch = paintNoise(vSite * pScale);
-        float stain = paintNoise(vSite * vec3(4.25,.87,4.25) + 3.7);
+        float paintPatch = hkPaintNoise(vSite * pScale);
+        float stain = hkPaintNoise(vSite * vec3(4.25,.87,4.25) + 3.7);
         float flecks = grainHash(floor(vSite * 99.0));
         float broad = smoothstep(.50, .72, paintPatch);
         if (uPaintMode < 1.5) {
@@ -4820,7 +4831,7 @@ function toon(color, options = {}) {
         } else if (uPaintMode < 3.5) {
           diffuseColor.rgb *= (.86 + .21 * paintPatch + .08 * smoothstep(.82,1.0,flecks));
         } else if (uPaintMode < 4.5) {
-          float sediment = .50 + .50 * sin(vSite.y * 22.0 + paintNoise(vSite * 1.8) * 3.5);
+          float sediment = .50 + .50 * sin(vSite.y * 22.0 + hkPaintNoise(vSite * 1.8) * 3.5);
           diffuseColor.rgb *= (.76 + .26 * paintPatch + .14 * sediment);
         } else if (uPaintMode < 5.5) {
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb*vec3(.67,.48,.39), broad*.76 + stain*.10);
@@ -4830,7 +4841,7 @@ function toon(color, options = {}) {
         diffuseColor.rgb *= .965 + .071 * flecks;
       } else if (uPaintMode > 6.5 && uPaintMode < 7.5) {
         vec3 p = vSite * vec3(7.7, 9.6, 7.7);
-        float leafGroups = paintNoise(p) + .24 * paintNoise(p*2.33);
+        float leafGroups = hkPaintNoise(p) + .24 * hkPaintNoise(p*2.33);
         float stipple = smoothstep(.51,.69,leafGroups);
         diffuseColor.rgb *= mix(vec3(.74,.85,.86), vec3(1.14,1.12,.98), stipple);
       }
@@ -4856,7 +4867,7 @@ function toon(color, options = {}) {
         float sUnderTree = (1.0 - smoothstep(3.2, 6.8, length((vSite.xz - vec2(-1.45, -0.40)) * vec2(1.0, 0.78))))
                          * (1.0 - smoothstep(4.6, 5.5, vSite.y));
         float sCanopyMul = mix(1.0, 0.36, sUnderTree);
-        float sNoise     = paintNoise(vSite * 1.18);
+        float sNoise     = hkPaintNoise(vSite * 1.18);
         // 放宽山坡/陡坡草皮与塌方泥坡的法线积雪阈值（0.18..0.50），立面直墙(n.y≈0)仍严格无雪，消除陡坡绿/棕缺雪空洞
         float sUp        = uPaintMode > 6.5
           ? smoothstep(0.08, 0.65, vWorldN.y + 0.34 + (sNoise - 0.5) * 0.25) * 0.76
@@ -4874,7 +4885,7 @@ function toon(color, options = {}) {
         if (daySunK > 0.01 && underTree > 0.001 && vSite.y < 8.0) {
           vec3 projected = vec3(vSite.x + vSite.y*.41, 2.0, vSite.z - vSite.y*.50);
           projected.xz += .08*vec2(sin(uTime*.76 + vSite.z), cos(uTime*.63 + vSite.x));
-          float leafPatch = paintNoise(projected*1.59) + .30*paintNoise(projected*5.7);
+          float leafPatch = hkPaintNoise(projected*1.59) + .30*hkPaintNoise(projected*5.7);
           float dapple = smoothstep(.72,.75,leafPatch) * underTree;
           outgoingLight += diffuseColor.rgb * vec3(.25,.189,.078) * dapple * daySunK * (1.0-smoothstep(6.4,8.0,vSite.y));
         }
@@ -4895,13 +4906,13 @@ function toon(color, options = {}) {
       // 干净克制湿滑雨夜路面/地砖微反光（纯低频非周期积水掩膜 + 菲涅尔天光漫反射，绝不使用 sin*cos 棋盘格！）
       if (uWetness > 0.02 && uSnowCover < 0.35 && vWorldN.y > 0.65 && (uPaintMode > 1.5 && uPaintMode < 3.5)) {
         float wetF = pow(1.0 - clamp(abs(dot(normalize(vViewPosition), normalize(normal))), 0.0, 1.0), 2.8);
-        float puddleMask = smoothstep(0.36, 0.74, paintNoise(vSite * vec3(0.42, 0.08, 0.42) + 1.9));
+        float puddleMask = smoothstep(0.36, 0.74, hkPaintNoise(vSite * vec3(0.42, 0.08, 0.42) + 1.9));
         vec3 skySheen = mix(vec3(0.28, 0.38, 0.48), vec3(0.14, 0.28, 0.50), uNightMix);
         outgoingLight += skySheen * uWetness * (0.025 + wetF * (0.18 + 0.22 * uNightMix) * (0.35 + 0.65 * puddleMask));
       }
     `;
     program.fragmentShader = program.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldN;\nuniform float uSnowCover;\nuniform float uWetness;\nuniform float uNightMix;\nuniform float uRainLevel;\nuniform float uPaintMode;\nuniform float uNoSnow;\nuniform float uUseWorldShelters;\n' + paintFunctions)
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldN;\nuniform float uSnowCover;\nuniform float uWetness;\nuniform float uNightMix;\nuniform float uLowQuality;\nuniform float uRainLevel;\nuniform float uPaintMode;\nuniform float uNoSnow;\nuniform float uUseWorldShelters;\n' + paintFunctions)
       .replace('#include <lights_toon_pars_fragment>', _RE_DIRECT_LOCAL_SMOOTH_PARS)
       .replace('#include <lights_fragment_begin>', _SMOOTH_LOCAL_LIGHTS_BEGIN)
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + unifiedTreatment + unifiedSnow)
@@ -4977,6 +4988,8 @@ function mesh(geometry, material, parent = world, cast = true, receive = true) {
 function outline(object, material = lineInk, threshold = 27) {
   const edges = new T.LineSegments(new T.EdgesGeometry(object.geometry, threshold), material);
   edges.raycast = () => {};
+  edges.castShadow = false;
+  edges.userData.__hkOutlineLine = true;
   object.add(edges);
   return edges;
 }
@@ -5601,9 +5614,9 @@ window.HikarizakaZoneAPI = (() => {
 
   P.bio_mushroom = freezeProf({
     color: 0x3ef5dc,
-    distance: 1.80,
-    decay: 2.0,
-    maxIntensity: 0.46,
+    distance: 4.80,
+    decay: 1.65,
+    maxIntensity: 2.60,
     priority: 2,
     mode: 'breathe',
     freq: 1.05,
@@ -5757,19 +5770,25 @@ window.HikarizakaZoneAPI = (() => {
 
   const TIERS = Object.freeze({
     low: Object.freeze({
-      id: 'low', label: '低', maxActive: 5, shadowSpotLimit: 0, sunShadowRes: 1024,
-      shadowInterval: 6, volumetricDepthPass: false, depthPrepassScale: 0, volumetricSteps: 8,
-      maxDpr: 1.0, pxBudget: 1300000, waterLod: 0,
+      id: 'low', label: '低', shadowsEnabled: false, showOutlines: false, lowQualityShader: true,
+      resolutionScale: 0.75, maxActive: 5, visiblePoints: 2, visibleShadowSpots: 0, visibleOpenSpots: 3,
+      shadowSpotLimit: 0, sunShadowRes: 1024, shadowInterval: 10,
+      volumetricDepthPass: false, depthPrepassScale: 0, volumetricSteps: 8,
+      maxDpr: 1.0, pxBudget: 900000, waterLod: 0, wildlifeTickDiv: 2,
     }),
     medium: Object.freeze({
-      id: 'medium', label: '中', maxActive: 8, shadowSpotLimit: 2, sunShadowRes: 2048,
-      shadowInterval: 3, volumetricDepthPass: true, depthPrepassScale: 0.5, volumetricSteps: 20,
-      maxDpr: 1.5, maxDprIntegrated: 1.35, pxBudget: 2200000, waterLod: 1,
+      id: 'medium', label: '中', shadowsEnabled: true, showOutlines: true, lowQualityShader: false,
+      resolutionScale: 1.0, maxActive: 8, visiblePoints: 4, visibleShadowSpots: 1, visibleOpenSpots: 3,
+      shadowSpotLimit: 1, sunShadowRes: 2048, shadowInterval: 4,
+      volumetricDepthPass: true, depthPrepassScale: 0.5, volumetricSteps: 20,
+      maxDpr: 1.5, maxDprIntegrated: 1.35, pxBudget: 2200000, waterLod: 1, wildlifeTickDiv: 1,
     }),
     high: Object.freeze({
-      id: 'high', label: '高', maxActive: 11, shadowSpotLimit: 2, sunShadowRes: 4096,
-      shadowInterval: 1, volumetricDepthPass: true, depthPrepassScale: 1.0, volumetricSteps: 36,
-      maxDpr: 1.75, maxDprIntegrated: 1.5, pxBudget: 3100000, waterLod: 2,
+      id: 'high', label: '高', shadowsEnabled: true, showOutlines: true, lowQualityShader: false,
+      resolutionScale: 1.0, maxActive: 11, visiblePoints: 6, visibleShadowSpots: 2, visibleOpenSpots: 3,
+      shadowSpotLimit: 2, sunShadowRes: 4096, shadowInterval: 2,
+      volumetricDepthPass: true, depthPrepassScale: 1.0, volumetricSteps: 36,
+      maxDpr: 1.75, maxDprIntegrated: 1.5, pxBudget: 3100000, waterLod: 2, wildlifeTickDiv: 1,
     }),
   });
 
@@ -5800,12 +5819,39 @@ window.HikarizakaZoneAPI = (() => {
     try { if (typeof renderer !== 'undefined' && renderer) return renderer; } catch (_e) {}
     return global.renderer || null;
   }
+  function _getScene() {
+    try { if (typeof scene !== 'undefined' && scene && typeof scene.traverse === 'function') return scene; } catch (_e) {}
+    if (global.scene && typeof global.scene.traverse === 'function') return global.scene;
+    if (global.__hkStudio && global.__hkStudio.scene && typeof global.__hkStudio.scene.traverse === 'function') return global.__hkStudio.scene;
+    return null;
+  }
+  function _getWeatherUniforms() {
+    try { if (typeof globalWeatherUniforms !== 'undefined' && globalWeatherUniforms) return globalWeatherUniforms; } catch (_e) {}
+    return global.HKWeatherUniforms || null;
+  }
+  function _applyOutlineVisibility(show) {
+    const sc = _getScene();
+    if (!sc) return;
+    sc.traverse((o) => {
+      if (!o || !o.userData || !o.userData.__hkOutlineLine) return;
+      if (o.userData.__hkBatchHidden) return;
+      o.visible = !!show;
+    });
+  }
 
   function _applyTier(tier, opts) {
     const cfg = TIERS[tier] || TIERS.medium;
     const o = opts || {};
 
-    // 1) Light budget governor
+    // 1) Real-time shadow switch: low tier turns shadow rendering entirely off.
+    const renNow = _getRenderer();
+    if (renNow && renNow.shadowMap) {
+      const shadowsOn = !!cfg.shadowsEnabled;
+      renNow.shadowMap.enabled = shadowsOn;
+      if (shadowsOn) renNow.shadowMap.needsUpdate = true;
+    }
+
+    // 2) Light budget governor + per-tier visible pool slot counts (low 2P/0S/3OS, med 4P/1S/3OS, high 6P/2S/3OS)
     const gov = global.HKLightBudgetGovernor || (HKRuntime && HKRuntime.lightGovernor) || null;
     if (gov) {
       if (typeof gov.applyQualityConfig === 'function') {
@@ -5815,7 +5861,7 @@ window.HikarizakaZoneAPI = (() => {
       }
     }
 
-    // 2) Sun shadow map resolution (dispose + recreate, mark shadow map dirty)
+    // 3) Sun shadow map resolution (dispose + recreate, mark shadow map dirty)
     const sunObj = _getSun();
     const ren = _getRenderer();
     if (sunObj && sunObj.shadow && sunObj.shadow.mapSize && typeof sunObj.shadow.mapSize.set === 'function') {
@@ -5831,12 +5877,21 @@ window.HikarizakaZoneAPI = (() => {
       }
     }
 
-    // 3) HKLightingFX mode / steps / depth prepass scale
+    // 4) HKLightingFX mode / steps / depth prepass scale
     if (global.HKLightingFX && typeof global.HKLightingFX.setQuality === 'function') {
       try { global.HKLightingFX.setQuality(tier); } catch (_e) {}
     }
 
-    // 4) Render loop DPR / pixel budget via resize()
+    // 5) Low-quality shader uniform (paint_unified_v1 skips 3D paintNoise / snow noise)
+    const wu = _getWeatherUniforms();
+    if (wu && wu.uLowQuality && typeof wu.uLowQuality === 'object') {
+      wu.uLowQuality.value = cfg.lowQualityShader ? 1.0 : 0.0;
+    }
+
+    // 6) Decorative ink/outline lines hidden on low, restored on medium/high.
+    _applyOutlineVisibility(cfg.showOutlines !== false);
+
+    // 7) Render loop DPR / pixel budget / resolutionScale via resize()
     if (!o.skipResize && global.HKRenderLoop && typeof global.HKRenderLoop.resize === 'function') {
       try { global.HKRenderLoop.resize(); } catch (_e) {}
     }
@@ -5846,7 +5901,7 @@ window.HikarizakaZoneAPI = (() => {
       try { global.HKRenderLoop.requestRender(); } catch (_e) {}
     }
 
-    // 5) Water shader LOD uniform
+    // 8) Water shader LOD uniform
     const wb = global.HKWaterBridge || (global.HKProps && global.HKProps.Water) || null;
     if (wb && wb.uniforms && wb.uniforms.uWaterLod && typeof wb.uniforms.uWaterLod === 'object') {
       wb.uniforms.uWaterLod.value = cfg.waterLod;
@@ -7712,10 +7767,12 @@ const glowStemMat = toon(0xd8efe6);
 
   let _lastShadowSunPos = null;
   let _lastShadowDir = null;
+  let _lastFittedShadowDir = null;
   let _lastBodyBgCss = '';
   let _cachedWorldBox = null;
   let _cachedWorldChildCount = -1;
   let _lastFrustumRadius = -1;
+  let _lastWorldFitR = -1;
 
   function _resolveViewFocus(cam, ctrl) {
     if (!cam || !cam.isOrthographicCamera || !ctrl || !ctrl.target) return null;
@@ -7784,25 +7841,45 @@ const glowStemMat = toon(0xd8efe6);
       const thresh = kernel.SHADOW_MOVE_THRESHOLD || 0.14;
 
       // Class Q 架构不变量：autoUpdate=false 时严禁在未同步触发 shadowMap.needsUpdate 的帧修改 sun.position / 阴影矩阵
+      // [Batch 3] 影子应在以下任一状态真正变化时才重拟合：太阳候选光源位移 / 全城包围球半径 / 太阳方向。
+      // 注意：viewFocus 会把 camera.right 收窄到 fitR（例如 26），不能用全城 worldFitR（56）与它对比，
+      // 否则 |56 - 26| > 0.25 恒成立，shadowMap 每帧被迫重绘并架空 render_loop 的 shadowInterval。
+      let candX = ev.sunPos[0], candY = ev.sunPos[1], candZ = ev.sunPos[2];
+      let candWorldFitR = _lastWorldFitR;
+      let candDir = null;
+      let hasCand = false;
+      if (worldBox && ev.shadowDir && T && T.Vector3) {
+        const c = new T.Vector3();
+        const s = new T.Vector3();
+        worldBox.getCenter(c);
+        worldBox.getSize(s);
+        const rad = Math.hypot(s.x * 0.5, s.y * 0.5, s.z * 0.5);
+        candWorldFitR = Math.max(12.0, Math.min(56.0, rad * 1.12));
+        const dist = Math.max(48.0, candWorldFitR * 1.85);
+        const dl = Math.hypot(ev.shadowDir[0], ev.shadowDir[1], ev.shadowDir[2]) || 1;
+        candDir = [ev.shadowDir[0] / dl, ev.shadowDir[1] / dl, ev.shadowDir[2] / dl];
+        candX = c.x + candDir[0] * dist;
+        candY = c.y + candDir[1] * dist;
+        candZ = c.z + candDir[2] * dist;
+        hasCand = true;
+      }
       let shouldFit = autoUpdateShadow || !Number.isFinite(prevX);
       if (!shouldFit) {
-        let candX = ev.sunPos[0], candY = ev.sunPos[1], candZ = ev.sunPos[2];
-        let candR = _lastFrustumRadius;
-        if (worldBox && ev.shadowDir && T && T.Vector3) {
-          const c = new T.Vector3();
-          const s = new T.Vector3();
-          worldBox.getCenter(c);
-          worldBox.getSize(s);
-          const rad = Math.hypot(s.x * 0.5, s.y * 0.5, s.z * 0.5);
-          candR = Math.max(12.0, Math.min(56.0, rad * 1.12));
-          const dist = Math.max(48.0, candR * 1.85);
-          const dl = Math.hypot(ev.shadowDir[0], ev.shadowDir[1], ev.shadowDir[2]) || 1;
-          candX = c.x + (ev.shadowDir[0] / dl) * dist;
-          candY = c.y + (ev.shadowDir[1] / dl) * dist;
-          candZ = c.z + (ev.shadowDir[2] / dl) * dist;
-        }
         const candMoved = Math.hypot(candX - prevX, candY - prevY, candZ - prevZ);
-        if (candMoved > thresh || Math.abs(candR - _lastFrustumRadius) > 0.25) {
+        let dirChanged = false;
+        if (candDir) {
+          if (!_lastFittedShadowDir) {
+            dirChanged = true;
+          } else {
+            const ddx = candDir[0] - _lastFittedShadowDir[0];
+            const ddy = candDir[1] - _lastFittedShadowDir[1];
+            const ddz = candDir[2] - _lastFittedShadowDir[2];
+            dirChanged = Math.hypot(ddx, ddy, ddz) > 0.004;
+          }
+        }
+        if (candMoved > thresh ||
+            Math.abs(candWorldFitR - _lastWorldFitR) > 0.25 ||
+            dirChanged) {
           shouldFit = true;
         }
       }
@@ -7817,19 +7894,17 @@ const glowStemMat = toon(0xd8efe6);
           if (typeof _sun.updateMatrixWorld === 'function') _sun.updateMatrixWorld(true);
         }
 
-        const curX = _sun.position ? _sun.position.x : ev.sunPos[0];
-        const curY = _sun.position ? _sun.position.y : ev.sunPos[1];
-        const curZ = _sun.position ? _sun.position.z : ev.sunPos[2];
         const curR = (_sun.shadow && _sun.shadow.camera && typeof _sun.shadow.camera.right === 'number') ? _sun.shadow.camera.right : -1;
-        const moved = Number.isFinite(prevX)
-          ? Math.hypot(curX - prevX, curY - prevY, curZ - prevZ)
-          : Infinity;
-        if (!autoUpdateShadow || moved > thresh || Math.abs(curR - _lastFrustumRadius) > 0.25) {
-          _lastShadowSunPos = [curX, curY, curZ];
-          _lastFrustumRadius = curR;
-          if (_renderer && _renderer.shadowMap) {
-            _renderer.shadowMap.needsUpdate = true;
-          }
+        _lastFrustumRadius = curR;
+        // Cache the source (pre-fit) light candidate, never the view-focused fitted position:
+        // a view-focus fit intentionally snapshots sun near controls.target instead of world center.
+        _lastShadowSunPos = [candX, candY, candZ, hasCand ? 1 : 0];
+        if (hasCand) {
+          _lastWorldFitR = candWorldFitR;
+          _lastFittedShadowDir = candDir;
+        }
+        if (!autoUpdateShadow && _renderer && _renderer.shadowMap) {
+          _renderer.shadowMap.needsUpdate = true;
         }
       }
     }
@@ -8080,11 +8155,37 @@ const glowStemMat = toon(0xd8efe6);
   const POOL_POINTS = 6;
   const POOL_SPOTS = 2;
   const POOL_OPEN_SPOTS = 3;
+  const _poolList = [];
+  // [Batch 3] Per-tier visible pool slots: keep all 11 fixed pool objects in the scene
+  // (zero structural churn / Q5 11-slot assertion) and toggle `.visible` to scale the
+  // number of compiled lights (low 2P+0S+3OS=5, medium 4P+1S+3OS=8, high 6P+2S+3OS=11).
+  let _visiblePoints = Math.max(0, Math.min(POOL_POINTS, Number(_qCfg0 && _qCfg0.visiblePoints != null ? _qCfg0.visiblePoints : POOL_POINTS)));
+  let _visibleShadowSpots = Math.max(0, Math.min(POOL_SPOTS, Number(_qCfg0 && _qCfg0.visibleShadowSpots != null ? _qCfg0.visibleShadowSpots : POOL_SPOTS)));
+  let _visibleOpenSpots = Math.max(0, Math.min(POOL_OPEN_SPOTS, Number(_qCfg0 && _qCfg0.visibleOpenSpots != null ? _qCfg0.visibleOpenSpots : POOL_OPEN_SPOTS)));
   let _records = [];
   let _activeScene = null;
   let _lastCollectAt = -Infinity;
   const _focus = TT ? new TT.Vector3() : { x: 0, y: 0, z: 0 };
   const _tmpTargetPos = TT ? new TT.Vector3() : { x: 0, y: 0, z: 0 };
+
+  function _applyPoolVisibility(pool) {
+    if (!pool) return;
+    if (Array.isArray(pool.points)) {
+      for (let i = 0; i < pool.points.length; i++) pool.points[i].visible = i < _visiblePoints;
+    }
+    if (Array.isArray(pool.spots)) {
+      for (let i = 0; i < pool.spots.length; i++) {
+        pool.spots[i].visible = i < _visibleShadowSpots;
+        if (pool.spots[i].target) pool.spots[i].target.visible = i < _visibleShadowSpots;
+      }
+    }
+    if (Array.isArray(pool.openSpots)) {
+      for (let i = 0; i < pool.openSpots.length; i++) {
+        pool.openSpots[i].visible = i < _visibleOpenSpots;
+        if (pool.openSpots[i].target) pool.openSpots[i].target.visible = i < _visibleOpenSpots;
+      }
+    }
+  }
 
   function _ensureLightPool(sc) {
     if (stats.mode !== 'world' || !sc || !TT || !TT.PointLight || !TT.SpotLight) return null;
@@ -8095,7 +8196,7 @@ const glowStemMat = toon(0xd8efe6);
       const pl = new TT.PointLight(0xffffff, 0, 8, 2.0);
       pl.name = `__hk_pool_point_${i}`;
       pl.castShadow = false;
-      pl.visible = true;
+      pl.visible = i < _visiblePoints;
       pl.userData.__hkLightPoolSlot = true;
       sc.add(pl);
       points.push(pl);
@@ -8113,9 +8214,10 @@ const glowStemMat = toon(0xd8efe6);
         sl.shadow.normalBias = 0.02;
         sl.shadow.radius = 2;
       }
-      sl.visible = true;
+      sl.visible = i < _visibleShadowSpots;
       sl.userData.__hkLightPoolSlot = true;
       sl.target.userData.__hkLightPoolSlot = true;
+      sl.target.visible = sl.visible;
       sc.add(sl);
       sc.add(sl.target);
       spots.push(sl);
@@ -8126,15 +8228,17 @@ const glowStemMat = toon(0xd8efe6);
       const osl = new TT.SpotLight(0xffffff, 0, 22, Math.PI * 0.42, 0.90, 1.5);
       osl.name = `__hk_pool_open_spot_${i}`;
       osl.castShadow = false;
-      osl.visible = true;
+      osl.visible = i < _visibleOpenSpots;
       osl.userData.__hkLightPoolSlot = true;
       osl.target.userData.__hkLightPoolSlot = true;
+      osl.target.visible = osl.visible;
       sc.add(osl);
       sc.add(osl.target);
       openSpots.push(osl);
     }
     pool = { points, spots, openSpots };
     _poolByScene.set(sc, pool);
+    _poolList.push(pool);
     return pool;
   }
 
@@ -8468,6 +8572,10 @@ const glowStemMat = toon(0xd8efe6);
     const nextMax = Math.max(1, Number(cfg.maxActive) || _maxActive);
     _maxActive = nextMax;
     if (cfg.shadowSpotLimit != null) _shadowSpotLimit = Math.max(0, Number(cfg.shadowSpotLimit) || 0);
+    if (cfg.visiblePoints != null) _visiblePoints = Math.max(0, Math.min(POOL_POINTS, Number(cfg.visiblePoints) || 0));
+    if (cfg.visibleShadowSpots != null) _visibleShadowSpots = Math.max(0, Math.min(POOL_SPOTS, Number(cfg.visibleShadowSpots) || 0));
+    if (cfg.visibleOpenSpots != null) _visibleOpenSpots = Math.max(0, Math.min(POOL_OPEN_SPOTS, Number(cfg.visibleOpenSpots) || 0));
+    for (let i = 0; i < _poolList.length; i++) _applyPoolVisibility(_poolList[i]);
     stats.maxActive = _maxActive;
     stats.maxActiveBudget = _maxActive;
     return getStats();
@@ -8940,7 +9048,7 @@ const glowStemMat = toon(0xd8efe6);
     };
     P.bio_firefly = Object.freeze(_fireflyFallback.bio_firefly);
     P.bio_mushroom = Object.freeze({
-      color: 0x3ef5dc, distance: 1.80, decay: 2.0, maxIntensity: 0.46, priority: 2,
+      color: 0x3ef5dc, distance: 4.80, decay: 1.65, maxIntensity: 2.60, priority: 2,
       mode: 'breathe', freq: 1.05, minMul: 0.80, drift: 0.0, floorClearance: 0.32,
       rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88,
     });
@@ -13091,6 +13199,12 @@ function batchStatic(roots) {
       if (keepSet && keepSet.has(item)) {
         // Logical asset root stays in place (hidden) with geometry retained so detachProp() can restore it.
         item.visible = false;
+        // Never let HKQuality.showOutlines revive a hidden source line whose geometry is
+        // already baked into the visible merged batch above.
+        if (item.userData) {
+          item.userData.__hkBatchHidden = true;
+          if (item.isLineSegments) item.userData.__hkOutlineLine = false;
+        }
         continue;
       }
       if (!useLocalMatrix && item.children.length) {
@@ -13147,10 +13261,157 @@ function batchStatic(roots) {
     lg.setAttribute('position', new T.BufferAttribute(out, 3));
     const ls = new T.LineSegments(lg, lines[0].material);
     ls.name = 'batched_lines';
+    ls.castShadow = false;
+    ls.userData.__hkOutlineLine = true;
     baked.add(ls);
     _mergedMeshesIn += lines.length;
     _mergedBatchesOut++;
   }
+
+  // [Batch 3] Merge remaining decorative outline LineSegments (including outlines on the
+  // static shells of interactive props) into world-space visual-style batches. Transparent
+  // LineBasicMaterial ink lines are intentionally NOT skipped; only animated/moving subtrees
+  // (interactables, physics roots, named pivots/doors/wheels...) are excluded.
+  {
+    const _movingNodes = new Set();
+    const _markMoving = (n) => { if (n && n.isObject3D) _movingNodes.add(n); };
+    const _isPhysicsRoot = (ud) => !!(ud && (ud.__swingPhysics || ud.__vehiclePhysics || ud.__movableRigid ||
+      ud.__tabletopPhysics || ud.__containerPhysics));
+    for (let ri = 0; ri < roots.length; ri++) {
+      const rt = roots[ri];
+      if (!rt || typeof rt.traverse !== 'function') continue;
+      rt.traverse((o) => {
+        if (!o) return;
+        const ud = o.userData || {};
+        if (Array.isArray(ud.interactables)) {
+          for (let i = 0; i < ud.interactables.length; i++) {
+            const it = ud.interactables[i];
+            if (!it) continue;
+            _markMoving(it.node); _markMoving(it.pivot); _markMoving(it.mesh); _markMoving(it.target);
+          }
+        }
+        const elec = ud.electronic || ud.electronicInteract || ud.electronicFX;
+        if (elec && Array.isArray(elec.animatedNodes)) {
+          for (let i = 0; i < elec.animatedNodes.length; i++) _markMoving(elec.animatedNodes[i]);
+        }
+        if (_isPhysicsRoot(ud)) _markMoving(o);
+        if (o.name && _movingPartNameRe.test(o.name)) _markMoving(o);
+      });
+    }
+    const _isMovingOutline = (o) => {
+      let cur = o;
+      while (cur) {
+        if (_movingNodes.has(cur)) return true;
+        const ud = cur.userData;
+        if (ud && _isPhysicsRoot(ud)) return true;
+        if (cur.name && _movingPartNameRe.test(cur.name)) return true;
+        if (cur === baked) break;
+        cur = cur.parent;
+      }
+      return false;
+    };
+    const _lineStyleKey = (o) => {
+      if (!o || !o.isLineSegments || o.isLineLoop || !o.visible) return null;
+      if (o.children && o.children.length) return null;
+      if (Array.isArray(o.material) || !o.material) return null;
+      const m = o.material;
+      if (!m.isLineBasicMaterial || m.map || m.alphaMap) return null;
+      const ud = o.userData;
+      if (ud && (ud.__hkBatchProxy || ud.hkPortable)) return null;
+      const g = o.geometry;
+      if (!g || !g.attributes || !g.attributes.position) return null;
+      if (g.attributes.position.usage === _dynUsage) return null;
+      if (_isMovingOutline(o)) return null;
+      const attrs = Object.keys(g.attributes).sort().join(',');
+      const col = (m.color && typeof m.color.getHex === 'function') ? m.color.getHex() : 0xffffff;
+      const op = Math.round(((m.opacity != null ? m.opacity : 1)) * 1000);
+      return [m.type || 'LineBasicMaterial', col, op, m.transparent ? 1 : 0, m.depthTest ? 1 : 0,
+        m.depthWrite ? 1 : 0, m.blending, m.vertexColors ? 1 : 0, m.toneMapped ? 1 : 0,
+        m.fog ? 1 : 0, attrs, g.index ? 1 : 0, o.renderOrder || 0].join('|');
+    };
+    const _outlineBuckets = new Map();
+    for (let ri = 0; ri < roots.length; ri++) {
+      const rt = roots[ri];
+      if (!rt || typeof rt.traverse !== 'function') continue;
+      rt.traverse((o) => {
+        const key = _lineStyleKey(o);
+        if (!key) return;
+        if (!_outlineBuckets.has(key)) _outlineBuckets.set(key, { material: o.material, items: [] });
+        _outlineBuckets.get(key).items.push(o);
+      });
+    }
+    const _showOutlines = !(typeof window !== 'undefined' && window.HKQuality &&
+      typeof window.HKQuality.getConfig === 'function' && window.HKQuality.getConfig().showOutlines === false);
+    _outlineBuckets.forEach((entry) => {
+      const items = entry.items;
+      if (!items || items.length < 2) return;
+      const cloned = [];
+      let ok = true;
+      for (let i = 0; i < items.length; i++) {
+        try {
+          items[i].updateMatrixWorld(true);
+          const cg = items[i].geometry.clone();
+          cg.applyMatrix4(items[i].matrixWorld);
+          cloned.push(cg);
+        } catch (_e) { ok = false; break; }
+      }
+      if (!ok) { cloned.forEach((g) => { try { g.dispose(); } catch (_e) {} }); return; }
+      let mergedGeo = null;
+      try { if (typeof mergeGeometries === 'function') mergedGeo = mergeGeometries(cloned, false); } catch (_e) { mergedGeo = null; }
+      cloned.forEach((g) => { try { g.dispose(); } catch (_e) {} });
+      if (!mergedGeo) return;
+      for (let i = 0; i < items.length; i++) items[i].removeFromParent();
+      const ls = new T.LineSegments(mergedGeo, entry.material);
+      ls.name = 'batched_outline_lines';
+      ls.castShadow = false;
+      ls.userData.__hkOutlineLine = true;
+      ls.visible = _showOutlines;
+      baked.add(ls);
+      _mergedMeshesIn += items.length;
+      _mergedBatchesOut++;
+    });
+  }
+
+  // [Batch 3] Zero-cost shadow caster policy: transparent overlays, ink lines, wildlife micro
+  // parts and ground flora never cast shadows. Also tag residual LineSegments as outline ink
+  // so HKQuality low tier can hide them.
+  const _applyCasterPolicy = (root) => {
+    if (!root || typeof root.traverse !== 'function') return;
+    root.traverse((o) => {
+      if (!o) return;
+      if (o.isLine || o.isLineSegments) {
+        o.castShadow = false;
+        if (o.isLineSegments && o.visible !== false) {
+          if (!o.userData) o.userData = {};
+          o.userData.__hkOutlineLine = true;
+        }
+        return;
+      }
+      if (o.isSprite || o.isPoints) {
+        o.castShadow = false;
+        return;
+      }
+      if (!o.isMesh) return;
+      const ud = o.userData || {};
+      let ps = ud.propSource || '';
+      if (!ps) {
+        let cur = o.parent;
+        while (cur) {
+          if (cur.userData && cur.userData.propSource) { ps = cur.userData.propSource; break; }
+          cur = cur.parent;
+        }
+      }
+      if (ps === 'foliage_erosion/groundFlora' || ud.__hkWildlifeMicro) {
+        o.castShadow = false;
+        return;
+      }
+      const mats = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
+      for (let i = 0; i < mats.length; i++) {
+        if (mats[i] && mats[i].transparent === true) { o.castShadow = false; break; }
+      }
+    });
+  };
+  for (let i = 0; i < roots.length; i++) _applyCasterPolicy(roots[i]);
 
   const prune = (object) => {
     for (const child of [...object.children]) {
@@ -16240,8 +16501,9 @@ function batchStatic(roots) {
       let pooled = _TOON_VCOL_POOL.get(pKey);
       if (!pooled) {
         if (typeof toon !== 'function') return;
-        pooled = toon(0xffffff, { paint, wind, vertices: true, side, noSnow });
+        pooled = toon(0xffffff, { paint, wind, vertices: true, side, noSnow, unique: true });
         if (!pooled) return;
+        pooled.userData.__hkSharedMat = true;
         _TOON_VCOL_POOL.set(pKey, pooled);
       }
       const geo = mesh.geometry;
@@ -16561,6 +16823,29 @@ function batchStatic(roots) {
       try { __hkMergePropStaticSiblings(root); } catch (_e) {}
     }
     tagPropSource(root, propSource);
+    // [Batch 3] Never spend shadow-map draws on transparent overlays (glass/spray/glow),
+    // ink outlines, or tiny scatter props. LineSegments are always decorative ink.
+    root.traverse((o) => {
+      if (!o) return;
+      if (o.isLine || o.isLineSegments) {
+        o.castShadow = false;
+        if (o.isLineSegments) {
+          if (!o.userData) o.userData = {};
+          o.userData.__hkOutlineLine = true;
+        }
+        return;
+      }
+      if (o.isSprite || o.isPoints) {
+        o.castShadow = false;
+        return;
+      }
+      if (o.isMesh) {
+        const mats = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
+        for (let mi = 0; mi < mats.length; mi++) {
+          if (mats[mi] && mats[mi].transparent === true) { o.castShadow = false; break; }
+        }
+      }
+    });
     // Micro props never cast shadows (avoids spending shadow-map draws on tiny scatter items).
     if (propSource === 'station_campus/uwabakiShoes' ||
         propSource === 'station_campus/campusStationery' ||
@@ -17132,6 +17417,14 @@ function batchStatic(roots) {
     root.userData.__hkFrameCols = null;
     root.userData.__hkStaticTrigs = null;
     root.userData.__hkWorldColSpan = null;
+    try {
+      if (typeof window !== 'undefined') {
+        window.__HK_PROP_COLLIDER_GRID_VER = (Number(window.__HK_PROP_COLLIDER_GRID_VER) || 0) + 1;
+        if (window.HK && window.HK.Collide && typeof window.HK.Collide.invalidatePropGrid === 'function') {
+          window.HK.Collide.invalidatePropGrid();
+        }
+      }
+    } catch (_e) {}
   }
 
   // 祖先链动态判定：父复合资产动画移动子资产/悬挂子件时，子碰撞体也必须逐帧跟随（不得被静态缓存冻死）
@@ -18025,7 +18318,7 @@ function batchStatic(roots) {
   const _HKLightingProfilesSSOT = (typeof window !== 'undefined' && window.HKLightingProfiles) ? window.HKLightingProfiles : null;
   const _LPFallback = {
     bio_firefly:    { color: 0xe6ff7a, distance: 3.20, decay: 1.75, maxIntensity: 1.15, priority: 2, mode: 'lead_firefly', freq: 1.75, minMul: 0.45, drift: 0.28, floorClearance: 0.58, rainDim: 0.28, penumbra: 0.90, spotPenumbra: 0.90 },
-    bio_mushroom:   { color: 0x3ef5dc, distance: 1.80, decay: 2.0,  maxIntensity: 0.46, priority: 2, mode: 'breathe', freq: 1.05, minMul: 0.80, drift: 0.0, floorClearance: 0.32, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
+    bio_mushroom:   { color: 0x3ef5dc, distance: 4.80, decay: 1.65, maxIntensity: 2.60, priority: 2, mode: 'breathe', freq: 1.05, minMul: 0.80, drift: 0.0, floorClearance: 0.32, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
     cave_ambient_bio: { color: 0x3ef5dc, distance: 8.50, decay: 1.55, maxIntensity: 5.20, priority: 3, mode: 'breathe', freq: 0.72, minMul: 0.88, drift: 0.0, floorClearance: 0.35, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
     bio_fish:       { color: 0x52fff0, distance: 3.40, decay: 1.60, maxIntensity: 2.20, priority: 1, mode: 'breathe', freq: 1.85, minMul: 0.72, drift: 0.0, floorClearance: 0.0, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
     fixture_warm:   { color: 0xffbe6b, distance: 3.40, decay: 2.0, maxIntensity: 1.45, priority: 2, mode: 'steady', freq: 0.0, minMul: 1.00, drift: 0.0, floorClearance: 0.0, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
@@ -19647,9 +19940,9 @@ function batchStatic(roots) {
 
   P.bio_mushroom = freezeProf({
     color: 0x3ef5dc,
-    distance: 1.80,
-    decay: 2.0,
-    maxIntensity: 0.46,
+    distance: 4.80,
+    decay: 1.65,
+    maxIntensity: 2.60,
     priority: 2,
     mode: 'breathe',
     freq: 1.05,
@@ -28738,7 +29031,7 @@ const EM = {
   let _sharedLeafMat = null;
   function getLeafMat() {
     if (_sharedLeafMat) return _sharedLeafMat;
-    const mat = HKP.makeToonMat({ vertexColors: true, gradientMap: toonRamp, side: T.DoubleSide });
+    const mat = HKP.makeToonMat({ vertexColors: true, gradientMap: toonRamp, side: T.DoubleSide, unique: true });
     if (typeof toon === 'function') {
       const sample = toon(0xffffff);
       if (sample && sample.onBeforeCompile) {
@@ -29383,6 +29676,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
       gradientMap: toonRamp,
       side: T.DoubleSide,
       alphaTest: 0.32,
+      unique: true,
     });
     _injectVineWindShader(mat, true, true, true);
     _vineLeafMat = mat;
@@ -29424,7 +29718,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
 
   function _getVineFlowerMat() {
     if (_vineFlowerMat) return _vineFlowerMat;
-    const mat = HKP.makeToonMat({ vertexColors: true, gradientMap: toonRamp, side: T.DoubleSide });
+    const mat = HKP.makeToonMat({ vertexColors: true, gradientMap: toonRamp, side: T.DoubleSide, unique: true });
     _injectVineWindShader(mat, true, true, false);
     _vineFlowerMat = mat;
     return mat;
@@ -30930,6 +31224,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
       gradientMap: toonRamp,
       side: T.DoubleSide,
       alphaTest: 0.32,
+      unique: true,
     });
     _injectVineWindShader(mat, true, true, true, false);
     _gfLeafMat = mat;
@@ -30957,6 +31252,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
       gradientMap: toonRamp,
       side: T.DoubleSide,
       alphaTest: 0.30,
+      unique: true,
     });
     _injectVineWindShader(mat, true, false, false, false);
     _gfBendLeafMat = mat;
@@ -30982,6 +31278,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
       vertexColors: true,
       gradientMap: toonRamp,
       side: T.DoubleSide,
+      unique: true,
     });
     _injectVineWindShader(mat, true, false, false, false);
     _gfGrassMat = mat;
@@ -31002,6 +31299,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
       vertexColors: true,
       gradientMap: toonRamp,
       side: T.DoubleSide,
+      unique: true,
     });
     _injectVineWindShader(mat, true, true, true, true);
     _gfPappusMat = mat;
@@ -31908,6 +32206,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
       vertexColors: true,
       gradientMap: toonRamp,
       side: T.DoubleSide,
+      unique: true,
     });
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uWindTime = wx.uWindTime;
@@ -32003,6 +32302,7 @@ vAllowSnow = aSway.z;
       vertexColors: true,
       gradientMap: toonRamp,
       side: T.FrontSide,
+      unique: true,
     });
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uWindTime = wx.uWindTime;
@@ -33322,34 +33622,34 @@ float hkCanopyNoise(vec3 p) {
   function _getHeroCoreMat(species) {
     if (species === 'ginkgo') {
       if (!_ginkgoCoreMat) {
-        _ginkgoCoreMat = HKP.makeToonMat({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp });
+        _ginkgoCoreMat = HKP.makeToonMat({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp, unique: true });
         _injectMainSceneCanopyPaint(_ginkgoCoreMat, 'canopy', [0.40, 0.34, 0.08], false, false);
       }
       return _ginkgoCoreMat;
     }
     if (species === 'sakura') {
       if (!_sakuraCoreMat) {
-        _sakuraCoreMat = HKP.makeToonMat({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp });
+        _sakuraCoreMat = HKP.makeToonMat({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp, unique: true });
         _injectMainSceneCanopyPaint(_sakuraCoreMat, 'canopy', [0.46, 0.24, 0.30], false, false);
       }
       return _sakuraCoreMat;
     }
     if (species === 'maple') {
       if (!_mapleCoreMat) {
-        _mapleCoreMat = HKP.makeToonMat({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp });
+        _mapleCoreMat = HKP.makeToonMat({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp, unique: true });
         _injectMainSceneCanopyPaint(_mapleCoreMat, 'canopy', [0.48, 0.16, 0.06], false, false);
       }
       return _mapleCoreMat;
     }
     if (species === 'bush') {
       if (!_bushCoreMat) {
-        _bushCoreMat = HKP.makeToonMat({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp });
+        _bushCoreMat = HKP.makeToonMat({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp, unique: true });
         _injectMainSceneCanopyPaint(_bushCoreMat, 'canopy', [0.30, 0.44, 0.14], false, false);
       }
       return _bushCoreMat;
     }
     if (!_pineCoreMat) {
-      _pineCoreMat = HKP.makeToonMat({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp });
+      _pineCoreMat = HKP.makeToonMat({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp, unique: true });
       _injectMainSceneCanopyPaint(_pineCoreMat, 'canopy', [0.28, 0.42, 0.14], false, false);
     }
     return _pineCoreMat;
@@ -33357,7 +33657,7 @@ float hkCanopyNoise(vec3 p) {
 
   function _getHero3DLeafMats(species) {
     const makePair = (rimRGB) => {
-      const m = HKP.makeToonMat({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp, side: T.DoubleSide });
+      const m = HKP.makeToonMat({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp, side: T.DoubleSide, unique: true });
       _injectMainSceneCanopyPaint(m, 'leaf', rimRGB, true, true);
       const dm = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking, side: T.DoubleSide });
       _injectVineWindShader(dm, false, true, true, false);
@@ -33923,17 +34223,22 @@ float hkCanopyNoise(vec3 p) {
     const canopyG = group(root, 0, 0, 0);
     const detailG = group(root, 0, 0, 0);
 
+    const _barkMatCache = _getHeroCoreMat._barkCache || (_getHeroCoreMat._barkCache = new Map());
     const makeBarkMat = (species, tintHex, darkShift = 0) => {
       const tex = getHeroBarkTex(species);
       const c = new T.Color(tintHex);
       if (darkShift !== 0) c.offsetHSL(0, -weathering * 0.06, darkShift);
+      const bKey = `${species}|${c.getHex()}`;
+      if (_barkMatCache.has(bKey)) return _barkMatCache.get(bKey);
       const mat = HKP.makeToonMat({
         color: c,
         map: tex,
         gradientMap: toonRamp,
+        unique: true,
       });
       // 铁律：树干/主枝/细梢必须与树冠/树叶共享同一套 GPU 风场着色器（aSway 权重一一锁死，绝不允许叶动枝不动！）
       _injectVineWindShader(mat, true, false, false, false);
+      _barkMatCache.set(bKey, mat);
       return mat;
     };
 
@@ -35325,7 +35630,7 @@ float hkCanopyNoise(vec3 p) {
       const _rbCache = _getVineStemWindMat._rbCache || (_getVineStemWindMat._rbCache = new Map());
       const _getRbWindMat = (key, spec) => {
         if (_rbCache.has(key)) return _rbCache.get(key);
-        const m = HKP.makeToonMat(spec);
+        const m = HKP.makeToonMat(Object.assign({}, spec, { unique: true }));
         _injectVineWindShader(m, true, false, false, false);
         _rbCache.set(key, m);
         return m;
@@ -35556,7 +35861,7 @@ float hkCanopyNoise(vec3 p) {
       const _rbCache2 = _getVineStemWindMat._rbCache || (_getVineStemWindMat._rbCache = new Map());
       let stalkMat = _rbCache2.get('susuki_stalk_' + stalkHex);
       if (!stalkMat) {
-        stalkMat = HKP.makeToonMat({ color: stalkHex, gradientMap: toonRamp });
+        stalkMat = HKP.makeToonMat({ color: stalkHex, gradientMap: toonRamp, unique: true });
         _injectVineWindShader(stalkMat, true, false, false, false);
         _rbCache2.set('susuki_stalk_' + stalkHex, stalkMat);
       }
@@ -35674,7 +35979,7 @@ float hkCanopyNoise(vec3 p) {
       const _rbCache3 = _getVineStemWindMat._rbCache || (_getVineStemWindMat._rbCache = new Map());
       let caneMat = _rbCache3.get('rose_cane_' + caneHex);
       if (!caneMat) {
-        caneMat = HKP.makeToonMat({ color: caneHex, gradientMap: toonRamp });
+        caneMat = HKP.makeToonMat({ color: caneHex, gradientMap: toonRamp, unique: true });
         _injectVineWindShader(caneMat, true, false, false, false);
         _rbCache3.set('rose_cane_' + caneHex, caneMat);
       }
@@ -67576,7 +67881,7 @@ function _getQualityCfg() {
       if (cfg) return cfg;
     }
   } catch (_e) {}
-  return { maxDpr: 1.5, maxDprIntegrated: 1.35, pxBudget: 2200000, shadowInterval: 3 };
+  return { maxDpr: 1.5, maxDprIntegrated: 1.35, pxBudget: 2200000, shadowInterval: 4, resolutionScale: 1 };
 }
 
 function resize() {
@@ -67607,9 +67912,13 @@ function resize() {
     ? (Number(qCfg.maxDprIntegrated) || Number(qCfg.maxDpr) || 1.5)
     : (Number(qCfg.maxDpr) || 1.5);
   const pxBudget = Number(qCfg.pxBudget) || 2200000;
-  pixelRatio = Math.min(window.devicePixelRatio || 1, maxDpr, Math.sqrt(pxBudget / (width * height)));
+  // [Batch 3] Per-tier render resolution scale (low 0.75 => 1200x750 at 1600x1000, -44% fill).
+  const resScale = Math.max(0.5, Math.min(1, Number(qCfg.resolutionScale) || 1));
+  const renderW = Math.max(1, Math.round(width * resScale));
+  const renderH = Math.max(1, Math.round(height * resScale));
+  pixelRatio = Math.min(window.devicePixelRatio || 1, maxDpr, Math.sqrt(pxBudget / Math.max(1, renderW * renderH)));
   renderer.setPixelRatio(pixelRatio);
-  renderer.setSize(width, height, false);
+  renderer.setSize(renderW, renderH, false);
   dirty = true;
 }
 if (typeof ResizeObserver !== 'undefined' && typeof viewport !== 'undefined') {
@@ -67649,6 +67958,18 @@ let _lastShadowSunX = NaN, _lastShadowSunY = NaN, _lastShadowSunZ = NaN;
 let _lastShadowCamX = NaN, _lastShadowCamY = NaN, _lastShadowCamZ = NaN;
 let _lastShadowTargetX = NaN, _lastShadowTargetY = NaN, _lastShadowTargetZ = NaN;
 let _lastShadowZoom = NaN;
+let _fpsMeterEl = null;
+let _fpsFrames = 0;
+let _fpsWindowStart = started;
+let _fpsShadowUpdates = 0;
+let _perfEnvSum = 0, _perfLifeSum = 0, _perfAnimSum = 0, _perfFxSum = 0, _perfGovSum = 0, _perfRenderSum = 0, _perfFrameSum = 0;
+const _hkPerf = {
+  fps: 0, frameMs: 0, cpuMs: 0,
+  envMs: 0, lifecycleMs: 0, animatorsMs: 0, lightingFxMs: 0, governorMs: 0, renderMs: 0,
+  drawCalls: 0, triangles: 0, programs: 0, shadowUpdatesPerSec: 0,
+  pixelRatio: 1, canvasW: 0, canvasH: 0, tier: 'medium',
+};
+window.__HK_PERF = _hkPerf;
 
 function _scheduleFrame() {
   if (_rafScheduled) return false;
@@ -67763,6 +68084,7 @@ function frame(now) {
       }
     };
 
+    const _tFrame0 = performance.now();
     // ---- world environment (time -> lighting, weather -> state targets) ----
     if (!_isStudioLoop && !_paused) {
       const _TS = (typeof TimeSystem !== 'undefined' && TimeSystem) || window.TimeSystem || (window.Hikarizaka && window.Hikarizaka.TimeSystem);
@@ -67776,6 +68098,7 @@ function frame(now) {
       }
     }
     _publishEnvironmentSnapshot(elapsed);
+    const _tEnv1 = performance.now();
 
     // ---- prop lifecycle / interactions / colliders / animators ----
     if (!_paused) {
@@ -67788,6 +68111,9 @@ function frame(now) {
       if (RT && RT.overviewInteract && typeof RT.overviewInteract.tick === 'function') {
         try { RT.overviewInteract.tick(_interactDt); } catch (err) { _recordLoopError('overviewInteract', err); }
       }
+    }
+    const _tLife1 = performance.now();
+    if (!_paused) {
       if (typeof animators !== 'undefined' && Array.isArray(animators)) {
         for (let ai = 0; ai < animators.length; ai++) {
           try { animators[ai](elapsed); } catch (err) { _recordLoopError(`animator[${ai}]`, err); }
@@ -67796,10 +68122,14 @@ function frame(now) {
       if (RT && RT.buoyancy && typeof RT.buoyancy.tick === 'function') {
         try { RT.buoyancy.tick(elapsed); } catch (err) { _recordLoopError('buoyancy', err); }
       }
+    }
+    const _tAnim1 = performance.now();
+    if (!_paused) {
       if (window.HKLightingFX && typeof window.HKLightingFX.tick === 'function') {
         try { window.HKLightingFX.tick(frameDt, elapsed); } catch (err) { _recordLoopError('HKLightingFX', err); }
       }
     }
+    const _tFx1 = performance.now();
     if (RT && RT.colliderRegistry && typeof RT.colliderRegistry.tick === 'function') {
       try { RT.colliderRegistry.tick(frameDt); } catch (err) { _recordLoopError('colliderRegistry', err); }
     }
@@ -67815,49 +68145,111 @@ function frame(now) {
       try { RT.envDirector.syncShadowToCamera({ sun, world, camera: _activeRenderCam, controls, renderer }); } catch (err) { _recordLoopError('syncShadowToCamera', err); }
     }
     // Dirty-driven shadow-map throttling: sun angle / camera pan-zoom / dynamic creatures.
+    // [Batch 3] Low tier disables real-time shadows entirely; on medium/high this interval is
+    // the single owner of creature-shadow cadence (med=4, high=2), while env_director only
+    // dirties the map when sun light position/world fit radius/direction actually changes.
     if (renderer && renderer.shadowMap) {
-      _shadowFrameCounter++;
-      let shadowDirty = false;
-      const _sunObj = (typeof sun !== 'undefined' && sun) ? sun : null;
-      if (_sunObj && _sunObj.position) {
-        const sx = _sunObj.position.x, sy = _sunObj.position.y, sz = _sunObj.position.z;
-        if (!Number.isFinite(_lastShadowSunX) ||
-            Math.hypot(sx - _lastShadowSunX, sy - _lastShadowSunY, sz - _lastShadowSunZ) > 0.12) {
-          _lastShadowSunX = sx; _lastShadowSunY = sy; _lastShadowSunZ = sz;
-          shadowDirty = true;
-        }
-      }
-      const _cam = _activeRenderCam || (typeof camera !== 'undefined' ? camera : null);
-      if (_cam && _cam.position) {
-        const cx = _cam.position.x, cy = _cam.position.y, cz = _cam.position.z;
-        const zoom = Number.isFinite(Number(_cam.zoom)) ? Number(_cam.zoom) : 1;
-        let camMoved = !Number.isFinite(_lastShadowCamX) ||
-          Math.hypot(cx - _lastShadowCamX, cy - _lastShadowCamY, cz - _lastShadowCamZ) > 0.05 ||
-          Math.abs(zoom - _lastShadowZoom) > 0.01;
-        if (typeof controls !== 'undefined' && controls && controls.target) {
-          const tx = controls.target.x, ty = controls.target.y, tz = controls.target.z;
-          if (!Number.isFinite(_lastShadowTargetX) ||
-              Math.hypot(tx - _lastShadowTargetX, ty - _lastShadowTargetY, tz - _lastShadowTargetZ) > 0.05) {
-            camMoved = true;
+      if (renderer.shadowMap.enabled === false) {
+        // Drop stale signatures so the next enable re-fits and uploads a fresh shadow map.
+        _lastShadowSunX = _lastShadowSunY = _lastShadowSunZ = NaN;
+        _lastShadowCamX = _lastShadowCamY = _lastShadowCamZ = NaN;
+        _lastShadowTargetX = _lastShadowTargetY = _lastShadowTargetZ = NaN;
+        _lastShadowZoom = NaN;
+      } else {
+        _shadowFrameCounter++;
+        let shadowDirty = false;
+        const _sunObj = (typeof sun !== 'undefined' && sun) ? sun : null;
+        if (_sunObj && _sunObj.position) {
+          const sx = _sunObj.position.x, sy = _sunObj.position.y, sz = _sunObj.position.z;
+          if (!Number.isFinite(_lastShadowSunX) ||
+              Math.hypot(sx - _lastShadowSunX, sy - _lastShadowSunY, sz - _lastShadowSunZ) > 0.12) {
+            _lastShadowSunX = sx; _lastShadowSunY = sy; _lastShadowSunZ = sz;
+            shadowDirty = true;
           }
-          _lastShadowTargetX = tx; _lastShadowTargetY = ty; _lastShadowTargetZ = tz;
         }
-        if (camMoved) {
-          _lastShadowCamX = cx; _lastShadowCamY = cy; _lastShadowCamZ = cz; _lastShadowZoom = zoom;
-          shadowDirty = true;
+        const _cam = _activeRenderCam || (typeof camera !== 'undefined' ? camera : null);
+        if (_cam && _cam.position) {
+          const cx = _cam.position.x, cy = _cam.position.y, cz = _cam.position.z;
+          const zoom = Number.isFinite(Number(_cam.zoom)) ? Number(_cam.zoom) : 1;
+          let camMoved = !Number.isFinite(_lastShadowCamX) ||
+            Math.hypot(cx - _lastShadowCamX, cy - _lastShadowCamY, cz - _lastShadowCamZ) > 0.05 ||
+            Math.abs(zoom - _lastShadowZoom) > 0.01;
+          if (typeof controls !== 'undefined' && controls && controls.target) {
+            const tx = controls.target.x, ty = controls.target.y, tz = controls.target.z;
+            if (!Number.isFinite(_lastShadowTargetX) ||
+                Math.hypot(tx - _lastShadowTargetX, ty - _lastShadowTargetY, tz - _lastShadowTargetZ) > 0.05) {
+              camMoved = true;
+            }
+            _lastShadowTargetX = tx; _lastShadowTargetY = ty; _lastShadowTargetZ = tz;
+          }
+          if (camMoved) {
+            _lastShadowCamX = cx; _lastShadowCamY = cy; _lastShadowCamZ = cz; _lastShadowZoom = zoom;
+            shadowDirty = true;
+          }
         }
+        const _shadowInterval = Math.max(1, Number(_getQualityCfg().shadowInterval) || 4);
+        if (_shadowFrameCounter % _shadowInterval === 0) shadowDirty = true;
+        if (shadowDirty) renderer.shadowMap.needsUpdate = true;
       }
-      const _shadowInterval = Math.max(1, Number(_getQualityCfg().shadowInterval) || 3);
-      if (_shadowFrameCounter % _shadowInterval === 0) shadowDirty = true;
-      if (shadowDirty) renderer.shadowMap.needsUpdate = true;
     }
     if (window.HKLightBudgetGovernor && typeof window.HKLightBudgetGovernor.tick === 'function') {
       try { window.HKLightBudgetGovernor.tick(frameDt, _activeRenderCam); } catch (err) { _recordLoopError('HKLightBudgetGovernor', err); }
     }
+    const _tGov1 = performance.now();
+    const _willShadow = !!(renderer && renderer.shadowMap && (renderer.shadowMap.autoUpdate || renderer.shadowMap.needsUpdate));
+    if (_willShadow) _fpsShadowUpdates++;
     if (window.HKLightingFX && typeof window.HKLightingFX.renderWithDepthTruncation === 'function') {
       window.HKLightingFX.renderWithDepthTruncation(renderer, scene, _activeRenderCam);
     } else {
       renderer.render(scene, _activeRenderCam);
+    }
+    const _tRen1 = performance.now();
+    _perfEnvSum += (_tEnv1 - _tFrame0);
+    _perfLifeSum += (_tLife1 - _tEnv1);
+    _perfAnimSum += (_tAnim1 - _tLife1);
+    _perfFxSum += (_tFx1 - _tAnim1);
+    _perfGovSum += (_tGov1 - _tFx1);
+    _perfRenderSum += (_tRen1 - _tGov1);
+    _perfFrameSum += (_tRen1 - _tFrame0);
+    _fpsFrames++;
+    const _fpsSpan = now - _fpsWindowStart;
+    if (_fpsSpan >= 350) {
+      const n = Math.max(1, _fpsFrames);
+      const fps = Math.round((_fpsFrames * 1000) / _fpsSpan);
+      const frameMs = _fpsSpan / n;
+      _hkPerf.fps = fps;
+      _hkPerf.frameMs = +frameMs.toFixed(1);
+      _hkPerf.cpuMs = +(_perfFrameSum / n).toFixed(2);
+      _hkPerf.envMs = +(_perfEnvSum / n).toFixed(2);
+      _hkPerf.lifecycleMs = +(_perfLifeSum / n).toFixed(2);
+      _hkPerf.animatorsMs = +(_perfAnimSum / n).toFixed(2);
+      _hkPerf.lightingFxMs = +(_perfFxSum / n).toFixed(2);
+      _hkPerf.governorMs = +(_perfGovSum / n).toFixed(2);
+      _hkPerf.renderMs = +(_perfRenderSum / n).toFixed(2);
+      _hkPerf.shadowUpdatesPerSec = +((_fpsShadowUpdates * 1000) / _fpsSpan).toFixed(1);
+      _hkPerf.pixelRatio = +pixelRatio.toFixed(2);
+      if (renderer && renderer.info && renderer.info.render) {
+        _hkPerf.drawCalls = renderer.info.render.calls || 0;
+        _hkPerf.triangles = renderer.info.render.triangles || 0;
+        _hkPerf.programs = Array.isArray(renderer.info.programs) ? renderer.info.programs.length : 0;
+      }
+      if (renderer && renderer.domElement) {
+        _hkPerf.canvasW = renderer.domElement.width || 0;
+        _hkPerf.canvasH = renderer.domElement.height || 0;
+      }
+      const qTier = (window.HKQuality && typeof window.HKQuality.getTier === 'function') ? window.HKQuality.getTier() : 'medium';
+      const qLbl = qTier === 'low' ? '低' : (qTier === 'high' ? '高' : '中');
+      _hkPerf.tier = qTier;
+      if (!_fpsMeterEl && typeof document !== 'undefined') _fpsMeterEl = document.getElementById('fpsMeterPill');
+      if (_fpsMeterEl) {
+        const triK = _hkPerf.triangles >= 1000 ? `${Math.round(_hkPerf.triangles / 1000)}k` : `${_hkPerf.triangles}`;
+        _fpsMeterEl.textContent = `${fps} FPS · ${_hkPerf.frameMs}ms · DC ${_hkPerf.drawCalls} · ${triK}△ · ${qLbl}`;
+        _fpsMeterEl.style.color = fps >= 48 ? '#157347' : (fps >= 24 ? '#b45309' : '#c92a2a');
+      }
+      _fpsFrames = 0;
+      _fpsShadowUpdates = 0;
+      _fpsWindowStart = now;
+      _perfEnvSum = _perfLifeSum = _perfAnimSum = _perfFxSum = _perfGovSum = _perfRenderSum = _perfFrameSum = 0;
     }
     lastRender = now;
     dirty = false;
@@ -67868,6 +68260,6 @@ function frame(now) {
 // Auto-start (all bundles: studio / world / split / sandbox). HKRenderLoop.start() remains idempotent.
 window.HKRenderLoop.start();
 </script>
-<!-- HIKARI_PROP_STUDIO_SHA256: 29b617319e951f87e0fee932b05f65c5608cd83e55f0db0ed973dd7af8228e4f -->
+<!-- HIKARI_PROP_STUDIO_SHA256: 989f2e14d3f6540519dd427f8a3c1ec751bf069553ac39158de8a7882fdb73ea -->
 </body>
 </html>

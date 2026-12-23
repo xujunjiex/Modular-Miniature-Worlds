@@ -244,6 +244,7 @@
     </div>
     <div class="hud-topbar">
       <div class="clock-readout" id="clockReadout" style="font-size:11.5px;white-space:nowrap;">Day 1 · 13:30 ☀️ 白昼</div>
+      <span class="hud-btn" id="fpsMeterPill" style="cursor:default;font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:600;" title="实时帧率 / 帧耗时 / Draw Calls / 三角面 / 画质挡位（控制台查看 window.__HK_PERF 可看逐子系统耗时）">-- FPS</span>
       <a class="hud-btn" id="studioNavBtn" href="/studio" style="text-decoration:none;white-space:nowrap;" title="打开公共资产库独立 3D 工坊">📦 资产库</a>
       <a class="hud-btn" id="exportNavBtn" href="/export" target="_blank" style="display:none;text-decoration:none;white-space:nowrap;" title="打开零 WebGL 单 HTML 勾选导出面板">📤 导出HTML</a>
       <button class="hud-btn" id="modularEditBtn" style="display:none;white-space:nowrap;" title="切换模块化编辑模式（暂停正常交互，高亮选择并导出）">🧩 模块编辑</button>
@@ -6058,6 +6059,7 @@ uWindDir:      { value: new T.Vector2(0.92, 0.39) },
 uSnowCover:    snowCoverUniform,
 uStudioSnow:   snowCoverUniform,
 uNightMix:     globalNightK,
+uLowQuality:   { value: 0.0 },
 };
 window.HKWeatherUniforms = globalWeatherUniforms;
 const HK_SNOW_SOLID_PARAMS   = { value: new T.Vector3(0.24, 0.96, 0.20) };
@@ -6179,6 +6181,15 @@ float waterLace(vec2 p, float time) {
   float b = sin(p.y * 4.1 + sin(p.x * 1.49 - time * .49) * 2.4);
   return pow(clamp((a + b) * .5, 0.0, 1.0), 11.0);
 }
+// [Batch 3] Low-quality path: skip the expensive 3D value-noise lattice (8 grainHash taps)
+// and fall back to two cheap hashes so UHD iGPU can keep its fill-rate budget.
+float hkPaintNoise(vec3 p) {
+  if (uLowQuality > 0.5) {
+    vec3 q = floor(p);
+    return grainHash(q + 0.5) * 0.55 + grainHash(q * 1.37 + 7.3) * 0.45;
+  }
+  return paintNoise(p);
+}
 `;
 const _RE_DIRECT_LOCAL_SMOOTH_PARS = `#include <lights_toon_pars_fragment>
 void RE_Direct_LocalSmooth( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in ToonMaterial material, inout ReflectedLight reflectedLight ) {
@@ -6225,6 +6236,7 @@ program.uniforms.uTime = clockUniform;
 program.uniforms.uSnowCover = snowCoverUniform;
 program.uniforms.uWetness = wetnessUniform;
 program.uniforms.uNightMix = globalNightK;
+program.uniforms.uLowQuality = globalWeatherUniforms.uLowQuality;
 program.uniforms.uRainLevel = globalWeatherUniforms.uRainLevel;
 program.uniforms.uPaintMode = { value: paintModeVal };
 program.uniforms.uWindAmp = { value: windAmpVal };
@@ -6257,8 +6269,8 @@ program.vertexShader = program.vertexShader
 const unifiedTreatment = `
       if (uPaintMode > 0.5 && uPaintMode < 6.5) {
         vec3 pScale = uPaintMode > 5.5 ? vec3(7.5,.65,7.5) : (uPaintMode > 4.5 ? vec3(7.2,2.4,7.2) : vec3(1.7,2.05,1.7));
-        float paintPatch = paintNoise(vSite * pScale);
-        float stain = paintNoise(vSite * vec3(4.25,.87,4.25) + 3.7);
+        float paintPatch = hkPaintNoise(vSite * pScale);
+        float stain = hkPaintNoise(vSite * vec3(4.25,.87,4.25) + 3.7);
         float flecks = grainHash(floor(vSite * 99.0));
         float broad = smoothstep(.50, .72, paintPatch);
         if (uPaintMode < 1.5) {
@@ -6268,7 +6280,7 @@ const unifiedTreatment = `
         } else if (uPaintMode < 3.5) {
           diffuseColor.rgb *= (.86 + .21 * paintPatch + .08 * smoothstep(.82,1.0,flecks));
         } else if (uPaintMode < 4.5) {
-          float sediment = .50 + .50 * sin(vSite.y * 22.0 + paintNoise(vSite * 1.8) * 3.5);
+          float sediment = .50 + .50 * sin(vSite.y * 22.0 + hkPaintNoise(vSite * 1.8) * 3.5);
           diffuseColor.rgb *= (.76 + .26 * paintPatch + .14 * sediment);
         } else if (uPaintMode < 5.5) {
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb*vec3(.67,.48,.39), broad*.76 + stain*.10);
@@ -6278,7 +6290,7 @@ const unifiedTreatment = `
         diffuseColor.rgb *= .965 + .071 * flecks;
       } else if (uPaintMode > 6.5 && uPaintMode < 7.5) {
         vec3 p = vSite * vec3(7.7, 9.6, 7.7);
-        float leafGroups = paintNoise(p) + .24 * paintNoise(p*2.33);
+        float leafGroups = hkPaintNoise(p) + .24 * hkPaintNoise(p*2.33);
         float stipple = smoothstep(.51,.69,leafGroups);
         diffuseColor.rgb *= mix(vec3(.74,.85,.86), vec3(1.14,1.12,.98), stipple);
       }
@@ -6304,7 +6316,7 @@ const unifiedSnow = `
         float sUnderTree = (1.0 - smoothstep(3.2, 6.8, length((vSite.xz - vec2(-1.45, -0.40)) * vec2(1.0, 0.78))))
                          * (1.0 - smoothstep(4.6, 5.5, vSite.y));
         float sCanopyMul = mix(1.0, 0.36, sUnderTree);
-        float sNoise     = paintNoise(vSite * 1.18);
+        float sNoise     = hkPaintNoise(vSite * 1.18);
         // 放宽山坡/陡坡草皮与塌方泥坡的法线积雪阈值（0.18..0.50），立面直墙(n.y≈0)仍严格无雪，消除陡坡绿/棕缺雪空洞
         float sUp        = uPaintMode > 6.5
           ? smoothstep(0.08, 0.65, vWorldN.y + 0.34 + (sNoise - 0.5) * 0.25) * 0.76
@@ -6322,7 +6334,7 @@ const unifiedFinish = `
         if (daySunK > 0.01 && underTree > 0.001 && vSite.y < 8.0) {
           vec3 projected = vec3(vSite.x + vSite.y*.41, 2.0, vSite.z - vSite.y*.50);
           projected.xz += .08*vec2(sin(uTime*.76 + vSite.z), cos(uTime*.63 + vSite.x));
-          float leafPatch = paintNoise(projected*1.59) + .30*paintNoise(projected*5.7);
+          float leafPatch = hkPaintNoise(projected*1.59) + .30*hkPaintNoise(projected*5.7);
           float dapple = smoothstep(.72,.75,leafPatch) * underTree;
           outgoingLight += diffuseColor.rgb * vec3(.25,.189,.078) * dapple * daySunK * (1.0-smoothstep(6.4,8.0,vSite.y));
         }
@@ -6343,13 +6355,13 @@ const unifiedFinish = `
       // 干净克制湿滑雨夜路面/地砖微反光（纯低频非周期积水掩膜 + 菲涅尔天光漫反射，绝不使用 sin*cos 棋盘格！）
       if (uWetness > 0.02 && uSnowCover < 0.35 && vWorldN.y > 0.65 && (uPaintMode > 1.5 && uPaintMode < 3.5)) {
         float wetF = pow(1.0 - clamp(abs(dot(normalize(vViewPosition), normalize(normal))), 0.0, 1.0), 2.8);
-        float puddleMask = smoothstep(0.36, 0.74, paintNoise(vSite * vec3(0.42, 0.08, 0.42) + 1.9));
+        float puddleMask = smoothstep(0.36, 0.74, hkPaintNoise(vSite * vec3(0.42, 0.08, 0.42) + 1.9));
         vec3 skySheen = mix(vec3(0.28, 0.38, 0.48), vec3(0.14, 0.28, 0.50), uNightMix);
         outgoingLight += skySheen * uWetness * (0.025 + wetF * (0.18 + 0.22 * uNightMix) * (0.35 + 0.65 * puddleMask));
       }
     `;
 program.fragmentShader = program.fragmentShader
-.replace('#include <common>', '#include <common>\nvarying vec3 vWorldN;\nuniform float uSnowCover;\nuniform float uWetness;\nuniform float uNightMix;\nuniform float uRainLevel;\nuniform float uPaintMode;\nuniform float uNoSnow;\nuniform float uUseWorldShelters;\n' + paintFunctions)
+.replace('#include <common>', '#include <common>\nvarying vec3 vWorldN;\nuniform float uSnowCover;\nuniform float uWetness;\nuniform float uNightMix;\nuniform float uLowQuality;\nuniform float uRainLevel;\nuniform float uPaintMode;\nuniform float uNoSnow;\nuniform float uUseWorldShelters;\n' + paintFunctions)
 .replace('#include <lights_toon_pars_fragment>', _RE_DIRECT_LOCAL_SMOOTH_PARS)
 .replace('#include <lights_fragment_begin>', _SMOOTH_LOCAL_LIGHTS_BEGIN)
 .replace('#include <color_fragment>', '#include <color_fragment>\n' + unifiedTreatment + unifiedSnow)
@@ -6420,6 +6432,8 @@ return object;
 function outline(object, material = lineInk, threshold = 27) {
 const edges = new T.LineSegments(new T.EdgesGeometry(object.geometry, threshold), material);
 edges.raycast = () => {};
+edges.castShadow = false;
+edges.userData.__hkOutlineLine = true;
 object.add(edges);
 return edges;
 }
@@ -6987,9 +7001,9 @@ spotPenumbra: 0.90,
 });
 P.bio_mushroom = freezeProf({
 color: 0x3ef5dc,
-distance: 1.80,
-decay: 2.0,
-maxIntensity: 0.46,
+distance: 4.80,
+decay: 1.65,
+maxIntensity: 2.60,
 priority: 2,
 mode: 'breathe',
 freq: 1.05,
@@ -7130,19 +7144,25 @@ const HKRuntime = (global.HKRuntime = global.HKRuntime || {});
 const STORAGE_KEY = 'hk_quality_tier';
 const TIERS = Object.freeze({
 low: Object.freeze({
-id: 'low', label: '低', maxActive: 5, shadowSpotLimit: 0, sunShadowRes: 1024,
-shadowInterval: 6, volumetricDepthPass: false, depthPrepassScale: 0, volumetricSteps: 8,
-maxDpr: 1.0, pxBudget: 1300000, waterLod: 0,
+id: 'low', label: '低', shadowsEnabled: false, showOutlines: false, lowQualityShader: true,
+resolutionScale: 0.75, maxActive: 5, visiblePoints: 2, visibleShadowSpots: 0, visibleOpenSpots: 3,
+shadowSpotLimit: 0, sunShadowRes: 1024, shadowInterval: 10,
+volumetricDepthPass: false, depthPrepassScale: 0, volumetricSteps: 8,
+maxDpr: 1.0, pxBudget: 900000, waterLod: 0, wildlifeTickDiv: 2,
 }),
 medium: Object.freeze({
-id: 'medium', label: '中', maxActive: 8, shadowSpotLimit: 2, sunShadowRes: 2048,
-shadowInterval: 3, volumetricDepthPass: true, depthPrepassScale: 0.5, volumetricSteps: 20,
-maxDpr: 1.5, maxDprIntegrated: 1.35, pxBudget: 2200000, waterLod: 1,
+id: 'medium', label: '中', shadowsEnabled: true, showOutlines: true, lowQualityShader: false,
+resolutionScale: 1.0, maxActive: 8, visiblePoints: 4, visibleShadowSpots: 1, visibleOpenSpots: 3,
+shadowSpotLimit: 1, sunShadowRes: 2048, shadowInterval: 4,
+volumetricDepthPass: true, depthPrepassScale: 0.5, volumetricSteps: 20,
+maxDpr: 1.5, maxDprIntegrated: 1.35, pxBudget: 2200000, waterLod: 1, wildlifeTickDiv: 1,
 }),
 high: Object.freeze({
-id: 'high', label: '高', maxActive: 11, shadowSpotLimit: 2, sunShadowRes: 4096,
-shadowInterval: 1, volumetricDepthPass: true, depthPrepassScale: 1.0, volumetricSteps: 36,
-maxDpr: 1.75, maxDprIntegrated: 1.5, pxBudget: 3100000, waterLod: 2,
+id: 'high', label: '高', shadowsEnabled: true, showOutlines: true, lowQualityShader: false,
+resolutionScale: 1.0, maxActive: 11, visiblePoints: 6, visibleShadowSpots: 2, visibleOpenSpots: 3,
+shadowSpotLimit: 2, sunShadowRes: 4096, shadowInterval: 2,
+volumetricDepthPass: true, depthPrepassScale: 1.0, volumetricSteps: 36,
+maxDpr: 1.75, maxDprIntegrated: 1.5, pxBudget: 3100000, waterLod: 2, wildlifeTickDiv: 1,
 }),
 });
 const VALID = ['low', 'medium', 'high'];
@@ -7169,9 +7189,34 @@ function _getRenderer() {
 try { if (typeof renderer !== 'undefined' && renderer) return renderer; } catch (_e) {}
 return global.renderer || null;
 }
+function _getScene() {
+try { if (typeof scene !== 'undefined' && scene && typeof scene.traverse === 'function') return scene; } catch (_e) {}
+if (global.scene && typeof global.scene.traverse === 'function') return global.scene;
+if (global.__hkStudio && global.__hkStudio.scene && typeof global.__hkStudio.scene.traverse === 'function') return global.__hkStudio.scene;
+return null;
+}
+function _getWeatherUniforms() {
+try { if (typeof globalWeatherUniforms !== 'undefined' && globalWeatherUniforms) return globalWeatherUniforms; } catch (_e) {}
+return global.HKWeatherUniforms || null;
+}
+function _applyOutlineVisibility(show) {
+const sc = _getScene();
+if (!sc) return;
+sc.traverse((o) => {
+if (!o || !o.userData || !o.userData.__hkOutlineLine) return;
+if (o.userData.__hkBatchHidden) return;
+o.visible = !!show;
+});
+}
 function _applyTier(tier, opts) {
 const cfg = TIERS[tier] || TIERS.medium;
 const o = opts || {};
+const renNow = _getRenderer();
+if (renNow && renNow.shadowMap) {
+const shadowsOn = !!cfg.shadowsEnabled;
+renNow.shadowMap.enabled = shadowsOn;
+if (shadowsOn) renNow.shadowMap.needsUpdate = true;
+}
 const gov = global.HKLightBudgetGovernor || (HKRuntime && HKRuntime.lightGovernor) || null;
 if (gov) {
 if (typeof gov.applyQualityConfig === 'function') {
@@ -7197,6 +7242,11 @@ ren.shadowMap.needsUpdate = true;
 if (global.HKLightingFX && typeof global.HKLightingFX.setQuality === 'function') {
 try { global.HKLightingFX.setQuality(tier); } catch (_e) {}
 }
+const wu = _getWeatherUniforms();
+if (wu && wu.uLowQuality && typeof wu.uLowQuality === 'object') {
+wu.uLowQuality.value = cfg.lowQualityShader ? 1.0 : 0.0;
+}
+_applyOutlineVisibility(cfg.showOutlines !== false);
 if (!o.skipResize && global.HKRenderLoop && typeof global.HKRenderLoop.resize === 'function') {
 try { global.HKRenderLoop.resize(); } catch (_e) {}
 }
@@ -8884,10 +8934,12 @@ return patch;
 }
 let _lastShadowSunPos = null;
 let _lastShadowDir = null;
+let _lastFittedShadowDir = null;
 let _lastBodyBgCss = '';
 let _cachedWorldBox = null;
 let _cachedWorldChildCount = -1;
 let _lastFrustumRadius = -1;
+let _lastWorldFitR = -1;
 function _resolveViewFocus(cam, ctrl) {
 if (!cam || !cam.isOrthographicCamera || !ctrl || !ctrl.target) return null;
 const z = Math.max(0.1, Number(cam.zoom) || 1);
@@ -8945,25 +8997,42 @@ const _cam = r.camera !== undefined ? r.camera : (typeof camera !== 'undefined' 
 const _ctrl = r.controls !== undefined ? r.controls : (typeof controls !== 'undefined' ? controls : null);
 const viewFocus = _resolveViewFocus(_cam, _ctrl);
 const thresh = kernel.SHADOW_MOVE_THRESHOLD || 0.14;
-let shouldFit = autoUpdateShadow || !Number.isFinite(prevX);
-if (!shouldFit) {
 let candX = ev.sunPos[0], candY = ev.sunPos[1], candZ = ev.sunPos[2];
-let candR = _lastFrustumRadius;
+let candWorldFitR = _lastWorldFitR;
+let candDir = null;
+let hasCand = false;
 if (worldBox && ev.shadowDir && T && T.Vector3) {
 const c = new T.Vector3();
 const s = new T.Vector3();
 worldBox.getCenter(c);
 worldBox.getSize(s);
 const rad = Math.hypot(s.x * 0.5, s.y * 0.5, s.z * 0.5);
-candR = Math.max(12.0, Math.min(56.0, rad * 1.12));
-const dist = Math.max(48.0, candR * 1.85);
+candWorldFitR = Math.max(12.0, Math.min(56.0, rad * 1.12));
+const dist = Math.max(48.0, candWorldFitR * 1.85);
 const dl = Math.hypot(ev.shadowDir[0], ev.shadowDir[1], ev.shadowDir[2]) || 1;
-candX = c.x + (ev.shadowDir[0] / dl) * dist;
-candY = c.y + (ev.shadowDir[1] / dl) * dist;
-candZ = c.z + (ev.shadowDir[2] / dl) * dist;
+candDir = [ev.shadowDir[0] / dl, ev.shadowDir[1] / dl, ev.shadowDir[2] / dl];
+candX = c.x + candDir[0] * dist;
+candY = c.y + candDir[1] * dist;
+candZ = c.z + candDir[2] * dist;
+hasCand = true;
 }
+let shouldFit = autoUpdateShadow || !Number.isFinite(prevX);
+if (!shouldFit) {
 const candMoved = Math.hypot(candX - prevX, candY - prevY, candZ - prevZ);
-if (candMoved > thresh || Math.abs(candR - _lastFrustumRadius) > 0.25) {
+let dirChanged = false;
+if (candDir) {
+if (!_lastFittedShadowDir) {
+dirChanged = true;
+} else {
+const ddx = candDir[0] - _lastFittedShadowDir[0];
+const ddy = candDir[1] - _lastFittedShadowDir[1];
+const ddz = candDir[2] - _lastFittedShadowDir[2];
+dirChanged = Math.hypot(ddx, ddy, ddz) > 0.004;
+}
+}
+if (candMoved > thresh ||
+Math.abs(candWorldFitR - _lastWorldFitR) > 0.25 ||
+dirChanged) {
 shouldFit = true;
 }
 }
@@ -8976,19 +9045,15 @@ if (!fitted && _sun.position && typeof _sun.position.set === 'function') {
 _sun.position.set(ev.sunPos[0], ev.sunPos[1], ev.sunPos[2]);
 if (typeof _sun.updateMatrixWorld === 'function') _sun.updateMatrixWorld(true);
 }
-const curX = _sun.position ? _sun.position.x : ev.sunPos[0];
-const curY = _sun.position ? _sun.position.y : ev.sunPos[1];
-const curZ = _sun.position ? _sun.position.z : ev.sunPos[2];
 const curR = (_sun.shadow && _sun.shadow.camera && typeof _sun.shadow.camera.right === 'number') ? _sun.shadow.camera.right : -1;
-const moved = Number.isFinite(prevX)
-? Math.hypot(curX - prevX, curY - prevY, curZ - prevZ)
-: Infinity;
-if (!autoUpdateShadow || moved > thresh || Math.abs(curR - _lastFrustumRadius) > 0.25) {
-_lastShadowSunPos = [curX, curY, curZ];
 _lastFrustumRadius = curR;
-if (_renderer && _renderer.shadowMap) {
-_renderer.shadowMap.needsUpdate = true;
+_lastShadowSunPos = [candX, candY, candZ, hasCand ? 1 : 0];
+if (hasCand) {
+_lastWorldFitR = candWorldFitR;
+_lastFittedShadowDir = candDir;
 }
+if (!autoUpdateShadow && _renderer && _renderer.shadowMap) {
+_renderer.shadowMap.needsUpdate = true;
 }
 }
 }
@@ -9218,11 +9283,33 @@ const _poolByScene = new WeakMap();
 const POOL_POINTS = 6;
 const POOL_SPOTS = 2;
 const POOL_OPEN_SPOTS = 3;
+const _poolList = [];
+let _visiblePoints = Math.max(0, Math.min(POOL_POINTS, Number(_qCfg0 && _qCfg0.visiblePoints != null ? _qCfg0.visiblePoints : POOL_POINTS)));
+let _visibleShadowSpots = Math.max(0, Math.min(POOL_SPOTS, Number(_qCfg0 && _qCfg0.visibleShadowSpots != null ? _qCfg0.visibleShadowSpots : POOL_SPOTS)));
+let _visibleOpenSpots = Math.max(0, Math.min(POOL_OPEN_SPOTS, Number(_qCfg0 && _qCfg0.visibleOpenSpots != null ? _qCfg0.visibleOpenSpots : POOL_OPEN_SPOTS)));
 let _records = [];
 let _activeScene = null;
 let _lastCollectAt = -Infinity;
 const _focus = TT ? new TT.Vector3() : { x: 0, y: 0, z: 0 };
 const _tmpTargetPos = TT ? new TT.Vector3() : { x: 0, y: 0, z: 0 };
+function _applyPoolVisibility(pool) {
+if (!pool) return;
+if (Array.isArray(pool.points)) {
+for (let i = 0; i < pool.points.length; i++) pool.points[i].visible = i < _visiblePoints;
+}
+if (Array.isArray(pool.spots)) {
+for (let i = 0; i < pool.spots.length; i++) {
+pool.spots[i].visible = i < _visibleShadowSpots;
+if (pool.spots[i].target) pool.spots[i].target.visible = i < _visibleShadowSpots;
+}
+}
+if (Array.isArray(pool.openSpots)) {
+for (let i = 0; i < pool.openSpots.length; i++) {
+pool.openSpots[i].visible = i < _visibleOpenSpots;
+if (pool.openSpots[i].target) pool.openSpots[i].target.visible = i < _visibleOpenSpots;
+}
+}
+}
 function _ensureLightPool(sc) {
 if (stats.mode !== 'world' || !sc || !TT || !TT.PointLight || !TT.SpotLight) return null;
 let pool = _poolByScene.get(sc);
@@ -9232,7 +9319,7 @@ for (let i = 0; i < POOL_POINTS; i++) {
 const pl = new TT.PointLight(0xffffff, 0, 8, 2.0);
 pl.name = `__hk_pool_point_${i}`;
 pl.castShadow = false;
-pl.visible = true;
+pl.visible = i < _visiblePoints;
 pl.userData.__hkLightPoolSlot = true;
 sc.add(pl);
 points.push(pl);
@@ -9249,9 +9336,10 @@ sl.shadow.bias = -0.003;
 sl.shadow.normalBias = 0.02;
 sl.shadow.radius = 2;
 }
-sl.visible = true;
+sl.visible = i < _visibleShadowSpots;
 sl.userData.__hkLightPoolSlot = true;
 sl.target.userData.__hkLightPoolSlot = true;
+sl.target.visible = sl.visible;
 sc.add(sl);
 sc.add(sl.target);
 spots.push(sl);
@@ -9261,15 +9349,17 @@ for (let i = 0; i < POOL_OPEN_SPOTS; i++) {
 const osl = new TT.SpotLight(0xffffff, 0, 22, Math.PI * 0.42, 0.90, 1.5);
 osl.name = `__hk_pool_open_spot_${i}`;
 osl.castShadow = false;
-osl.visible = true;
+osl.visible = i < _visibleOpenSpots;
 osl.userData.__hkLightPoolSlot = true;
 osl.target.userData.__hkLightPoolSlot = true;
+osl.target.visible = osl.visible;
 sc.add(osl);
 sc.add(osl.target);
 openSpots.push(osl);
 }
 pool = { points, spots, openSpots };
 _poolByScene.set(sc, pool);
+_poolList.push(pool);
 return pool;
 }
 function _resolveScene(target) {
@@ -9579,6 +9669,10 @@ if (!cfg || typeof cfg !== 'object') return getStats();
 const nextMax = Math.max(1, Number(cfg.maxActive) || _maxActive);
 _maxActive = nextMax;
 if (cfg.shadowSpotLimit != null) _shadowSpotLimit = Math.max(0, Number(cfg.shadowSpotLimit) || 0);
+if (cfg.visiblePoints != null) _visiblePoints = Math.max(0, Math.min(POOL_POINTS, Number(cfg.visiblePoints) || 0));
+if (cfg.visibleShadowSpots != null) _visibleShadowSpots = Math.max(0, Math.min(POOL_SPOTS, Number(cfg.visibleShadowSpots) || 0));
+if (cfg.visibleOpenSpots != null) _visibleOpenSpots = Math.max(0, Math.min(POOL_OPEN_SPOTS, Number(cfg.visibleOpenSpots) || 0));
+for (let i = 0; i < _poolList.length; i++) _applyPoolVisibility(_poolList[i]);
 stats.maxActive = _maxActive;
 stats.maxActiveBudget = _maxActive;
 return getStats();
@@ -10000,7 +10094,7 @@ rainDim: 0.28, penumbra: 0.90, spotPenumbra: 0.90,
 };
 P.bio_firefly = Object.freeze(_fireflyFallback.bio_firefly);
 P.bio_mushroom = Object.freeze({
-color: 0x3ef5dc, distance: 1.80, decay: 2.0, maxIntensity: 0.46, priority: 2,
+color: 0x3ef5dc, distance: 4.80, decay: 1.65, maxIntensity: 2.60, priority: 2,
 mode: 'breathe', freq: 1.05, minMul: 0.80, drift: 0.0, floorClearance: 0.32,
 rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88,
 });
@@ -13838,6 +13932,10 @@ for (let i = 0; i < items.length; i++) {
 const item = items[i];
 if (keepSet && keepSet.has(item)) {
 item.visible = false;
+if (item.userData) {
+item.userData.__hkBatchHidden = true;
+if (item.isLineSegments) item.userData.__hkOutlineLine = false;
+}
 continue;
 }
 if (!useLocalMatrix && item.children.length) {
@@ -13892,10 +13990,148 @@ const lg = new T.BufferGeometry();
 lg.setAttribute('position', new T.BufferAttribute(out, 3));
 const ls = new T.LineSegments(lg, lines[0].material);
 ls.name = 'batched_lines';
+ls.castShadow = false;
+ls.userData.__hkOutlineLine = true;
 baked.add(ls);
 _mergedMeshesIn += lines.length;
 _mergedBatchesOut++;
 }
+{
+const _movingNodes = new Set();
+const _markMoving = (n) => { if (n && n.isObject3D) _movingNodes.add(n); };
+const _isPhysicsRoot = (ud) => !!(ud && (ud.__swingPhysics || ud.__vehiclePhysics || ud.__movableRigid ||
+ud.__tabletopPhysics || ud.__containerPhysics));
+for (let ri = 0; ri < roots.length; ri++) {
+const rt = roots[ri];
+if (!rt || typeof rt.traverse !== 'function') continue;
+rt.traverse((o) => {
+if (!o) return;
+const ud = o.userData || {};
+if (Array.isArray(ud.interactables)) {
+for (let i = 0; i < ud.interactables.length; i++) {
+const it = ud.interactables[i];
+if (!it) continue;
+_markMoving(it.node); _markMoving(it.pivot); _markMoving(it.mesh); _markMoving(it.target);
+}
+}
+const elec = ud.electronic || ud.electronicInteract || ud.electronicFX;
+if (elec && Array.isArray(elec.animatedNodes)) {
+for (let i = 0; i < elec.animatedNodes.length; i++) _markMoving(elec.animatedNodes[i]);
+}
+if (_isPhysicsRoot(ud)) _markMoving(o);
+if (o.name && _movingPartNameRe.test(o.name)) _markMoving(o);
+});
+}
+const _isMovingOutline = (o) => {
+let cur = o;
+while (cur) {
+if (_movingNodes.has(cur)) return true;
+const ud = cur.userData;
+if (ud && _isPhysicsRoot(ud)) return true;
+if (cur.name && _movingPartNameRe.test(cur.name)) return true;
+if (cur === baked) break;
+cur = cur.parent;
+}
+return false;
+};
+const _lineStyleKey = (o) => {
+if (!o || !o.isLineSegments || o.isLineLoop || !o.visible) return null;
+if (o.children && o.children.length) return null;
+if (Array.isArray(o.material) || !o.material) return null;
+const m = o.material;
+if (!m.isLineBasicMaterial || m.map || m.alphaMap) return null;
+const ud = o.userData;
+if (ud && (ud.__hkBatchProxy || ud.hkPortable)) return null;
+const g = o.geometry;
+if (!g || !g.attributes || !g.attributes.position) return null;
+if (g.attributes.position.usage === _dynUsage) return null;
+if (_isMovingOutline(o)) return null;
+const attrs = Object.keys(g.attributes).sort().join(',');
+const col = (m.color && typeof m.color.getHex === 'function') ? m.color.getHex() : 0xffffff;
+const op = Math.round(((m.opacity != null ? m.opacity : 1)) * 1000);
+return [m.type || 'LineBasicMaterial', col, op, m.transparent ? 1 : 0, m.depthTest ? 1 : 0,
+m.depthWrite ? 1 : 0, m.blending, m.vertexColors ? 1 : 0, m.toneMapped ? 1 : 0,
+m.fog ? 1 : 0, attrs, g.index ? 1 : 0, o.renderOrder || 0].join('|');
+};
+const _outlineBuckets = new Map();
+for (let ri = 0; ri < roots.length; ri++) {
+const rt = roots[ri];
+if (!rt || typeof rt.traverse !== 'function') continue;
+rt.traverse((o) => {
+const key = _lineStyleKey(o);
+if (!key) return;
+if (!_outlineBuckets.has(key)) _outlineBuckets.set(key, { material: o.material, items: [] });
+_outlineBuckets.get(key).items.push(o);
+});
+}
+const _showOutlines = !(typeof window !== 'undefined' && window.HKQuality &&
+typeof window.HKQuality.getConfig === 'function' && window.HKQuality.getConfig().showOutlines === false);
+_outlineBuckets.forEach((entry) => {
+const items = entry.items;
+if (!items || items.length < 2) return;
+const cloned = [];
+let ok = true;
+for (let i = 0; i < items.length; i++) {
+try {
+items[i].updateMatrixWorld(true);
+const cg = items[i].geometry.clone();
+cg.applyMatrix4(items[i].matrixWorld);
+cloned.push(cg);
+} catch (_e) { ok = false; break; }
+}
+if (!ok) { cloned.forEach((g) => { try { g.dispose(); } catch (_e) {} }); return; }
+let mergedGeo = null;
+try { if (typeof mergeGeometries === 'function') mergedGeo = mergeGeometries(cloned, false); } catch (_e) { mergedGeo = null; }
+cloned.forEach((g) => { try { g.dispose(); } catch (_e) {} });
+if (!mergedGeo) return;
+for (let i = 0; i < items.length; i++) items[i].removeFromParent();
+const ls = new T.LineSegments(mergedGeo, entry.material);
+ls.name = 'batched_outline_lines';
+ls.castShadow = false;
+ls.userData.__hkOutlineLine = true;
+ls.visible = _showOutlines;
+baked.add(ls);
+_mergedMeshesIn += items.length;
+_mergedBatchesOut++;
+});
+}
+const _applyCasterPolicy = (root) => {
+if (!root || typeof root.traverse !== 'function') return;
+root.traverse((o) => {
+if (!o) return;
+if (o.isLine || o.isLineSegments) {
+o.castShadow = false;
+if (o.isLineSegments && o.visible !== false) {
+if (!o.userData) o.userData = {};
+o.userData.__hkOutlineLine = true;
+}
+return;
+}
+if (o.isSprite || o.isPoints) {
+o.castShadow = false;
+return;
+}
+if (!o.isMesh) return;
+const ud = o.userData || {};
+let ps = ud.propSource || '';
+if (!ps) {
+let cur = o.parent;
+while (cur) {
+if (cur.userData && cur.userData.propSource) { ps = cur.userData.propSource; break; }
+cur = cur.parent;
+}
+}
+if (ps === 'foliage_erosion/groundFlora' || ud.__hkWildlifeMicro) {
+o.castShadow = false;
+return;
+}
+const mats = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
+for (let i = 0; i < mats.length; i++) {
+if (mats[i] && mats[i].transparent === true) { o.castShadow = false; break; }
+}
+});
+};
+for (let i = 0; i < roots.length; i++) _applyCasterPolicy(roots[i]);
 const prune = (object) => {
 for (const child of [...object.children]) {
 prune(child);
@@ -16507,7 +16743,7 @@ const cfg = window.HKQuality.getConfig();
 if (cfg) return cfg;
 }
 } catch (_e) {}
-return { maxDpr: 1.5, maxDprIntegrated: 1.35, pxBudget: 2200000, shadowInterval: 3 };
+return { maxDpr: 1.5, maxDprIntegrated: 1.35, pxBudget: 2200000, shadowInterval: 4, resolutionScale: 1 };
 }
 function resize() {
 if (_isStudioLoop && typeof window.__hkStudioResize === 'function') {
@@ -16536,9 +16772,12 @@ const maxDpr = _isIntegratedGPU
 ? (Number(qCfg.maxDprIntegrated) || Number(qCfg.maxDpr) || 1.5)
 : (Number(qCfg.maxDpr) || 1.5);
 const pxBudget = Number(qCfg.pxBudget) || 2200000;
-pixelRatio = Math.min(window.devicePixelRatio || 1, maxDpr, Math.sqrt(pxBudget / (width * height)));
+const resScale = Math.max(0.5, Math.min(1, Number(qCfg.resolutionScale) || 1));
+const renderW = Math.max(1, Math.round(width * resScale));
+const renderH = Math.max(1, Math.round(height * resScale));
+pixelRatio = Math.min(window.devicePixelRatio || 1, maxDpr, Math.sqrt(pxBudget / Math.max(1, renderW * renderH)));
 renderer.setPixelRatio(pixelRatio);
-renderer.setSize(width, height, false);
+renderer.setSize(renderW, renderH, false);
 dirty = true;
 }
 if (typeof ResizeObserver !== 'undefined' && typeof viewport !== 'undefined') {
@@ -16576,6 +16815,18 @@ let _lastShadowSunX = NaN, _lastShadowSunY = NaN, _lastShadowSunZ = NaN;
 let _lastShadowCamX = NaN, _lastShadowCamY = NaN, _lastShadowCamZ = NaN;
 let _lastShadowTargetX = NaN, _lastShadowTargetY = NaN, _lastShadowTargetZ = NaN;
 let _lastShadowZoom = NaN;
+let _fpsMeterEl = null;
+let _fpsFrames = 0;
+let _fpsWindowStart = started;
+let _fpsShadowUpdates = 0;
+let _perfEnvSum = 0, _perfLifeSum = 0, _perfAnimSum = 0, _perfFxSum = 0, _perfGovSum = 0, _perfRenderSum = 0, _perfFrameSum = 0;
+const _hkPerf = {
+fps: 0, frameMs: 0, cpuMs: 0,
+envMs: 0, lifecycleMs: 0, animatorsMs: 0, lightingFxMs: 0, governorMs: 0, renderMs: 0,
+drawCalls: 0, triangles: 0, programs: 0, shadowUpdatesPerSec: 0,
+pixelRatio: 1, canvasW: 0, canvasH: 0, tier: 'medium',
+};
+window.__HK_PERF = _hkPerf;
 function _scheduleFrame() {
 if (_rafScheduled) return false;
 _rafScheduled = true;
@@ -16678,6 +16929,7 @@ if (window.__HK_LOOP_ERRORS.length < 50) {
 window.__HK_LOOP_ERRORS.push(`${tag}: ${err && err.message ? err.message : String(err)}`);
 }
 };
+const _tFrame0 = performance.now();
 if (!_isStudioLoop && !_paused) {
 const _TS = (typeof TimeSystem !== 'undefined' && TimeSystem) || window.TimeSystem || (window.Hikarizaka && window.Hikarizaka.TimeSystem);
 const _WS = (typeof WeatherSystem !== 'undefined' && WeatherSystem) || window.WeatherSystem || (window.Hikarizaka && window.Hikarizaka.WeatherSystem);
@@ -16689,6 +16941,7 @@ try { _TS.tick(frameDt); } catch (err) { _recordLoopError('TimeSystem', err); }
 }
 }
 _publishEnvironmentSnapshot(elapsed);
+const _tEnv1 = performance.now();
 if (!_paused) {
 if (RT && RT.lifecycle && typeof RT.lifecycle.tickUpdaters === 'function') {
 const playerPos = (typeof controls !== 'undefined' && controls && controls.target)
@@ -16699,6 +16952,9 @@ try { RT.lifecycle.tickUpdaters(frameDt, { elapsed, still: false, playerPos }); 
 if (RT && RT.overviewInteract && typeof RT.overviewInteract.tick === 'function') {
 try { RT.overviewInteract.tick(_interactDt); } catch (err) { _recordLoopError('overviewInteract', err); }
 }
+}
+const _tLife1 = performance.now();
+if (!_paused) {
 if (typeof animators !== 'undefined' && Array.isArray(animators)) {
 for (let ai = 0; ai < animators.length; ai++) {
 try { animators[ai](elapsed); } catch (err) { _recordLoopError(`animator[${ai}]`, err); }
@@ -16707,10 +16963,14 @@ try { animators[ai](elapsed); } catch (err) { _recordLoopError(`animator[${ai}]`
 if (RT && RT.buoyancy && typeof RT.buoyancy.tick === 'function') {
 try { RT.buoyancy.tick(elapsed); } catch (err) { _recordLoopError('buoyancy', err); }
 }
+}
+const _tAnim1 = performance.now();
+if (!_paused) {
 if (window.HKLightingFX && typeof window.HKLightingFX.tick === 'function') {
 try { window.HKLightingFX.tick(frameDt, elapsed); } catch (err) { _recordLoopError('HKLightingFX', err); }
 }
 }
+const _tFx1 = performance.now();
 if (RT && RT.colliderRegistry && typeof RT.colliderRegistry.tick === 'function') {
 try { RT.colliderRegistry.tick(frameDt); } catch (err) { _recordLoopError('colliderRegistry', err); }
 }
@@ -16726,6 +16986,12 @@ if (!_isStudioLoop && (moved || dirty) && RT && RT.envDirector && typeof RT.envD
 try { RT.envDirector.syncShadowToCamera({ sun, world, camera: _activeRenderCam, controls, renderer }); } catch (err) { _recordLoopError('syncShadowToCamera', err); }
 }
 if (renderer && renderer.shadowMap) {
+if (renderer.shadowMap.enabled === false) {
+_lastShadowSunX = _lastShadowSunY = _lastShadowSunZ = NaN;
+_lastShadowCamX = _lastShadowCamY = _lastShadowCamZ = NaN;
+_lastShadowTargetX = _lastShadowTargetY = _lastShadowTargetZ = NaN;
+_lastShadowZoom = NaN;
+} else {
 _shadowFrameCounter++;
 let shadowDirty = false;
 const _sunObj = (typeof sun !== 'undefined' && sun) ? sun : null;
@@ -16757,17 +17023,69 @@ _lastShadowCamX = cx; _lastShadowCamY = cy; _lastShadowCamZ = cz; _lastShadowZoo
 shadowDirty = true;
 }
 }
-const _shadowInterval = Math.max(1, Number(_getQualityCfg().shadowInterval) || 3);
+const _shadowInterval = Math.max(1, Number(_getQualityCfg().shadowInterval) || 4);
 if (_shadowFrameCounter % _shadowInterval === 0) shadowDirty = true;
 if (shadowDirty) renderer.shadowMap.needsUpdate = true;
+}
 }
 if (window.HKLightBudgetGovernor && typeof window.HKLightBudgetGovernor.tick === 'function') {
 try { window.HKLightBudgetGovernor.tick(frameDt, _activeRenderCam); } catch (err) { _recordLoopError('HKLightBudgetGovernor', err); }
 }
+const _tGov1 = performance.now();
+const _willShadow = !!(renderer && renderer.shadowMap && (renderer.shadowMap.autoUpdate || renderer.shadowMap.needsUpdate));
+if (_willShadow) _fpsShadowUpdates++;
 if (window.HKLightingFX && typeof window.HKLightingFX.renderWithDepthTruncation === 'function') {
 window.HKLightingFX.renderWithDepthTruncation(renderer, scene, _activeRenderCam);
 } else {
 renderer.render(scene, _activeRenderCam);
+}
+const _tRen1 = performance.now();
+_perfEnvSum += (_tEnv1 - _tFrame0);
+_perfLifeSum += (_tLife1 - _tEnv1);
+_perfAnimSum += (_tAnim1 - _tLife1);
+_perfFxSum += (_tFx1 - _tAnim1);
+_perfGovSum += (_tGov1 - _tFx1);
+_perfRenderSum += (_tRen1 - _tGov1);
+_perfFrameSum += (_tRen1 - _tFrame0);
+_fpsFrames++;
+const _fpsSpan = now - _fpsWindowStart;
+if (_fpsSpan >= 350) {
+const n = Math.max(1, _fpsFrames);
+const fps = Math.round((_fpsFrames * 1000) / _fpsSpan);
+const frameMs = _fpsSpan / n;
+_hkPerf.fps = fps;
+_hkPerf.frameMs = +frameMs.toFixed(1);
+_hkPerf.cpuMs = +(_perfFrameSum / n).toFixed(2);
+_hkPerf.envMs = +(_perfEnvSum / n).toFixed(2);
+_hkPerf.lifecycleMs = +(_perfLifeSum / n).toFixed(2);
+_hkPerf.animatorsMs = +(_perfAnimSum / n).toFixed(2);
+_hkPerf.lightingFxMs = +(_perfFxSum / n).toFixed(2);
+_hkPerf.governorMs = +(_perfGovSum / n).toFixed(2);
+_hkPerf.renderMs = +(_perfRenderSum / n).toFixed(2);
+_hkPerf.shadowUpdatesPerSec = +((_fpsShadowUpdates * 1000) / _fpsSpan).toFixed(1);
+_hkPerf.pixelRatio = +pixelRatio.toFixed(2);
+if (renderer && renderer.info && renderer.info.render) {
+_hkPerf.drawCalls = renderer.info.render.calls || 0;
+_hkPerf.triangles = renderer.info.render.triangles || 0;
+_hkPerf.programs = Array.isArray(renderer.info.programs) ? renderer.info.programs.length : 0;
+}
+if (renderer && renderer.domElement) {
+_hkPerf.canvasW = renderer.domElement.width || 0;
+_hkPerf.canvasH = renderer.domElement.height || 0;
+}
+const qTier = (window.HKQuality && typeof window.HKQuality.getTier === 'function') ? window.HKQuality.getTier() : 'medium';
+const qLbl = qTier === 'low' ? '低' : (qTier === 'high' ? '高' : '中');
+_hkPerf.tier = qTier;
+if (!_fpsMeterEl && typeof document !== 'undefined') _fpsMeterEl = document.getElementById('fpsMeterPill');
+if (_fpsMeterEl) {
+const triK = _hkPerf.triangles >= 1000 ? `${Math.round(_hkPerf.triangles / 1000)}k` : `${_hkPerf.triangles}`;
+_fpsMeterEl.textContent = `${fps} FPS · ${_hkPerf.frameMs}ms · DC ${_hkPerf.drawCalls} · ${triK}△ · ${qLbl}`;
+_fpsMeterEl.style.color = fps >= 48 ? '#157347' : (fps >= 24 ? '#b45309' : '#c92a2a');
+}
+_fpsFrames = 0;
+_fpsShadowUpdates = 0;
+_fpsWindowStart = now;
+_perfEnvSum = _perfLifeSum = _perfAnimSum = _perfFxSum = _perfGovSum = _perfRenderSum = _perfFrameSum = 0;
 }
 lastRender = now;
 dirty = false;
@@ -16776,6 +17094,6 @@ _scheduleFrame();
 }
 window.HKRenderLoop.start();
 </script>
-<!-- HIKARI_READONLY_SHA256: acb3e19e2d690bca4a3d2b02d5c247551895e7aa8483bfc1187c555fbce43936 -->
+<!-- HIKARI_READONLY_SHA256: 3b08097c14c2cd4451169b6d6c324fe23314dbe2cecab954d71adbc098c0fe84 -->
 </body>
 </html>
