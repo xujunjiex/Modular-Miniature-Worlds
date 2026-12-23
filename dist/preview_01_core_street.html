@@ -367,6 +367,12 @@
       })();
     </script>
     <div class="hud-drawer" id="hudDrawerBody">
+      <div class="hud-sec-title">✨ 画质与光照挡位</div>
+      <div class="hud-panel" id="qualityButtons">
+        <button class="hud-btn" data-quality="low" title="低画质：省电优先（关闭体积光深度预通道 / 低阴影分辨率）">低</button>
+        <button class="hud-btn active" data-quality="medium" title="中画质：均衡（半分辨率深度预通道）">中</button>
+        <button class="hud-btn" data-quality="high" title="高画质：全分辨率体积光与高清阴影">高</button>
+      </div>
       <div class="hud-sec-title">⏱️ 时间 &amp; 天气</div>
       <div class="hud-panel time-panel" id="timeClockPanel">
         <div class="time-row">
@@ -456,6 +462,47 @@
       const toggleHide = () => { if (aside) aside.classList.toggle('hud-hidden'); };
       if (hideBtn) hideBtn.addEventListener('click', toggleHide);
       if (restoreBtn) restoreBtn.addEventListener('click', toggleHide);
+      // ✨ Quality / Lighting tier buttons (Low / Medium / High) — live sync via HKQuality
+      const qBtns = Array.prototype.slice.call(document.querySelectorAll('[data-quality]'));
+      const syncQualityBtns = (tier) => {
+        qBtns.forEach((b) => {
+          b.classList.toggle('active', !!(b.dataset && b.dataset.quality === tier));
+        });
+      };
+      const showQualityToast = (msg) => {
+        if (window.HKOverviewInteract && typeof window.HKOverviewInteract.showToast === 'function') {
+          window.HKOverviewInteract.showToast(msg, 2200);
+        } else if (typeof window.showToast === 'function') {
+          window.showToast(msg, 2200);
+        } else {
+          const t = document.getElementById('hkToast');
+          if (t) {
+            t.textContent = msg;
+            t.classList.add('show');
+            if (window.__hkToastTimer) clearTimeout(window.__hkToastTimer);
+            window.__hkToastTimer = setTimeout(() => t.classList.remove('show'), 2200);
+          }
+        }
+      };
+      qBtns.forEach((b) => {
+        b.addEventListener('click', () => {
+          const tier = b.dataset && b.dataset.quality;
+          if (!tier || !window.HKQuality || typeof window.HKQuality.setTier !== 'function') return;
+          window.HKQuality.setTier(tier);
+          const cur = window.HKQuality.getTier();
+          syncQualityBtns(cur);
+          const cfg = window.HKQuality.getConfig ? window.HKQuality.getConfig(cur) : null;
+          showQualityToast(`✨ 画质已切换至「${(cfg && cfg.label) || cur}」挡`);
+        });
+      });
+      const initQualityBtns = () => {
+        if (window.HKQuality && typeof window.HKQuality.getTier === 'function') {
+          syncQualityBtns(window.HKQuality.getTier());
+        }
+      };
+      initQualityBtns();
+      window.addEventListener('DOMContentLoaded', initQualityBtns);
+      window.addEventListener('load', initQualityBtns);
       window.addEventListener('keydown', (e) => {
         if (e.key === 'h' || e.key === 'H') {
           if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
@@ -4753,8 +4800,8 @@ window.WORLD_CONTEXT = {
     "受控物理灯光统一遵循 docs/specs/05_SPECIAL_LIGHTING_SPEC.md：T0–T2 通电灯具允许受控 PointLight/SpotLight（decay>=1.5，严禁假光锥与 RectAreaLight）；T3 废土态（weathering>=0.80）默认断电熄灯，夜晚以银蓝月光与生物荧光为主",
     "主街道统一标高 streetY = 0.055，微缩剖面基底统一 baseY = -4.75，ひかり川水面 waterY = -2.15",
     "所有区块代码必须包裹在独立 IIFE 内，严禁在顶层声明裸 const/let/var/function 污染全局作用域",
-    "物理碰撞与移动统一接入 core/hk_physics_kernel.js（1/120s 固定步长 + Collide-and-Slide KCC + Swept CCD + 各向异性摩擦）；新增静止/可交互建筑与道具必须通过 HikarizakaZoneAPI.registerStaticBoxes(...) 注册，室内屋檐下调用 registerSnowShelter(...) 并对室内材质设 noSnow: true",
-    "公共资产库（core/props/ · 12包/60族/184变体）通过 tools/props_studio.py 双向导出与门禁合入；每个区块独立维护自己的 assets/ 与 assets.manifest.json，外部网页端严禁修改内核与参考邻区"
+    "物理碰撞与移动统一经 core/zones/zone_assembly.js 与 HKProps 资产自声明的多图元精确碰撞体（胶囊 / 圆柱 / 球体 / 可踩踏 OBB）驱动，严禁分区手写重复矩形 staticBoxes",
+    "公共资产库（core/props/ · 12包/74族/226变体）通过 tools/props_studio.py 双向导出与门禁合入；每个区块独立维护自己的 assets/ 与 assets.manifest.json，外部网页端严禁修改内核与参考邻区"
   ],
   "assetReuseRules": {
     "specVersion": "v3.0 (SPEC_PROPS_V3.md: 6 packs / 28 assets / 106 variants)",
@@ -4763,10 +4810,10 @@ window.WORLD_CONTEXT = {
     "lightingPolicy": "严禁假光锥（ConeGeometry+AdditiveBlending）；单向灯具/发光箱强制定向 SpotLight（decay>=1.5）；废土主场景 T3 态（weathering>=0.80）默认断电熄灯，点击交互可触发短暂频闪/火花/出货反馈。",
     "refZones": "本次通过 --refs 附带的相邻区仅作实景坐标/标高/风格参考（其依赖资产包已自动附带在 refRequiredPropPacks 中），严禁对参考区活体物体调用 .clone() 或依赖其内部变量。",
     "designRules": [
-      "1. 12 包 / 66 族 / 201 变体全部遵循 00~05 六份正交 SSOT 规范（无重复、无遗漏）。",
-      "2. 公共资产库与主世界共享同一份纯函数物理内核 core/hk_physics_kernel.js（1/120s 固定步长 + Collide-and-Slide KCC + Swept CCD + 切平面正交基各向异性摩擦张量）。",
+      "1. 12 包 / 74 族 / 226 变体全部遵循 00~05 六份正交 SSOT 规范（无重复、无遗漏）。",
+      "2. 公共资产库与主世界共享同一份纯静态微缩总览运行时内核（tools/runtime_manifest.py 为脚本加载顺序唯一真源：统一 toon() 做旧材质缓存、低/中/高三档质量与光照配置、共享资源池 HKResourcePool 与合批代理 HKBatchProxy），严禁另起炉灶复制第二套渲染/物理实现。",
       "3. 受控灯光遵循 05_SPECIAL_LIGHTING_SPEC.md：T0~T2 通电灯具允许受控物理点/聚光灯（decay>=1.5，严禁假光锥与 RectAreaLight），T3 废土态（weathering>=0.80）默认断电熄灯。",
-      "4. 所有公共资产默认按真实尺度建模、局部底座严丝合缝贴地（ground/mounted/hanging/ceiling 规范对齐），支持独立 seed 与 weathering (0..1) 演进。"
+      "4. 所有公共资产默认按真实尺度建模、局部底座严丝合缝贴地（ground/mounted/hanging/ceiling 规范对齐），支持独立 seed 与 weathering (0..1) 演进，并通过 finalizeProp(...).dispose() 完成可逆生命周期回收。"
     ]
   },
   "sharedPropPacks": [
@@ -5068,6 +5115,55 @@ window.WORLD_CONTEXT = {
           ]
         },
         {
+          "id": "bioWaterweed",
+          "fnName": "buildBioWaterweed",
+          "fn": "HKProps.buildBioWaterweed(parent, opts)",
+          "mountType": "ground",
+          "label": "水下冷青蓝荧光水草丛",
+          "variants": [
+            "kelpRibbon",
+            "fanFrond",
+            "driftingCurtain"
+          ],
+          "parts": [
+            "holdfast",
+            "fronds",
+            "spores"
+          ]
+        },
+        {
+          "id": "bioWaterLily",
+          "fnName": "buildBioWaterLily",
+          "fn": "HKProps.buildBioWaterLily(parent, opts)",
+          "mountType": "water",
+          "label": "水面夜光睡莲簇",
+          "variants": [
+            "moonLotus",
+            "amberDew"
+          ],
+          "parts": [
+            "pads",
+            "blossom",
+            "stems"
+          ]
+        },
+        {
+          "id": "fireflySwarm",
+          "fnName": "buildFireflySwarm",
+          "fn": "HKProps.buildFireflySwarm(parent, opts)",
+          "mountType": "ground",
+          "label": "夏夜萤火虫群（含配套微光与点击惊散交互）",
+          "variants": [
+            "meadow",
+            "canopy",
+            "ruinCorner",
+            "caveSpores"
+          ],
+          "parts": [
+            "particles"
+          ]
+        },
+        {
           "id": "heroTrees",
           "fnName": "buildHeroTrees",
           "fn": "HKProps.buildHeroTrees(parent, opts)",
@@ -5156,6 +5252,40 @@ window.WORLD_CONTEXT = {
             "rightPost",
             "rails",
             "concreteFoot"
+          ]
+        },
+        {
+          "id": "highwayLamp",
+          "fnName": "buildHighwayLamp",
+          "fn": "HKProps.buildHighwayLamp(parent, opts)",
+          "mountType": "ground",
+          "label": "公路高杆悬臂路灯（原版 / 废弃偶闪）",
+          "variants": [
+            "standard",
+            "abandoned"
+          ],
+          "parts": [
+            "base",
+            "pole",
+            "arm",
+            "luminaire",
+            "detail"
+          ]
+        },
+        {
+          "id": "bridgeBeacon",
+          "fnName": "buildBridgeBeacon",
+          "fn": "HKProps.buildBridgeBeacon(parent, opts)",
+          "mountType": "ground",
+          "label": "铁桥慢闪暗红警示航标灯",
+          "variants": [
+            "railTruss",
+            "pierWarning"
+          ],
+          "parts": [
+            "mount",
+            "cage",
+            "lens"
           ]
         },
         {
@@ -6964,7 +7094,7 @@ renderer.toneMapping = T.NeutralToneMapping;
 renderer.toneMappingExposure = 1.04;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = T.PCFShadowMap;
-renderer.shadowMap.autoUpdate = true;
+renderer.shadowMap.autoUpdate = false;
 renderer.domElement.setAttribute('aria-label', viewport.getAttribute('aria-label'));
 renderer.domElement.setAttribute('role', 'img');
 viewport.appendChild(renderer.domElement);
@@ -7074,12 +7204,15 @@ if (uSnowCover > 0.01) {
 }
 }
 const _maxShadowTex = (typeof renderer !== 'undefined' && renderer && renderer.capabilities && renderer.capabilities.maxTextureSize) || 2048;
-const _shadowMapRes = _maxShadowTex >= 4096 ? 4096 : 2048;
+const _initialQualityCfg = (window.HKQuality && typeof window.HKQuality.getConfig === 'function')
+? window.HKQuality.getConfig() : { sunShadowRes: 2048 };
+const _shadowMapRes = Math.max(256, Math.min(Number(_initialQualityCfg.sunShadowRes) || 2048, _maxShadowTex || 2048));
 sun.shadow.mapSize.set(_shadowMapRes, _shadowMapRes);
 sun.shadow.normalBias = 0.014;
 sun.shadow.bias = -0.00012;
 sun.shadow.radius = 1.0;
 sun.castShadow = true;
+renderer.shadowMap.needsUpdate = true;
 const sky = new T.HemisphereLight(0xeffdff, 0x89aba3, 1.05);
 const bounce = new T.DirectionalLight(0xbceaf4, .32);
 bounce.position.set(9, 8, -7);
@@ -7143,32 +7276,6 @@ return src.slice(0, splitIdx).replace(/\bRE_Direct\s*\(/g, 'RE_Direct_LocalSmoot
 })();
 const _toonMatCache = new Map();
 const _PAINT_MODE_ID = { plain: 0, cement: 1, tile: 2, road: 3, soil: 4, rust: 5, wood: 6, canopy: 7, leaf: 8 };
-const HK_LOOKDEV_UNIFORMS = {
-uLookdevMicroNormal: { value: 1.0 },
-uLookdevWallGrime:   { value: 1.0 },
-uLookdevColorRamp:   { value: 0.0 },
-uLookdevRim:         { value: 0.0 },
-};
-window.HKLookdev = {
-uniforms: HK_LOOKDEV_UNIFORMS,
-get microNormal() { return HK_LOOKDEV_UNIFORMS.uLookdevMicroNormal.value; },
-set microNormal(v) { HK_LOOKDEV_UNIFORMS.uLookdevMicroNormal.value = Math.max(0, Math.min(2, Number(v) || 0)); },
-get wallGrime() { return HK_LOOKDEV_UNIFORMS.uLookdevWallGrime.value; },
-set wallGrime(v) { HK_LOOKDEV_UNIFORMS.uLookdevWallGrime.value = Math.max(0, Math.min(2, Number(v) || 0)); },
-get colorRamp() { return HK_LOOKDEV_UNIFORMS.uLookdevColorRamp.value; },
-set colorRamp(v) { HK_LOOKDEV_UNIFORMS.uLookdevColorRamp.value = Math.max(0, Math.min(2, Number(v) || 0)); },
-get rimLight() { return HK_LOOKDEV_UNIFORMS.uLookdevRim.value; },
-set rimLight(v) { HK_LOOKDEV_UNIFORMS.uLookdevRim.value = Math.max(0, Math.min(2, Number(v) || 0)); },
-setEnabled(enabled) {
-const k = enabled ? 1.0 : 0.0;
-HK_LOOKDEV_UNIFORMS.uLookdevMicroNormal.value = k;
-HK_LOOKDEV_UNIFORMS.uLookdevWallGrime.value = k;
-},
-reset() {
-HK_LOOKDEV_UNIFORMS.uLookdevMicroNormal.value = 1.0;
-HK_LOOKDEV_UNIFORMS.uLookdevWallGrime.value = 1.0;
-},
-};
 function toon(color, options = {}) {
 const { paint = 'plain', wind = 0, vertices = false, side = T.FrontSide, noSnow = false, unique = false, transparent = false, opacity = 1.0 } = options;
 const _opacity = Number(opacity);
@@ -7189,6 +7296,7 @@ const paintModeVal = _PAINT_MODE_ID[paint] || 0;
 const windAmpVal = Number(wind) || 0;
 const noSnowVal = noSnow ? 1.0 : 0.0;
 material.userData.__toonOpts = { paint, wind: windAmpVal, side, noSnow: !!noSnow };
+if (_tKey) material.userData.__hkSharedMat = true;
 material.customProgramCacheKey = () => 'paint_unified_v1';
 if (_tKey) _toonMatCache.set(_tKey, material);
 material.onBeforeCompile = (program) => {
@@ -7203,10 +7311,6 @@ program.uniforms.uWindDir = globalWeatherUniforms.uWindDir;
 program.uniforms.uWindStrength = globalWeatherUniforms.uWindStrength;
 program.uniforms.uNoSnow = { value: noSnowVal };
 program.uniforms.uUseWorldShelters = { value: USE_WORLD_SHELTERS };
-program.uniforms.uLookdevMicroNormal = HK_LOOKDEV_UNIFORMS.uLookdevMicroNormal;
-program.uniforms.uLookdevWallGrime = HK_LOOKDEV_UNIFORMS.uLookdevWallGrime;
-program.uniforms.uLookdevColorRamp = HK_LOOKDEV_UNIFORMS.uLookdevColorRamp;
-program.uniforms.uLookdevRim = HK_LOOKDEV_UNIFORMS.uLookdevRim;
 program.vertexShader = program.vertexShader
 .replace('#include <common>', '#include <common>\nvarying vec3 vSite;\nvarying vec3 vWorldN;\nuniform float uTime;\nuniform float uWindAmp;\nuniform vec2 uWindDir;\nuniform float uWindStrength;')
 .replace('#include <begin_vertex>', `
@@ -7323,58 +7427,11 @@ const unifiedFinish = `
         outgoingLight += skySheen * uWetness * (0.025 + wetF * (0.18 + 0.22 * uNightMix) * (0.35 + 0.65 * puddleMask));
       }
     `;
-const unifiedWallGrime = `
-      if (uLookdevWallGrime > 0.001 && uNoSnow < 0.5 && uPaintMode > 0.5 && uPaintMode < 6.5) {
-        float wgNoise = paintNoise(vSite * vec3(2.1, 3.4, 2.1) + 7.3) * 0.65
-                      + paintNoise(vSite * vec3(6.8, 8.2, 6.8) - 2.1) * 0.35;
-        float wallMask = 1.0 - smoothstep(0.45, 0.78, abs(vWorldN.y));
-        float baseBand = (1.0 - smoothstep(0.04, 0.58 + (wgNoise - 0.5) * 0.34, vSite.y))
-                       * smoothstep(-0.18, 0.06, vSite.y) * wallMask;
-        float mossTone = smoothstep(0.42, 0.76, wgNoise);
-        vec3 grimeTint = mix(vec3(0.68, 0.67, 0.62), vec3(0.56, 0.64, 0.53), mossTone);
-        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * grimeTint, clamp(baseBand * 0.55 * uLookdevWallGrime, 0.0, 0.62));
-        float riverBand = (1.0 - smoothstep(-2.12, -1.58 + (wgNoise - 0.5) * 0.24, vSite.y))
-                        * smoothstep(-2.45, -2.14, vSite.y);
-        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.64, 0.70, 0.66), clamp(riverBand * 0.52 * uLookdevWallGrime, 0.0, 0.58));
-      }
-    `;
-const unifiedMicroNormal = `
-      if (uLookdevMicroNormal > 0.001 && uPaintMode > 0.5 && uPaintMode < 6.5) {
-        vec3 mnScale = uPaintMode > 5.5 ? vec3(14.0, 2.2, 14.0)
-                     : (uPaintMode > 4.5 ? vec3(13.5, 6.0, 13.5)
-                     : (uPaintMode > 3.5 ? vec3(6.5, 4.5, 6.5)
-                     : (uPaintMode > 2.5 ? vec3(18.0, 6.0, 18.0)
-                     : (uPaintMode > 1.5 ? vec3(9.5, 9.5, 9.5)
-                     : vec3(11.0, 8.5, 11.0)))));
-        float mnAmp = uPaintMode > 5.5 ? 0.14
-                    : (uPaintMode > 4.5 ? 0.16
-                    : (uPaintMode > 3.5 ? 0.18
-                    : (uPaintMode > 2.5 ? 0.15
-                    : (uPaintMode > 1.5 ? 0.09
-                    : 0.13))));
-        float mnH = paintNoise(vSite * mnScale) * 0.68 + paintNoise(vSite * mnScale * 2.35 + 4.1) * 0.32;
-        vec3 dPosX = dFdx(-vViewPosition);
-        vec3 dPosY = dFdy(-vViewPosition);
-        vec3 r1 = cross(dPosY, normal);
-        vec3 r2 = cross(normal, dPosX);
-        float fDet = dot(dPosX, r1);
-        if (abs(fDet) > 1e-6) {
-          float dHx = dFdx(mnH);
-          float dHy = dFdy(mnH);
-          vec3 surfGrad = sign(fDet) * (dHx * r1 + dHy * r2);
-          float gradLen = length(surfGrad);
-          vec3 clampedGrad = gradLen > 0.0001 ? surfGrad * (min(gradLen, 1.8) / gradLen) : vec3(0.0);
-          float fadeDist = 1.0 - smoothstep(18.0, 58.0, length(vViewPosition));
-          normal = normalize(normal - clampedGrad * (mnAmp * uLookdevMicroNormal * fadeDist));
-        }
-      }
-    `;
 program.fragmentShader = program.fragmentShader
-.replace('#include <common>', '#include <common>\nvarying vec3 vWorldN;\nuniform float uSnowCover;\nuniform float uWetness;\nuniform float uNightMix;\nuniform float uRainLevel;\nuniform float uPaintMode;\nuniform float uNoSnow;\nuniform float uUseWorldShelters;\nuniform float uLookdevMicroNormal;\nuniform float uLookdevWallGrime;\nuniform float uLookdevColorRamp;\nuniform float uLookdevRim;\n' + paintFunctions)
+.replace('#include <common>', '#include <common>\nvarying vec3 vWorldN;\nuniform float uSnowCover;\nuniform float uWetness;\nuniform float uNightMix;\nuniform float uRainLevel;\nuniform float uPaintMode;\nuniform float uNoSnow;\nuniform float uUseWorldShelters;\n' + paintFunctions)
 .replace('#include <lights_toon_pars_fragment>', _RE_DIRECT_LOCAL_SMOOTH_PARS)
 .replace('#include <lights_fragment_begin>', _SMOOTH_LOCAL_LIGHTS_BEGIN)
-.replace('#include <color_fragment>', '#include <color_fragment>\n' + unifiedTreatment + unifiedWallGrime + unifiedSnow)
-.replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + unifiedMicroNormal)
+.replace('#include <color_fragment>', '#include <color_fragment>\n' + unifiedTreatment + unifiedSnow)
 .replace('#include <opaque_fragment>', unifiedFinish + '\n#include <opaque_fragment>');
 };
 return material;
@@ -7973,6 +8030,442 @@ finally { window.__HIKARI_BUILDING_ZONE = prev; }
 },
 };
 })();
+// === [CORE:core/engine/lighting_profiles.js] ===
+/**
+* core/engine/lighting_profiles.js — HKLightingProfiles SSOT (v1.0.0)
+* =============================================================================
+* Single source of truth for every authored local emitter profile shared by
+* HKProps.LIGHT_PROFILES, HKLightingFX.EMITTER_PROFILES and split/preview builds.
+* Physical redlines: decay >= 1.5 on every profile, spot penumbra >= 0.85.
+* Aliases (`firefly_swarm`, `warm_window`, `electric_spark`) point at the exact
+* same frozen object so no subsystem can drift numerically.
+*/
+(function installHKLightingProfiles(global) {
+'use strict';
+const HKRuntime = (global.HKRuntime = global.HKRuntime || {});
+if (global.HKLightingProfiles && typeof global.HKLightingProfiles === 'object') {
+HKRuntime.lightingProfiles = global.HKLightingProfiles;
+return;
+}
+const freezeProf = (p) => Object.freeze(p);
+const P = {};
+P.bio_firefly = freezeProf({
+color: 0xe6ff7a,
+distance: 3.20,
+decay: 1.75,
+maxIntensity: 1.15,
+priority: 2,
+mode: 'lead_firefly',
+freq: 1.75,
+minMul: 0.45,
+drift: 0.28,
+floorClearance: 0.58,
+rainDim: 0.28,
+penumbra: 0.90,
+spotPenumbra: 0.90,
+});
+P.bio_mushroom = freezeProf({
+color: 0x3ef5dc,
+distance: 1.80,
+decay: 2.0,
+maxIntensity: 0.46,
+priority: 2,
+mode: 'breathe',
+freq: 1.05,
+minMul: 0.80,
+drift: 0.0,
+floorClearance: 0.32,
+rainDim: 1.0,
+penumbra: 0.88,
+spotPenumbra: 0.88,
+});
+P.cave_ambient_bio = freezeProf({
+color: 0x3ef5dc,
+distance: 8.50,
+decay: 1.55,
+maxIntensity: 5.20,
+priority: 3,
+mode: 'breathe',
+freq: 0.72,
+minMul: 0.88,
+drift: 0.0,
+floorClearance: 0.35,
+rainDim: 1.0,
+penumbra: 0.88,
+spotPenumbra: 0.88,
+});
+P.bio_fish = freezeProf({
+color: 0x52fff0,
+distance: 3.40,
+decay: 1.60,
+maxIntensity: 2.20,
+priority: 1,
+mode: 'breathe',
+freq: 1.85,
+minMul: 0.72,
+drift: 0.0,
+floorClearance: 0.0,
+rainDim: 1.0,
+penumbra: 0.88,
+spotPenumbra: 0.88,
+});
+P.fixture_warm = freezeProf({
+color: 0xffbe6b,
+distance: 3.40,
+decay: 2.0,
+maxIntensity: 1.45,
+priority: 2,
+mode: 'steady',
+freq: 0.0,
+minMul: 1.0,
+drift: 0.0,
+floorClearance: 0.0,
+rainDim: 1.0,
+penumbra: 0.88,
+spotPenumbra: 0.88,
+});
+P.fixture_point = freezeProf({
+color: 0xffd7a8,
+distance: 4.0,
+decay: 2.0,
+maxIntensity: 1.60,
+priority: 2,
+mode: 'steady',
+freq: 0.0,
+minMul: 1.0,
+drift: 0.0,
+floorClearance: 0.0,
+rainDim: 1.0,
+penumbra: 0.88,
+spotPenumbra: 0.88,
+});
+P.fixture_spot = freezeProf({
+color: 0xffd28a,
+distance: 7.50,
+decay: 1.80,
+maxIntensity: 2.10,
+priority: 2,
+mode: 'steady',
+freq: 0.0,
+minMul: 1.0,
+drift: 0.0,
+floorClearance: 0.0,
+rainDim: 1.0,
+spotAngle: Math.PI * 0.42,
+penumbra: 0.88,
+spotPenumbra: 0.88,
+});
+P.ambient_warm = freezeProf({
+color: 0xffcf88,
+distance: 5.0,
+decay: 2.0,
+maxIntensity: 1.55,
+priority: 2,
+mode: 'steady',
+freq: 0.0,
+minMul: 1.0,
+drift: 0.0,
+floorClearance: 0.0,
+rainDim: 1.0,
+penumbra: 0.88,
+spotPenumbra: 0.88,
+});
+P.spark_arc = freezeProf({
+color: 0x8ce2ff,
+distance: 2.20,
+decay: 2.0,
+maxIntensity: 2.10,
+priority: 2,
+mode: 'spark',
+freq: 46.0,
+minMul: 0.25,
+drift: 0.0,
+floorClearance: 0.0,
+rainDim: 1.0,
+penumbra: 0.88,
+spotPenumbra: 0.88,
+});
+P.firefly_swarm = P.bio_firefly;
+P.warm_window = P.fixture_warm;
+P.electric_spark = P.spark_arc;
+const PROFILES = Object.freeze(P);
+global.HKLightingProfiles = PROFILES;
+HKRuntime.lightingProfiles = PROFILES;
+})(typeof window !== 'undefined' ? window : globalThis);
+// === [CORE:core/engine/quality_director.js] ===
+/**
+* core/engine/quality_director.js — Low / Medium / High Global Lighting & Quality Director
+* =============================================================================
+* SSOT tier table + live subsystem sync (zero shader recompilation):
+*   1. HKLightBudgetGovernor  -> maxActive / shadowSpotLimit
+*   2. sun.shadow.mapSize     -> dispose old map + recreate (renderer.shadowMap.needsUpdate)
+*   3. HKLightingFX           -> quality mode / volumetric steps / depth prepass scale
+*   4. render_loop.resize()   -> maxDpr / pxBudget + dirty
+*   5. HKWaterBridge          -> shared uWaterLod.value (1/2/3-layer fbm & caustics)
+*/
+(function installHKQualityDirector(global) {
+'use strict';
+const HKRuntime = (global.HKRuntime = global.HKRuntime || {});
+const STORAGE_KEY = 'hk_quality_tier';
+const TIERS = Object.freeze({
+low: Object.freeze({
+id: 'low', label: '低', maxActive: 5, shadowSpotLimit: 0, sunShadowRes: 1024,
+shadowInterval: 6, volumetricDepthPass: false, depthPrepassScale: 0, volumetricSteps: 8,
+maxDpr: 1.0, pxBudget: 1300000, waterLod: 0,
+}),
+medium: Object.freeze({
+id: 'medium', label: '中', maxActive: 8, shadowSpotLimit: 2, sunShadowRes: 2048,
+shadowInterval: 3, volumetricDepthPass: true, depthPrepassScale: 0.5, volumetricSteps: 20,
+maxDpr: 1.5, maxDprIntegrated: 1.35, pxBudget: 2200000, waterLod: 1,
+}),
+high: Object.freeze({
+id: 'high', label: '高', maxActive: 11, shadowSpotLimit: 2, sunShadowRes: 4096,
+shadowInterval: 1, volumetricDepthPass: true, depthPrepassScale: 1.0, volumetricSteps: 36,
+maxDpr: 1.75, maxDprIntegrated: 1.5, pxBudget: 3100000, waterLod: 2,
+}),
+});
+const VALID = ['low', 'medium', 'high'];
+const listeners = [];
+function _readInitialTier() {
+try {
+const search = (global.location && global.location.search) || '';
+const fromUrl = new URLSearchParams(search).get('quality');
+if (fromUrl && VALID.includes(fromUrl)) return fromUrl;
+} catch (_e) {}
+try {
+const stored = global.localStorage && typeof global.localStorage.getItem === 'function'
+? global.localStorage.getItem(STORAGE_KEY) : null;
+if (stored && VALID.includes(stored)) return stored;
+} catch (_e) {}
+return 'medium';
+}
+let _tier = _readInitialTier();
+function _getSun() {
+try { if (typeof sun !== 'undefined' && sun) return sun; } catch (_e) {}
+return global.sun || null;
+}
+function _getRenderer() {
+try { if (typeof renderer !== 'undefined' && renderer) return renderer; } catch (_e) {}
+return global.renderer || null;
+}
+function _applyTier(tier, opts) {
+const cfg = TIERS[tier] || TIERS.medium;
+const o = opts || {};
+const gov = global.HKLightBudgetGovernor || (HKRuntime && HKRuntime.lightGovernor) || null;
+if (gov) {
+if (typeof gov.applyQualityConfig === 'function') {
+try { gov.applyQualityConfig(cfg); } catch (_e) {}
+} else if (typeof gov.setMaxActive === 'function') {
+try { gov.setMaxActive(cfg.maxActive, cfg.shadowSpotLimit); } catch (_e) {}
+}
+}
+const sunObj = _getSun();
+const ren = _getRenderer();
+if (sunObj && sunObj.shadow && sunObj.shadow.mapSize && typeof sunObj.shadow.mapSize.set === 'function') {
+const maxTex = (ren && ren.capabilities && Number(ren.capabilities.maxTextureSize)) || 2048;
+const res = Math.max(256, Math.min(Number(cfg.sunShadowRes) || 2048, maxTex));
+if (sunObj.shadow.map) {
+try { if (typeof sunObj.shadow.map.dispose === 'function') sunObj.shadow.map.dispose(); } catch (_e) {}
+sunObj.shadow.map = null;
+}
+sunObj.shadow.mapSize.set(res, res);
+if (ren && ren.shadowMap) {
+ren.shadowMap.needsUpdate = true;
+}
+}
+if (global.HKLightingFX && typeof global.HKLightingFX.setQuality === 'function') {
+try { global.HKLightingFX.setQuality(tier); } catch (_e) {}
+}
+if (!o.skipResize && global.HKRenderLoop && typeof global.HKRenderLoop.resize === 'function') {
+try { global.HKRenderLoop.resize(); } catch (_e) {}
+}
+if (typeof global.__markSceneDirty === 'function') {
+try { global.__markSceneDirty(); } catch (_e) {}
+} else if (global.HKRenderLoop && typeof global.HKRenderLoop.requestRender === 'function') {
+try { global.HKRenderLoop.requestRender(); } catch (_e) {}
+}
+const wb = global.HKWaterBridge || (global.HKProps && global.HKProps.Water) || null;
+if (wb && wb.uniforms && wb.uniforms.uWaterLod && typeof wb.uniforms.uWaterLod === 'object') {
+wb.uniforms.uWaterLod.value = cfg.waterLod;
+}
+return cfg;
+}
+function getTier() { return _tier; }
+function getConfig(tier) {
+const id = (tier !== undefined && tier !== null) ? tier : _tier;
+return TIERS[id] || TIERS[_tier] || TIERS.medium;
+}
+function setTier(tier) {
+if (!VALID.includes(tier)) return _tier;
+_tier = tier;
+try {
+if (global.localStorage && typeof global.localStorage.setItem === 'function') {
+global.localStorage.setItem(STORAGE_KEY, tier);
+}
+} catch (_e) {}
+_applyTier(tier);
+for (let i = 0; i < listeners.length; i++) {
+try { listeners[i](TIERS[tier], tier); } catch (_e) {}
+}
+return _tier;
+}
+function onChange(fn) {
+if (typeof fn !== 'function') return () => {};
+listeners.push(fn);
+return () => {
+const idx = listeners.indexOf(fn);
+if (idx >= 0) listeners.splice(idx, 1);
+};
+}
+const api = {
+TIERS,
+STORAGE_KEY,
+getTier,
+setTier,
+getConfig,
+onChange,
+applyCurrent() { return _applyTier(_tier, { skipResize: true }); },
+};
+global.HKQuality = api;
+HKRuntime.quality = api;
+_applyTier(_tier, { skipResize: true });
+})(typeof window !== 'undefined' ? window : globalThis);
+// === [CORE:core/engine/resource_pool.js] ===
+(function initHKResourcePool(global) {
+'use strict';
+const textures = new Map();   // key -> { refs, resource }
+const geometries = new Map(); // key -> { refs, resource }
+const TEXTURE_MAP_KEYS = [
+'map', 'emissiveMap', 'alphaMap', 'normalMap', 'aoMap', 'roughnessMap',
+'metalnessMap', 'bumpMap', 'displacementMap', 'lightMap', 'specularMap',
+'envMap', 'gradientMap',
+];
+function _key(key) {
+return (key === null || key === undefined) ? '' : String(key);
+}
+function _markPooled(resource, flag) {
+if (!resource) return;
+try {
+if (!resource.userData) resource.userData = {};
+resource.userData[flag] = true;
+} catch (_e) {}
+}
+function _acquire(pool, key, factory, flag) {
+const k = _key(key);
+if (!k) return null;
+let entry = pool.get(k);
+if (entry) {
+entry.refs++;
+return entry.resource;
+}
+const resource = typeof factory === 'function' ? factory() : null;
+if (!resource) return null;
+_markPooled(resource, flag);
+entry = { refs: 1, resource };
+pool.set(k, entry);
+return resource;
+}
+function _release(pool, key) {
+const k = _key(key);
+if (!k) return false;
+const entry = pool.get(k);
+if (!entry) return false;
+entry.refs--;
+if (entry.refs <= 0) {
+pool.delete(k);
+try {
+if (entry.resource && typeof entry.resource.dispose === 'function') entry.resource.dispose();
+} catch (_e) {}
+}
+return true;
+}
+function acquireTexture(key, factory) {
+return _acquire(textures, key, factory, '__hkPooledTexture');
+}
+function releaseTexture(key) {
+return _release(textures, key);
+}
+function acquireGeometry(key, factory) {
+return _acquire(geometries, key, factory, '__hkPooledGeometry');
+}
+function releaseGeometry(key) {
+return _release(geometries, key);
+}
+function disposeObjectTree(root) {
+if (!root || typeof root.traverse !== 'function') return 0;
+const pooledTextures = new Set();
+const pooledGeometries = new Set();
+textures.forEach((entry) => { if (entry && entry.resource) pooledTextures.add(entry.resource); });
+geometries.forEach((entry) => { if (entry && entry.resource) pooledGeometries.add(entry.resource); });
+const materials = new Set();
+const geos = new Set();
+const texs = new Set();
+root.traverse((obj) => {
+if (!obj) return;
+if (obj.geometry) geos.add(obj.geometry);
+const mats = Array.isArray(obj.material) ? obj.material : (obj.material ? [obj.material] : []);
+for (let i = 0; i < mats.length; i++) {
+const mat = mats[i];
+if (!mat) continue;
+materials.add(mat);
+for (let k = 0; k < TEXTURE_MAP_KEYS.length; k++) {
+const tex = mat[TEXTURE_MAP_KEYS[k]];
+if (tex && tex.isTexture) texs.add(tex);
+}
+}
+});
+let disposed = 0;
+geos.forEach((geo) => {
+if (!geo || pooledGeometries.has(geo)) return;
+const ud = geo.userData || {};
+if (ud.__hkPooledGeometry || ud.__hkSharedGeometry) return;
+if (typeof geo.dispose === 'function') {
+try { geo.dispose(); disposed++; } catch (_e) {}
+}
+});
+materials.forEach((mat) => {
+if (!mat) return;
+const ud = mat.userData || {};
+if (ud.__hkSharedMat || ud.__hkCachedMat || ud.__hkPooledMaterial || ud.__hkWeatheredPooled) return;
+if (Array.isArray(mat.userData && mat.userData.__hkCacheRefs) && mat.userData.__hkCacheRefs.length) return;
+if (typeof mat.dispose === 'function') {
+try { mat.dispose(); disposed++; } catch (_e) {}
+}
+});
+texs.forEach((tex) => {
+if (!tex || pooledTextures.has(tex)) return;
+const ud = tex.userData || {};
+if (ud.__hkPooledTexture || ud.__hkSharedTexture) return;
+if (typeof tex.dispose === 'function') {
+try { tex.dispose(); disposed++; } catch (_e) {}
+}
+});
+return disposed;
+}
+function getStats() {
+let totalTexRefs = 0;
+let totalGeoRefs = 0;
+textures.forEach((entry) => { totalTexRefs += entry ? entry.refs : 0; });
+geometries.forEach((entry) => { totalGeoRefs += entry ? entry.refs : 0; });
+return {
+textures: textures.size,
+geometries: geometries.size,
+totalTexRefs,
+totalGeoRefs,
+};
+}
+const api = {
+acquireTexture,
+releaseTexture,
+acquireGeometry,
+releaseGeometry,
+disposeObjectTree,
+getStats,
+};
+global.HKResourcePool = api;
+global.HKRuntime = global.HKRuntime || {};
+global.HKRuntime.resources = api;
+})(typeof window !== 'undefined' ? window : globalThis);
 // === [CORE:core/engine/scene_helpers.js] ===
 // ============================================================================
 // ============================================================================
@@ -9470,6 +9963,7 @@ return patch;
 }
 let _lastShadowSunPos = null;
 let _lastShadowDir = null;
+let _lastBodyBgCss = '';
 let _cachedWorldBox = null;
 let _cachedWorldChildCount = -1;
 let _lastFrustumRadius = -1;
@@ -9599,7 +10093,11 @@ _scene.background.setHex(ev.fogColor);
 }
 }
 if (typeof document !== 'undefined' && document.body && document.body.style && !(global.HIKARI_STAGE_CONFIG && global.HIKARI_STAGE_CONFIG.kind === 'studio')) {
-document.body.style.background = ev.bgCss;
+const bgCss = ev.bgCss || '';
+if (bgCss !== _lastBodyBgCss) {
+_lastBodyBgCss = bgCss;
+document.body.style.background = bgCss;
+}
 }
 if (typeof globalSunDir !== 'undefined' && globalSunDir && globalSunDir.value && typeof globalSunDir.value.set === 'function') {
 globalSunDir.value.set(ev.sunDir[0], ev.sunDir[1], ev.sunDir[2]);
@@ -9710,16 +10208,6 @@ if (typeof sh.cone.updateMatrixWorld === 'function') sh.cone.updateMatrixWorld()
 }
 }
 }
-publishFrame({
-time: ev.hour * 60,
-nightK: ev.nightK,
-sunsetK: ev.sunsetK,
-sunDir: { x: ev.sunDir[0], y: ev.sunDir[1], z: ev.sunDir[2] },
-sunCol: ev.sunColor,
-skyRefl: ev.skyRefl,
-season: (global.WorldState && global.WorldState.season) || 'summer',
-waterLevel: global.WorldState ? global.WorldState.waterLevel : _state.waterLevel,
-});
 return ev;
 }
 function syncShadowToCamera(refs) {
@@ -9781,15 +10269,19 @@ const TT = (typeof T !== 'undefined')
 : (global.THREE || (global.DioramaThree && global.DioramaThree.THREE));
 const HKRuntime = (global.HKRuntime = global.HKRuntime || {});
 const isStudio = !!(global.HIKARI_STAGE_CONFIG && global.HIKARI_STAGE_CONFIG.kind === 'studio');
-const MAX_ACTIVE = 16;
+const _qCfg0 = (global.HKQuality && typeof global.HKQuality.getConfig === 'function')
+? global.HKQuality.getConfig() : null;
+let _maxActive = Math.max(1, Number((_qCfg0 && _qCfg0.maxActive)) || 8);
+let _shadowSpotLimit = Math.max(0, Number((_qCfg0 && _qCfg0.shadowSpotLimit)) || 2);
+if (_qCfg0 && _qCfg0.shadowSpotLimit === 0) _shadowSpotLimit = 0;
 const ENTER_DIST_SQ = 18.0 * 18.0;
 const EXIT_DIST_SQ = 22.0 * 22.0;
 const TAU_SEC = 0.25;
 const stats = {
 mode: isStudio ? 'studio' : 'world',
 initialized: false,
-maxActive: MAX_ACTIVE,
-maxActiveBudget: MAX_ACTIVE,
+maxActive: _maxActive,
+maxActiveBudget: _maxActive,
 activeCount: 0,
 activeLocalLights: 0,
 totalLocalLights: 0,
@@ -9802,8 +10294,9 @@ registeredLights: 0,
 const _registered = new Set();
 const _recByLight = new WeakMap();
 const _poolByScene = new WeakMap();
-const POOL_POINTS = 16;
-const POOL_SPOTS = 6;
+const POOL_POINTS = 6;
+const POOL_SPOTS = 2;
+const POOL_OPEN_SPOTS = 3;
 let _records = [];
 let _activeScene = null;
 let _lastCollectAt = -Infinity;
@@ -9827,8 +10320,8 @@ const spots = [];
 for (let i = 0; i < POOL_SPOTS; i++) {
 const sl = new TT.SpotLight(0xffffff, 0, 14, Math.PI * 0.25, 0.5, 2.0);
 sl.name = `__hk_pool_spot_${i}`;
-sl.castShadow = i < 4;
-if (sl.castShadow && sl.shadow) {
+sl.castShadow = true;
+if (sl.shadow) {
 if (sl.shadow.mapSize && typeof sl.shadow.mapSize.set === 'function') sl.shadow.mapSize.set(256, 256);
 if (sl.shadow.camera) { sl.shadow.camera.near = 0.08; sl.shadow.camera.far = 6.0; }
 sl.shadow.bias = -0.003;
@@ -9842,7 +10335,19 @@ sc.add(sl);
 sc.add(sl.target);
 spots.push(sl);
 }
-pool = { points, spots };
+const openSpots = [];
+for (let i = 0; i < POOL_OPEN_SPOTS; i++) {
+const osl = new TT.SpotLight(0xffffff, 0, 22, Math.PI * 0.42, 0.90, 1.5);
+osl.name = `__hk_pool_open_spot_${i}`;
+osl.castShadow = false;
+osl.visible = true;
+osl.userData.__hkLightPoolSlot = true;
+osl.target.userData.__hkLightPoolSlot = true;
+sc.add(osl);
+sc.add(osl.target);
+openSpots.push(osl);
+}
+pool = { points, spots, openSpots };
 _poolByScene.set(sc, pool);
 return pool;
 }
@@ -10005,7 +10510,7 @@ else surfaceCands.push(idx);
 }
 surfaceCands.sort(scoreSort);
 underCands.sort(scoreSort);
-const remainSlots = Math.max(0, MAX_ACTIVE - pinnedCount);
+const remainSlots = Math.max(0, _maxActive - pinnedCount);
 const chosen = new Set();
 if (surfaceCands.length === 0) {
 for (let k = 0; k < Math.min(remainSlots, underCands.length); k++) chosen.add(underCands[k]);
@@ -10050,8 +10555,8 @@ rec.lastApplied = nextI;
 rec.light.intensity = nextI;
 if (nextI > 0.001) activeCount++;
 }
-if (activeCount > MAX_ACTIVE) {
-let excess = activeCount - MAX_ACTIVE;
+if (activeCount > _maxActive) {
+let excess = activeCount - _maxActive;
 for (let i = _records.length - 1; i >= 0 && excess > 0; i--) {
 const rec = _records[i];
 if (!rec.isFlashlight && !chosen.has(i) && rec.light && rec.light.intensity > 0.001) {
@@ -10063,6 +10568,7 @@ activeCount--;
 }
 }
 }
+let poolAssignedActive = 0;
 if (stats.mode === 'world' && _activeScene) {
 const pool = _poolByScene.get(_activeScene) || _ensureLightPool(_activeScene);
 if (pool) {
@@ -10080,18 +10586,35 @@ return (a.distSq || 0) - (b.distSq || 0);
 });
 let pIdx = 0;
 let sIdx = 0;
+let osIdx = 0;
+let assignedCount = 0;
+const openPool = Array.isArray(pool.openSpots) ? pool.openSpots : [];
 for (let i = 0; i < poolOrder.length; i++) {
 const rec = poolOrder[i];
 const L = rec.light;
-if (L.isPointLight && pIdx < pool.points.length) {
+const isActive = rec.lastApplied > 0.001;
+if (L.isPointLight) {
+if (pIdx < pool.points.length) {
 const slot = pool.points[pIdx++];
 slot.position.set(rec.pos.x, rec.pos.y, rec.pos.z);
 slot.color.copy(L.color);
 slot.intensity = rec.lastApplied;
 slot.distance = L.distance;
 slot.decay = L.decay;
-} else if (L.isSpotLight && sIdx < pool.spots.length) {
-const slot = pool.spots[sIdx++];
+if (isActive) assignedCount++;
+}
+} else if (L.isSpotLight) {
+const preferOpen = !!(L.userData && L.userData.noShadowPool);
+let slot = null;
+const shadowAllowed = _shadowSpotLimit > 0 && sIdx < pool.spots.length && sIdx < _shadowSpotLimit;
+if (preferOpen) {
+if (osIdx < openPool.length) slot = openPool[osIdx++];
+else if (shadowAllowed) slot = pool.spots[sIdx++];
+} else {
+if (shadowAllowed) slot = pool.spots[sIdx++];
+else if (osIdx < openPool.length) slot = openPool[osIdx++];
+}
+if (slot) {
 slot.position.set(rec.pos.x, rec.pos.y, rec.pos.z);
 slot.color.copy(L.color);
 slot.intensity = rec.lastApplied;
@@ -10111,22 +10634,43 @@ L.target.getWorldPosition(_tmpTargetPos);
 slot.target.position.copy(_tmpTargetPos);
 slot.target.updateMatrixWorld();
 }
+if (isActive) assignedCount++;
+}
 }
 }
 while (pIdx < pool.points.length) pool.points[pIdx++].intensity = 0;
 while (sIdx < pool.spots.length) pool.spots[sIdx++].intensity = 0;
+while (osIdx < openPool.length) openPool[osIdx++].intensity = 0;
+poolAssignedActive = assignedCount;
 }
 }
+if (stats.mode === 'world' && _activeScene) {
+stats.activeCount = poolAssignedActive;
+stats.activeLocalLights = poolAssignedActive;
+} else {
 stats.activeCount = activeCount;
 stats.activeLocalLights = activeCount;
+}
 return stats;
+}
+function applyQualityConfig(cfg) {
+if (!cfg || typeof cfg !== 'object') return getStats();
+const nextMax = Math.max(1, Number(cfg.maxActive) || _maxActive);
+_maxActive = nextMax;
+if (cfg.shadowSpotLimit != null) _shadowSpotLimit = Math.max(0, Number(cfg.shadowSpotLimit) || 0);
+stats.maxActive = _maxActive;
+stats.maxActiveBudget = _maxActive;
+return getStats();
+}
+function setMaxActive(n, limit) {
+return applyQualityConfig({ maxActive: n, shadowSpotLimit: limit != null ? limit : _shadowSpotLimit });
 }
 function getStats() {
 return {
 mode: stats.mode,
 initialized: stats.initialized,
-maxActive: MAX_ACTIVE,
-maxActiveBudget: MAX_ACTIVE,
+maxActive: _maxActive,
+maxActiveBudget: _maxActive,
 activeCount: stats.activeCount,
 activeLocalLights: stats.activeLocalLights,
 totalLocalLights: stats.totalLocalLights,
@@ -10142,6 +10686,8 @@ registerLight,
 collectLocalLights,
 tick,
 getStats,
+applyQualityConfig,
+setMaxActive,
 resolveScene: _resolveScene,
 };
 global.HKLightBudgetGovernor = api;
@@ -10522,99 +11068,64 @@ if (xhr.status >= 200 && xhr.status < 300 && xhr.responseText) {
 (function (global) {
 'use strict';
 const HKRuntime = (global.HKRuntime = global.HKRuntime || {});
-const EMITTER_PROFILES = Object.freeze({
+function _fallbackEmitterProfiles() {
+const P = {};
+const _fireflyFallback = {
 bio_firefly: {
-color: 0xe6ff7a,
-distance: 3.20,
-decay: 1.75,
-maxIntensity: 1.15,
-priority: 2,
-mode: 'lead_firefly',
-freq: 1.75,
-minMul: 0.45,
-drift: 0.28,
-floorClearance: 0.58,
-rainDim: 0.28,
+color: 0xe6ff7a, distance: 3.20, decay: 1.75, maxIntensity: 1.15, priority: 2,
+mode: 'lead_firefly', freq: 1.75, minMul: 0.45, drift: 0.28, floorClearance: 0.58,
+rainDim: 0.28, penumbra: 0.90, spotPenumbra: 0.90,
 },
-bio_mushroom: {
-color: 0x3ef5dc,
-distance: 5.80,
-decay: 1.65,
-maxIntensity: 3.40,
-priority: 2,
-mode: 'breathe',
-freq: 1.05,
-minMul: 0.80,
-drift: 0.0,
-floorClearance: 0.32,
-rainDim: 1.0,
-},
-cave_ambient_bio: {
-color: 0x3ef5dc,
-distance: 8.50,
-decay: 1.55,
-maxIntensity: 5.20,
-priority: 3,
-mode: 'breathe',
-freq: 0.72,
-minMul: 0.88,
-drift: 0.0,
-floorClearance: 0.35,
-rainDim: 1.0,
-},
-bio_fish: {
-color: 0x52fff0,
-distance: 3.40,
-decay: 1.60,
-maxIntensity: 2.20,
-priority: 1,
-mode: 'breathe',
-freq: 1.85,
-minMul: 0.72,
-drift: 0.0,
-floorClearance: 0.0,
-rainDim: 1.0,
-},
-fixture_warm: {
-color: 0xffbe6b,
-distance: 3.40,
-decay: 2.0,
-maxIntensity: 1.45,
-priority: 2,
-mode: 'steady',
-freq: 0.0,
-minMul: 1.00,
-drift: 0.0,
-floorClearance: 0.0,
-rainDim: 1.0,
-},
-fixture_spot: {
-color: 0xffd28a,
-distance: 7.50,
-decay: 1.8,
-maxIntensity: 2.10,
-priority: 2,
-mode: 'steady',
-freq: 0.0,
-minMul: 1.00,
-drift: 0.0,
-floorClearance: 0.0,
-rainDim: 1.0,
-},
-spark_arc: {
-color: 0x8ce2ff,
-distance: 2.20,
-decay: 2.0,
-maxIntensity: 2.10,
-priority: 2,
-mode: 'spark',
-freq: 46.0,
-minMul: 0.25,
-drift: 0.0,
-floorClearance: 0.0,
-rainDim: 1.0,
-},
+};
+P.bio_firefly = Object.freeze(_fireflyFallback.bio_firefly);
+P.bio_mushroom = Object.freeze({
+color: 0x3ef5dc, distance: 1.80, decay: 2.0, maxIntensity: 0.46, priority: 2,
+mode: 'breathe', freq: 1.05, minMul: 0.80, drift: 0.0, floorClearance: 0.32,
+rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88,
 });
+P.cave_ambient_bio = Object.freeze({
+color: 0x3ef5dc, distance: 8.50, decay: 1.55, maxIntensity: 5.20, priority: 3,
+mode: 'breathe', freq: 0.72, minMul: 0.88, drift: 0.0, floorClearance: 0.35,
+rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88,
+});
+P.bio_fish = Object.freeze({
+color: 0x52fff0, distance: 3.40, decay: 1.60, maxIntensity: 2.20, priority: 1,
+mode: 'breathe', freq: 1.85, minMul: 0.72, drift: 0.0, floorClearance: 0.0,
+rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88,
+});
+P.fixture_warm = Object.freeze({
+color: 0xffbe6b, distance: 3.40, decay: 2.0, maxIntensity: 1.45, priority: 2,
+mode: 'steady', freq: 0.0, minMul: 1.00, drift: 0.0, floorClearance: 0.0,
+rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88,
+});
+P.fixture_point = Object.freeze({
+color: 0xffd7a8, distance: 4.0, decay: 2.0, maxIntensity: 1.60, priority: 2,
+mode: 'steady', freq: 0.0, minMul: 1.0, drift: 0.0, floorClearance: 0.0,
+rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88,
+});
+P.fixture_spot = Object.freeze({
+color: 0xffd28a, distance: 7.50, decay: 1.80, maxIntensity: 2.10, priority: 2,
+mode: 'steady', freq: 0.0, minMul: 1.0, drift: 0.0, floorClearance: 0.0,
+rainDim: 1.0, spotAngle: Math.PI * 0.42, penumbra: 0.88, spotPenumbra: 0.88,
+});
+P.ambient_warm = Object.freeze({
+color: 0xffcf88, distance: 5.0, decay: 2.0, maxIntensity: 1.55, priority: 2,
+mode: 'steady', freq: 0.0, minMul: 1.0, drift: 0.0, floorClearance: 0.0,
+rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88,
+});
+P.spark_arc = Object.freeze({
+color: 0x8ce2ff, distance: 2.20, decay: 2.0, maxIntensity: 2.10, priority: 2,
+mode: 'spark', freq: 46.0, minMul: 0.25, drift: 0.0, floorClearance: 0.0,
+rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88,
+});
+P.firefly_swarm = P.bio_firefly;
+P.warm_window = P.fixture_warm;
+P.electric_spark = P.spark_arc;
+return Object.freeze(P);
+}
+const EMITTER_PROFILES = (global.HKLightingProfiles && typeof global.HKLightingProfiles === 'object')
+? global.HKLightingProfiles
+: _fallbackEmitterProfiles();
 const PROFILE_ALIASES = Object.freeze({
 firefly_swarm: 'bio_firefly',
 warm_window: 'fixture_warm',
@@ -10630,8 +11141,25 @@ const _volumetricZones = [];
 const _canopyShaftSystems = [];
 const _apertureRaySystems = [];
 const _shadowBoundMaterials = [];
-let _quality = 'high'; // 'high' (28 steps) | 'medium' (18 steps) | 'off' (0)
+let _quality = (global.HKQuality && typeof global.HKQuality.getTier === 'function'
+&& ['low', 'medium', 'high'].includes(global.HKQuality.getTier()))
+? global.HKQuality.getTier() : 'medium';
 let _fireflyLightEnabled = true;
+const _QUALITY_FALLBACK = Object.freeze({
+low: Object.freeze({ id: 'low', volumetricDepthPass: false, depthPrepassScale: 0, volumetricSteps: 8 }),
+medium: Object.freeze({ id: 'medium', volumetricDepthPass: true, depthPrepassScale: 0.5, volumetricSteps: 20 }),
+high: Object.freeze({ id: 'high', volumetricDepthPass: true, depthPrepassScale: 1.0, volumetricSteps: 36 }),
+off: Object.freeze({ id: 'off', volumetricDepthPass: false, depthPrepassScale: 0, volumetricSteps: 0 }),
+});
+function _qualityCfg() {
+if (_quality === 'off') return _QUALITY_FALLBACK.off;
+const q = global.HKQuality;
+if (q && typeof q.getConfig === 'function') {
+const cfg = q.getConfig(_quality);
+if (cfg && cfg.id === _quality) return cfg;
+}
+return _QUALITY_FALLBACK[_quality] || _QUALITY_FALLBACK.medium;
+}
 let _tmpSunDir = null;
 let _tmpRayDir = null;
 let _tmpDownAxis = null;
@@ -10776,13 +11304,25 @@ const inwardDir = len > 1e-4 ? [ix / len, -0.32, iz / len] : null;
 return { minD, inwardDir };
 }
 function registerEmitter(parent, profileId, opts) {
-const o = opts || {};
+let o = opts || {};
+if (profileId && typeof profileId === 'object') {
+if (!opts) o = profileId;
+profileId = profileId.profile || profileId.profileId || profileId.profileType || 'bio_mushroom';
+}
 const { key, prof } = _resolveProfile(profileId);
 const THREE_REF = _getTHREE();
 if (!THREE_REF || !THREE_REF.PointLight) return null;
 const color = o.color != null ? o.color : prof.color;
 let distance = Math.min(Math.max(0.50, Number(o.distance) || prof.distance), 8.5);
-const decay = Number.isFinite(o.decay) ? Number(o.decay) : prof.decay;
+const rawDecay = (o.decay != null && Number.isFinite(Number(o.decay))) ? Number(o.decay) : Number(prof.decay);
+const decay = Math.max(1.5, Number.isFinite(rawDecay) ? rawDecay : 2.0);
+const rawPenumbra = (o.spotPenumbra != null && Number.isFinite(Number(o.spotPenumbra)))
+? Number(o.spotPenumbra)
+: ((o.penumbra != null && Number.isFinite(Number(o.penumbra)))
+? Number(o.penumbra)
+: (Number.isFinite(Number(prof.spotPenumbra)) ? Number(prof.spotPenumbra)
+: (Number.isFinite(Number(prof.penumbra)) ? Number(prof.penumbra) : 0.88)));
+const spotPenumbra = Math.max(0.85, Number.isFinite(rawPenumbra) ? rawPenumbra : 0.88);
 const scaleI = o.intensityScale != null ? Number(o.intensityScale) : 1.0;
 let maxIntensity = Math.max(0, (o.maxIntensity != null ? Number(o.maxIntensity) : prof.maxIntensity) * scaleI);
 if (key === 'bio_firefly') {
@@ -10812,14 +11352,17 @@ inwardDir = prox.inwardDir;
 let light;
 let targetObj = null;
 let wallSafeMode = 'unbounded_pointlight';
-if (inwardDir && THREE_REF.SpotLight && key !== 'bio_firefly') {
+const forceSpot = (o.lightType === 'spot' || (o.lightType == null && key === 'fixture_spot'));
+if ((inwardDir || forceSpot) && THREE_REF.SpotLight && key !== 'bio_firefly') {
+const spotAngle = Number.isFinite(Number(o.spotAngle))
+? Number(o.spotAngle)
+: (Number.isFinite(Number(prof.spotAngle)) ? Number(prof.spotAngle) : (Math.PI * 0.42));
+light = new THREE_REF.SpotLight(color, 0, distance, spotAngle, spotPenumbra, decay);
+if (inwardDir) {
 const iLen = Math.hypot(inwardDir[0], inwardDir[1], inwardDir[2]) || 1;
 const dx = inwardDir[0] / iLen;
 const dy = inwardDir[1] / iLen;
 const dz = inwardDir[2] / iLen;
-const spotAngle = Number.isFinite(o.spotAngle) ? Number(o.spotAngle) : (Math.PI * 0.42);
-const spotPenumbra = Number.isFinite(o.spotPenumbra) ? Number(o.spotPenumbra) : 0.78;
-light = new THREE_REF.SpotLight(color, 0, distance, spotAngle, spotPenumbra, decay);
 const lx = baseX + dx * 0.14;
 const ly = Math.max(baseY + 0.44, minLightY);
 const lz = baseZ + dz * 0.14;
@@ -10829,6 +11372,14 @@ light.target.position.set(lx + dx * 2.10, ly + dy * 1.45 - 0.12, lz + dz * 2.10)
 targetObj = light.target;
 }
 wallSafeMode = 'inward_spotlight';
+} else {
+light.position.set(baseX, Math.max(baseY, minLightY), baseZ);
+if (light.target && light.target.position) {
+light.target.position.set(baseX, Math.max(0, baseY - 1.0), baseZ);
+targetObj = light.target;
+}
+wallSafeMode = 'fixture_spotlight';
+}
 } else {
 if (o.wallSafeBounds && Number.isFinite(prox.minD)) {
 const margin = Number.isFinite(o.wallMargin) ? Number(o.wallMargin) : 0.08;
@@ -11175,7 +11726,13 @@ const VOLUMETRIC_FRAGMENT_SHADER = `
       gl_FragColor = vec4(coreTint * energy, 0.0);
     }
   `;
-function addVolumetricZone(spec) {
+function addVolumetricZone(specOrParent, maybeSpec) {
+let spec = specOrParent;
+let parentOverride = null;
+if (specOrParent && specOrParent.isObject3D && maybeSpec && typeof maybeSpec === 'object') {
+parentOverride = specOrParent;
+spec = maybeSpec;
+}
 if (!spec || typeof spec !== 'object') return null;
 const THREE_REF = _getTHREE();
 if (!THREE_REF || !THREE_REF.BoxGeometry || !THREE_REF.ShaderMaterial) return null;
@@ -11233,7 +11790,7 @@ uStrength: { value: Number.isFinite(spec.power) ? Number(spec.power) : 0.48 },
 uDensity: { value: Number.isFinite(spec.density) ? Number(spec.density) : 0.65 },
 uStriation: { value: Number.isFinite(spec.striation) ? Number(spec.striation) : 0.78 },
 uHeightFalloff: { value: Number.isFinite(spec.heightFalloff) ? Number(spec.heightFalloff) : 0.28 },
-uSteps: { value: _quality === 'high' ? 40.0 : (_quality === 'medium' ? 24.0 : 0.0) },
+uSteps: { value: Number(_qualityCfg().volumetricSteps) || 0.0 },
 };
 const uniforms = (THREE_REF.UniformsUtils && THREE_REF.UniformsLib && THREE_REF.UniformsLib.lights)
 ? THREE_REF.UniformsUtils.merge([THREE_REF.UniformsLib.lights, customUniforms])
@@ -11260,7 +11817,7 @@ mesh.frustumCulled = false;
 mesh.userData = mesh.userData || {};
 mesh.userData.hkVolumetricZone = id;
 mesh.userData.noBatch = true;
-const parent = spec.parent || ((typeof effects !== 'undefined' && effects) ? effects : ((typeof scene !== 'undefined' && scene) ? scene : null));
+const parent = parentOverride || spec.parent || ((typeof effects !== 'undefined' && effects) ? effects : ((typeof scene !== 'undefined' && scene) ? scene : null));
 if (parent && typeof parent.add === 'function') {
 parent.add(mesh);
 }
@@ -11875,7 +12432,7 @@ _tmpTint.lerp(_tmpNightTint, Math.min(1.0, env.nMix * 0.92));
 }
 const weatherFade = env.wMode === 'storm' ? 0.08 : (env.wMode === 'rain' ? 0.22 : (env.wMode === 'snow' ? 0.30 : 1.0));
 const elevDeg = Math.asin(Math.max(-1, Math.min(1, _tmpSunDir.y))) * (180 / Math.PI);
-const stepCount = _quality === 'high' ? 40.0 : (_quality === 'medium' ? 24.0 : 0.0);
+const stepCount = Number(_qualityCfg().volumetricSteps) || 0.0;
 let maxZoneMul = 0.0;
 for (let i = 0; i < _volumetricZones.length; i++) {
 const z = _volumetricZones[i];
@@ -12072,6 +12629,42 @@ if (u.uCamFar) u.uCamFar.value = camFar;
 }
 }
 }
+let _depthOverrideMat = null;
+const _depthCamProj = new Float32Array(16);
+const _depthCamWorld = new Float32Array(16);
+const _depthPrepassMeta = { valid: false, w: 0, h: 0, scale: 0 };
+function _ensureDepthOverrideMat(THREE_REF) {
+if (!_depthOverrideMat && THREE_REF && THREE_REF.MeshDepthMaterial) {
+_depthOverrideMat = new THREE_REF.MeshDepthMaterial({
+depthPacking: (THREE_REF.BasicDepthPacking != null ? THREE_REF.BasicDepthPacking : 0),
+side: THREE_REF.FrontSide,
+});
+_depthOverrideMat.name = 'hk_depth_prepass_override';
+}
+return _depthOverrideMat;
+}
+function _depthPrepassNeeded(cam, w, h, scale) {
+if (!_depthPrepassMeta.valid || !_depthPrepassRT) return true;
+if (_depthPrepassMeta.w !== w || _depthPrepassMeta.h !== h || _depthPrepassMeta.scale !== scale) return true;
+if (!cam || !cam.projectionMatrix || !cam.matrixWorld) return true;
+const pe = cam.projectionMatrix.elements;
+const we = cam.matrixWorld.elements;
+for (let i = 0; i < 16; i++) {
+if (Math.abs(pe[i] - _depthCamProj[i]) > 1e-7) return true;
+if (Math.abs(we[i] - _depthCamWorld[i]) > 1e-7) return true;
+}
+return false;
+}
+function _markDepthPrepass(cam, w, h, scale) {
+if (cam && cam.projectionMatrix && cam.matrixWorld) {
+_depthCamProj.set(cam.projectionMatrix.elements);
+_depthCamWorld.set(cam.matrixWorld.elements);
+}
+_depthPrepassMeta.valid = true;
+_depthPrepassMeta.w = w;
+_depthPrepassMeta.h = h;
+_depthPrepassMeta.scale = scale;
+}
 function renderWithDepthTruncation(renderer, scene, cam) {
 if (!renderer || !scene || !cam) return;
 const THREE_REF = _getTHREE();
@@ -12090,28 +12683,31 @@ break;
 }
 }
 }
-if (!hasActiveVol || _quality === 'off' || !THREE_REF || !THREE_REF.DepthTexture || !THREE_REF.WebGLRenderTarget) {
+const qCfg = _qualityCfg();
+if (!hasActiveVol || _quality === 'off' || qCfg.volumetricDepthPass === false ||
+!THREE_REF || !THREE_REF.DepthTexture || !THREE_REF.WebGLRenderTarget) {
 _bindDepthUniforms(null, 1, 1, cam);
 renderer.render(scene, cam);
 return;
 }
 if (!_drawBufSize) _drawBufSize = new THREE_REF.Vector2(1, 1);
 renderer.getDrawingBufferSize(_drawBufSize);
-const w = Math.max(1, Math.floor(_drawBufSize.x));
-const h = Math.max(1, Math.floor(_drawBufSize.y));
-const prevVis = [];
-for (let i = 0; i < _volumetricZones.length; i++) {
-prevVis.push(_volumetricZones[i].mesh.visible);
-}
-const prevCanopyVis = [];
-for (let i = 0; i < _canopyShaftSystems.length; i++) {
-prevCanopyVis.push(_canopyShaftSystems[i].root.visible);
-}
+const fullW = Math.max(1, Math.floor(_drawBufSize.x));
+const fullH = Math.max(1, Math.floor(_drawBufSize.y));
+const prepassScale = Math.max(0.25, Math.min(1.0, Number(qCfg.depthPrepassScale) || 0.5));
+const w = Math.max(1, Math.floor(fullW * prepassScale));
+const h = Math.max(1, Math.floor(fullH * prepassScale));
 const depthRT = _ensureDepthRT(THREE_REF, w, h);
 const prevAutoUpdate = renderer.shadowMap ? renderer.shadowMap.autoUpdate : false;
-if (_depthMode === 'msaa_rt' && renderer.capabilities && renderer.capabilities.isWebGL2) {
+const prevNeedsUpdate = renderer.shadowMap ? renderer.shadowMap.needsUpdate : false;
+const prevVis = [];
+for (let i = 0; i < _volumetricZones.length; i++) prevVis.push(_volumetricZones[i].mesh.visible);
+const prevCanopyVis = [];
+for (let i = 0; i < _canopyShaftSystems.length; i++) prevCanopyVis.push(_canopyShaftSystems[i].root.visible);
+if (_depthMode === 'msaa_rt' && renderer.capabilities && renderer.capabilities.isWebGL2 &&
+typeof renderer.properties !== 'undefined' && renderer.properties) {
 const gl = renderer.getContext();
-const msaaRT = _ensureMsaaRT(THREE_REF, w, h);
+const msaaRT = _ensureMsaaRT(THREE_REF, fullW, fullH);
 renderer.setRenderTarget(depthRT);
 renderer.clear(false, true, false);
 for (let i = 0; i < _volumetricZones.length; i++) _volumetricZones[i].mesh.visible = false;
@@ -12126,7 +12722,7 @@ const dstFbo = depthProps && depthProps.__webglFramebuffer;
 if (srcFbo && dstFbo && typeof gl.blitFramebuffer === 'function') {
 gl.bindFramebuffer(gl.READ_FRAMEBUFFER, srcFbo);
 gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, dstFbo);
-gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+gl.blitFramebuffer(0, 0, fullW, fullH, 0, 0, w, h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
 gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
 gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
 _bindDepthUniforms(depthRT.depthTexture, w, h, cam);
@@ -12154,24 +12750,64 @@ return;
 }
 renderer.setRenderTarget(null);
 }
+const needsPrepass = _depthPrepassNeeded(cam, w, h, prepassScale);
+if (needsPrepass) {
 for (let i = 0; i < _volumetricZones.length; i++) _volumetricZones[i].mesh.visible = false;
 for (let i = 0; i < _canopyShaftSystems.length; i++) _canopyShaftSystems[i].root.visible = false;
-if (renderer.shadowMap) renderer.shadowMap.autoUpdate = false;
 const colorBuf = renderer.state && renderer.state.buffers && renderer.state.buffers.color;
-const gl = renderer.getContext();
+const gl = renderer.getContext ? renderer.getContext() : null;
+const prevOverride = scene.overrideMaterial;
+const depthOverride = _ensureDepthOverrideMat(THREE_REF);
 renderer.setRenderTarget(depthRT);
-renderer.clear(false, true, false);
+if (typeof renderer.clear === 'function') renderer.clear(false, true, false);
 if (colorBuf && typeof colorBuf.setMask === 'function') colorBuf.setMask(false);
-else if (gl) gl.colorMask(false, false, false, false);
+else if (gl && typeof gl.colorMask === 'function') gl.colorMask(false, false, false, false);
+if (renderer.shadowMap) {
+renderer.shadowMap.autoUpdate = false;
+renderer.shadowMap.needsUpdate = false;
+}
+scene.overrideMaterial = depthOverride;
+try {
 renderer.render(scene, cam);
+} finally {
+scene.overrideMaterial = prevOverride;
+if (renderer.shadowMap) {
+renderer.shadowMap.autoUpdate = prevAutoUpdate;
+renderer.shadowMap.needsUpdate = prevNeedsUpdate;
+}
 if (colorBuf && typeof colorBuf.setMask === 'function') colorBuf.setMask(true);
-else if (gl) gl.colorMask(true, true, true, true);
-renderer.setRenderTarget(null);
-if (renderer.shadowMap) renderer.shadowMap.autoUpdate = prevAutoUpdate;
+else if (gl && typeof gl.colorMask === 'function') gl.colorMask(true, true, true, true);
+if (typeof renderer.setRenderTarget === 'function') renderer.setRenderTarget(null);
 for (let i = 0; i < _volumetricZones.length; i++) _volumetricZones[i].mesh.visible = prevVis[i];
 for (let i = 0; i < _canopyShaftSystems.length; i++) _canopyShaftSystems[i].root.visible = prevCanopyVis[i];
+}
+_markDepthPrepass(cam, w, h, prepassScale);
+}
 _bindDepthUniforms(depthRT.depthTexture, w, h, cam);
 renderer.render(scene, cam);
+}
+function disposeEmittersUnder(root) {
+if (!root) return 0;
+const belongs = (obj) => {
+let cur = obj;
+while (cur) {
+if (cur === root) return true;
+cur = cur.parent;
+}
+return false;
+};
+let removed = 0;
+for (let i = _emitters.length - 1; i >= 0; i--) {
+const rec = _emitters[i];
+if (!rec) continue;
+if (belongs(rec.parent) || belongs(rec.light) || belongs(rec.targetObj)) {
+_emitters.splice(i, 1);
+try { if (rec.light && rec.light.parent) rec.light.parent.remove(rec.light); } catch (_e) {}
+try { if (rec.targetObj && rec.targetObj.parent) rec.targetObj.parent.remove(rec.targetObj); } catch (_e) {}
+removed++;
+}
+}
+return removed;
 }
 function tick(dt, elapsed, _ev) {
 const t = Number.isFinite(elapsed) ? elapsed : 0;
@@ -12186,6 +12822,7 @@ version: '3.1.0',
 EMITTER_PROFILES,
 DEFAULT_TIME_WINDOWS,
 registerEmitter,
+disposeEmittersUnder,
 addVolumetricZone,
 addCanopyShafts,
 addApertureRays,
@@ -12201,7 +12838,7 @@ getVolumetricZones() { return _volumetricZones.slice(); },
 getCanopyShaftSystems() { return _canopyShaftSystems.slice(); },
 getApertureRaySystems() { return _apertureRaySystems.slice(); },
 setQuality(q) {
-if (q === 'high' || q === 'medium' || q === 'off') _quality = q;
+if (q === 'low' || q === 'high' || q === 'medium' || q === 'off') _quality = q;
 return _quality;
 },
 getQuality() { return _quality; },
@@ -12548,6 +13185,9 @@ let fastFwdRemaining = 0;
 let lastT = 0;
 let lastSimHoursDt = 0;
 let lastMood = '';
+let _hudClockLast = '';
+let _hudMetersLast = '';
+let _hudPointerLast = '';
 const nodes = { dawn: 5.5, day: 13.5, dusk: 17.5, night: 22.0 };
 const _tmpSunDir = new TT.Vector3(0.42, 0.82, 0.38);
 const _cA = new TT.Color(), _cB = new TT.Color();
@@ -12612,16 +13252,30 @@ const readout = document.getElementById('clockReadout');
 if (readout) {
 const period = getPeriod(h);
 const icon = period === 'night' ? '🌙 深夜' : (period === 'dusk' ? '🌇 黄昏' : (period === 'dawn' ? '🌅 黎明' : '☀️ 白昼'));
-readout.textContent = `Day ${getDay()} · ${formatClock(h)} ${icon}`;
+const clockTxt = `Day ${getDay()} · ${formatClock(h)} ${icon}`;
+if (clockTxt !== _hudClockLast) {
+_hudClockLast = clockTxt;
+readout.textContent = clockTxt;
+}
 }
 const meters = document.getElementById('envMeters');
 if (meters) {
-meters.textContent = `💧${Math.round((WorldState.rainLevel || 0) * 100)}% ❄${Math.round((WorldState.snowDepth || 0) * 100)}% 🧊${Math.round((WorldState.iceThickness || 0) * 100)}%`;
+const metersTxt = `💧${Math.round((WorldState.rainLevel || 0) * 100)}% ❄${Math.round((WorldState.snowDepth || 0) * 100)}% 🧊${Math.round((WorldState.iceThickness || 0) * 100)}%`;
+if (metersTxt !== _hudMetersLast) {
+_hudMetersLast = metersTxt;
+meters.textContent = metersTxt;
+}
 }
 const tape = document.getElementById('timeTape');
 if (tape) {
 const ptr = tape.querySelector('.time-tape-pointer');
-if (ptr) ptr.style.left = `${(h / 24) * 100}%`;
+if (ptr) {
+const leftTxt = `${(h / 24) * 100}%`;
+if (leftTxt !== _hudPointerLast) {
+_hudPointerLast = leftTxt;
+ptr.style.left = leftTxt;
+}
+}
 }
 }
 function advanceForward(hours) {
@@ -12835,9 +13489,6 @@ AudioEngine.thunder(true);
 }
 if (!_isStudio && typeof AudioEngine.setRainAmbience === 'function') {
 AudioEngine.setRainAmbience(WorldState.rainLevel);
-}
-if (!_isStudio && typeof TimeSystem !== 'undefined' && typeof TimeSystem.applyContinuousLighting === 'function') {
-TimeSystem.applyContinuousLighting();
 }
 if (!_isStudio && rainLines && rainMat) {
 const b = getFxBounds();
@@ -13363,6 +14014,416 @@ get interactives() { return interactives; },
 };
 })(typeof window !== 'undefined' ? window : globalThis);
 // === [CORE:core/engine/batch_static.js] ===
+(function initHKBatchProxy(global) {
+'use strict';
+const records = new Map(); // root Object3D -> record
+const byId = new Map();    // proxy id -> record
+const activeBatches = new Set();
+let nextId = 1;
+function _THREE() {
+return global.THREE || (global.DioramaThree && global.DioramaThree.THREE) || null;
+}
+function _rebuildBatchExcluding(batch, excludeRoot) {
+if (!batch || !batch.geometry) return;
+const meta = batch.userData && batch.userData.__hkBatchProxy;
+if (!meta || meta.dead) return;
+const oldRanges = Array.isArray(meta.ranges) ? meta.ranges : [];
+const keep = oldRanges.filter((r) => r && r.root !== excludeRoot);
+if (keep.length === oldRanges.length) return;
+const geo = batch.geometry;
+if (!keep.length) {
+if (batch.parent) batch.parent.remove(batch);
+try { geo.dispose(); } catch (_e) {}
+activeBatches.delete(batch);
+meta.dead = true;
+meta.ranges = [];
+return;
+}
+const T = _THREE();
+if (!T) return;
+let totalV = 0;
+let totalI = 0;
+for (let i = 0; i < keep.length; i++) {
+totalV += keep[i].vCount;
+if (geo.index) totalI += keep[i].iCount;
+}
+const newGeo = new T.BufferGeometry();
+const attrNames = Object.keys(geo.attributes);
+for (let a = 0; a < attrNames.length; a++) {
+const attr = geo.attributes[attrNames[a]];
+if (!attr || !attr.array) continue;
+const size = attr.itemSize;
+const Ctor = attr.array.constructor;
+const arr = new Ctor(totalV * size);
+let dst = 0;
+for (let i = 0; i < keep.length; i++) {
+const r = keep[i];
+const src = r.vStart * size;
+arr.set(attr.array.subarray(src, src + r.vCount * size), dst);
+dst += r.vCount * size;
+}
+newGeo.setAttribute(attrNames[a], new T.BufferAttribute(arr, size, !!attr.normalized));
+}
+const newRanges = [];
+if (geo.index) {
+const oldIdx = geo.index.array;
+const IndexCtor = totalV > 65535 ? Uint32Array : Uint16Array;
+const newIdx = new IndexCtor(totalI);
+let vDst = 0;
+let iDst = 0;
+for (let i = 0; i < keep.length; i++) {
+const r = keep[i];
+for (let j = 0; j < r.iCount; j++) {
+newIdx[iDst + j] = oldIdx[r.iStart + j] - r.vStart + vDst;
+}
+newRanges.push({ vStart: vDst, vCount: r.vCount, iStart: iDst, iCount: r.iCount, root: r.root });
+vDst += r.vCount;
+iDst += r.iCount;
+}
+newGeo.setIndex(new T.BufferAttribute(newIdx, 1));
+} else {
+let vDst = 0;
+for (let i = 0; i < keep.length; i++) {
+const r = keep[i];
+newRanges.push({ vStart: vDst, vCount: r.vCount, iStart: 0, iCount: 0, root: r.root });
+vDst += r.vCount;
+}
+}
+batch.geometry = newGeo;
+try { geo.dispose(); } catch (_e) {}
+meta.ranges = newRanges;
+}
+function registerProp(root, meshes, batch) {
+if (!root || !batch) return null;
+if (!root.userData) root.userData = {};
+let rec = records.get(root);
+if (!rec) {
+rec = {
+id: nextId++,
+root,
+propSource: root.userData.propSource || '',
+meshes: [],
+batches: new Set(),
+detached: false,
+bounds: null,
+};
+const T = _THREE();
+if (T && T.Box3) {
+try {
+const b = new T.Box3().setFromObject(root);
+if (isFinite(b.min.x) && isFinite(b.max.x)) {
+rec.bounds = { min: [b.min.x, b.min.y, b.min.z], max: [b.max.x, b.max.y, b.max.z] };
+}
+} catch (_e) {}
+}
+records.set(root, rec);
+byId.set(rec.id, rec);
+root.userData.__hkBatchProxyId = rec.id;
+}
+if (Array.isArray(meshes)) {
+for (let i = 0; i < meshes.length; i++) {
+const m = meshes[i];
+if (m && rec.meshes.indexOf(m) < 0) rec.meshes.push(m);
+}
+}
+rec.batches.add(batch);
+activeBatches.add(batch);
+return rec.id;
+}
+function getStats() {
+let detached = 0;
+records.forEach((r) => { if (r.detached) detached++; });
+return {
+trackedProps: records.size,
+detachedProps: detached,
+batchCount: activeBatches.size,
+};
+}
+function detachProp(rootOrId) {
+let rec = null;
+if (typeof rootOrId === 'number') rec = byId.get(rootOrId) || null;
+else if (rootOrId && rootOrId.userData && rootOrId.userData.__hkBatchProxyId != null) {
+rec = byId.get(rootOrId.userData.__hkBatchProxyId) || records.get(rootOrId) || null;
+} else if (rootOrId) {
+rec = records.get(rootOrId) || null;
+}
+if (!rec) return false;
+if (rec.detached) return true;
+rec.detached = true;
+for (let i = 0; i < rec.meshes.length; i++) {
+const m = rec.meshes[i];
+if (m) m.visible = true;
+}
+const batches = Array.from(rec.batches);
+rec.batches.clear();
+for (let i = 0; i < batches.length; i++) {
+_rebuildBatchExcluding(batches[i], rec.root);
+}
+return true;
+}
+const api = { getStats, detachProp };
+global.HKBatchProxy = api;
+global.HKRuntime = global.HKRuntime || {};
+global.HKRuntime.batchProxy = api;
+global.__HKBatchProxyInternal = { registerProp };
+})(typeof window !== 'undefined' ? window : globalThis);
+function __hkMergePropStaticSiblings(root) {
+if (!root || !root.isObject3D || typeof T === 'undefined' || !T.Mesh || !T.BufferGeometry) return 0;
+const ud = root.userData || {};
+root.updateMatrixWorld(true);
+if (ud.__swingPhysics || ud.__vehiclePhysics || ud.__movableRigid || ud.__tabletopPhysics || ud.__containerPhysics) return 0;
+const animatedRoot = (typeof ud.update === 'function' || typeof ud.__streetTick === 'function' ||
+typeof ud.__tabletopExtraTick === 'function' || !!ud.electronic || !!ud.electronicInteract);
+const guardMeshes = new Set();
+const guardRoots = new Set();
+const addGuardRoot = (n) => { if (n && n.isObject3D && n !== root) guardRoots.add(n); };
+if (Array.isArray(ud.interactables)) {
+for (let i = 0; i < ud.interactables.length; i++) {
+const it = ud.interactables[i];
+if (!it) continue;
+addGuardRoot(it.node); addGuardRoot(it.pivot); addGuardRoot(it.mesh); addGuardRoot(it.target);
+}
+}
+if (Array.isArray(ud.colliders)) {
+for (let i = 0; i < ud.colliders.length; i++) {
+const c = ud.colliders[i];
+if (!c) continue;
+addGuardRoot(c.node); addGuardRoot(c.bindTo);
+}
+}
+if (guardRoots.size) {
+guardRoots.forEach((gr) => {
+gr.traverse((o) => { if (o && o.isMesh) guardMeshes.add(o); });
+});
+}
+const _onlyOutlineChildren = (mesh) => {
+if (!mesh.children.length) return true;
+for (let i = 0; i < mesh.children.length; i++) {
+const c = mesh.children[i];
+if (!c || !c.isLine || c.children.length) return false;
+}
+return true;
+};
+const _mergeKey = (mesh) => {
+const g = mesh.geometry;
+if (!g || !g.attributes || !g.attributes.position) return null;
+if (g.morphAttributes && Object.keys(g.morphAttributes).length) return null;
+if (mesh.isSkinnedMesh || mesh.isInstancedMesh || !_onlyOutlineChildren(mesh)) return null;
+if (Array.isArray(mesh.material) || !mesh.material || !mesh.material.isMaterial) return null;
+if (mesh.matrixWorld && mesh.matrixWorld.determinant() <= 0) return null;
+const attrs = Object.keys(g.attributes).sort().join(',');
+return `${mesh.material.uuid}|${attrs}|${g.index ? 1 : 0}|${mesh.castShadow ? 1 : 0}|${mesh.receiveShadow ? 1 : 0}|${mesh.renderOrder || 0}`;
+};
+const canBake = (mesh) => {
+if (!mesh.isMesh || !mesh.visible) return false;
+if (guardMeshes.has(mesh)) return false;
+return true;
+};
+let removed = 0;
+const relRoot = root.userData && root.userData.propSource ? String(root.userData.propSource) : '';
+const keepHierarchy = /^(vehicles_mobility\/(bicycle|handTruck)|street_municipal\/streetLandmarks|industrial_infra\/wallUtilities)/.test(relRoot);
+if (!animatedRoot && !keepHierarchy && !guardRoots.size) {
+root.updateMatrixWorld(true);
+const invRoot = new T.Matrix4().copy(root.matrixWorld).invert();
+const meshBuckets = new Map();
+const meshesToMerge = [];
+root.traverse((m) => {
+if (!m || !m.isMesh || m === root) return;
+if (!canBake(m) || !m.visible) return;
+if (m.material && (m.material.transparent || m.material.blending === T.AdditiveBlending || m.material.depthWrite === false)) return;
+const key = _mergeKey(m);
+if (!key) return;
+meshesToMerge.push(m);
+if (!meshBuckets.has(key)) meshBuckets.set(key, []);
+meshBuckets.get(key).push(m);
+});
+if (meshesToMerge.length >= 2) {
+for (let i = 0; i < meshesToMerge.length; i++) {
+const m = meshesToMerge[i];
+if (m.children.length) {
+const kids = m.children.slice();
+for (let k = 0; k < kids.length; k++) {
+const ln = kids[k];
+ln.updateMatrixWorld(true);
+const lm = new T.Matrix4().multiplyMatrices(invRoot, ln.matrixWorld);
+lm.decompose(ln.position, ln.quaternion, ln.scale);
+root.add(ln);
+}
+}
+}
+meshBuckets.forEach((items) => {
+if (items.length < 2) return;
+const first = items[0];
+const cloned = [];
+for (let i = 0; i < items.length; i++) {
+try {
+items[i].updateMatrixWorld(true);
+const rel = new T.Matrix4().multiplyMatrices(invRoot, items[i].matrixWorld);
+const cg = items[i].geometry.clone();
+cg.applyMatrix4(rel);
+cloned.push(cg);
+} catch (_e) { cloned.length = 0; break; }
+}
+if (cloned.length !== items.length) { cloned.forEach((g) => g.dispose()); return; }
+let mergedGeo = null;
+try { if (typeof mergeGeometries === 'function') mergedGeo = mergeGeometries(cloned, false); } catch (_e) { mergedGeo = null; }
+cloned.forEach((g) => g.dispose());
+if (!mergedGeo) return;
+const mergedMesh = new T.Mesh(mergedGeo, first.material);
+mergedMesh.castShadow = first.castShadow;
+mergedMesh.receiveShadow = first.receiveShadow;
+mergedMesh.renderOrder = first.renderOrder || 0;
+mergedMesh.userData = Object.assign({}, first.userData || {});
+root.add(mergedMesh);
+for (let i = 0; i < items.length; i++) {
+if (items[i].parent) items[i].parent.remove(items[i]);
+removed++;
+}
+});
+root.updateMatrixWorld(true);
+const lineBuckets = new Map();
+const linesToMerge = [];
+root.traverse((ln) => {
+if (!ln || !ln.isLine || ln.isLineLoop || ln === root) return;
+if (!ln.visible || ln.children.length || Array.isArray(ln.material) || !ln.material) return;
+if (!ln.geometry || !ln.geometry.attributes || !ln.geometry.attributes.position) return;
+linesToMerge.push(ln);
+const g = ln.geometry;
+const key = `${ln.material.uuid}|${g.index ? 1 : 0}|${Object.keys(g.attributes).sort().join(',')}`;
+if (!lineBuckets.has(key)) lineBuckets.set(key, []);
+lineBuckets.get(key).push(ln);
+});
+if (linesToMerge.length >= 2) {
+lineBuckets.forEach((items) => {
+if (items.length < 2) return;
+const first = items[0];
+const cloned = [];
+for (let i = 0; i < items.length; i++) {
+try {
+items[i].updateMatrixWorld(true);
+const rel = new T.Matrix4().multiplyMatrices(invRoot, items[i].matrixWorld);
+const cg = items[i].geometry.clone();
+cg.applyMatrix4(rel);
+cloned.push(cg);
+} catch (_e) { cloned.length = 0; break; }
+}
+if (cloned.length !== items.length) { cloned.forEach((g) => g.dispose()); return; }
+let mergedGeo = null;
+try { if (typeof mergeGeometries === 'function') mergedGeo = mergeGeometries(cloned, false); } catch (_e) { mergedGeo = null; }
+cloned.forEach((g) => g.dispose());
+if (!mergedGeo) return;
+const mergedLine = first.isLineSegments ? new T.LineSegments(mergedGeo, first.material) : new T.Line(mergedGeo, first.material);
+mergedLine.userData = Object.assign({}, first.userData || {});
+root.add(mergedLine);
+for (let i = 0; i < items.length; i++) {
+if (items[i].parent) items[i].parent.remove(items[i]);
+removed++;
+}
+});
+}
+}
+return removed;
+}
+const parents = [];
+root.traverse((o) => { if (o && o.children && o.children.length > 1) parents.push(o); });
+for (let pi = 0; pi < parents.length; pi++) {
+const parent = parents[pi];
+if (guardRoots.has(parent)) continue;
+const buckets = new Map();
+for (let i = 0; i < parent.children.length; i++) {
+const ch = parent.children[i];
+if (!canBake(ch)) continue;
+if (!ch.visible) continue;
+if (ch.material.transparent || ch.material.blending === T.AdditiveBlending || ch.material.depthWrite === false) continue;
+const key = _mergeKey(ch);
+if (!key) continue;
+if (!buckets.has(key)) buckets.set(key, []);
+buckets.get(key).push(ch);
+}
+buckets.forEach((items) => {
+if (items.length < 2) return;
+const first = items[0];
+const cloned = [];
+for (let i = 0; i < items.length; i++) {
+try {
+items[i].updateMatrix();
+if (items[i].children.length) {
+const kids = items[i].children.slice();
+for (let k = 0; k < kids.length; k++) {
+const ln = kids[k];
+ln.updateMatrix();
+const lm = new T.Matrix4().multiplyMatrices(items[i].matrix, ln.matrix);
+lm.decompose(ln.position, ln.quaternion, ln.scale);
+parent.add(ln);
+}
+}
+const cg = items[i].geometry.clone();
+cg.applyMatrix4(items[i].matrix);
+cloned.push(cg);
+} catch (_e) { cloned.length = 0; break; }
+}
+if (cloned.length !== items.length) { cloned.forEach((g) => g.dispose()); return; }
+let mergedGeo = null;
+try {
+if (typeof mergeGeometries === 'function') mergedGeo = mergeGeometries(cloned, false);
+} catch (_e) { mergedGeo = null; }
+cloned.forEach((g) => g.dispose());
+if (!mergedGeo) return;
+const mergedMesh = new T.Mesh(mergedGeo, first.material);
+mergedMesh.castShadow = first.castShadow;
+mergedMesh.receiveShadow = first.receiveShadow;
+mergedMesh.renderOrder = first.renderOrder || 0;
+mergedMesh.userData = Object.assign({}, first.userData || {});
+mergedMesh.position.set(0, 0, 0);
+mergedMesh.quaternion.set(0, 0, 0, 1);
+mergedMesh.scale.set(1, 1, 1);
+parent.add(mergedMesh);
+for (let i = 0; i < items.length; i++) {
+if (items[i].parent) items[i].parent.remove(items[i]);
+removed++;
+}
+});
+const lineBuckets = new Map();
+for (let i = 0; i < parent.children.length; i++) {
+const ch = parent.children[i];
+if (!ch || !ch.isLine || ch.isLineLoop || !ch.geometry || !ch.visible) continue;
+if (ch.children.length || Array.isArray(ch.material) || !ch.material) continue;
+if (guardMeshes.has(ch) || !ch.geometry.attributes || !ch.geometry.attributes.position) continue;
+const g = ch.geometry;
+const key = `${ch.material.uuid}|${g.index ? 1 : 0}|${Object.keys(g.attributes).sort().join(',')}`;
+if (!lineBuckets.has(key)) lineBuckets.set(key, []);
+lineBuckets.get(key).push(ch);
+}
+lineBuckets.forEach((items) => {
+if (items.length < 2) return;
+const first = items[0];
+const cloned = [];
+for (let i = 0; i < items.length; i++) {
+try {
+items[i].updateMatrix();
+const cg = items[i].geometry.clone();
+cg.applyMatrix4(items[i].matrix);
+cloned.push(cg);
+} catch (_e) { cloned.length = 0; break; }
+}
+if (cloned.length !== items.length) { cloned.forEach((g) => g.dispose()); return; }
+let mergedGeo = null;
+try {
+if (typeof mergeGeometries === 'function') mergedGeo = mergeGeometries(cloned, false);
+} catch (_e) { mergedGeo = null; }
+cloned.forEach((g) => g.dispose());
+if (!mergedGeo) return;
+const mergedLine = first.isLineSegments ? new T.LineSegments(mergedGeo, first.material) : new T.Line(mergedGeo, first.material);
+mergedLine.userData = Object.assign({}, first.userData || {});
+parent.add(mergedLine);
+for (let i = 0; i < items.length; i++) {
+if (items[i].parent) items[i].parent.remove(items[i]);
+removed++;
+}
+});
+}
+return removed;
+}
 function batchStatic(roots) {
 const buckets = new Map();
 const localBuckets = new Map();
@@ -13543,6 +14604,27 @@ cur = cur.parent;
 }
 return '';
 }
+function _findAssetRoot(obj) {
+let cur = obj;
+let start = null;
+let ps = '';
+while (cur) {
+if (cur.userData && cur.userData.propSource) {
+start = cur;
+ps = cur.userData.propSource;
+break;
+}
+cur = cur.parent;
+}
+if (!start) return null;
+let top = start;
+cur = start.parent;
+while (cur && cur.userData && cur.userData.propSource === ps) {
+top = cur;
+cur = cur.parent;
+}
+return top;
+}
 function collect(object, inHeroDetail) {
 if (!object || object.visible === false) return;
 if (object.name === 'wildlife_v3_root' || object.name === '共享水、阳光和微风' || object.name === '静态场景几何') return;
@@ -13596,9 +14678,18 @@ for (let i = 0; i < object.children.length; i++) collect(object.children[i], inH
 }
 const _tBatch0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
 let _mergedMeshesIn = 0, _mergedBatchesOut = 0;
-world.updateMatrixWorld(true);
+const _worldRef = (typeof world !== 'undefined' && world) ? world : (roots[0] && roots[0].isObject3D ? roots[0] : null);
+if (_worldRef) _worldRef.updateMatrixWorld(true);
 for (let i = 0; i < roots.length; i++) collect(roots[i]);
-const baked = group(world, 0, 0, 0, '静态场景几何');
+const _bakedParent = (typeof world !== 'undefined' && world) ? world : (roots[0] && roots[0].isObject3D ? roots[0] : null);
+let baked;
+if (typeof group === 'function' && _bakedParent) {
+baked = group(_bakedParent, 0, 0, 0, '静态场景几何');
+} else {
+baked = new T.Group();
+baked.name = '静态场景几何';
+if (_bakedParent && typeof _bakedParent.add === 'function') _bakedParent.add(baked);
+}
 const _nMat = new T.Matrix3();
 function _mergeBucket(items, targetParent, useLocalMatrix) {
 const first = items[0];
@@ -13625,11 +14716,14 @@ const outSway = swaySize > 0 ? new Float32Array(totalVerts * swaySize) : null;
 const outIdx = isIdx ? (totalVerts > 65535 ? new Uint32Array(totalIdx) : new Uint16Array(totalIdx)) : null;
 let vOff = 0;
 let iOff = 0;
+const itemRanges = [];
 for (let i = 0; i < items.length; i++) {
 const obj = items[i];
 const g = obj.geometry;
 const posAttr = g.attributes.position;
 const vc = posAttr.count;
+const rangeVStart = vOff;
+const rangeIStart = iOff;
 const mat4 = useLocalMatrix ? obj.matrix : obj.matrixWorld;
 const m = mat4.elements;
 const m0 = m[0], m1 = m[1], m2 = m[2];
@@ -13747,6 +14841,13 @@ const ic = g.index.count;
 for (let j = 0; j < ic; j++) outIdx[iOff + j] = ia[j] + vOff;
 iOff += ic;
 }
+itemRanges.push({
+item: obj,
+vStart: rangeVStart,
+vCount: vc,
+iStart: rangeIStart,
+iCount: isIdx ? g.index.count : 0,
+});
 vOff += vc;
 }
 const merged = new T.BufferGeometry();
@@ -13762,9 +14863,17 @@ const o = first.material.userData.__toonOpts;
 batchMat = toon(0xffffff, { paint: o.paint, wind: o.wind, vertices: true, side: o.side, noSnow: o.noSnow });
 }
 const batch = isMesh
+? (typeof mesh === 'function'
 ? mesh(merged, batchMat, targetParent, first.castShadow, first.receiveShadow)
+: (() => {
+const mm = new T.Mesh(merged, batchMat);
+mm.castShadow = first.castShadow;
+mm.receiveShadow = first.receiveShadow;
+if (targetParent && typeof targetParent.add === 'function') targetParent.add(mm);
+return mm;
+})())
 : new T.LineSegments(merged, batchMat);
-if (first.isLineSegments) targetParent.add(batch);
+if (first.isLineSegments && !isMesh) targetParent.add(batch);
 if (first.customDepthMaterial) batch.customDepthMaterial = first.customDepthMaterial;
 const _ps = _resolvePropSource(first);
 if (_ps) batch.userData.propSource = _ps;
@@ -13772,8 +14881,44 @@ const _zid = _resolveZoneId(first);
 if (_zid) batch.userData.__hikariZoneId = _zid;
 if (useLocalMatrix && first.userData && first.userData.interactTag) batch.userData.interactTag = first.userData.interactTag;
 batch.name = (useLocalMatrix ? 'local_batch_' : '') + (batchMat.name || (first.parent ? first.parent.name : 'batched'));
+let keepSet = null;
+if (!useLocalMatrix) {
+const proxyRanges = [];
+const proxyGroups = new Map();
+for (let i = 0; i < itemRanges.length; i++) {
+const r = itemRanges[i];
+const root = _findAssetRoot(r.item);
+if (root) {
+if (!proxyGroups.has(root)) proxyGroups.set(root, []);
+proxyGroups.get(root).push(r.item);
+}
+proxyRanges.push({
+vStart: r.vStart,
+vCount: r.vCount,
+iStart: r.iStart,
+iCount: r.iCount,
+root: root || null,
+});
+}
+if (proxyGroups.size) {
+batch.userData = batch.userData || {};
+batch.userData.__hkBatchProxy = { ranges: proxyRanges };
+keepSet = new Set();
+const internal = (typeof window !== 'undefined' && window.__HKBatchProxyInternal) || null;
+proxyGroups.forEach((meshList, root) => {
+for (let i = 0; i < meshList.length; i++) keepSet.add(meshList[i]);
+if (internal && typeof internal.registerProp === 'function') {
+internal.registerProp(root, meshList, batch);
+}
+});
+}
+}
 for (let i = 0; i < items.length; i++) {
 const item = items[i];
+if (keepSet && keepSet.has(item)) {
+item.visible = false;
+continue;
+}
 if (!useLocalMatrix && item.children.length) {
 for (const child of [...item.children]) targetParent.attach(child);
 }
@@ -16077,6 +17222,8 @@ const PACKS = new Map();       // packId -> { id, label, defaultEnabled, descrip
 const PACK_ORDER = [];         // [packId, ...]
 const BUILDERS = new Map();    // `${packId}/${propId}` -> { packId, meta, fn }
 const TEX_CACHE = new Map();   // key -> { mat, tex }
+const _WTEX_CACHE = new Map(); // weathered neutral pattern textures (shared across base colors)
+const _WEATHERED_POOL = new Map(); // finalize-time pooled vertex-tinted weathered materials
 const MAX_CACHE = 4096;
 let _activeBuildSeed = null;
 let _cachedToonHookSnow = null;
@@ -16134,15 +17281,38 @@ const rawSeed = (_activeBuildSeed != null)
 ? (((localSeed * 131 + _activeBuildSeed * 37) ^ ((_activeBuildSeed & 0x7fff) << 5)) >>> 0) % 99991
 : localSeed;
 const seed = 1;
-const weathering = Math.max(0, Math.min(1, opts.weathering == null ? 0.35 : Number(opts.weathering)));
+let weathering = Math.max(0, Math.min(1, opts.weathering == null ? 0.35 : Number(opts.weathering)));
 const style = opts.style || 'paint'; // paint | metal | wood | concrete | plastic | cardboard | paper | mesh
 const noSnow = !!opts.noSnow;
 const side = opts.side != null ? opts.side : T.FrontSide;
 const wQuant = quantizeWeathering(weathering);
-const key = `${baseHex}|${seed}|${wQuant}|${style}|${noSnow ? 1 : 0}|${side}|${opts.transparent ? 1 : 0}`;
-if (TEX_CACHE.has(key)) return TEX_CACHE.get(key).mat;
-const rn = makeRng(seed * 97 + style.length * 31 + (typeof baseHex === 'number' ? baseHex : 17));
-const [br, bg, bb] = hexToRgb(baseHex);
+const weatheringTier = getWearTier(weathering);
+const texTier = weatheringTier <= 1 ? 1 : 2; // 2 pooled wear buckets (fresh-mid / heavy)
+const transparent = style === 'mesh' || !!opts.transparent;
+const alphaTest = transparent ? (opts.alphaTest != null ? opts.alphaTest : (style === 'mesh' ? 0.25 : 0)) : undefined;
+const opacity = transparent && opts.opacity != null ? opts.opacity : undefined;
+const texKey = `${seed}|${texTier}|${style}|${noSnow ? 1 : 0}|${side}|${transparent ? 1 : 0}|${opts.alphaTest != null ? opts.alphaTest : ''}`;
+const buildWeatheredMat = (tx) => {
+const mat = makeToonMat({
+map: tx,
+color: baseHex,
+gradientMap: toonRamp,
+side,
+transparent,
+alphaTest,
+opacity,
+noSnow,
+});
+if (noSnow) mat.userData.noSnow = true;
+if (baseHex !== 0xffffff) mat.userData.__hkWeatheredTint = baseHex;
+mat.userData.__hkWeatheredTexKey = texKey;
+return mat;
+};
+const cachedTex = _WTEX_CACHE.get(texKey);
+if (cachedTex) return buildWeatheredMat(cachedTex);
+weathering = texTier === 1 ? 0.22 : 0.82;
+const rn = makeRng(seed * 97 + style.length * 31 + wQuant * 131 + weatheringTier * 17);
+const [br, bg, bb] = hexToRgb(0xffffff);
 const sz = 128;
 const cv = document.createElement('canvas');
 cv.width = sz;
@@ -16546,33 +17716,153 @@ const tex = new T.CanvasTexture(cv);
 tex.colorSpace = T.SRGBColorSpace;
 tex.wrapS = T.RepeatWrapping;
 tex.wrapT = T.RepeatWrapping;
-const matOpts = {
-map: tex,
-gradientMap: toonRamp,
-side,
-};
-if (style === 'mesh' || opts.transparent) {
-matOpts.transparent = true;
-matOpts.alphaTest = opts.alphaTest != null ? opts.alphaTest : (style === 'mesh' ? 0.25 : 0);
-if (opts.opacity != null) matOpts.opacity = opts.opacity;
+if (_WTEX_CACHE.size >= MAX_CACHE) {
+const firstKey = _WTEX_CACHE.keys().next().value;
+_WTEX_CACHE.delete(firstKey);
 }
-const mat = makeToonMat({
-map: tex,
-color: 0xffffff,
-gradientMap: toonRamp,
-side,
-transparent: matOpts.transparent,
-alphaTest: matOpts.alphaTest,
-opacity: matOpts.opacity,
-noSnow,
+_WTEX_CACHE.set(texKey, tex);
+tex.userData = tex.userData || {};
+tex.userData.__hkSharedTexture = true;
+return buildWeatheredMat(tex);
+}
+/**
+* Pool untextured opaque toon materials across every prop (including animated
+* ones — meshes/nodes stay untouched) by baking material.color into per-mesh
+* vertex colors and swapping to the shared vertex-color toon material.
+*/
+const _TOON_VCOL_POOL = new Map();
+function _consolidateToonVertexColors(root) {
+if (!root || typeof root.traverse !== 'function') return 0;
+const tmp = new T.Color();
+let swapped = 0;
+root.traverse((mesh) => {
+if (!mesh || !mesh.isMesh || !mesh.geometry || Array.isArray(mesh.material)) return;
+const mat = mesh.material;
+if (!mat || !mat.isMeshToonMaterial) return;
+if (mat.map || mat.emissiveMap || mat.alphaMap || mat.aoMap || mat.lightMap) return;
+if (mat.transparent || mat.alphaTest) return;
+if (mat.userData && (mat.userData.__hkWeatheredTint != null || mat.userData.noColorBake)) return;
+if (mat.emissive && mat.emissive.getHex() !== 0) return;
+const pk = (typeof mat.customProgramCacheKey === 'function') ? mat.customProgramCacheKey() : '';
+if (pk !== 'paint_unified_v1') return;
+const o = mat.userData && mat.userData.__toonOpts;
+if (!o) return;
+const side = o.side != null ? o.side : mat.side;
+const noSnow = !!o.noSnow;
+const paint = o.paint || 'plain';
+const wind = Number(o.wind) || 0;
+const pKey = `${paint}|${wind}|${side}|${noSnow ? 1 : 0}`;
+let pooled = _TOON_VCOL_POOL.get(pKey);
+if (!pooled) {
+if (typeof toon !== 'function') return;
+pooled = toon(0xffffff, { paint, wind, vertices: true, side, noSnow });
+if (!pooled) return;
+_TOON_VCOL_POOL.set(pKey, pooled);
+}
+const geo = mesh.geometry;
+if (!geo.attributes || !geo.attributes.position) return;
+const col = mat.color || null;
+const hex = col && typeof col.getHex === 'function' ? col.getHex() : 0xffffff;
+if (mat.vertexColors && hex === 0xffffff && geo.attributes.color) {
+if (mesh.material !== pooled) { mesh.material = pooled; swapped++; }
+return;
+}
+const ng = geo.clone();
+const pos = ng.attributes.position;
+const n = pos.count;
+const oldCol = ng.attributes.color;
+const arr = new Float32Array(n * 3);
+if (col && typeof col.r === 'number') tmp.copy(col); else tmp.setHex(0xffffff);
+const tr = tmp.r, tg = tmp.g, tb = tmp.b;
+if (oldCol && oldCol.itemSize >= 3) {
+for (let i = 0; i < n; i++) {
+arr[i * 3] = oldCol.getX(i) * tr;
+arr[i * 3 + 1] = oldCol.getY(i) * tg;
+arr[i * 3 + 2] = oldCol.getZ(i) * tb;
+}
+} else {
+for (let i = 0; i < n; i++) {
+arr[i * 3] = tr;
+arr[i * 3 + 1] = tg;
+arr[i * 3 + 2] = tb;
+}
+}
+ng.setAttribute('color', new T.BufferAttribute(arr, 3));
+mesh.geometry = ng;
+mesh.material = pooled;
+swapped++;
 });
-if (noSnow) mat.userData.noSnow = true;
-if (TEX_CACHE.size >= MAX_CACHE) {
-const firstKey = TEX_CACHE.keys().next().value;
-TEX_CACHE.delete(firstKey);
+return swapped;
 }
-TEX_CACHE.set(key, { mat, tex });
-return mat;
+/**
+* finalizeProp-time consolidation: makeWeatheredMat materials carry a base
+* tint + shared neutral pattern texture. Bake the tint into per-mesh vertex
+* colors and swap to a single pooled vertex-colored material per pattern so
+* unique material / draw-call counts collapse without losing authored colors.
+*/
+function _consolidateWeatheredMaterials(root) {
+if (!root || typeof root.traverse !== 'function') return 0;
+let swapped = 0;
+const tintColor = new T.Color();
+root.traverse((mesh) => {
+if (!mesh || !mesh.isMesh || !mesh.geometry || Array.isArray(mesh.material)) return;
+const mat = mesh.material;
+if (!mat || !mat.userData || mat.userData.__hkWeatheredTint == null) return;
+if (mat.userData.noColorBake) return;
+if (mat.emissiveMap || (mat.emissive && mat.emissive.getHex() !== 0)) return;
+if (mat.customDepthMaterial || mesh.customDepthMaterial) return;
+const tintHex = mat.userData.__hkWeatheredTint;
+const pooledKey = `W|${mat.map ? mat.map.uuid : ''}|${mat.side}|${mat.transparent ? 1 : 0}|${mat.alphaTest || 0}|${mat.opacity != null ? mat.opacity : 1}|${mat.userData.noSnow ? 1 : 0}`;
+let pooled = _WEATHERED_POOL.get(pooledKey);
+if (!pooled) {
+pooled = makeToonMat({
+map: mat.map || undefined,
+color: 0xffffff,
+vertexColors: true,
+gradientMap: toonRamp,
+side: mat.side,
+transparent: !!mat.transparent,
+alphaTest: mat.alphaTest || undefined,
+opacity: mat.opacity != null ? mat.opacity : undefined,
+noSnow: !!mat.userData.noSnow,
+});
+if (mat.userData.noSnow) pooled.userData.noSnow = true;
+pooled.userData.__hkWeatheredPooled = true;
+pooled.userData.__hkSharedMat = true;
+if (_WEATHERED_POOL.size < 2048) _WEATHERED_POOL.set(pooledKey, pooled);
+}
+const geo = mesh.geometry;
+if (!geo.attributes || !geo.attributes.position) {
+mesh.material = pooled;
+swapped++;
+return;
+}
+const ng = geo.clone();
+const pos = ng.attributes.position;
+const n = pos.count;
+const oldCol = ng.attributes.color;
+const arr = new Float32Array(n * 3);
+tintColor.setHex(tintHex);
+const tr = tintColor.r, tg = tintColor.g, tb = tintColor.b;
+if (oldCol && oldCol.itemSize >= 3) {
+for (let i = 0; i < n; i++) {
+arr[i * 3] = oldCol.getX(i) * tr;
+arr[i * 3 + 1] = oldCol.getY(i) * tg;
+arr[i * 3 + 2] = oldCol.getZ(i) * tb;
+}
+} else {
+for (let i = 0; i < n; i++) {
+arr[i * 3] = tr;
+arr[i * 3 + 1] = tg;
+arr[i * 3 + 2] = tb;
+}
+}
+ng.setAttribute('color', new T.BufferAttribute(arr, 3));
+mesh.geometry = ng;
+mesh.material = pooled;
+swapped++;
+});
+return swapped;
 }
 /**
 * 统一三渲二材质工厂：所有资产包材质 100% 经由 engine_core toon(color, opts) 的
@@ -16580,6 +17870,11 @@ return mat;
 * map / emissive / depthWrite / polygonOffset / alphaTest / vertexColors 等选项。
 * 支持 makeToonMat(color, opts) 与 makeToonMat(MeshToonMaterialSpecObject) 两种调用形态。
 */
+const _EXTRA_MAT_CACHE = new Map(); // stable map/extra material pool (≤4096)
+const _EXTRA_SAFE_KEYS = {
+color: 1, paint: 1, wind: 1, unique: 1, noSnow: 1, vertices: 1,
+side: 1, transparent: 1, opacity: 1, gradientMap: 1,
+};
 function makeToonMat(colorOrOpts, opts = {}) {
 let spec;
 let baseColor;
@@ -16599,13 +17894,45 @@ const side = (spec.side !== undefined && spec.side !== null) ? spec.side : T.Fro
 const paint = spec.paint || 'plain';
 let wind = (spec.wind !== undefined && spec.wind !== null && Number.isFinite(Number(spec.wind))) ? Number(spec.wind) : 0;
 const vertices = !!(spec.vertices || spec.vertexColors);
+let _needUnique = Boolean(spec && spec.unique);
+let _hasExtra = false;
+if (spec && !_needUnique) {
+for (const k of Object.keys(spec)) {
+if (spec[k] === undefined) continue;
+if (k === 'emissive' || k === 'emissiveMap' || k === 'emissiveIntensity') { _needUnique = true; break; }
+if (!_EXTRA_SAFE_KEYS[k]) _hasExtra = true;
+}
+} else if (spec) {
+for (const k of Object.keys(spec)) {
+if (spec[k] === undefined) continue;
+if (!_EXTRA_SAFE_KEYS[k]) { _hasExtra = true; break; }
+}
+}
+let _extraKey = '';
+if (!_needUnique && _hasExtra) {
+const parts = [String(baseColor), paint, wind, vertices ? 1 : 0, side, noSnow ? 1 : 0, transparent ? 1 : 0, opacity];
+const keys = Object.keys(spec).sort();
+for (let i = 0; i < keys.length; i++) {
+const k = keys[i];
+if (_EXTRA_SAFE_KEYS[k]) continue;
+const v = spec[k];
+if (v === undefined) continue;
+if (v && typeof v === 'object') {
+if (v.isTexture) parts.push(`${k}=tex:${v.uuid || ''}`);
+else if (v.isColor && typeof v.getHex === 'function') parts.push(`${k}=c:${v.getHex()}`);
+else parts.push(`${k}=obj`);
+} else parts.push(`${k}=${String(v)}`);
+}
+_extraKey = parts.join('|');
+if (_EXTRA_MAT_CACHE.has(_extraKey)) return _EXTRA_MAT_CACHE.get(_extraKey);
+}
 const toonOpts = {
 paint,
 wind,
 vertices,
 side,
 noSnow,
-unique: true,
+unique: _needUnique || _hasExtra,
 transparent,
 opacity,
 };
@@ -16624,7 +17951,8 @@ opacity,
 }
 const extra = {};
 for (const k of Object.keys(spec)) {
-if (k === 'color' || k === 'paint' || k === 'wind' || k === 'unique' || k === 'noSnow' || k === 'vertices') continue;
+if (k === 'color' || k === 'paint' || k === 'wind' || k === 'unique' || k === 'noSnow' || k === 'vertices' ||
+k === 'side' || k === 'transparent' || k === 'opacity' || k === 'gradientMap') continue;
 if (spec[k] === undefined) continue;
 extra[k] = spec[k];
 }
@@ -16638,6 +17966,14 @@ if (k in mat) mat[k] = extra[k];
 }
 if (!mat.userData) mat.userData = {};
 if (noSnow) mat.userData.noSnow = true;
+if (_extraKey && !_EXTRA_MAT_CACHE.has(_extraKey)) {
+if (_EXTRA_MAT_CACHE.size >= 4096) {
+const first = _EXTRA_MAT_CACHE.keys().next().value;
+_EXTRA_MAT_CACHE.delete(first);
+}
+_EXTRA_MAT_CACHE.set(_extraKey, mat);
+mat.userData.__hkSharedMat = true;
+}
 return mat;
 }
 function cloneToonMaterial(src) {
@@ -16645,6 +17981,11 @@ if (!src || typeof src.clone !== 'function') return src;
 const c = src.clone();
 if (typeof src.onBeforeCompile === 'function') c.onBeforeCompile = src.onBeforeCompile;
 if (typeof src.customProgramCacheKey === 'function') c.customProgramCacheKey = src.customProgramCacheKey;
+if (c.userData) {
+delete c.userData.__hkWeatheredTint;
+delete c.userData.__hkWeatheredTexKey;
+c.userData.noColorBake = true;
+}
 return c;
 }
 const CANONICAL_MOUNT_TYPES = ['ground', 'surface', 'wall', 'ceiling', 'water'];
@@ -16657,6 +17998,7 @@ const zid = window.HIKARI_LOCAL_DEV ? window.__HIKARI_BUILDING_ZONE : null;
 node.traverse((ch) => {
 if (!ch.userData) ch.userData = {};
 if (propSource && !ch.userData.propSource) ch.userData.propSource = propSource;
+if (propSource && !ch.userData.propType) ch.userData.propType = propSource;
 if (zid && !ch.userData.__hikariZoneId) ch.userData.__hikariZoneId = zid;
 });
 }
@@ -16700,7 +18042,20 @@ if (m.rx || m.ry || m.rz) root.rotation.set(m.rx, m.ry, m.rz, m.rotOrder || root
 if (m.scale !== 1) root.scale.setScalar(m.scale);
 if (m.parent) m.parent.add(root);
 }
+try { _consolidateWeatheredMaterials(root); } catch (_e) {}
+try { _consolidateToonVertexColors(root); } catch (_e) {}
+if (typeof __hkMergePropStaticSiblings === 'function') {
+try { __hkMergePropStaticSiblings(root); } catch (_e) {}
+}
 tagPropSource(root, propSource);
+if (propSource === 'station_campus/uwabakiShoes' ||
+propSource === 'station_campus/campusStationery' ||
+propSource === 'containers_debris/debrisScatter' ||
+propSource === 'foliage_erosion/groundFlora') {
+root.traverse((o) => {
+if (o && (o.isMesh || o.isSprite || o.isPoints)) o.castShadow = false;
+});
+}
 root.userData.noMerge = true;
 root.userData.propSeed = seed;
 root.userData.propWeathering = weathering;
@@ -16712,7 +18067,29 @@ skipWorldInteract: !!(m && m.skipWorldInteract),
 } else if (root.userData.electronicInteract && !root.userData.electronic) {
 root.userData.electronic = root.userData.electronicInteract;
 }
-return { root, parts, propSource, seed, weathering };
+const _dispose = function () {
+try {
+if (root.parent && typeof root.parent.remove === 'function') root.parent.remove(root);
+} catch (_e) {}
+try {
+if (window.HKRuntime && window.HKRuntime.lifecycle &&
+typeof window.HKRuntime.lifecycle.unregisterProp === 'function') {
+window.HKRuntime.lifecycle.unregisterProp(root);
+}
+} catch (_e) {}
+try {
+if (window.HKLightingFX && typeof window.HKLightingFX.disposeEmittersUnder === 'function') {
+window.HKLightingFX.disposeEmittersUnder(root);
+}
+} catch (_e) {}
+try {
+const rp = window.HKResourcePool || (window.HKRuntime && window.HKRuntime.resources);
+if (rp && typeof rp.disposeObjectTree === 'function') rp.disposeObjectTree(root);
+} catch (_e) {}
+};
+if (!root.userData) root.userData = {};
+root.userData.dispose = _dispose;
+return { root, parts, propSource, seed, weathering, dispose: _dispose };
 }
 // ==================== HKProps v3.2 多图元 3D 碰撞协议（OBB / 胶囊 / 圆柱 / 球体 + 实件跟随 + 展厅 B 键精准预览） ====================
 const COLLIDER_COLORS = {
@@ -18039,12 +19416,22 @@ try { window.HKLightBudgetGovernor.registerLight(light); } catch (_e) {}
 return light;
 }
 // ==================== Class T 统一分层局部实光工厂（杜绝“只自发光不照亮周围”） ====================
-const LIGHT_PROFILES = Object.freeze({
-bio_mushroom:   { color: 0x34f2dc, distance: 1.55, decay: 2.0, maxIntensity: 0.36, priority: 1, mode: 'breathe', freq: 1.15, minMul: 0.78, rainDim: 1.0 },
-firefly_swarm:  { color: 0xd8ff72, distance: 3.60, decay: 1.35, maxIntensity: 0.24, priority: 1, mode: 'twinkle', freq: 1.75, minMul: 0.28, drift: 0.30, rainDim: 0.28 },
-warm_window:    { color: 0xffbe6b, distance: 3.40, decay: 2.0, maxIntensity: 1.45, priority: 2, mode: 'steady',  freq: 0.0,  minMul: 1.00, rainDim: 1.0 },
-electric_spark: { color: 0x8ce2ff, distance: 2.20, decay: 2.0, maxIntensity: 2.10, priority: 2, mode: 'spark',   freq: 46.0, minMul: 0.25, rainDim: 1.0 },
-});
+const _HKLightingProfilesSSOT = (typeof window !== 'undefined' && window.HKLightingProfiles) ? window.HKLightingProfiles : null;
+const _LPFallback = {
+bio_firefly:    { color: 0xe6ff7a, distance: 3.20, decay: 1.75, maxIntensity: 1.15, priority: 2, mode: 'lead_firefly', freq: 1.75, minMul: 0.45, drift: 0.28, floorClearance: 0.58, rainDim: 0.28, penumbra: 0.90, spotPenumbra: 0.90 },
+bio_mushroom:   { color: 0x3ef5dc, distance: 1.80, decay: 2.0,  maxIntensity: 0.46, priority: 2, mode: 'breathe', freq: 1.05, minMul: 0.80, drift: 0.0, floorClearance: 0.32, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
+cave_ambient_bio: { color: 0x3ef5dc, distance: 8.50, decay: 1.55, maxIntensity: 5.20, priority: 3, mode: 'breathe', freq: 0.72, minMul: 0.88, drift: 0.0, floorClearance: 0.35, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
+bio_fish:       { color: 0x52fff0, distance: 3.40, decay: 1.60, maxIntensity: 2.20, priority: 1, mode: 'breathe', freq: 1.85, minMul: 0.72, drift: 0.0, floorClearance: 0.0, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
+fixture_warm:   { color: 0xffbe6b, distance: 3.40, decay: 2.0, maxIntensity: 1.45, priority: 2, mode: 'steady', freq: 0.0, minMul: 1.00, drift: 0.0, floorClearance: 0.0, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
+fixture_point:  { color: 0xffd7a8, distance: 4.00, decay: 2.0, maxIntensity: 1.60, priority: 2, mode: 'steady', freq: 0.0, minMul: 1.00, drift: 0.0, floorClearance: 0.0, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
+fixture_spot:   { color: 0xffd28a, distance: 7.50, decay: 1.80, maxIntensity: 2.10, priority: 2, mode: 'steady', freq: 0.0, minMul: 1.00, drift: 0.0, floorClearance: 0.0, rainDim: 1.0, spotAngle: Math.PI * 0.42, penumbra: 0.88, spotPenumbra: 0.88 },
+ambient_warm:   { color: 0xffcf88, distance: 5.00, decay: 2.0, maxIntensity: 1.55, priority: 2, mode: 'steady', freq: 0.0, minMul: 1.00, drift: 0.0, floorClearance: 0.0, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
+spark_arc:      { color: 0x8ce2ff, distance: 2.20, decay: 2.0, maxIntensity: 2.10, priority: 2, mode: 'spark', freq: 46.0, minMul: 0.25, drift: 0.0, floorClearance: 0.0, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
+};
+_LPFallback.firefly_swarm = _LPFallback.bio_firefly;
+_LPFallback.warm_window = _LPFallback.fixture_warm;
+_LPFallback.electric_spark = _LPFallback.spark_arc;
+const LIGHT_PROFILES = _HKLightingProfilesSSOT || Object.freeze(_LPFallback);
 function attachTypedLocalLight(parent, profileType, opts = {}) {
 if (typeof window !== 'undefined' && window.HKLightingFX && typeof window.HKLightingFX.registerEmitter === 'function') {
 return window.HKLightingFX.registerEmitter(parent, profileType, opts);
@@ -18057,7 +19444,8 @@ const maxIntensity = Math.max(0, (opts.maxIntensity != null ? Number(opts.maxInt
 const pos = Array.isArray(opts.pos) ? opts.pos : [0, 0.22, 0];
 const seed = Number(opts.seed) || 1;
 const phase = (seed * 1.6180339) % (Math.PI * 2);
-const light = new T.PointLight(color, 0, distance, prof.decay);
+const safeDecay = Math.max(1.5, Number.isFinite(Number(prof.decay)) ? Number(prof.decay) : 2.0);
+const light = new T.PointLight(color, 0, distance, safeDecay);
 light.position.set(pos[0], pos[1], pos[2]);
 light.castShadow = false;
 light.name = opts.name || `typedLight_${profileType}`;
@@ -18347,6 +19735,8 @@ drawFn(g, w, h);
 const tex = new T.CanvasTexture(cv);
 tex.colorSpace = T.SRGBColorSpace;
 tex.needsUpdate = true;
+tex.userData = tex.userData || {};
+tex.userData.__hkSharedTexture = true;
 PRINT_CACHE.set(key, tex);
 return tex;
 }
@@ -18373,6 +19763,9 @@ opacity: opts.opacity,
 noSnow,
 });
 if (noSnow) mat.userData.noSnow = true;
+mat.userData.__hkSharedMat = true;
+tex.userData = tex.userData || {};
+tex.userData.__hkSharedTexture = true;
 TEX_CACHE.set(matKey, { mat, tex });
 return mat;
 }
@@ -19459,6 +20852,168 @@ _currentBuildById = _makeCanonicalBuildById(fn);
 window.HKProps = api;
 window.HikarizakaProps = api;
 })();
+// === [RUNTIME_BUNDLE:core/engine/lighting_profiles.js] ===
+/**
+* core/engine/lighting_profiles.js — HKLightingProfiles SSOT (v1.0.0)
+* =============================================================================
+* Single source of truth for every authored local emitter profile shared by
+* HKProps.LIGHT_PROFILES, HKLightingFX.EMITTER_PROFILES and split/preview builds.
+* Physical redlines: decay >= 1.5 on every profile, spot penumbra >= 0.85.
+* Aliases (`firefly_swarm`, `warm_window`, `electric_spark`) point at the exact
+* same frozen object so no subsystem can drift numerically.
+*/
+(function installHKLightingProfiles(global) {
+'use strict';
+const HKRuntime = (global.HKRuntime = global.HKRuntime || {});
+if (global.HKLightingProfiles && typeof global.HKLightingProfiles === 'object') {
+HKRuntime.lightingProfiles = global.HKLightingProfiles;
+return;
+}
+const freezeProf = (p) => Object.freeze(p);
+const P = {};
+P.bio_firefly = freezeProf({
+color: 0xe6ff7a,
+distance: 3.20,
+decay: 1.75,
+maxIntensity: 1.15,
+priority: 2,
+mode: 'lead_firefly',
+freq: 1.75,
+minMul: 0.45,
+drift: 0.28,
+floorClearance: 0.58,
+rainDim: 0.28,
+penumbra: 0.90,
+spotPenumbra: 0.90,
+});
+P.bio_mushroom = freezeProf({
+color: 0x3ef5dc,
+distance: 1.80,
+decay: 2.0,
+maxIntensity: 0.46,
+priority: 2,
+mode: 'breathe',
+freq: 1.05,
+minMul: 0.80,
+drift: 0.0,
+floorClearance: 0.32,
+rainDim: 1.0,
+penumbra: 0.88,
+spotPenumbra: 0.88,
+});
+P.cave_ambient_bio = freezeProf({
+color: 0x3ef5dc,
+distance: 8.50,
+decay: 1.55,
+maxIntensity: 5.20,
+priority: 3,
+mode: 'breathe',
+freq: 0.72,
+minMul: 0.88,
+drift: 0.0,
+floorClearance: 0.35,
+rainDim: 1.0,
+penumbra: 0.88,
+spotPenumbra: 0.88,
+});
+P.bio_fish = freezeProf({
+color: 0x52fff0,
+distance: 3.40,
+decay: 1.60,
+maxIntensity: 2.20,
+priority: 1,
+mode: 'breathe',
+freq: 1.85,
+minMul: 0.72,
+drift: 0.0,
+floorClearance: 0.0,
+rainDim: 1.0,
+penumbra: 0.88,
+spotPenumbra: 0.88,
+});
+P.fixture_warm = freezeProf({
+color: 0xffbe6b,
+distance: 3.40,
+decay: 2.0,
+maxIntensity: 1.45,
+priority: 2,
+mode: 'steady',
+freq: 0.0,
+minMul: 1.0,
+drift: 0.0,
+floorClearance: 0.0,
+rainDim: 1.0,
+penumbra: 0.88,
+spotPenumbra: 0.88,
+});
+P.fixture_point = freezeProf({
+color: 0xffd7a8,
+distance: 4.0,
+decay: 2.0,
+maxIntensity: 1.60,
+priority: 2,
+mode: 'steady',
+freq: 0.0,
+minMul: 1.0,
+drift: 0.0,
+floorClearance: 0.0,
+rainDim: 1.0,
+penumbra: 0.88,
+spotPenumbra: 0.88,
+});
+P.fixture_spot = freezeProf({
+color: 0xffd28a,
+distance: 7.50,
+decay: 1.80,
+maxIntensity: 2.10,
+priority: 2,
+mode: 'steady',
+freq: 0.0,
+minMul: 1.0,
+drift: 0.0,
+floorClearance: 0.0,
+rainDim: 1.0,
+spotAngle: Math.PI * 0.42,
+penumbra: 0.88,
+spotPenumbra: 0.88,
+});
+P.ambient_warm = freezeProf({
+color: 0xffcf88,
+distance: 5.0,
+decay: 2.0,
+maxIntensity: 1.55,
+priority: 2,
+mode: 'steady',
+freq: 0.0,
+minMul: 1.0,
+drift: 0.0,
+floorClearance: 0.0,
+rainDim: 1.0,
+penumbra: 0.88,
+spotPenumbra: 0.88,
+});
+P.spark_arc = freezeProf({
+color: 0x8ce2ff,
+distance: 2.20,
+decay: 2.0,
+maxIntensity: 2.10,
+priority: 2,
+mode: 'spark',
+freq: 46.0,
+minMul: 0.25,
+drift: 0.0,
+floorClearance: 0.0,
+rainDim: 1.0,
+penumbra: 0.88,
+spotPenumbra: 0.88,
+});
+P.firefly_swarm = P.bio_firefly;
+P.warm_window = P.fixture_warm;
+P.electric_spark = P.spark_arc;
+const PROFILES = Object.freeze(P);
+global.HKLightingProfiles = PROFILES;
+HKRuntime.lightingProfiles = PROFILES;
+})(typeof window !== 'undefined' ? window : globalThis);
 // === [RUNTIME_BUNDLE:core/engine/water_bridge.js] ===
 // ============================================================================
 // ============================================================================
@@ -20116,6 +21671,15 @@ uNightK:  { value: 0.0 },
 uSunsetK: { value: 0.0 },
 uRainK:   { value: 0.0 },
 uWindK:   { value: 0.2 },
+uWaterLod: { value: (function () {
+try {
+if (window.HKQuality && typeof window.HKQuality.getConfig === 'function') {
+const cfg = window.HKQuality.getConfig();
+if (cfg && cfg.waterLod != null) return Number(cfg.waterLod) || 0;
+}
+} catch (_e) {}
+return 1;
+})() },
 };
 function syncEnv(opts = {}) {
 if (typeof opts.time === 'number') shared.uTime.value = opts.time;
@@ -20196,6 +21760,7 @@ const SURFACE_VERT = `
   `;
 const SURFACE_FRAG = `
     uniform float uTime, uNightK, uSunsetK, uRainK, uWindK;
+    uniform float uWaterLod;
     uniform vec3 uSunDir, uSunCol, uSkyRefl;
     uniform float uMode;        // 0 = open, 1 = basin, 2 = film
     uniform float uShape;       // 0 = rect, 1 = ellipse, 2 = custom mesh shape (no UV cutout)
@@ -20237,7 +21802,10 @@ const SURFACE_FRAG = `
     float fbm(vec2 p) {
       mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
       float s = 0.0, a = 0.5;
+      // Tiered fbm: low = 1 octave, medium = 2 octaves, high = 3 octaves
       for (int i = 0; i < 3; i++) {
+        if (i == 1 && uWaterLod < 0.5) break;
+        if (i == 2 && uWaterLod < 1.5) break;
         s += a * vnoise(p);
         p = rot * p * 2.04 + vec2(7.3, 4.9);
         a *= 0.5;
@@ -20247,6 +21815,13 @@ const SURFACE_FRAG = `
 
     // Soft organic anime water caustics (no harsh giant hexagons!)
     float animeCaustic(vec2 p, float t) {
+      if (uWaterLod < 0.5) {
+        // Low tier: single-layer analytic caustic lace (no extra fbm taps)
+        float l1 = sin(p.x * 3.8 + cos(p.y * 2.6 + t * 0.78) * 1.65);
+        float l2 = sin(p.y * 4.2 + sin(p.x * 2.5 - t * 0.66) * 1.75);
+        float laceS = pow(max(0.0, (l1 + l2) * 0.5), 6.0);
+        return clamp(laceS * 0.92, 0.0, 1.0);
+      }
       vec2 q = p + vec2(fbm(p * 0.85 + vec2(t * 0.24, -t * 0.14)), fbm(p * 0.85 + vec2(-t * 0.18, t * 0.22))) * 1.15;
       float l1 = sin(q.x * 3.8 + cos(q.y * 2.6 + t * 0.78) * 1.65);
       float l2 = sin(q.y * 4.2 + sin(q.x * 2.5 - t * 0.66) * 1.75);
@@ -20477,6 +22052,7 @@ uNightK:     shared.uNightK,
 uSunsetK:    shared.uSunsetK,
 uRainK:      shared.uRainK,
 uWindK:      shared.uWindK,
+uWaterLod:   shared.uWaterLod,
 uMode:       { value: modeVal },
 uShape:      { value: opts.shape ?? 0.0 },
 uTint:       { value: new T.Color(opts.tint ?? 0xffffff) },
@@ -20645,6 +22221,7 @@ createFlowMaterial,
 };
 HKP.Water = waterAPI;
 window.HKWater = waterAPI;
+window.HKWaterBridge = waterAPI;
 })();
 // === [SLOT:HK_UNIFIED_WATER_END] ===
 (function installStudioWaterSyncAndSlider() {
@@ -21686,6 +23263,7 @@ _iwRng,
 _iwPlankTex: _memoTex('iwP', _iwPlankTex),
 _iwMetalTex: _memoTex('iwM', _iwMetalTex),
 _iwBindColliders, _iwTag,
+_memoTex,
 _aRng, _toonMat, buildMilkBottle,
 _createBarrelMeshRig, buildCellarOakBarrel, _COFFEE_ORIGINS, _createSculptedBurlapSack, buildCoffeeBurlapSack,
 };
@@ -25044,7 +26622,6 @@ g.beginPath(); g.moveTo(0, 32); g.lineTo(74, 62); g.lineTo(128, 18); g.stroke();
 g.beginPath(); g.moveTo(22, 128); g.lineTo(68, 58); g.lineTo(116, 114); g.stroke();
 if (isDirty) { g.fillStyle = 'rgba(104,84,56,0.22)'; g.fillRect(0, 0, w, h); }
 }, { noSnow: true, side: T.DoubleSide });
-linedPaperMat.flatShading = true;
 const makeCrumpledBall = (rad, phase, sx, sy, sz) => {
 const geo = new T.IcosahedronGeometry(rad, 2);
 const pos = geo.attributes.position;
@@ -29907,7 +31484,7 @@ bounceMesh.userData.ignoreBounds = true;
 sporesG.add(bounceMesh);
 sporesG.userData.__bounceMat = bounceMat;
 }
-if (isBio && !opts.noLocalLight) {
+if (isBio) {
 const sc = Number(opts.scale) || 1.0;
 const mLightOpts = {
 pos: [0, 0.38, 0],
@@ -32650,14 +34227,28 @@ const ffPos = [];
 const ffSeed = [];
 const ffBio = [];
 let sumX = 0, sumY = 0, sumZ = 0;
+let anchorMinX = Infinity, anchorMinY = Infinity, anchorMinZ = Infinity;
+let anchorMaxX = -Infinity, anchorMaxY = -Infinity, anchorMaxZ = -Infinity;
 for (let i = 0; i < count; i++) {
 let fx, fy, fz, bio;
 if (anchors) {
 const a = anchors[i];
+if (Array.isArray(a)) {
 fx = Number(a[0]) || 0;
 fy = Number(a[1]) || 0;
 fz = Number(a[2]) || 0;
 bio = a[3] != null ? Number(a[3]) : (cfg.bioMin + rn() * (cfg.bioMax - cfg.bioMin));
+} else if (a && typeof a === 'object') {
+fx = Number(a.x) || 0;
+fy = Number(a.y) || 0;
+fz = Number(a.z) || 0;
+const aBio = (a.bio != null) ? a.bio : (a.b != null ? a.b : null);
+bio = (aBio != null && Number.isFinite(Number(aBio)))
+? Number(aBio) : (cfg.bioMin + rn() * (cfg.bioMax - cfg.bioMin));
+} else {
+fx = 0; fy = 0; fz = 0;
+bio = cfg.bioMin + rn() * (cfg.bioMax - cfg.bioMin);
+}
 } else {
 fx = (rn() - 0.5) * spread[0];
 fy = cfg.baseY + (rn() - 0.5) * spread[1];
@@ -32668,7 +34259,19 @@ ffPos.push(fx, fy, fz);
 ffSeed.push(rn() * Math.PI * 2, 0.55 + rn() * 0.75, 0.68 + rn() * 0.62);
 ffBio.push(bio);
 sumX += fx; sumY += fy; sumZ += fz;
+if (fx < anchorMinX) anchorMinX = fx;
+if (fy < anchorMinY) anchorMinY = fy;
+if (fz < anchorMinZ) anchorMinZ = fz;
+if (fx > anchorMaxX) anchorMaxX = fx;
+if (fy > anchorMaxY) anchorMaxY = fy;
+if (fz > anchorMaxZ) anchorMaxZ = fz;
 }
+const anchorCentroidX = anchors ? (anchorMinX + anchorMaxX) * 0.5 : 0;
+const anchorCentroidY = anchors ? (anchorMinY + anchorMaxY) * 0.5 : cfg.baseY;
+const anchorCentroidZ = anchors ? (anchorMinZ + anchorMaxZ) * 0.5 : 0;
+const anchorCoverRadius = anchors
+? Math.hypot(anchorMaxX - anchorMinX, anchorMaxY - anchorMinY, anchorMaxZ - anchorMinZ) * 0.5
+: 0;
 const geo = new T.BufferGeometry();
 geo.setAttribute('position', new T.Float32BufferAttribute(ffPos, 3));
 geo.setAttribute('aSeed', new T.Float32BufferAttribute(ffSeed, 3));
@@ -32677,6 +34280,7 @@ const timeUni = (typeof clockUniform !== 'undefined' && clockUniform) ? clockUni
 const ownTime = (typeof clockUniform === 'undefined' || !clockUniform);
 const scaleUni = (typeof viewScale !== 'undefined' && viewScale) ? viewScale : { value: 4.5 };
 const opacityUni = { value: 0.0 };
+const scatterUni = { value: 0.0 };
 const driftAmp = cfg.driftAmp;
 const pointMul = cfg.pointMul;
 const mat = new T.ShaderMaterial({
@@ -32684,6 +34288,7 @@ uniforms: {
 uTime: timeUni,
 uOpacity: opacityUni,
 uScale: scaleUni,
+uScatter: scatterUni,
 },
 transparent: true,
 depthWrite: false,
@@ -32691,7 +34296,7 @@ blending: T.AdditiveBlending,
 vertexShader: `
         attribute vec3 aSeed;
         attribute float aBio;
-        uniform float uTime, uScale;
+        uniform float uTime, uScale, uScatter;
         varying float vPulse;
         varying float vBio;
         void main() {
@@ -32699,10 +34304,15 @@ vertexShader: `
           p.x += ${driftAmp.toFixed(2)} * sin(uTime * 0.46 * aSeed.y + aSeed.x);
           p.y += ${(driftAmp * 0.76).toFixed(2)} * cos(uTime * 0.64 * aSeed.y + aSeed.x * 1.3);
           p.z += ${(driftAmp * 0.90).toFixed(2)} * sin(uTime * 0.40 * aSeed.y + aSeed.x * 2.1);
+          if (uScatter > 0.001) {
+            vec3 outDir = normalize(vec3(cos(aSeed.x * 3.1), 0.35 + 0.45 * sin(aSeed.x * 5.7), sin(aSeed.x * 3.1)));
+            p += outDir * uScatter * (0.95 + 0.55 * aSeed.z);
+          }
           vPulse = 0.28 + 0.72 * pow(0.5 + 0.5 * sin(uTime * 1.75 * aSeed.z + aSeed.x), 2.0);
+          vPulse = min(1.0, vPulse + uScatter * 0.45);
           vBio = aBio;
           gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
-          gl_PointSize = clamp(uScale * ${pointMul.toFixed(2)} * aSeed.z, 3.8, 22.0);
+          gl_PointSize = clamp(uScale * ${pointMul.toFixed(2)} * aSeed.z * (1.0 + uScatter * 0.25), 3.8, 24.0);
         }
       `,
 fragmentShader: `
@@ -32723,23 +34333,48 @@ const pts = new T.Points(geo, mat);
 pts.name = `${root.name}_particles`;
 pts.renderOrder = 8;
 pts.frustumCulled = false;
+pts.userData.noBatch = true;
+pts.userData.noMerge = true;
 root.add(pts);
 root.userData.hkGroundExempt = { reason: 'airborne_particles', note: '空中悬浮萤火虫粒子群' };
-const boundLights = [];
-if (!opts.noLocalLight) {
-const isCaveSpores = (variant === 'caveSpores');
-let leadIdx = 0;
-let bestY = -Infinity;
-for (let i = 0; i < count; i++) {
-const py = ffPos[i * 3 + 1];
-if (py > bestY) { bestY = py; leadIdx = i; }
+let scatterVel = 0;
+const triggerScatter = () => {
+scatterUni.value = Math.min(1.0, Math.max(scatterUni.value, 0.95));
+scatterVel = 0.28;
+if (typeof window !== 'undefined' && typeof window.showToast === 'function') {
+window.showToast('轻触萤火虫群：点点萤光受惊四散，随后又在夜风中缓缓聚拢。', 2600);
 }
-const leadAnchor = count > 0
-? [ffPos[leadIdx * 3], ffPos[leadIdx * 3 + 1], ffPos[leadIdx * 3 + 2]]
-: [0, Math.max(cfg.baseY, 1.15), 0];
-const leadSeed = count > 0
-? [ffSeed[leadIdx * 3], ffSeed[leadIdx * 3 + 1], ffSeed[leadIdx * 3 + 2]]
-: [(seed * 1.6180339) % (Math.PI * 2), 0.82, 0.90];
+return true;
+};
+if (opts.interactive !== false) {
+const hitR = anchors
+? Math.max(0.75, Math.min(2.4, anchorCoverRadius * 1.1))
+: Math.max(0.75, Math.min(1.65, Math.max(spread[0], spread[2]) * 0.42));
+const hitSphere = new T.Mesh(
+new T.SphereGeometry(hitR, 8, 6),
+new T.MeshBasicMaterial({ transparent: true, opacity: 0.0, depthWrite: false })
+);
+hitSphere.name = `${root.name}_hitProxy`;
+hitSphere.position.set(anchorCentroidX, anchorCentroidY, anchorCentroidZ);
+hitSphere.userData.allowTransparentRaycast = true;
+hitSphere.userData.__hkHitProxy = true;
+hitSphere.userData.noCollider = true;
+hitSphere.userData.ignoreBounds = true;
+hitSphere.userData.noBatch = true;
+hitSphere.userData.noMerge = true;
+root.add(hitSphere);
+if (typeof window !== 'undefined' && window.HKOverviewInteract && typeof window.HKOverviewInteract.registerClickTarget === 'function') {
+window.HKOverviewInteract.registerClickTarget(`firefly_${seed}_${variant}`, {
+label: opts.label || '夏夜萤火虫群',
+category: 'wildlife',
+objects: [hitSphere],
+onClick: triggerScatter,
+});
+}
+}
+const boundLights = [];
+{
+const isCaveSpores = (variant === 'caveSpores');
 let minAnchorY = Infinity;
 for (let i = 0; i < count; i++) {
 if (ffPos[i * 3 + 1] < minAnchorY) minAnchorY = ffPos[i * 3 + 1];
@@ -32747,15 +34382,37 @@ if (ffPos[i * 3 + 1] < minAnchorY) minAnchorY = ffPos[i * 3 + 1];
 const estFloorY = Number.isFinite(opts.floorY)
 ? Number(opts.floorY)
 : (Number.isFinite(minAnchorY) ? Math.min(0, minAnchorY - 0.25) : 0.0);
+const floorClearance = isCaveSpores ? 0.85 : 0.58;
+const targetLeadY = estFloorY + (isCaveSpores ? 1.05 : 0.92);
+const maxLeadY = estFloorY + (isCaveSpores ? 1.35 : 1.25);
+let leadIdx = 0;
+let bestDist = Infinity;
+for (let i = 0; i < count; i++) {
+const py = ffPos[i * 3 + 1];
+const d = Math.abs(py - targetLeadY);
+if (d < bestDist) { bestDist = d; leadIdx = i; }
+}
+const clampedLeadY = count > 0
+? Math.min(maxLeadY, Math.max(estFloorY + floorClearance, ffPos[leadIdx * 3 + 1]))
+: Math.min(maxLeadY, Math.max(estFloorY + floorClearance, cfg.baseY));
+const leadAnchor = count > 0
+? [ffPos[leadIdx * 3], clampedLeadY, ffPos[leadIdx * 3 + 2]]
+: [0, clampedLeadY, 0];
+const leadSeed = count > 0
+? [ffSeed[leadIdx * 3], ffSeed[leadIdx * 3 + 1], ffSeed[leadIdx * 3 + 2]]
+: [(seed * 1.6180339) % (Math.PI * 2), 0.82, 0.90];
+const safeIntensityScale = opts.intensityScale != null
+? Math.max(0.85, Number(opts.intensityScale))
+: 1.0;
 if (typeof window !== 'undefined' && window.HKLightingFX && typeof window.HKLightingFX.registerEmitter === 'function') {
 const lRef = window.HKLightingFX.registerEmitter(root, 'bio_firefly', {
 leadAnchor,
 leadSeed,
 driftAmp,
 floorY: estFloorY,
-floorClearance: isCaveSpores ? 0.85 : 0.58,
+floorClearance,
 seed,
-intensityScale: opts.intensityScale != null ? Number(opts.intensityScale) : 1.0,
+intensityScale: safeIntensityScale,
 color: opts.lightColor != null ? opts.lightColor : (isCaveSpores ? 0x64f0da : undefined),
 distance: opts.lightDistance != null ? Number(opts.lightDistance) : undefined,
 priority: opts.lightPriority != null ? Number(opts.lightPriority) : undefined,
@@ -32764,9 +34421,9 @@ name: `${root.name}_leadLight`,
 if (lRef) boundLights.push(lRef);
 } else if (typeof HKP.attachTypedLocalLight === 'function') {
 const lRef = HKP.attachTypedLocalLight(root, 'firefly_swarm', {
-pos: [leadAnchor[0], Math.max(leadAnchor[1], estFloorY + 1.15), leadAnchor[2]],
+pos: [leadAnchor[0], clampedLeadY, leadAnchor[2]],
 seed,
-intensityScale: opts.intensityScale != null ? Math.min(1.0, Number(opts.intensityScale)) : 1.0,
+intensityScale: safeIntensityScale,
 color: opts.lightColor != null ? opts.lightColor : (isCaveSpores ? 0x64f0da : undefined),
 distance: opts.lightDistance != null ? Number(opts.lightDistance) : undefined,
 priority: opts.lightPriority != null ? Number(opts.lightPriority) : undefined,
@@ -32779,8 +34436,15 @@ const prof = (typeof window !== 'undefined' && window.HKLightingFX && window.HKL
 || (HKP.LIGHT_PROFILES && HKP.LIGHT_PROFILES.firefly_swarm)
 || { rainDim: 0.28 };
 const rainDimVal = Number.isFinite(prof.rainDim) ? prof.rainDim : 0.28;
+let lastFfT = 0;
 const stepFireflies = (tSec) => {
-if (ownTime) timeUni.value = Number(tSec) || 0;
+const nowT = Number(tSec) || 0;
+const dt = Math.min(0.05, Math.max(0.008, lastFfT > 0 ? (nowT - lastFfT) : 0.016));
+lastFfT = nowT;
+if (ownTime) timeUni.value = nowT;
+if (scatterUni.value > 0.001) {
+scatterUni.value = Math.max(0, scatterUni.value - dt * (scatterVel || 0.30));
+}
 const wx = (typeof window !== 'undefined') ? window.HKWeatherUniforms : null;
 const nMix = (wx && wx.uNightMix) ? (Number(wx.uNightMix.value) || 0) : 0;
 const wMode = (typeof window !== 'undefined' && window.WorldState && window.WorldState._weatherMode) || 'clear';
@@ -32798,6 +34462,7 @@ window.animators.push(stepFireflies);
 }
 root.userData.colliders = [];
 root.userData.boundLights = boundLights;
+root.userData.triggerScatter = triggerScatter;
 return HKP.finalizeProp(
 root,
 { particles: pts },
@@ -32806,10 +34471,359 @@ seed,
 weathering
 );
 }
+// ==================== Class V 统一资产库：水下冷青蓝荧光水草丛（3D V脊带叶 + 卵石固着根 + 夜晚荧光微泡与水底透光） ====================
+function buildBioWaterweed(parent, opts = {}) {
+const seed = Number.isFinite(opts.seed) ? opts.seed : 781;
+const variant = (opts.variant === 'fanFrond' || opts.variant === 'driftingCurtain') ? opts.variant : 'kelpRibbon';
+const weathering = HKP.quantizeWeathering(opts.weathering != null ? opts.weathering : 0.35);
+const sc = opts.scale != null ? Number(opts.scale) : 1.0;
+const rn = HKP.makeRng(seed + 59);
+const root = HKP.createPropRoot(parent, opts, opts.name || `荧光水草_${variant}`, 'foliage_erosion/bioWaterweed');
+const holdfastG = group(root, 0, 0, 0, 'bw_holdfast');
+const frondsG = group(root, 0, 0, 0, 'bw_fronds');
+const sporesG = group(root, 0, 0, 0, 'bw_spores');
+const pebbleMat = HKP.makeWeatheredMat(0x3a4644, { seed: seed + 3, weathering: 0.72, style: 'stone', noSnow: true });
+const siltMat = HKP.makeWeatheredMat(0x2d3a36, { seed: seed + 7, weathering: 0.75, style: 'soil', noSnow: true });
+const siltPad = mesh(new T.CylinderGeometry(0.24 * sc, 0.34 * sc, 0.06 * sc, 10), siltMat, holdfastG, false, true);
+siltPad.position.y = 0.025 * sc;
+const pebbleCount = 5;
+for (let i = 0; i < pebbleCount; i++) {
+const a = (i / pebbleCount) * TAU + (rn() - 0.5) * 0.45;
+const rr = (0.08 + rn() * 0.16) * sc;
+const pb = ellipsoid(holdfastG, pebbleMat, Math.cos(a) * rr, 0.032 * sc, Math.sin(a) * rr,
+(0.06 + rn() * 0.05) * sc, (0.032 + rn() * 0.022) * sc, (0.05 + rn() * 0.04) * sc, smoothStone);
+pb.rotation.set((rn() - 0.5) * 0.3, rn() * TAU, (rn() - 0.5) * 0.3);
+}
+const bladeCount = opts.count != null ? Math.max(5, Math.min(20, Number(opts.count))) : (variant === 'driftingCurtain' ? 13 : (variant === 'fanFrond' ? 11 : 12));
+const maxH = (opts.height != null ? Number(opts.height) : (variant === 'driftingCurtain' ? 1.18 : 0.92)) * sc;
+const cRoot = new T.Color(0x164640);
+const cMid = new T.Color(0x237e76);
+const cTip = new T.Color(0x46fff0);
+const bPos = [], bCol = [], bIdx = [];
+const pushRibbonBlade = (ox, oz, yaw, len, halfW, leanDist, waveFreq, waveAmp, phase) => {
+const segs = 10;
+const baseV = bPos.length / 3;
+const cy = Math.cos(yaw), sy = Math.sin(yaw);
+const rx = -sy, rz = cy; // 叶宽横轴
+for (let s = 0; s <= segs; s++) {
+const t = s / segs;
+const y = 0.03 * sc + t * len;
+const sway = Math.sin(t * Math.PI * waveFreq + phase) * waveAmp * t * sc;
+const drift = leanDist * Math.pow(t, 1.45) * sc;
+const cx = ox + cy * drift + rx * sway;
+const cz = oz + sy * drift + rz * sway;
+const w = halfW * sc * Math.sin(Math.pow(t, 0.65) * Math.PI * 0.92 + 0.14) * (1.0 - 0.25 * t);
+const ridge = 0.012 * sc * (1.0 - t * 0.65); // 中心 V 脊立体折痕
+const col = t < 0.45
+? cRoot.clone().lerp(cMid, t / 0.45)
+: cMid.clone().lerp(cTip, (t - 0.45) / 0.55);
+const colMid = col.clone().lerp(cTip, 0.25 + 0.35 * t);
+bPos.push(cx - rx * w, y, cz - rz * w);
+bCol.push(col.r, col.g, col.b);
+bPos.push(cx + cy * ridge, y, cz + sy * ridge);
+bCol.push(colMid.r, colMid.g, colMid.b);
+bPos.push(cx + rx * w, y, cz + rz * w);
+bCol.push(col.r, col.g, col.b);
+}
+for (let s = 0; s < segs; s++) {
+const r0 = baseV + s * 3;
+const r1 = baseV + (s + 1) * 3;
+bIdx.push(r0, r0 + 1, r1, r0 + 1, r1 + 1, r1);
+bIdx.push(r0 + 1, r0 + 2, r1 + 1, r0 + 2, r1 + 2, r1 + 1);
+}
+};
+for (let i = 0; i < bladeCount; i++) {
+const ang = (i / bladeCount) * TAU + (rn() - 0.5) * 0.45;
+const rr = (0.02 + rn() * 0.18) * sc;
+const ox = Math.cos(ang) * rr;
+const oz = Math.sin(ang) * rr;
+const len = maxH * (0.58 + rn() * 0.46);
+const halfW = (variant === 'kelpRibbon' ? 0.042 : (variant === 'driftingCurtain' ? 0.036 : 0.026)) * (0.85 + rn() * 0.35);
+const lean = variant === 'driftingCurtain' ? (0.42 + rn() * 0.26) : (0.14 + rn() * 0.16);
+const yaw = variant === 'driftingCurtain' ? ((rn() - 0.5) * 0.55) : ang;
+pushRibbonBlade(ox, oz, yaw, len, halfW, lean, 1.35 + rn() * 0.8, 0.065 + rn() * 0.04, rn() * TAU);
+if (variant === 'fanFrond') {
+for (let k = 0; k < 2; k++) {
+const subYaw = yaw + (k === 0 ? 0.65 : -0.65);
+pushRibbonBlade(ox, oz, subYaw, len * (0.55 + k * 0.18), halfW * 0.72, lean * 1.15, 1.6, 0.045, rn() * TAU);
+}
+}
+}
+const bladeGeo = new T.BufferGeometry();
+bladeGeo.setAttribute('position', new T.Float32BufferAttribute(bPos, 3));
+bladeGeo.setAttribute('color', new T.Float32BufferAttribute(bCol, 3));
+bladeGeo.setIndex(bIdx);
+bladeGeo.computeVertexNormals();
+const bladeMat = new T.MeshStandardMaterial({
+vertexColors: true,
+emissive: new T.Color(0x22d6cc),
+emissiveIntensity: 0.08,
+roughness: 0.52,
+metalness: 0.04,
+side: T.DoubleSide,
+toneMapped: true,
+});
+const bladeMesh = new T.Mesh(bladeGeo, bladeMat);
+bladeMesh.castShadow = false;
+bladeMesh.receiveShadow = true;
+bladeMesh.userData.noBatch = true;
+bladeMesh.userData.noMerge = true;
+frondsG.add(bladeMesh);
+const bubbleMat = new T.MeshBasicMaterial({ color: 0x62ece4, transparent: true, opacity: 0.42, toneMapped: true });
+const bubbles = [];
+const bGeo = new T.SphereGeometry(0.015 * sc, 6, 5);
+for (let bi = 0; bi < 8; bi++) {
+const bm = new T.Mesh(bGeo, bubbleMat);
+const bx = (rn() - 0.5) * 0.42 * sc;
+const bz = (rn() - 0.5) * 0.42 * sc;
+const by0 = (0.14 + rn() * 0.78) * maxH;
+bm.position.set(bx, by0, bz);
+bm.userData.noBatch = true;
+bm.userData.noMerge = true;
+bm.userData.noCollider = true;
+bm.userData.ignoreBounds = true;
+sporesG.add(bm);
+bubbles.push({ m: bm, bx, bz, ph: rn() * TAU, spd: 0.16 + rn() * 0.14, hMax: maxH * 1.15 });
+}
+let bedGlowMat = null;
+if (typeof document !== 'undefined') {
+if (!window.__hkBioHaloTex) {
+const hc = document.createElement('canvas'); hc.width = 96; hc.height = 96;
+const hctx = hc.getContext('2d');
+const hg = hctx.createRadialGradient(48, 48, 3, 48, 48, 46);
+hg.addColorStop(0.0, 'rgba(255,255,255,0.92)');
+hg.addColorStop(0.38, 'rgba(130,255,244,0.44)');
+hg.addColorStop(1.0, 'rgba(60,240,232,0.0)');
+hctx.fillStyle = hg; hctx.fillRect(0, 0, 96, 96);
+const ht = new T.CanvasTexture(hc); ht.colorSpace = T.SRGBColorSpace;
+window.__hkBioHaloTex = ht;
+}
+bedGlowMat = new T.MeshBasicMaterial({
+map: window.__hkBioHaloTex,
+color: 0x26d8ce,
+transparent: true,
+opacity: 0.22,
+blending: T.AdditiveBlending,
+depthWrite: false,
+side: T.DoubleSide,
+toneMapped: true,
+polygonOffset: true,
+polygonOffsetFactor: -1,
+polygonOffsetUnits: -1,
+});
+const bedDisc = new T.Mesh(new T.CircleGeometry(0.82 * sc, 20), bedGlowMat);
+bedDisc.rotation.x = -Math.PI * 0.5;
+bedDisc.position.set(0, 0.045, 0);
+bedDisc.renderOrder = 5;
+bedDisc.userData.noCollider = true;
+bedDisc.userData.ignoreBounds = true;
+bedDisc.userData.noBatch = true;
+bedDisc.userData.noMerge = true;
+sporesG.add(bedDisc);
+}
+let bwPh = (seed * 0.91) % TAU;
+root.userData.update = (dt) => {
+const stepDt = Math.min(0.05, Math.max(0.001, dt || 0.016));
+bwPh += stepDt * 1.35;
+frondsG.rotation.z = Math.sin(bwPh * 0.85) * 0.065;
+frondsG.rotation.x = Math.cos(bwPh * 0.62) * 0.045;
+const wx = (typeof window !== 'undefined') ? window.HKWeatherUniforms : null;
+const uNight = (wx && wx.uNightMix) ? (Number(wx.uNightMix.value) || 0) : 0;
+const isStudio = (typeof window !== 'undefined') && !!(window.__HK_STUDIO_MODE || window.__hkStudio);
+const nMix = isStudio ? 0.90 : Math.max(0, Math.min(1, (uNight - 0.10) / 0.45));
+const pulse = 0.84 + 0.16 * Math.sin(bwPh * 1.1);
+bladeMat.emissiveIntensity = (0.04 + 0.56 * nMix) * pulse;
+bubbleMat.opacity = (0.08 + 0.42 * nMix) * pulse;
+if (bedGlowMat) bedGlowMat.opacity = (0.01 + 0.24 * nMix) * pulse;
+for (let i = 0; i < bubbles.length; i++) {
+const b = bubbles[i];
+let ny = b.m.position.y + stepDt * b.spd;
+if (ny > b.hMax) ny = 0.08 * sc;
+b.m.position.set(b.bx + Math.sin(bwPh * 1.4 + b.ph) * 0.04 * sc, ny, b.bz + Math.cos(bwPh * 1.1 + b.ph) * 0.04 * sc);
+}
+};
+root.userData.glowBudget = {
+maxBladeEmissive: 0.60,
+maxHaloOpacity: 0.25,
+hasVerticalBillboard: false,
+toneMapped: true,
+};
+root.userData.hkGroundExempt = { reason: 'underwater_riverbed', note: '水下荧光水草丛' };
+root.userData.colliders = [
+HKP.colliderCylinder('waterweed_trigger', [0, 0, 0], [0, maxH * 0.75, 0], 0.34 * sc, { kind: 'trigger' }),
+];
+return HKP.finalizeProp(root, { holdfast: holdfastG, fronds: frondsG, spores: sporesG }, 'foliage_erosion/bioWaterweed', seed, weathering);
+}
+// ==================== Class W 统一资产库：水面夜光睡莲（3D 杯状叶脉浮叶 + 3层重瓣立体莲花 + 荧光花蕊与水面柔光） ====================
+function buildBioWaterLily(parent, opts = {}) {
+const seed = Number.isFinite(opts.seed) ? opts.seed : 793;
+const variant = opts.variant === 'amberDew' ? 'amberDew' : 'moonLotus';
+const isAmber = variant === 'amberDew';
+const weathering = HKP.quantizeWeathering(opts.weathering != null ? opts.weathering : 0.25);
+const sc = opts.scale != null ? Number(opts.scale) : 1.0;
+const rn = HKP.makeRng(seed + 83);
+const root = HKP.createPropRoot(parent, opts, opts.name || `夜光睡莲_${variant}`, 'foliage_erosion/bioWaterLily');
+const padsG = group(root, 0, 0, 0, 'bwl_pads');
+const blossomG = group(root, 0, 0, 0, 'bwl_blossom');
+const stemsG = group(root, 0, 0, 0, 'bwl_stems');
+const padCount = opts.count != null ? Math.max(2, Math.min(7, Number(opts.count))) : 4;
+const baseR = (opts.padRadius != null ? Number(opts.padRadius) : 0.19) * sc;
+const padAcc = { pos: [], col: [], idx: [] };
+const stemAcc = { pos: [], norm: [], uv: [], sway: [], idx: [] };
+const stemMat = HKP.makeWeatheredMat(0x2e5236, { seed: seed + 11, weathering, style: 'wood', noSnow: true });
+const cCenter = new T.Color(0x285c44);
+const cMid = new T.Color(0x3a7a54);
+const cRim = new T.Color(isAmber ? 0x6ea660 : 0x56a68c);
+const pushPad = (cx, cy, cz, rad, notchAng) => {
+const segU = 22, segR = 3;
+const span = TAU - 0.44;
+const startA = notchAng + (TAU - span) * 0.5;
+const baseIdx = padAcc.pos.length / 3;
+padAcc.pos.push(cx, cy - 0.004, cz);
+padAcc.col.push(cCenter.r, cCenter.g, cCenter.b);
+for (let r = 1; r <= segR; r++) {
+const frac = r / segR;
+for (let s = 0; s <= segU; s++) {
+const u = s / segU;
+const a = startA + u * span;
+const vein = Math.sin(u * Math.PI * 12) * 0.0028 * frac * sc;
+const curl = (r === segR ? 0.012 : frac * 0.005) * sc;
+const rr = rad * frac;
+padAcc.pos.push(cx + Math.cos(a) * rr, cy + curl + vein, cz + Math.sin(a) * rr * 0.94);
+const col = cCenter.clone().lerp(cMid, Math.min(1, frac * 1.15)).lerp(cRim, Math.max(0, (frac - 0.55) * 2.2));
+padAcc.col.push(col.r, col.g, col.b);
+}
+}
+const stride = segU + 1;
+for (let s = 0; s < segU; s++) padAcc.idx.push(baseIdx, baseIdx + 1 + s + 1, baseIdx + 1 + s);
+for (let r = 0; r < segR - 1; r++) {
+const row0 = baseIdx + 1 + r * stride;
+const row1 = baseIdx + 1 + (r + 1) * stride;
+for (let s = 0; s < segU; s++) {
+padAcc.idx.push(row0 + s, row0 + s + 1, row1 + s, row0 + s + 1, row1 + s + 1, row1 + s);
+}
+}
+};
+const petalMat = new T.MeshStandardMaterial({
+color: isAmber ? 0xf7e6c4 : 0xdbf8f6,
+emissive: new T.Color(isAmber ? 0xffbc58 : 0x3ae2d8),
+emissiveIntensity: 0.12,
+roughness: 0.36,
+side: T.DoubleSide,
+toneMapped: true,
+});
+const stamenMat = new T.MeshBasicMaterial({ color: isAmber ? 0xffdc7a : 0x7ef2ea, toneMapped: true });
+const addGlowingLotus = (cx, cy, cz, fRad) => {
+const pPos = [], pIdx = [];
+const rings = [
+{ n: 8, len: fRad * 1.05, w: fRad * 0.44, tilt: 0.36, yOff: 0.008 },
+{ n: 7, len: fRad * 0.86, w: fRad * 0.38, tilt: 0.72, yOff: 0.015 },
+{ n: 6, len: fRad * 0.64, w: fRad * 0.30, tilt: 1.08, yOff: 0.022 },
+];
+const rot0 = rn() * TAU;
+for (const rg of rings) {
+for (let k = 0; k < rg.n; k++) {
+const a = rot0 + (k / rg.n) * TAU + rg.n * 0.21;
+const ca = Math.cos(a), sa = Math.sin(a);
+const rx = -sa * rg.w * 0.5, rz = ca * rg.w * 0.5;
+const pBase = pPos.length / 3;
+const midR = rg.len * 0.54, midY = rg.yOff + Math.sin(rg.tilt) * rg.len * 0.48;
+const tipR = rg.len * Math.cos(rg.tilt * 0.52), tipY = rg.yOff + Math.sin(rg.tilt) * rg.len;
+pPos.push(cx, cy + rg.yOff, cz);
+pPos.push(cx + ca * midR + rx, cy + midY, cz + sa * midR + rz);
+pPos.push(cx + ca * tipR, cy + tipY, cz + sa * tipR);
+pPos.push(cx + ca * midR - rx, cy + midY, cz + sa * midR - rz);
+pIdx.push(pBase, pBase + 1, pBase + 2, pBase, pBase + 2, pBase + 3);
+}
+}
+const pGeo = new T.BufferGeometry();
+pGeo.setAttribute('position', new T.Float32BufferAttribute(pPos, 3));
+pGeo.setIndex(pIdx);
+pGeo.computeVertexNormals();
+const pm = new T.Mesh(pGeo, petalMat);
+pm.userData.noBatch = true;
+pm.userData.noMerge = true;
+blossomG.add(pm);
+const core = mesh(new T.SphereGeometry(fRad * 0.24, 10, 8), stamenMat, blossomG, false, false);
+core.position.set(cx, cy + 0.028 * sc, cz);
+core.scale.set(1, 0.78, 1);
+core.userData.noBatch = true;
+core.userData.noMerge = true;
+};
+for (let p = 0; p < padCount; p++) {
+const ang = (p / Math.max(1, padCount)) * TAU + (rn() - 0.5) * 0.50;
+const dist = p === 0 ? 0 : baseR * (1.28 + rn() * 0.65);
+const px = Math.cos(ang) * dist;
+const pz = Math.sin(ang) * dist;
+const py = 0.008 + p * 0.0025;
+const r = baseR * (p === 0 ? 1.0 : (0.68 + rn() * 0.28));
+pushPad(px, py, pz, r, rn() * TAU);
+const sCrv = new T.CatmullRomCurve3([
+V(px, py - 0.005, pz),
+V(px * 0.80, -0.14 * sc, pz * 0.80),
+V(px * 0.55, -0.34 * sc, pz * 0.55),
+]);
+_pushTaperedTube(stemAcc, sCrv, 6, 4, () => 0.007 * sc, () => 0, 1.0, false);
+if (p === 0 || (p === 2 && padCount >= 4)) {
+addGlowingLotus(px + (rn() - 0.5) * r * 0.16, py + 0.006, pz + (rn() - 0.5) * r * 0.16, r * 0.52);
+}
+}
+if (padAcc.pos.length) {
+const g = new T.BufferGeometry();
+g.setAttribute('position', new T.Float32BufferAttribute(padAcc.pos, 3));
+g.setAttribute('color', new T.Float32BufferAttribute(padAcc.col, 3));
+g.setIndex(padAcc.idx);
+g.computeVertexNormals();
+const padMat = HKP.makeToonMat({ vertexColors: true, gradientMap: toonRamp, side: T.DoubleSide, noSnow: true });
+const pm = new T.Mesh(g, padMat);
+pm.receiveShadow = true;
+padsG.add(pm);
+}
+_buildTubeAccMesh(stemAcc, stemMat, stemsG, false);
+let waterGlowMat = null;
+if (typeof document !== 'undefined' && window.__hkBioHaloTex) {
+waterGlowMat = new T.MeshBasicMaterial({
+map: window.__hkBioHaloTex,
+color: isAmber ? 0xffc464 : 0x3adcd4,
+transparent: true,
+opacity: 0.20,
+blending: T.AdditiveBlending,
+depthWrite: false,
+side: T.DoubleSide,
+toneMapped: true,
+polygonOffset: true,
+polygonOffsetFactor: -1,
+polygonOffsetUnits: -1,
+});
+const disc = new T.Mesh(new T.CircleGeometry(baseR * 1.65, 20), waterGlowMat);
+disc.rotation.x = -Math.PI * 0.5;
+disc.position.set(0, 0.016, 0);
+disc.renderOrder = 6;
+disc.userData.noCollider = true;
+disc.userData.ignoreBounds = true;
+disc.userData.noBatch = true;
+disc.userData.noMerge = true;
+blossomG.add(disc);
+}
+let wlPh = (seed * 1.17) % TAU;
+root.userData.update = (dt) => {
+wlPh += Math.min(0.05, Math.max(0.001, dt || 0.016)) * 1.25;
+const wx = (typeof window !== 'undefined') ? window.HKWeatherUniforms : null;
+const uNight = (wx && wx.uNightMix) ? (Number(wx.uNightMix.value) || 0) : 0;
+const isStudio = (typeof window !== 'undefined') && !!(window.__HK_STUDIO_MODE || window.__hkStudio);
+const nMix = isStudio ? 0.90 : Math.max(0, Math.min(1, (uNight - 0.12) / 0.45));
+const pulse = 0.86 + 0.14 * Math.sin(wlPh);
+petalMat.emissiveIntensity = (0.04 + 0.54 * nMix) * pulse;
+if (waterGlowMat) waterGlowMat.opacity = (0.01 + 0.22 * nMix) * pulse;
+};
+root.userData.hkGroundExempt = { reason: 'water_surface_mounted', note: '浮水夜光睡莲簇' };
+root.userData.colliders = [HKP.colliderCylinder('biolily_trigger', [0, -0.02, 0], [0, 0.10, 0], baseR * 2.2, { kind: 'trigger' })];
+return HKP.finalizeProp(root, { pads: padsG, blossom: blossomG, stems: stemsG }, 'foliage_erosion/bioWaterLily', seed, weathering);
+}
 HKP.registerPack({
 id: 'foliage_erosion',
 label: '废土生态侵蚀包',
-description: '光坂町默认常驻画风基因：攀墙/悬垂藤蔓（含花簇垂藤）、地表草蕨野花灌木、荧光菌菇群、夏夜萤火虫群、英雄树种、水岸自然小件（含睡莲叶簇）与自然岩石',
+description: '光坂町默认常驻画风基因：攀墙/悬垂藤蔓（含花簇垂藤）、地表草蕨野花灌木、荧光菌菇群、荧光水草、夜光睡莲、夏夜萤火虫群、英雄树种、水岸自然小件与自然岩石',
 defaultEnabled: true,
 items: [
 {
@@ -32831,10 +34845,22 @@ parts: ['mossBase', 'stems', 'caps', 'spores'], mountType: 'ground',
 usageNote: '支持 mode: bio（洞穴/桥底/阴湿墙角荧光态·自动绑定 LIGHT_PROFILES.bio_mushroom 实光与飘浮孢子）与 mode: normal（户外普通野生菌·无荧光·完整积雪 v2.0 联动）。',
 },
 {
-id: 'fireflySwarm', fnName: 'buildFireflySwarm', label: '夏夜萤火虫群（含配套微光）',
+id: 'bioWaterweed', fnName: 'buildBioWaterweed', label: '水下冷青蓝荧光水草丛',
+variants: ['kelpRibbon', 'fanFrond', 'driftingCurtain'], approxSize: [0.76, 1.05, 0.76],
+parts: ['holdfast', 'fronds', 'spores'], mountType: 'ground',
+usageNote: '卵石固着根基 + 多株 3D V脊波浪水草叶带 + 水流摇曳 + 夜晚冷青蓝荧光叶脉与上升微泡/水底透光盘，全实例一致性零分槽割裂。',
+},
+{
+id: 'bioWaterLily', fnName: 'buildBioWaterLily', label: '水面夜光睡莲簇',
+variants: ['moonLotus', 'amberDew'], approxSize: [0.84, 0.16, 0.84],
+parts: ['pads', 'blossom', 'stems'], mountType: 'water',
+usageNote: '3D 杯状叶脉浮叶 + 水下弯曲叶柄 + 三层重瓣立体莲花 + 夜晚荧光花蕊与水面柔光晕。',
+},
+{
+id: 'fireflySwarm', fnName: 'buildFireflySwarm', label: '夏夜萤火虫群（含配套微光与点击惊散交互）',
 variants: ['meadow', 'canopy', 'ruinCorner', 'caveSpores'], approxSize: [1.8, 1.4, 1.8],
 parts: ['particles'], mountType: 'ground',
-usageNote: '统一夏夜萤火虫与荧光孢子资产：GPU 缓漂闪烁粒子 + 自动绑定 LIGHT_PROFILES.firefly_swarm 暖黄绿漂移实光，随 uNightMix 与雨雪天气全局联动。',
+usageNote: '统一夏夜萤火虫与荧光孢子资产：GPU 缓漂闪烁粒子 + 自动绑定 LIGHT_PROFILES.firefly_swarm 暖黄绿漂移实光，接入 HKOverviewInteract 点击惊散与缓慢聚拢。',
 },
 {
 id: 'heroTrees', fnName: 'buildHeroTrees', label: '英雄树种（古银杏 / 苍松 / 枯死老树 / 老樱树 / 红枫）',
@@ -32856,7 +34882,7 @@ parts: ['rock', 'detail'], wearLevel: 'L2', mountType: 'ground',
 usageNote: '多球体 sphere 精确贴合碰撞簇，支持 climbable（可踩踏眺望）与 solid（实心阻挡）两种物理语义。',
 },
 ],
-}, { buildWallVinesAndIvy, buildGroundFlora, buildBioMushrooms, buildFireflySwarm, buildHeroTrees, buildRiverbankProps, buildLandscapeRocks });
+}, { buildWallVinesAndIvy, buildGroundFlora, buildBioMushrooms, buildBioWaterweed, buildBioWaterLily, buildFireflySwarm, buildHeroTrees, buildRiverbankProps, buildLandscapeRocks });
 })();
 // === [RUNTIME_BUNDLE:core/props/street_municipal.js] ===
 // ============================================================================
@@ -32865,6 +34891,30 @@ usageNote: '多球体 sphere 精确贴合碰撞簇，支持 climbable（可踩�
 'use strict';
 const HKP = window.HKProps;
 if (!HKP) return;
+const _memoTex = (window._HKPackHelpers && window._HKPackHelpers._memoTex) || null;
+if (typeof _memoTex === 'function') {
+_makeSignalPoleTex = _memoTex('smSigPole', _makeSignalPoleTex);
+_makeSignalBodyTex = _memoTex('smSigBody', _makeSignalBodyTex);
+_makeCtrlBoxTex = _memoTex('smCtrlBox', _makeCtrlBoxTex);
+const _fresnelMemo = new Map();
+const _origFresnelLensTex = _makeFresnelLensTex;
+_makeFresnelLensTex = function (baseHex, ringHex, seed, tier, cracked) {
+const k = `${baseHex}|${ringHex}|${(Math.abs(Number(seed) || 0) | 0) % 2}|${tier}|${cracked ? 1 : 0}`;
+if (_fresnelMemo.has(k)) return _fresnelMemo.get(k);
+const t = _origFresnelLensTex(baseHex, ringHex, seed, tier, cracked);
+if (_fresnelMemo.size < 512) _fresnelMemo.set(k, t);
+return t;
+};
+const _pedMemo = new Map();
+const _origPedIconTex = _makePedIconTex;
+_makePedIconTex = function (isWalk, seed, tier) {
+const k = `${isWalk ? 1 : 0}|${(Math.abs(Number(seed) || 0) | 0) % 2}|${tier}`;
+if (_pedMemo.has(k)) return _pedMemo.get(k);
+const t = _origPedIconTex(isWalk, seed, tier);
+if (_pedMemo.size < 512) _pedMemo.set(k, t);
+return t;
+};
+}
 // ==================== 显式精雕碰撞辅助（v3.2 多图元 3D 碰撞契约：OBB / 胶囊 / 圆柱 / 球体） ====================
 function _pushCurveCapsules(out, id, curve, u0, u1, radius, kind = 'solid', segs = 4, node = null) {
 const n = Math.max(1, segs);
@@ -37621,10 +39671,608 @@ HKP.bindColliders(root, [
 HKP.snapToGround(root, 0);
 return HKP.finalizeProp(root, { body: bodyG, awning: awningG, magazines: magG, foliage: floraG }, 'street_municipal/newsKiosk', seed, weathering);
 }
+function buildHighwayLamp(parent, opts = {}) {
+const seed = opts.seed != null ? opts.seed : 911;
+const variant = opts.variant === 'abandoned' ? 'abandoned' : 'standard';
+const isAbandoned = variant === 'abandoned';
+const defaultW = isAbandoned ? 0.84 : 0.14;
+const weathering = HKP.quantizeWeathering(opts.weathering != null ? opts.weathering : defaultW);
+const rn = HKP.makeRng(seed + 73);
+const poleMat = opts.poleMat || HKP.makeWeatheredMat(isAbandoned ? 0x626b69 : 0x8e989b, { seed, weathering, style: 'metal' });
+const darkMetalMat = HKP.makeWeatheredMat(0x2d3236, { seed: seed + 5, weathering, style: 'metal', noSnow: true });
+const rustMat = HKP.makeWeatheredMat(0x7c4128, { seed: seed + 13, weathering: Math.min(1, weathering + 0.18), style: 'metal' });
+const baseConcreteMat = HKP.makeWeatheredMat(0x888b84, { seed: seed + 17, weathering, style: 'concrete' });
+const hoodMat = HKP.makeWeatheredMat(isAbandoned ? 0x576160 : 0x9aa4a7, { seed: seed + 23, weathering, style: 'metal' });
+const innerReflectMat = HKP.makeWeatheredMat(0xf0ece0, { seed: seed + 29, weathering: weathering * 0.35, style: 'paint', side: T.DoubleSide, noSnow: true });
+const vineMat = HKP.makeWeatheredMat(0x476838, { seed: seed + 37, weathering: 0.45, style: 'foliage', noSnow: true });
+const root = HKP.createPropRoot(parent, opts, opts.name || `公路高杆路灯_${variant}`, 'street_municipal/highwayLamp');
+const baseG = group(root, 0, 0, 0, 'hl_base');
+const poleG = group(root, 0, 0.31, 0, 'hl_pole');
+const armG = group(poleG, 0, 0, 0, 'hl_arm');
+const headG = group(armG, 0, 0, 0, 'hl_luminaire');
+const detailG = group(poleG, 0, 0, 0, 'hl_detail');
+const hlCols = [];
+const plinth = mesh(new T.CylinderGeometry(0.23, 0.265, 0.28, 8), baseConcreteMat, baseG, true, true);
+plinth.position.y = 0.14;
+const flange = mesh(new T.CylinderGeometry(0.175, 0.185, 0.036, 8), isAbandoned ? rustMat : poleMat, baseG, true, true);
+flange.position.y = 0.298;
+for (let i = 0; i < 4; i++) {
+const a = (i / 4) * TAU + Math.PI * 0.25;
+const ca = Math.cos(a), sa = Math.sin(a);
+cylinder(baseG, isAbandoned ? rustMat : darkMetalMat, [ca * 0.142, 0.312, sa * 0.142], [ca * 0.142, 0.352, sa * 0.142], 0.011, 6);
+const nut = mesh(new T.CylinderGeometry(0.018, 0.018, 0.014, 6), darkMetalMat, baseG, true, true);
+nut.position.set(ca * 0.142, 0.326, sa * 0.142);
+const rib = box(baseG, isAbandoned ? rustMat : poleMat, ca * 0.115, 0.365, sa * 0.115, 0.072, 0.115, 0.016, true);
+rib.rotation.y = -a;
+}
+hlCols.push(HKP.colliderCylinder('hl_plinth', [0, 0, 0], [0, 0.32, 0], 0.265));
+const dmgProfile = isAbandoned ? (Math.abs(seed * 7 + 3) % 4) : -1;
+const poleLeanZ = opts.leanZ != null ? Number(opts.leanZ) : (isAbandoned ? (dmgProfile % 2 === 0 ? -1 : 1) * (0.028 + rn() * 0.044) : 0);
+const poleLeanX = opts.leanX != null ? Number(opts.leanX) : (isAbandoned ? (rn() - 0.5) * 0.072 : 0);
+const armDroop = isAbandoned ? (0.24 + rn() * 0.22) : 0.48;
+const armTwistY = isAbandoned ? (rn() - 0.5) * 0.14 : 0;
+const headTiltZ = isAbandoned ? (-0.06 - rn() * 0.20) : -0.06;
+const headTiltX = isAbandoned ? (rn() - 0.5) * 0.24 : 0;
+const hatchOpenY = isAbandoned ? (-0.24 - rn() * 0.88) : 0;
+const hatchSagZ = isAbandoned ? (-0.03 - rn() * 0.22) : 0;
+const vineMaxH = isAbandoned ? (1.15 + rn() * 2.25) : 0;
+const vineDir = isAbandoned ? (dmgProfile % 2 === 0 ? 1 : -1) : 1;
+const vineTurns = isAbandoned ? (1.8 + rn() * 2.4) : 0;
+if (isAbandoned) {
+poleG.rotation.z = poleLeanZ;
+poleG.rotation.x = poleLeanX;
+}
+const lowerH = 2.25;
+const upperH = 2.68;
+const shaftBottom = mesh(new T.CylinderGeometry(0.078, 0.098, lowerH, 10), poleMat, poleG, true, true);
+shaftBottom.position.y = lowerH * 0.5;
+const midCollar = mesh(new T.CylinderGeometry(0.084, 0.086, 0.09, 10), isAbandoned ? rustMat : darkMetalMat, poleG, true, true);
+midCollar.position.y = lowerH + (isAbandoned ? (rn() - 0.5) * 0.14 : 0);
+const shaftTop = mesh(new T.CylinderGeometry(0.052, 0.076, upperH, 10), poleMat, poleG, true, true);
+shaftTop.position.y = lowerH + upperH * 0.5;
+const poleTopY = lowerH + upperH; // local 4.93 -> world ~5.24
+const topCap = mesh(new T.SphereGeometry(0.058, 10, 6, 0, TAU, 0, Math.PI * 0.55), isAbandoned ? rustMat : darkMetalMat, poleG, true, true);
+topCap.position.y = poleTopY - 0.005;
+if (dmgProfile === 2) { topCap.rotation.z = 0.26; topCap.position.x = 0.015; }
+hlCols.push(HKP.colliderCapsule('hl_pole_shaft', [0, 0.05, 0], [0, poleTopY, 0], 0.092, { node: poleG }));
+const hatchY = 0.88;
+box(detailG, darkMetalMat, 0, hatchY, 0.084, 0.092, 0.24, 0.024, true);
+const hatchDoorPivot = group(detailG, -0.042, hatchY, 0.096, 'hl_hatch_door');
+box(hatchDoorPivot, isAbandoned ? rustMat : poleMat, 0.042, 0, 0.008, 0.082, 0.22, 0.012, true);
+cylinder(hatchDoorPivot, darkMetalMat, [0.068, 0.03, 0.012], [0.068, 0.03, 0.022], 0.009, 6);
+if (isAbandoned) {
+hatchDoorPivot.rotation.y = hatchOpenY;
+hatchDoorPivot.rotation.z = hatchSagZ;
+const wireRed = HKP.makeWeatheredMat(0x9a3028, { seed: seed + 41, weathering: 0.5, style: 'paint', noSnow: true });
+const wireBlu = HKP.makeWeatheredMat(0x2c567a, { seed: seed + 43, weathering: 0.5, style: 'paint', noSnow: true });
+const ws = dmgProfile % 2 === 0 ? 1 : -1;
+curve(detailG, wireRed, [[0, hatchY - 0.03, 0.085], [0.03 * ws, hatchY - 0.06, 0.13 + rn() * 0.04], [0.05 * ws, hatchY - 0.11 - rn() * 0.06, 0.12]], 0.0045, 8, 5);
+if (dmgProfile !== 0) {
+curve(detailG, wireBlu, [[0.01 * ws, hatchY + 0.02, 0.085], [0.04 * ws, hatchY - 0.02, 0.14], [0.015 * ws, hatchY - 0.08 - rn() * 0.05, 0.15]], 0.0045, 8, 5);
+}
+}
+const plateNum = String(1 + (Math.abs(seed) % 18)).padStart(2, '0');
+const plateTex = imageTexture(128, 224, (g, w, h) => {
+g.fillStyle = isAbandoned ? '#cfc7b0' : '#ece7d5';
+g.fillRect(0, 0, w, h);
+g.strokeStyle = isAbandoned ? '#5a5042' : '#1f4e5f';
+g.lineWidth = 8;
+g.strokeRect(6, 6, w - 12, h - 12);
+g.fillStyle = isAbandoned ? '#3c5256' : '#1f4e5f';
+g.fillRect(6, 6, w - 12, 52);
+g.fillStyle = '#f2ede0';
+g.font = 'bold 20px sans-serif';
+g.textAlign = 'center';
+g.fillText('国道134', w / 2, 39);
+g.fillStyle = '#24292a';
+g.font = 'bold 42px monospace';
+g.fillText('H' + plateNum, w / 2, 126);
+g.fillStyle = '#4c5452';
+g.font = 'bold 16px sans-serif';
+g.fillText('光坂北道路灯', w / 2, 178);
+if (isAbandoned) {
+for (let i = 0; i < 16; i++) {
+const sx = rn() * w, sl = 24 + rn() * 76;
+const grd = g.createLinearGradient(sx, 0, sx, sl);
+grd.addColorStop(0, 'rgba(122,64,34,0.42)');
+grd.addColorStop(1, 'rgba(122,64,34,0)');
+g.fillStyle = grd;
+g.fillRect(sx, rn() * h * 0.55, 2 + rn() * 5, sl);
+}
+}
+});
+const plateMat = HKP.makeToonMat({ map: plateTex, gradientMap: toonRamp, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+const plateY = 1.92 + (isAbandoned ? (rn() - 0.5) * 0.16 : 0);
+const plateG = group(detailG, 0, plateY, 0, 'hl_plate');
+if (isAbandoned) plateG.rotation.z = (rn() - 0.5) * 0.16;
+box(plateG, darkMetalMat, 0, 0, 0.088, 0.102, 0.178, 0.008, true);
+const plateFace = mesh(new T.PlaneGeometry(0.094, 0.168), plateMat, plateG, false, true);
+plateFace.position.set(0, 0, 0.094);
+for (const sy of [-0.068, 0.068]) {
+cylinder(plateG, isAbandoned ? rustMat : darkMetalMat, [0, sy - 0.008, 0], [0, sy + 0.008, 0], 0.086, 10);
+}
+if (isAbandoned && vineMaxH > 0.4) {
+const vineSegs = Math.max(8, Math.round(vineMaxH * 5.5));
+const vineStartAng = rn() * TAU;
+const vinePts = [];
+for (let i = 0; i <= vineSegs; i++) {
+const t = i / vineSegs;
+const ang = vineStartAng + vineDir * t * Math.PI * vineTurns;
+const rad = 0.104 - t * 0.022;
+vinePts.push([Math.cos(ang) * rad, 0.04 + t * vineMaxH, Math.sin(ang) * rad]);
+}
+curve(detailG, vineMat, vinePts, 0.009 + rn() * 0.004, 24, 6);
+const leafStep = dmgProfile === 3 ? 2 : 1;
+for (let i = 2; i <= vineSegs - 1; i += leafStep) {
+const vp = vinePts[i];
+const lsc = 0.8 + rn() * 0.45;
+const lf = ellipsoid(detailG, vineMat, vp[0] * 1.18, vp[1], vp[2] * 1.18, 0.046 * lsc, 0.021 * lsc, 0.035 * lsc, smoothStone);
+lf.rotation.set((rn() - 0.5) * 0.7, rn() * TAU, (rn() - 0.5) * 0.7);
+}
+}
+armG.rotation.y = armTwistY;
+const armAttachY = poleTopY - 0.22;
+const armEndY = armAttachY + armDroop;
+const armPeakY = armAttachY + (isAbandoned ? (armDroop + 0.12 + rn() * 0.08) : 0.58);
+const armPts = [
+V(0, armAttachY, 0),
+V(0.36, armAttachY + (isAbandoned ? 0.28 + rn() * 0.09 : 0.34), 0),
+V(0.96, armPeakY, 0),
+V(1.56, armEndY, 0),
+];
+const armCrv = new T.CatmullRomCurve3(armPts);
+curve(armG, poleMat, armPts.map((p) => [p.x, p.y, p.z]), 0.032, 20, 10);
+cylinder(armG, isAbandoned ? rustMat : darkMetalMat, [0, armAttachY - 0.05, 0], [0, armAttachY + 0.05, 0], 0.064, 10);
+cylinder(armG, isAbandoned ? rustMat : darkMetalMat, [0, armAttachY - 0.52, 0], [0, armAttachY - 0.42, 0], 0.068, 10);
+const strutEnd = armCrv.getPoint(0.44);
+cylinder(armG, poleMat, [0, armAttachY - 0.47, 0], [strutEnd.x, strutEnd.y, strutEnd.z], 0.016, 8);
+const tipPos = armCrv.getPoint(1.0);
+const tipTan = armCrv.getTangent(1.0).normalize();
+const slA = tipPos.clone().addScaledVector(tipTan, -0.06);
+const slB = tipPos.clone().addScaledVector(tipTan, 0.06);
+cylinder(armG, isAbandoned ? rustMat : darkMetalMat, [slA.x, slA.y, slA.z], [slB.x, slB.y, slB.z], 0.038, 10);
+_pushCurveCapsules(hlCols, 'hl_arm', armCrv, 0, 1, 0.038, 'solid', 4, armG);
+hlCols.push(HKP.colliderCapsule('hl_strut', [0, armAttachY - 0.47, 0], [strutEnd.x, strutEnd.y, strutEnd.z], 0.020, { node: armG }));
+let wireTopology = 'none';
+if (isAbandoned) {
+if (dmgProfile === 0) {
+wireTopology = 'root_short_curl';
+const p0 = armCrv.getPoint(0.34);
+curve(armG, darkMetalMat, [
+[p0.x, p0.y - 0.02, 0.02],
+[p0.x - 0.08, p0.y - 0.24, 0.08],
+[p0.x + 0.06, p0.y - 0.48, 0.03],
+[p0.x - 0.03, p0.y - 0.64, -0.05],
+], 0.0065, 14, 5);
+} else if (dmgProfile === 1) {
+wireTopology = 'neck_long_fray';
+const p1 = armCrv.getPoint(0.78);
+curve(armG, darkMetalMat, [
+[p1.x, p1.y - 0.02, -0.02],
+[p1.x + 0.16, p1.y - 0.44, -0.09],
+[p1.x + 0.04, p1.y - 0.92, -0.03],
+[p1.x + 0.14, p1.y - 1.32, 0.04],
+], 0.0068, 16, 5);
+} else if (dmgProfile === 2) {
+wireTopology = 'mid_twin_split';
+const p2 = armCrv.getPoint(0.54);
+curve(armG, darkMetalMat, [
+[p2.x, p2.y - 0.02, 0.02],
+[p2.x - 0.10, p2.y - 0.32, 0.07],
+[p2.x - 0.04, p2.y - 0.74, 0.02],
+], 0.006, 12, 5);
+curve(armG, rustMat, [
+[p2.x + 0.03, p2.y - 0.02, -0.02],
+[p2.x + 0.14, p2.y - 0.24, -0.08],
+[p2.x + 0.10, p2.y - 0.46, -0.04],
+], 0.0052, 10, 5);
+} else {
+wireTopology = 'mid_pole_conduit';
+curve(detailG, darkMetalMat, [
+[0.07, lowerH + 0.35, 0.02],
+[0.16, lowerH + 0.12, 0.09],
+[0.12, lowerH - 0.18, 0.06],
+[0.08, lowerH - 0.46, 0.01],
+], 0.012, 14, 6);
+box(detailG, rustMat, 0.085, lowerH + 0.34, 0.02, 0.036, 0.024, 0.036, true).rotation.z = 0.35;
+}
+}
+headG.position.set(tipPos.x + 0.22, tipPos.y - 0.02, 0);
+headG.rotation.z = headTiltZ;
+headG.rotation.x = headTiltX;
+cylinder(headG, darkMetalMat, [-0.30, 0.01, 0], [-0.14, 0.01, 0], 0.042, 10);
+const upperShell = mesh(new T.SphereGeometry(0.32, 16, 10, 0, TAU, 0, Math.PI * 0.52), hoodMat, headG, true, true);
+upperShell.scale.set(1.18, 0.34, 0.52);
+upperShell.position.set(0.05, 0.008, 0);
+for (let fi = -2; fi <= 2; fi++) {
+if (isAbandoned && dmgProfile === 1 && fi === 2) continue;
+const fz = fi * 0.030;
+const fLen = 0.34 - Math.abs(fi) * 0.045;
+const fin = box(headG, isAbandoned ? rustMat : darkMetalMat, -0.03, 0.088 - Math.abs(fi) * 0.008, fz, fLen, 0.022, 0.008, true);
+if (isAbandoned && dmgProfile === 2 && fi === -1) fin.rotation.z = 0.14;
+}
+cylinder(headG, darkMetalMat, [-0.15, 0.072, 0], [-0.15, 0.118, 0], 0.026, 10);
+const bezel = torus(headG, darkMetalMat, 0.06, 0.004, 0, 0.24, 0.015, 18);
+bezel.rotation.x = Math.PI * 0.5;
+bezel.scale.set(1.42, 0.64, 1.0);
+for (const lz of [-0.155, 0.155]) {
+const latch = box(headG, isAbandoned ? rustMat : darkMetalMat, 0.06, -0.004, lz, 0.042, 0.020, 0.014, true);
+if (isAbandoned && (dmgProfile === 0 || dmgProfile === 3) && lz > 0) {
+latch.position.y = -0.028;
+latch.rotation.x = 0.65;
+}
+}
+const innerBowlMat = HKP.cloneToonMaterial(innerReflectMat);
+const innerBowl = mesh(new T.SphereGeometry(0.28, 14, 8, 0, TAU, 0, Math.PI * 0.5), innerBowlMat, headG, false, true);
+innerBowl.scale.set(1.14, 0.24, 0.46);
+innerBowl.position.set(0.06, 0.005, 0);
+innerBowl.userData.noBatch = true;
+innerBowl.userData.noMerge = true;
+const diffuserMat = new T.MeshStandardMaterial({
+color: isAbandoned ? 0xdac8a4 : 0xf2e8cf,
+emissive: new T.Color(isAbandoned ? 0xff9a2e : 0xffb246),
+emissiveIntensity: 0,
+roughness: isAbandoned ? 0.48 : 0.24,
+metalness: 0.05,
+transparent: true,
+opacity: 0.92,
+toneMapped: false,
+});
+const diffuser = mesh(new T.SphereGeometry(0.26, 14, 8, 0, TAU, Math.PI * 0.5, Math.PI * 0.5), diffuserMat, headG, false, true);
+diffuser.scale.set(1.22, 0.30, 0.50);
+diffuser.position.set(0.07, 0.004, 0);
+diffuser.userData.noBatch = true;
+diffuser.userData.noMerge = true;
+const bulbMat = new T.MeshBasicMaterial({ color: 0xffc864, toneMapped: false });
+const arcTube = cylinder(headG, bulbMat, [-0.04, -0.018, 0], [0.16, -0.018, 0], 0.018, 8);
+arcTube.userData.noBatch = true;
+arcTube.userData.noMerge = true;
+let haloMat = null;
+if (typeof document !== 'undefined') {
+if (!window.__hkHighwayLampHaloTex) {
+const hc = document.createElement('canvas'); hc.width = 128; hc.height = 128;
+const hctx = hc.getContext('2d');
+const hg = hctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+hg.addColorStop(0.0, 'rgba(255, 224, 152, 0.95)');
+hg.addColorStop(0.32, 'rgba(255, 170, 68, 0.46)');
+hg.addColorStop(0.72, 'rgba(255, 136, 38, 0.12)');
+hg.addColorStop(1.0, 'rgba(255, 128, 32, 0.0)');
+hctx.fillStyle = hg; hctx.fillRect(0, 0, 128, 128);
+const ht = new T.CanvasTexture(hc); ht.colorSpace = T.SRGBColorSpace;
+window.__hkHighwayLampHaloTex = ht;
+}
+haloMat = new T.SpriteMaterial({
+map: window.__hkHighwayLampHaloTex,
+color: isAbandoned ? 0xffa63e : 0xffbc58,
+transparent: true,
+opacity: 0,
+blending: T.AdditiveBlending,
+depthWrite: false,
+toneMapped: false,
+});
+const haloSp = new T.Sprite(haloMat);
+haloSp.position.set(0.08, -0.10, 0);
+haloSp.scale.set(2.15, 1.55, 1);
+haloSp.renderOrder = 7;
+haloSp.userData.noCollider = true;
+haloSp.userData.ignoreBounds = true;
+haloSp.userData.noBatch = true;
+haloSp.userData.noMerge = true;
+headG.add(haloSp);
+}
+const hlSpot = opts.noLocalLight ? null : HKProps.createManagedSpotLight(
+isAbandoned ? 0xff9d36 : 0xffb24c,
+0,
+opts.lightDistance != null ? Number(opts.lightDistance) : 22.0,
+Math.PI * 0.44,
+0.92,
+1.50
+);
+if (hlSpot) {
+hlSpot.castShadow = false;
+hlSpot.position.set(0.08, -0.18, 0);
+hlSpot.userData.noShadowPool = true;
+hlSpot.userData.lightPriority = opts.lightPriority != null ? Number(opts.lightPriority) : 9;
+const hlTarget = new T.Object3D();
+hlTarget.position.set(0.18, -5.8, 0);
+headG.add(hlTarget);
+hlSpot.target = hlTarget;
+headG.add(hlSpot);
+}
+const hlSpark = isAbandoned ? HKP.createSparkFx(headG, -0.12, -0.02, 0) : null;
+const initMode = opts.initialMode || (isAbandoned ? 'flicker' : 'auto');
+let hlPh = (seed * 1.13) % TAU;
+let hlCur = 0;
+let nextDip = 1.8 + rn() * 2.4;
+let dipRem = 0;
+let dipKind = 0;
+HKP.attachElectronicFX(root, {
+id: 'highwayLampPower',
+label: isAbandoned ? '废弃公路钠灯（暖光偶闪/常亮/熄灭）' : '公路高杆路灯开关',
+onTrigger(api) {
+if (isAbandoned) {
+if (api.state === 'idle' || api.state === 'flicker') {
+api.state = 'on';
+api.statusText = '废弃公路钠灯强启常亮（暖橙高压钠光照亮公路）';
+api.audioHint = 'streetlamp_hum_on';
+} else if (api.state === 'on') {
+api.state = 'off';
+api.statusText = '关闭废弃公路钠灯';
+api.audioHint = 'lamp_switch_off';
+} else {
+api.state = 'flicker';
+dipRem = 0;
+nextDip = 0.65;
+api.statusText = '恢复废弃公路钠灯默认态：暖光偶闪（偶发电压不稳眨眼）';
+api.audioHint = 'streetlamp_flicker';
+}
+} else {
+if (api.state === 'off') {
+api.state = 'on';
+api.statusText = '公路高杆路灯已点亮';
+api.audioHint = 'streetlamp_hum_on';
+} else {
+api.state = 'off';
+api.statusText = '公路高杆路灯已关闭';
+api.audioHint = 'lamp_switch_off';
+}
+}
+},
+onReset(api) {
+if (api) api.state = 'idle';
+hlCur = 0;
+diffuserMat.emissiveIntensity = 0;
+innerBowlMat.emissiveIntensity = 0;
+if (haloMat) haloMat.opacity = 0;
+if (hlSpot) hlSpot.intensity = 0;
+},
+onUpdate(dt, api) {
+const stepDt = Math.min(0.05, Math.max(0.001, dt || 0.016));
+hlPh += stepDt;
+if (hlSpark) hlSpark.update(stepDt);
+const wx = (typeof window !== 'undefined') ? window.HKWeatherUniforms : null;
+const uNight = (wx && wx.uNightMix) ? (Number(wx.uNightMix.value) || 0) : 0;
+const isStudio = (typeof window !== 'undefined') && !!(window.__HK_STUDIO_MODE || window.__hkStudio);
+const nightGain = isStudio ? 0.94 : Math.max(0, Math.min(1, (uNight - 0.12) / 0.45));
+const mode = api.state === 'idle' ? initMode : api.state;
+let target = 0;
+if (mode === 'off') {
+target = 0;
+} else if (mode === 'on') {
+target = (isAbandoned ? 1.04 : 1.10) * (0.97 + 0.03 * Math.sin(hlPh * 2.1));
+} else if (mode === 'flicker') {
+if (nightGain > 0.02) {
+nextDip -= stepDt;
+if (nextDip <= 0) {
+dipRem = 0.22 + (Math.sin(hlPh * 5.3) * 0.5 + 0.5) * 0.26;
+dipKind = (Math.sin(hlPh * 11.7) > 0.25) ? 1 : 0;
+nextDip = 2.6 + (Math.sin(hlPh * 2.9 + seed) * 0.5 + 0.5) * 2.6;
+if (hlSpark && dipKind === 1 && nightGain > 0.35) hlSpark.burst(0.55);
+}
+if (dipRem > 0) {
+dipRem -= stepDt;
+const blink = dipKind === 1
+? ((dipRem > 0.28 || (dipRem > 0.10 && dipRem < 0.18)) ? 0.18 : 0.82)
+: ((dipRem > 0.09 && dipRem < 0.19) ? 0.24 : 0.76);
+target = nightGain * blink;
+} else {
+target = nightGain * (0.80 + Math.sin(hlPh * 3.6) * 0.035);
+}
+}
+} else {
+target = nightGain * (1.02 + Math.sin(hlPh * 2.2) * 0.02);
+}
+hlCur += (target - hlCur) * Math.min(1, stepDt * 18);
+diffuserMat.emissiveIntensity = hlCur * 2.85;
+innerBowlMat.emissive.setHex(0xffa43c);
+innerBowlMat.emissiveIntensity = hlCur * 0.88;
+bulbMat.color.setHex(hlCur > 0.08 ? 0xffd982 : 0x5c574d);
+if (haloMat) haloMat.opacity = Math.min(0.86, hlCur * 0.72);
+if (hlSpot) hlSpot.intensity = hlCur * (isAbandoned ? 28.0 : 34.0);
+},
+});
+root.userData.damageSignature = {
+variant,
+dmgProfile,
+wireTopology,
+poleLeanZ: Number(poleLeanZ.toFixed(4)),
+poleLeanX: Number(poleLeanX.toFixed(4)),
+armDroop: Number(armDroop.toFixed(3)),
+armTwistY: Number(armTwistY.toFixed(4)),
+headTiltZ: Number(headTiltZ.toFixed(4)),
+headTiltX: Number(headTiltX.toFixed(4)),
+hatchOpenY: Number(hatchOpenY.toFixed(3)),
+vineMaxH: Number(vineMaxH.toFixed(3)),
+vineDir,
+};
+root.userData.lightingSpec = {
+spotMaxIntensity: isAbandoned ? 28.0 : 34.0,
+spotDistance: hlSpot ? hlSpot.distance : 0,
+noShadowPool: !!(hlSpot && hlSpot.userData.noShadowPool),
+};
+hlCols.push({ id: 'hl_luminaire', kind: 'solid', shape: 'obb', box: [-0.30, 0.42, -0.10, 0.14, -0.18, 0.18], node: headG });
+root.userData.colliders = hlCols;
+HKP.snapToGround(root, 0);
+return HKP.finalizeProp(root, { base: baseG, pole: poleG, arm: armG, luminaire: headG, detail: detailG }, 'street_municipal/highwayLamp', seed, weathering);
+}
+function buildBridgeBeacon(parent, opts = {}) {
+const seed = opts.seed != null ? opts.seed : 922;
+const variant = opts.variant === 'pierWarning' ? 'pierWarning' : 'railTruss';
+const weathering = HKP.quantizeWeathering(opts.weathering != null ? opts.weathering : 0.76);
+const ironMat = HKP.makeWeatheredMat(0x464f4d, { seed, weathering, style: 'metal', noSnow: true });
+const rustMat = HKP.makeWeatheredMat(0x7c4128, { seed: seed + 11, weathering: Math.min(1, weathering + 0.16), style: 'metal', noSnow: true });
+const darkMat = HKP.makeWeatheredMat(0x26292c, { seed: seed + 17, weathering, style: 'metal', noSnow: true });
+const root = HKP.createPropRoot(parent, opts, opts.name || `铁桥警示红灯_${variant}`, 'street_municipal/bridgeBeacon');
+const mountG = group(root, 0, 0, 0, 'bb_mount');
+const cageG = group(root, 0, 0, 0, 'bb_cage');
+const lensG = group(root, 0, 0, 0, 'bb_lens');
+let lampBaseY = 0.24;
+if (variant === 'pierWarning') {
+box(mountG, rustMat, 0, 0.08, -0.14, 0.16, 0.20, 0.024, true);
+for (const bx of [-0.055, 0.055]) for (const by of [0.02, 0.14]) {
+cylinder(mountG, darkMat, [bx, by, -0.16], [bx, by, -0.12], 0.008, 6);
+}
+box(mountG, ironMat, 0, 0.10, -0.04, 0.042, 0.042, 0.22, true);
+cylinder(mountG, ironMat, [0, 0.02, -0.12], [0, 0.10, 0.04], 0.014, 6);
+lampBaseY = 0.14;
+} else {
+box(mountG, rustMat, 0, 0.018, 0, 0.18, 0.036, 0.18, true);
+for (const bx of [-0.068, 0.068]) for (const bz of [-0.068, 0.068]) {
+cylinder(mountG, darkMat, [bx, -0.015, bz], [bx, 0.048, bz], 0.009, 6);
+}
+cylinder(mountG, ironMat, [0, 0.036, 0], [0, 0.22, 0], 0.032, 10);
+box(mountG, rustMat, 0.062, 0.12, 0, 0.072, 0.095, 0.068, true);
+lampBaseY = 0.22;
+}
+cylinder(mountG, darkMat, [0, lampBaseY, 0], [0, lampBaseY + 0.065, 0], 0.068, 12);
+cylinder(mountG, rustMat, [0, lampBaseY + 0.065, 0], [0, lampBaseY + 0.088, 0], 0.078, 12);
+const domePts = [
+new T.Vector2(0.062, 0.00),
+new T.Vector2(0.068, 0.03),
+new T.Vector2(0.062, 0.06),
+new T.Vector2(0.068, 0.09),
+new T.Vector2(0.062, 0.12),
+new T.Vector2(0.066, 0.15),
+new T.Vector2(0.056, 0.19),
+new T.Vector2(0.034, 0.215),
+new T.Vector2(0.002, 0.225),
+];
+const domeGeo = new T.LatheGeometry(domePts, 16);
+const domeMat = new T.MeshStandardMaterial({
+color: 0x8e1814,
+emissive: new T.Color(0xff261b),
+emissiveIntensity: 0,
+roughness: 0.22,
+metalness: 0.05,
+transparent: true,
+opacity: 0.88,
+toneMapped: false,
+});
+const domeMesh = new T.Mesh(domeGeo, domeMat);
+domeMesh.position.y = lampBaseY + 0.086;
+domeMesh.userData.noBatch = true;
+domeMesh.userData.noMerge = true;
+lensG.add(domeMesh);
+const coreMat = new T.MeshBasicMaterial({ color: 0xff4c38, toneMapped: false });
+const coreBulb = mesh(new T.SphereGeometry(0.030, 10, 8), coreMat, lensG, false, false);
+coreBulb.position.y = lampBaseY + 0.17;
+coreBulb.userData.noBatch = true;
+coreBulb.userData.noMerge = true;
+const cageY0 = lampBaseY + 0.086;
+const cageTopY = cageY0 + 0.24;
+for (let i = 0; i < 4; i++) {
+const a = (i / 4) * TAU + Math.PI * 0.25;
+const ca = Math.cos(a), sa = Math.sin(a);
+curve(cageG, ironMat, [
+[ca * 0.078, cageY0, sa * 0.078],
+[ca * 0.084, cageY0 + 0.13, sa * 0.084],
+[ca * 0.048, cageTopY, sa * 0.048],
+], 0.007, 10, 5);
+}
+const ringMid = torus(cageG, rustMat, 0, cageY0 + 0.125, 0, 0.083, 0.0065, 16);
+ringMid.rotation.x = Math.PI * 0.5;
+const rainHat = mesh(new T.ConeGeometry(0.072, 0.032, 12), rustMat, cageG, true, true);
+rainHat.position.y = cageTopY + 0.014;
+let flareMat = null;
+if (typeof document !== 'undefined') {
+if (!window.__hkBeaconRedHaloTex) {
+const hc = document.createElement('canvas'); hc.width = 96; hc.height = 96;
+const hctx = hc.getContext('2d');
+const hg = hctx.createRadialGradient(48, 48, 2, 48, 48, 46);
+hg.addColorStop(0.0, 'rgba(255, 160, 140, 0.98)');
+hg.addColorStop(0.28, 'rgba(255, 48, 32, 0.55)');
+hg.addColorStop(0.68, 'rgba(220, 24, 16, 0.14)');
+hg.addColorStop(1.0, 'rgba(200, 16, 12, 0.0)');
+hctx.fillStyle = hg; hctx.fillRect(0, 0, 96, 96);
+const ht = new T.CanvasTexture(hc); ht.colorSpace = T.SRGBColorSpace;
+window.__hkBeaconRedHaloTex = ht;
+}
+flareMat = new T.SpriteMaterial({
+map: window.__hkBeaconRedHaloTex,
+color: 0xff3b28,
+transparent: true,
+opacity: 0,
+blending: T.AdditiveBlending,
+depthWrite: false,
+toneMapped: false,
+});
+const flareSp = new T.Sprite(flareMat);
+flareSp.position.set(0, lampBaseY + 0.19, 0);
+flareSp.scale.set(1.15, 1.15, 1);
+flareSp.renderOrder = 8;
+flareSp.userData.noCollider = true;
+flareSp.userData.ignoreBounds = true;
+flareSp.userData.noBatch = true;
+flareSp.userData.noMerge = true;
+lensG.add(flareSp);
+}
+const beaconLight = opts.noLocalLight ? null : HKProps.createManagedPointLight(0xff2c1e, 0, 5.4, 1.75);
+if (beaconLight) {
+beaconLight.position.set(0, lampBaseY + 0.22, 0);
+beaconLight.userData.lightPriority = opts.lightPriority != null ? Number(opts.lightPriority) : 5;
+lensG.add(beaconLight);
+}
+let bbPh = (seed * 0.77) % TAU;
+let bbCur = 0;
+HKP.attachElectronicFX(root, {
+id: 'bridgeBeaconPulse',
+label: '铁桥警示红灯（慢闪/常亮/熄灭）',
+onTrigger(api) {
+if (api.state === 'idle' || api.state === 'pulse') {
+api.state = 'on';
+api.statusText = '铁桥警示灯切换为常亮红光';
+api.audioHint = 'lamp_switch_on';
+} else if (api.state === 'on') {
+api.state = 'off';
+api.statusText = '关闭铁桥警示红灯';
+api.audioHint = 'lamp_switch_off';
+} else {
+api.state = 'pulse';
+api.statusText = '恢复铁桥警示灯低频慢闪';
+api.audioHint = 'lamp_switch_on';
+}
+},
+onReset(api) {
+if (api) api.state = 'idle';
+bbCur = 0;
+domeMat.emissiveIntensity = 0;
+if (flareMat) flareMat.opacity = 0;
+if (beaconLight) beaconLight.intensity = 0;
+},
+onUpdate(dt, api) {
+const stepDt = Math.min(0.05, Math.max(0.001, dt || 0.016));
+bbPh += stepDt;
+const wx = (typeof window !== 'undefined') ? window.HKWeatherUniforms : null;
+const uNight = (wx && wx.uNightMix) ? (Number(wx.uNightMix.value) || 0) : 0;
+const isStudio = (typeof window !== 'undefined') && !!(window.__HK_STUDIO_MODE || window.__hkStudio);
+const nightGain = isStudio ? 0.95 : Math.max(0.18, Math.min(1, (uNight - 0.05) / 0.45));
+const mode = api.state === 'idle' ? 'pulse' : api.state;
+let target = 0;
+if (mode === 'off') {
+target = 0;
+} else if (mode === 'on') {
+target = 1.0;
+} else {
+const s = 0.5 + 0.5 * Math.sin(bbPh * 2.7);
+target = nightGain * (0.14 + 0.86 * Math.pow(s, 3.2));
+}
+bbCur += (target - bbCur) * Math.min(1, stepDt * 14);
+domeMat.emissiveIntensity = bbCur * 3.1;
+coreMat.color.setHex(bbCur > 0.25 ? 0xff705a : 0x5c1814);
+if (flareMat) flareMat.opacity = Math.min(0.92, bbCur * 0.85);
+if (beaconLight) beaconLight.intensity = bbCur * 3.2;
+},
+});
+root.userData.hkGroundExempt = { reason: 'elevated_bridge_mount', note: '铁桥顶梁/桥墩高空挂载警示灯' };
+root.userData.colliders = [
+HKP.colliderCylinder('bb_body', [0, 0, 0], [0, cageTopY + 0.03, 0], 0.11, { kind: 'solid' }),
+];
+return HKP.finalizeProp(root, { mount: mountG, cage: cageG, lens: lensG }, 'street_municipal/bridgeBeacon', seed, weathering);
+}
 HKP.registerPack({
 id: 'street_municipal',
 label: '市政街具包',
-description: '室外道路高频标配：管状护栏、木钢长椅、铁丝网围栏、断电路灯/站牌/警示牌',
+description: '室外道路高频标配：管状护栏、公路高杆路灯、铁桥警示红灯、木钢长椅、铁丝网围栏、断电路灯/站牌/警示牌',
 defaultEnabled: true,
 items: [
 {
@@ -37632,6 +40280,18 @@ id: 'guardrail', fnName: 'buildGuardrail', label: '市政与公路护栏',
 variants: ['standard', 'linkedSpan', 'linkedEnd', 'linkedRun', 'curvedEnd', 'waveBeam', 'waveBeamRun'], approxSize: [1.45, 0.78, 0.20],
 parts: ['leftPost', 'rightPost', 'rails', 'concreteFoot'], mountType: 'ground',
 usageNote: '支持市政单跨(standard)/续接跨(linkedSpan)/连续排(linkedRun)/圆弧端(curvedEnd)，以及公路波纹板单跨(waveBeam)与共享立柱可连接公路连续排(waveBeamRun，含防阻块、搭接螺栓、袖ビーム圆弧端头与撞毁形态)。',
+},
+{
+id: 'highwayLamp', fnName: 'buildHighwayLamp', label: '公路高杆悬臂路灯（原版 / 废弃偶闪）',
+variants: ['standard', 'abandoned'], approxSize: [1.85, 5.55, 0.56],
+parts: ['base', 'pole', 'arm', 'luminaire', 'detail'], wearLevel: 'L2', mountType: 'ground',
+usageNote: '锥形十棱钢杆 + 4肋法兰基座 + 检修口 + 国道编号牌 + 弧形悬臂 + 压铸蛇头钠灯（散热鳍片+棱镜配光罩）；abandoned 废弃变体含倾杆、翘门露线、断缆攀藤与默认弱光偶闪，点击可切换 弱光偶闪/常亮/熄灭。',
+},
+{
+id: 'bridgeBeacon', fnName: 'buildBridgeBeacon', label: '铁桥慢闪暗红警示航标灯',
+variants: ['railTruss', 'pierWarning'], approxSize: [0.24, 0.58, 0.26],
+parts: ['mount', 'cage', 'lens'], wearLevel: 'L2', mountType: 'ground',
+usageNote: '铸铁防护网笼 + 菲涅尔棱纹红玻璃罩 + 接线盒支架，低频航标慢闪并支持点击切换 慢闪/常亮/熄灭。',
 },
 {
 id: 'parkBench', fnName: 'buildParkBench', label: '昭和木钢长椅',
@@ -37696,7 +40356,7 @@ parts: ['body', 'awning', 'magazines', 'foliage'], wearLevel: 'L2', mountType: '
 usageNote: '真中空开放营业窗 + 室内 3 层货架与印刷报刊 + 折叠条纹布篷 + 波纹屋顶檐沟落水管 + 4 态随机破损演替（T2 遮阳篷歪垂/报刊散落，T3 坍塌残篷 + 顶棚青苔与高精粉花垂藤）。',
 },
 ],
-}, { buildGuardrail, buildParkBench, buildChainFence, buildStreetPost, buildVendingMachine, buildStreetLandmarks, buildPhoneBooth, buildRoadSurfaceProps, buildTrafficSignal, buildRetroSignboard: (p, o) => (window.HKProps && window.HKProps.buildRetroSignboardHero ? window.HKProps.buildRetroSignboardHero(p, o) : buildRetroSignboard(p, o)), buildNewsKiosk });
+}, { buildGuardrail, buildHighwayLamp, buildBridgeBeacon, buildParkBench, buildChainFence, buildStreetPost, buildVendingMachine, buildStreetLandmarks, buildPhoneBooth, buildRoadSurfaceProps, buildTrafficSignal, buildRetroSignboard: (p, o) => (window.HKProps && window.HKProps.buildRetroSignboardHero ? window.HKProps.buildRetroSignboardHero(p, o) : buildRetroSignboard(p, o)), buildNewsKiosk });
 })();
 // ============================================================================
 // ============================================================================
@@ -40243,6 +42903,13 @@ usageNote: '双独立状态：sedan 完整版（无锈蚀、全玻璃、全轮�
 'use strict';
 const HKP = window.HKProps;
 if (!HKP) return;
+const _memoTex = (window._HKPackHelpers && window._HKPackHelpers._memoTex) || null;
+if (typeof _memoTex === 'function') {
+_ifWoodTex = _memoTex('ifWood', _ifWoodTex);
+_ifVelvetTex = _memoTex('ifVelvet', _ifVelvetTex);
+_ifMetalTex = _memoTex('ifMetal', _ifMetalTex);
+_ifScoreTex = _memoTex('ifScore', _ifScoreTex);
+}
 // ==================== 1. 桌案与柜台（tablesAndDesks · 5款 · L2 四级） ====================
 function buildTablesAndDesks(parent, opts = {}) {
 const seed = opts.seed ?? 101;
@@ -46220,12 +48887,6 @@ return HKP.finalizeProp(root, { main: envG }, 'containers_debris/debrisScatter',
 }
 function _groundVisibleFlush(root, skip) {
 if (!root || skip || (root.userData && root.userData.allowSubGround)) return;
-const prevU = root.userData.update;
-let done = false;
-root.userData.update = function (dt, t, ctx) {
-if (typeof prevU === 'function') prevU(dt, t, ctx);
-if (!done) {
-done = true;
 root.updateMatrixWorld(true);
 const vb = new T.Box3();
 root.traverse((o) => {
@@ -46243,8 +48904,6 @@ root.position.y += dySnap;
 root.updateMatrixWorld(true);
 }
 }
-}
-};
 }
 function _attachPooledSpot(root, pos, tgt, colorHex, maxI, tier, getEnabledFn) {
 const sl = HKProps.createManagedSpotLight(colorHex, 0, 3.6, Math.PI * 0.42, 0.90, 1.5);
@@ -46663,48 +49322,6 @@ return _applyStaticPolish(packId, propId, res, opts, origBuildById);
 };
 }
 })();
-// === [OPTIONAL_SPEC:core/engine/optional/water_spec.js] ===
-// ============================================================================
-// ============================================================================
-window.DioramaWaterSpec = {
-SPEC: Object.freeze({
-version: '2.0',
-renderer: 'native waterSurface() — 24h太阳/晚霞/天光三渲二阶梯反射 + 动态焦散波纹 + 精确岸线泡沫',
-forbid: ['纯色平面贴图', '无动态波纹半透明圆片', '双层重叠水体接缝'],
-rainAccumulation: {
-stateSource: 'WorldState.puddleDepth (0..1)',
-fillDurationSec: { storm: 4.5, rain: 7.5, sunshower: 9.5 },
-evaporateDurationSec: { clear: 12.0 },
-behavior: '晴天干涸露底(暗泥洼+鹅卵石)，雨天自凹坑中心由内向外自然漫延扩张并抬升微水位'
-},
-riverContinuity: '主河道与东延河道必须共用单一连续水面网格与统一 riverUniforms，严禁拼接缝'
-}),
-pools: [],
-createStandardPool(poly, baseY, kind = 'pond', opts = {}) {
-const wMesh = waterSurface(poly, baseY, kind);
-const rec = { mesh: wMesh, baseY, kind, rainAccum: !!opts.rainAccum };
-this.pools.push(rec);
-if (opts.rainAccum) {
-let cx = 0, cz = 0;
-for (const [px, pz] of poly) { cx += px; cz += pz; }
-cx /= poly.length; cz /= poly.length;
-wMesh.geometry.translate(-cx, 0, -cz);
-wMesh.position.set(cx, baseY, cz);
-wMesh.visible = false;
-animators.push(() => {
-const d = (typeof WorldState !== 'undefined' && typeof WorldState.puddleDepth === 'number') ? WorldState.puddleDepth : 0;
-const active = d > 0.015;
-wMesh.visible = active;
-if (active) {
-const sc = 0.28 + 0.72 * Math.sqrt(d);
-wMesh.scale.set(sc, 1, sc);
-wMesh.position.y = baseY - 0.014 * (1 - d);
-}
-});
-}
-return wMesh;
-}
-};
 // === [OPTIONAL_SPEC:core/engine/optional/wildlife_kit.js] ===
 window.DIORAMA_ACTION_LIBRARY = {
 crouch_hop:    { rig: 'quadruped_rabbit', name: '三段式蓄力兔跳', blendSec: 0.16, params: { hopHeight: 0.16, hopFreq: 4.8, stretch: 1.12 } },
@@ -47092,6 +49709,48 @@ wildlife: window.DioramaWildlifeKit,
 wildlifeTable: window.DIORAMA_WILDLIFE_TABLE,
 actionLibrary: window.DIORAMA_ACTION_LIBRARY
 });
+// === [OPTIONAL_SPEC:core/engine/optional/water_spec.js] ===
+// ============================================================================
+// ============================================================================
+window.DioramaWaterSpec = {
+SPEC: Object.freeze({
+version: '2.0',
+renderer: 'native waterSurface() — 24h太阳/晚霞/天光三渲二阶梯反射 + 动态焦散波纹 + 精确岸线泡沫',
+forbid: ['纯色平面贴图', '无动态波纹半透明圆片', '双层重叠水体接缝'],
+rainAccumulation: {
+stateSource: 'WorldState.puddleDepth (0..1)',
+fillDurationSec: { storm: 4.5, rain: 7.5, sunshower: 9.5 },
+evaporateDurationSec: { clear: 12.0 },
+behavior: '晴天干涸露底(暗泥洼+鹅卵石)，雨天自凹坑中心由内向外自然漫延扩张并抬升微水位'
+},
+riverContinuity: '主河道与东延河道必须共用单一连续水面网格与统一 riverUniforms，严禁拼接缝'
+}),
+pools: [],
+createStandardPool(poly, baseY, kind = 'pond', opts = {}) {
+const wMesh = waterSurface(poly, baseY, kind);
+const rec = { mesh: wMesh, baseY, kind, rainAccum: !!opts.rainAccum };
+this.pools.push(rec);
+if (opts.rainAccum) {
+let cx = 0, cz = 0;
+for (const [px, pz] of poly) { cx += px; cz += pz; }
+cx /= poly.length; cz /= poly.length;
+wMesh.geometry.translate(-cx, 0, -cz);
+wMesh.position.set(cx, baseY, cz);
+wMesh.visible = false;
+animators.push(() => {
+const d = (typeof WorldState !== 'undefined' && typeof WorldState.puddleDepth === 'number') ? WorldState.puddleDepth : 0;
+const active = d > 0.015;
+wMesh.visible = active;
+if (active) {
+const sc = 0.28 + 0.72 * Math.sqrt(d);
+wMesh.scale.set(sc, 1, sc);
+wMesh.position.y = baseY - 0.014 * (1 - d);
+}
+});
+}
+return wMesh;
+}
+};
 </script>
 
 <!-- === [SLOT:ZONE_ASSETS_MANIFEST_START:01_core_street] === -->
@@ -47105,7 +49764,7 @@ actionLibrary: window.DIORAMA_ACTION_LIBRARY
     "namedNodes": 36,
     "interactables": 0,
     "localBuilders": 6,
-    "linesOfCode": 2831
+    "linesOfCode": 2092
   },
   "namedNodes": [
     {
@@ -58540,6 +61199,15 @@ const ren = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : S
 return /Intel|UHD|Iris|HD Graphics|SwiftShader|llvmpipe|Software/i.test(ren);
 } catch (_e) { return false; }
 })();
+function _getQualityCfg() {
+try {
+if (window.HKQuality && typeof window.HKQuality.getConfig === 'function') {
+const cfg = window.HKQuality.getConfig();
+if (cfg) return cfg;
+}
+} catch (_e) {}
+return { maxDpr: 1.5, maxDprIntegrated: 1.35, pxBudget: 2200000, shadowInterval: 3 };
+}
 function resize() {
 if (_isStudioLoop && typeof window.__hkStudioResize === 'function') {
 try { window.__hkStudioResize(); } catch (_e) {}
@@ -58562,8 +61230,11 @@ camera.top = visible * .5;
 camera.bottom = -visible * .5;
 }
 camera.updateProjectionMatrix();
-const maxDpr = _isIntegratedGPU ? 1.35 : 1.75;
-const pxBudget = _isIntegratedGPU ? 2200000 : 3100000;
+const qCfg = _getQualityCfg();
+const maxDpr = _isIntegratedGPU
+? (Number(qCfg.maxDprIntegrated) || Number(qCfg.maxDpr) || 1.5)
+: (Number(qCfg.maxDpr) || 1.5);
+const pxBudget = Number(qCfg.pxBudget) || 2200000;
 pixelRatio = Math.min(window.devicePixelRatio || 1, maxDpr, Math.sqrt(pxBudget / (width * height)));
 renderer.setPixelRatio(pixelRatio);
 renderer.setSize(width, height, false);
@@ -58599,6 +61270,11 @@ let _rafStarted = false;
 let _rafScheduled = false;
 let _rafLastNow = -1;
 let _lastElapsed = 0;
+let _shadowFrameCounter = 0;
+let _lastShadowSunX = NaN, _lastShadowSunY = NaN, _lastShadowSunZ = NaN;
+let _lastShadowCamX = NaN, _lastShadowCamY = NaN, _lastShadowCamZ = NaN;
+let _lastShadowTargetX = NaN, _lastShadowTargetY = NaN, _lastShadowTargetZ = NaN;
+let _lastShadowZoom = NaN;
 function _scheduleFrame() {
 if (_rafScheduled) return false;
 _rafScheduled = true;
@@ -58614,6 +61290,7 @@ return _scheduleFrame();
 isRunning() { return _rafStarted; },
 getFrameCount() { return window.__HIKARI_FRAME_ID || 0; },
 requestRender() { dirty = true; },
+resize() { resize(); },
 };
 function _publishEnvironmentSnapshot(elapsed) {
 const RT = window.HKRuntime;
@@ -58703,11 +61380,11 @@ window.__HK_LOOP_ERRORS.push(`${tag}: ${err && err.message ? err.message : Strin
 if (!_isStudioLoop && !_paused) {
 const _TS = (typeof TimeSystem !== 'undefined' && TimeSystem) || window.TimeSystem || (window.Hikarizaka && window.Hikarizaka.TimeSystem);
 const _WS = (typeof WeatherSystem !== 'undefined' && WeatherSystem) || window.WeatherSystem || (window.Hikarizaka && window.Hikarizaka.WeatherSystem);
-if (_TS && typeof _TS.tick === 'function') {
-try { _TS.tick(frameDt); } catch (err) { _recordLoopError('TimeSystem', err); }
-}
 if (_WS && typeof _WS.tick === 'function') {
 try { _WS.tick(frameDt, elapsed); } catch (err) { _recordLoopError('WeatherSystem', err); }
+}
+if (_TS && typeof _TS.tick === 'function') {
+try { _TS.tick(frameDt); } catch (err) { _recordLoopError('TimeSystem', err); }
 }
 }
 _publishEnvironmentSnapshot(elapsed);
@@ -58737,7 +61414,7 @@ if (RT && RT.colliderRegistry && typeof RT.colliderRegistry.tick === 'function')
 try { RT.colliderRegistry.tick(frameDt); } catch (err) { _recordLoopError('colliderRegistry', err); }
 }
 if (window.HKModularEdit && typeof window.HKModularEdit.tick === 'function') {
-try { window.HKModularEdit.tick(now * 0.001); } catch (_e) {}
+try { window.HKModularEdit.tick(now * 0.001); } catch (err) { _recordLoopError('HKModularEdit', err); }
 }
 if (typeof viewScale !== 'undefined' && viewScale && viewScale.value != null) {
 const vh = (typeof viewport !== 'undefined' && viewport) ? viewport.clientHeight : 400;
@@ -58745,10 +61422,46 @@ viewScale.value = clamp(vh / 230, 1.9, 6.4) * pixelRatio * Math.sqrt(camera.zoom
 }
 const _activeRenderCam = _binoActive ? window.__hkBinoCamera : camera;
 if (!_isStudioLoop && (moved || dirty) && RT && RT.envDirector && typeof RT.envDirector.syncShadowToCamera === 'function') {
-try { RT.envDirector.syncShadowToCamera({ sun, world, camera: _activeRenderCam, controls, renderer }); } catch (_e) {}
+try { RT.envDirector.syncShadowToCamera({ sun, world, camera: _activeRenderCam, controls, renderer }); } catch (err) { _recordLoopError('syncShadowToCamera', err); }
+}
+if (renderer && renderer.shadowMap) {
+_shadowFrameCounter++;
+let shadowDirty = false;
+const _sunObj = (typeof sun !== 'undefined' && sun) ? sun : null;
+if (_sunObj && _sunObj.position) {
+const sx = _sunObj.position.x, sy = _sunObj.position.y, sz = _sunObj.position.z;
+if (!Number.isFinite(_lastShadowSunX) ||
+Math.hypot(sx - _lastShadowSunX, sy - _lastShadowSunY, sz - _lastShadowSunZ) > 0.12) {
+_lastShadowSunX = sx; _lastShadowSunY = sy; _lastShadowSunZ = sz;
+shadowDirty = true;
+}
+}
+const _cam = _activeRenderCam || (typeof camera !== 'undefined' ? camera : null);
+if (_cam && _cam.position) {
+const cx = _cam.position.x, cy = _cam.position.y, cz = _cam.position.z;
+const zoom = Number.isFinite(Number(_cam.zoom)) ? Number(_cam.zoom) : 1;
+let camMoved = !Number.isFinite(_lastShadowCamX) ||
+Math.hypot(cx - _lastShadowCamX, cy - _lastShadowCamY, cz - _lastShadowCamZ) > 0.05 ||
+Math.abs(zoom - _lastShadowZoom) > 0.01;
+if (typeof controls !== 'undefined' && controls && controls.target) {
+const tx = controls.target.x, ty = controls.target.y, tz = controls.target.z;
+if (!Number.isFinite(_lastShadowTargetX) ||
+Math.hypot(tx - _lastShadowTargetX, ty - _lastShadowTargetY, tz - _lastShadowTargetZ) > 0.05) {
+camMoved = true;
+}
+_lastShadowTargetX = tx; _lastShadowTargetY = ty; _lastShadowTargetZ = tz;
+}
+if (camMoved) {
+_lastShadowCamX = cx; _lastShadowCamY = cy; _lastShadowCamZ = cz; _lastShadowZoom = zoom;
+shadowDirty = true;
+}
+}
+const _shadowInterval = Math.max(1, Number(_getQualityCfg().shadowInterval) || 3);
+if (_shadowFrameCounter % _shadowInterval === 0) shadowDirty = true;
+if (shadowDirty) renderer.shadowMap.needsUpdate = true;
 }
 if (window.HKLightBudgetGovernor && typeof window.HKLightBudgetGovernor.tick === 'function') {
-try { window.HKLightBudgetGovernor.tick(frameDt, _activeRenderCam); } catch (_e) {}
+try { window.HKLightBudgetGovernor.tick(frameDt, _activeRenderCam); } catch (err) { _recordLoopError('HKLightBudgetGovernor', err); }
 }
 if (window.HKLightingFX && typeof window.HKLightingFX.renderWithDepthTruncation === 'function') {
 window.HKLightingFX.renderWithDepthTruncation(renderer, scene, _activeRenderCam);
@@ -58762,6 +61475,6 @@ _scheduleFrame();
 }
 window.HKRenderLoop.start();
 </script>
-<!-- HIKARI_READONLY_SHA256: 62b8885ded9a212b00c3531581568823a683568ad3abb1e305882a50c56adac4 -->
+<!-- HIKARI_READONLY_SHA256: 5adc08c87bdfec7acd4f7349a5dab14df0203ef0c6e2bb3448f497b4aa6b77ee -->
 </body>
 </html>
