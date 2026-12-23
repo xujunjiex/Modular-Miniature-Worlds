@@ -315,6 +315,8 @@ function toon(color, options = {}) {
   const windAmpVal = Number(wind) || 0;
   const noSnowVal = noSnow ? 1.0 : 0.0;
   material.userData.__toonOpts = { paint, wind: windAmpVal, side, noSnow: !!noSnow };
+  // Shared cached toon materials are referenced by the engine cache; resource_pool must skip disposing them.
+  if (_tKey) material.userData.__hkSharedMat = true;
   material.customProgramCacheKey = () => 'paint_unified_v1';
   if (_tKey) _toonMatCache.set(_tKey, material);
   material.onBeforeCompile = (program) => {

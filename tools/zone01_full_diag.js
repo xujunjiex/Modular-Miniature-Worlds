@@ -198,15 +198,18 @@
     const prevPaused = window.__HK_MODULAR_EDIT_PAUSED;
     const samples = [];
     let prevT = performance.now();
-    for (let i = 0; i < FRAMES + WARMUP; i++) {
-      if (typeof window.__markSceneDirty === 'function') window.__markSceneDirty();
-      await new Promise((r) => requestAnimationFrame((now) => {
-        if (i >= WARMUP) samples.push(now - prevT);
-        prevT = now;
-        r();
-      }));
+    try {
+      for (let i = 0; i < FRAMES + WARMUP; i++) {
+        if (typeof window.__markSceneDirty === 'function') window.__markSceneDirty();
+        await new Promise((r) => requestAnimationFrame((now) => {
+          if (i >= WARMUP) samples.push(now - prevT);
+          prevT = now;
+          r();
+        }));
+      }
+    } finally {
+      window.__HK_MODULAR_EDIT_PAUSED = prevPaused;
     }
-    window.__HK_MODULAR_EDIT_PAUSED = prevPaused;
     const sorted = samples.slice().sort((a, b) => a - b);
     return {
       实验项: label,
@@ -228,44 +231,47 @@
   experiments.push(fullRafBase);
 
   window.__HK_MODULAR_EDIT_PAUSED = true;
+  try {
+    console.log('[Z01-Diag] 正在采集纯 GPU/WebGL 基线（120 帧）...');
+    const gpuBase = await measureRenderOnly('1. 纯渲染基线（无 JS 逻辑，含 gl.finish）');
+    experiments.push(gpuBase);
 
-  console.log('[Z01-Diag] 正在采集纯 GPU/WebGL 基线（120 帧）...');
-  const gpuBase = await measureRenderOnly('1. 纯渲染基线（无 JS 逻辑，含 gl.finish）');
-  experiments.push(gpuBase);
-
-  // Iso-1: 关闭实时阴影
-  const prevShadowEnabled = ren.shadowMap.enabled;
-  experiments.push(await measureRenderOnly(
-    '2. 隔离-关阴影 (shadowMap.enabled=false)',
-    () => { ren.shadowMap.enabled = false; },
-    () => { ren.shadowMap.enabled = prevShadowEnabled; ren.shadowMap.needsUpdate = true; }
-  ));
-
-  // Iso-2: 强制 DPR = 1.0
-  const prevW = cv.clientWidth, prevH = cv.clientHeight;
-  experiments.push(await measureRenderOnly(
-    `3. 隔离-DPR降为1.0 (原 ${dprNow.toFixed(2)})`,
-    () => { ren.setPixelRatio(1.0); ren.setSize(prevW, prevH, false); },
-    () => { ren.setPixelRatio(dprNow); ren.setSize(prevW, prevH, false); }
-  ));
-
-  // Iso-3: 逐个隐藏主要一级图层（仅测 Mesh >= 5 或 三角面 >= 3000 的图层）
-  const heavyLayers = topNodes.filter((it) => {
-    const st = analyzeSubtree(it.node, it.label);
-    return it.node.visible && (st.Mesh数 + st.Instanced数 >= 5 || st.三角面 >= 3000);
-  });
-  for (const layer of heavyLayers) {
-    const prevVis = layer.node.visible;
+    // Iso-1: 关闭实时阴影
+    const prevShadowEnabled = ren.shadowMap.enabled;
     experiments.push(await measureRenderOnly(
-      `4. 隐藏图层: ${layer.label}`,
-      () => { layer.node.visible = false; },
-      () => { layer.node.visible = prevVis; }
+      '2. 隔离-关阴影 (shadowMap.enabled=false)',
+      () => { ren.shadowMap.enabled = false; },
+      () => { ren.shadowMap.enabled = prevShadowEnabled; ren.shadowMap.needsUpdate = true; }
     ));
+
+    // Iso-2: 强制 DPR = 1.0
+    const prevW = cv.clientWidth, prevH = cv.clientHeight;
+    experiments.push(await measureRenderOnly(
+      `3. 隔离-DPR降为1.0 (原 ${dprNow.toFixed(2)})`,
+      () => { ren.setPixelRatio(1.0); ren.setSize(prevW, prevH, false); },
+      () => { ren.setPixelRatio(dprNow); ren.setSize(prevW, prevH, false); }
+    ));
+
+    // Iso-3: 逐个隐藏主要一级图层（仅测 Mesh >= 5 或 三角面 >= 3000 的图层）
+    const heavyLayers = topNodes.filter((it) => {
+      const st = analyzeSubtree(it.node, it.label);
+      return it.node.visible && (st.Mesh数 + st.Instanced数 >= 5 || st.三角面 >= 3000);
+    });
+    for (const layer of heavyLayers) {
+      const prevVis = layer.node.visible;
+      experiments.push(await measureRenderOnly(
+        `4. 隐藏图层: ${layer.label}`,
+        () => { layer.node.visible = false; },
+        () => { layer.node.visible = prevVis; }
+      ));
+    }
+  } finally {
+    window.__HK_MODULAR_EDIT_PAUSED = prevLoopPaused;
+    ren.shadowMap.needsUpdate = true;
+    if (typeof window.__markSceneDirty === 'function') window.__markSceneDirty();
   }
 
-  window.__HK_MODULAR_EDIT_PAUSED = prevLoopPaused;
-  ren.shadowMap.needsUpdate = true;
-  if (typeof window.__markSceneDirty === 'function') window.__markSceneDirty();
+  const gpuBase = experiments[0];
 
   // 计算每项相对纯渲染基线的 Δms
   const baseP50 = gpuBase.P50_ms;

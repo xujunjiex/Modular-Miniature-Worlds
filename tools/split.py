@@ -30,7 +30,6 @@ from runtime_manifest import (
 )
 
 ROOT = Path(__file__).resolve().parent.parent
-PRE_SYS_IDS = ["01_core_street", "02_east_shops", "03_viaduct_rail", "04_south_park_subway"]
 
 READONLY_HASH_PLACEHOLDER_ASSET = "__HIKARI_SLOT_ZONE_ASSETS_MANIFEST__"
 READONLY_HASH_PLACEHOLDER_ZONE = "__HIKARI_SLOT_TARGET_ZONE__"
@@ -153,6 +152,20 @@ def load_all_zone_metas() -> list:
             metas.append(m)
     metas.sort(key=lambda z: (z.get("num", 999), z.get("id", "")))
     return metas
+
+
+def get_pre_sys_zone_ids(metas: list = None) -> list:
+    """Dynamically derive pre-system zone ids from zone.meta.json (loadPhase or num <= 4)."""
+    metas = metas if metas is not None else load_all_zone_metas()
+    out = []
+    for m in metas:
+        phase = m.get("loadPhase")
+        if isinstance(phase, str) and phase:
+            if phase in ("pre", "pre_sys"):
+                out.append(m["id"])
+        elif m.get("num", 999) <= 4:
+            out.append(m["id"])
+    return out
 
 
 def infer_seams(x0: float, x1: float, z0: float, z1: float, existing_zones: list, tol: float = 0.25) -> dict:
@@ -457,6 +470,12 @@ def export_split_html(
     ordered_active = [z["id"] for z in zones_ctx if z["id"] in active_set]
     if target_id in ordered_active:
         ordered_active = [z for z in ordered_active if z != target_id]
+    # Preserve two-stage load semantics dynamically (pre-system zones first, rest after) without hardcoding ids.
+    pre_ids = set(get_pre_sys_zone_ids(all_metas))
+    ordered_active = (
+        [zid for zid in ordered_active if zid in pre_ids]
+        + [zid for zid in ordered_active if zid not in pre_ids]
+    )
     # target zone needs the editable SLOT block; place it last for clarity
     ordered_active.append(target_id)
     for zid in ordered_active:

@@ -28,6 +28,7 @@ CORE_ENGINE_FILES: List[str] = [
     "core/engine/engine_core.js",
     "core/engine/lighting_profiles.js",
     "core/engine/quality_director.js",
+    "core/engine/resource_pool.js",
     "core/engine/scene_helpers.js",
     "core/engine/time_lighting_kernel.js",
     "core/engine/env_director.js",
@@ -50,6 +51,11 @@ CORE_ZONE_FILES: List[str] = [
 
 CORE_PROP_PRE_FILES: List[str] = [
     "core/props/shared_props.js",
+]
+
+# Local dev-server-only overview modules (never bundled into dist/*.html or single-zone previews).
+DEV_EXTRA_OVERVIEW_FILES: List[str] = [
+    "core/overview/modular_edit_mode.js",
 ]
 
 # Retired dynamic-physics modules (kept as empty lists for import compatibility).
@@ -197,6 +203,34 @@ def get_core_overview_files() -> List[str]:
 def get_core_pre_zone_files() -> List[str]:
     """engine -> overview -> zones/zone_assembly (documents order)."""
     return list(CORE_ENGINE_FILES) + list(CORE_OVERVIEW_FILES) + list(CORE_ZONE_FILES)
+
+
+def get_dev_extra_overview_files() -> List[str]:
+    """Local dev server extra overview scripts (read by dev_server.py)."""
+    return list(DEV_EXTRA_OVERVIEW_FILES)
+
+
+def get_world_core_modules(manifest: Optional[dict] = None) -> List[str]:
+    """Canonical flat coreModules list derived 100% from runtime_manifest SSOT."""
+    m = manifest if manifest is not None else load_prop_manifest()
+    wm = load_wildlife_manifest()
+    files: List[str] = [SHELL_HEAD_FILE, THREE_BUNDLE_FILE]
+    files.extend(get_core_pre_zone_files())
+    files.extend(CORE_PROP_PRE_FILES)
+    files.extend(m.get("runtimePre", []))
+    files.extend(wm.get("baseFiles") or [WILDLIFE_BASE_FILE])
+    adapter = wm.get("worldAdapterFile") or WILDLIFE_WORLD_ADAPTER_FILE
+    if adapter:
+        files.append(adapter)
+    files.extend(m.get("runtimePost", []))
+    files.extend(WORLD_POST_ZONE_FILES)
+    out: List[str] = []
+    seen: Set[str] = set()
+    for f in files:
+        if f not in seen:
+            seen.add(f)
+            out.append(f)
+    return out
 
 
 def get_optional_spec_files(uses: Iterable[str]) -> List[str]:

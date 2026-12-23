@@ -44,16 +44,22 @@ from test_clean_overview_e2e import (  # noqa: E402
     ZONE04_HIDE_HUD_JS,
 )
 
-PREVIEW_ZONES = [
-    "01_core_street",
-    "02_east_shops",
-    "03_viaduct_rail",
-    "04_south_park_subway",
-    "05_west_shrine",
-    "06_north_river_east_wetland",
-    "07_east_school",
-    "08_south_canal",
-]
+def load_preview_zones(root=None):
+    """Discover all non-template zones dynamically from zones/*/zone.meta.json."""
+    base = Path(root) if root else ROOT
+    zones = []
+    for mp in sorted((base / "zones").glob("*/zone.meta.json")):
+        try:
+            meta = json.loads(mp.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if meta.get("templateOnly"):
+            continue
+        zones.append((int(meta.get("num", 999)), meta.get("id") or mp.parent.name))
+    return [zid for _, zid in sorted(zones)]
+
+
+PREVIEW_ZONES = load_preview_zones()
 MERGED_WORLD = "hikarizaka_world_merged.html"
 
 OVERLAY_STATE_JS = r"""

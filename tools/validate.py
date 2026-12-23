@@ -17,10 +17,71 @@ import sys
 import tempfile
 from pathlib import Path
 
-from split import compute_readonly_sha256, export_split_html, load_all_zone_metas
+from split import (
+    compute_readonly_sha256,
+    export_split_html,
+    load_all_zone_metas,
+    load_prop_packs_manifest,
+)
+from runtime_manifest import get_world_core_modules, load_prop_manifest
 from validate_props import _check_studio_sha256, lint_js_lines
 
 ROOT = Path(__file__).resolve().parent.parent
+
+# Required active gates (missing file or non-zero exit is ALWAYS a FAIL).
+REQUIRED_NODE_GATES = [
+    ("tools/test_quality_tiers_and_perf_budget.js", "Batch 1 Quality Tiers & Performance Budget"),
+    ("tools/test_foundation_batch2.js", "Batch 2 Foundation, Security, SSOT & Dist"),
+    ("tools/audit_lighting_consistency.js", "Lighting Consistency Audit"),
+    ("tools/audit_studio_scene_parity.js", "Studio/Scene Parity Audit"),
+    ("tools/audit_wildlife_interaction.js", "Wildlife Interaction Audit"),
+    ("tools/audit_zone_boundaries.js", "Zone Boundaries Audit"),
+    ("tools/audit_z06_lighting_and_lamps.js", "Zone 06 Lighting & Lamps Audit"),
+    ("tools/audit_z06_manhole_guardrail.js", "Zone 06 Manhole & Guardrail Audit"),
+    ("tools/audit_zone02_basement.js", "Zone 02 Basement Audit"),
+    ("tools/test_zone07_wildlife_collision.js", "Zone 07 Wildlife Collision Test"),
+]
+
+DIST_CORE_MARKERS = ("HKLightingProfiles", "HKQuality", "HKResourcePool")
+
+
+def run_node_gate(script_rel: str, label: str = ""):
+    script = ROOT / script_rel
+    if not script.exists():
+        raise SystemExit(f"[FAIL] 必需门禁脚本缺失: {script_rel}")
+    r = subprocess.run(["node", str(script)], cwd=str(ROOT), capture_output=True, text=True)
+    if r.returncode != 0:
+        raise SystemExit(f"[FAIL] {label or script_rel} 未通过:\n{r.stdout}\n{r.stderr}")
+    out = (r.stdout or "").strip()
+    last = out.splitlines()[-1] if out else "OK"
+    print(f"  [PASS] {label or script_rel}: {last}")
+    return r
+
+
+def check_dist_freshness():
+    """Fail when any canonical dist bundle is missing or stale (lacks current core source markers)."""
+    dist = ROOT / "dist"
+    if not dist.exists():
+        raise SystemExit("[FAIL] dist/ 目录不存在，请先重建 dist/*.html")
+    targets = [
+        dist / "hikarizaka_world_merged.html",
+        dist / "prop_studio_all.html",
+        dist / "wildlife_studio_all.html",
+    ]
+    targets += sorted(dist.glob("preview_*.html"))
+    if (dist / "world_host_sandbox.html").exists():
+        targets.append(dist / "world_host_sandbox.html")
+    for path in targets:
+        if not path.exists():
+            raise SystemExit(f"[FAIL] dist 产物缺失: {path.name}；请重跑 merge/split/props_studio 重建")
+        txt = path.read_text(encoding="utf-8")
+        missing = [m for m in DIST_CORE_MARKERS if m not in txt]
+        if missing:
+            raise SystemExit(
+                f"[FAIL] dist 产物过期: {path.name} 缺少当前核心源码标识 {missing}；"
+                "请重跑 merge.py / split.py / props_studio.py 重建"
+            )
+    print(f"  [PASS] dist freshness: {len(targets)} bundles embed latest core markers ({', '.join(DIST_CORE_MARKERS)})")
 
 
 def check_html_js(html_path: Path, quiet_ok: bool = False):
@@ -167,89 +228,44 @@ def lint_agents_md(root: Path) -> list:
 
 
 def main():
-    ap = argparse.ArgumentParser(description="光坂町模块化工程自动化体检工具 (v2.1)")
+    ap = argparse.ArgumentParser(description="光坂町模块化工程自动化体检工具 (v2.2)")
     ap.add_argument("--dual-host-diff", action="store_true", help="运行双宿主无头 Chrome 真实交互差分门禁")
     ap.add_argument("--skip-split-matrix", action="store_true", help="跳过全区块临时拆分语法回归")
+    ap.add_argument("--skip-dist-check", action="store_true", help="跳过 dist 新鲜度与 test_foundation_batch2 的 dist 门禁（快速本地迭代用）")
     args = ap.parse_args()
 
-    # 0. 同源共享物理内核离线不变量门禁（仅当 core/hk_physics_kernel.js 存在时执行）
-    pk_test = ROOT / "tools" / "test_physics_kernel.js"
-    if pk_test.exists() and (ROOT / "core" / "hk_physics_kernel.js").exists():
-        r_pk = subprocess.run(["node", str(pk_test)], capture_output=True, text=True)
-        if r_pk.returncode != 0:
-            raise SystemExit(f"[FAIL] 物理内核不变量测试未通过:\n{r_pk.stdout}\n{r_pk.stderr}")
-        print("  [PASS] HKPhysicsKernel offline invariant suite (0 failures)")
+    # Retired legacy physics-kernel gates: core/hk_physics_kernel.js and core/hk_world_unifier.js were removed
+    # in the static-overview kernel migration. The old scripts remain on disk for historical reference only and
+    # are deliberately NOT executed (no silent skip): all active gates below must exist and pass.
+    #   test_physics_kernel.js, test_container_placement.js, test_unified_collision.js, test_interaction_raycast.js,
+    #   test_subasset_fidelity.js, test_repo_invariants.js, test_packs07_12.js, test_correct_invariants.js,
+    #   audit_host_redlines.js
 
-    # 0b. 12x1 单包隔离构建矩阵门禁（tools/test_pack_isolation.js）
-    iso_test = ROOT / "tools" / "test_pack_isolation.js"
-    if iso_test.exists():
-        r_iso = subprocess.run(["node", str(iso_test)], capture_output=True, text=True)
-        if r_iso.returncode != 0:
-            raise SystemExit(f"[FAIL] 12x1 单包隔离矩阵未通过:\n{r_iso.stdout}\n{r_iso.stderr}")
-        print("  [PASS] 12x1 Pack Isolation Matrix (12 packs / 62 families / 189 variants / 0 failures)")
+    # 0. Active auxiliary runtime gates
+    for rel, label in [
+        ("tools/test_pack_isolation.js", "12x1 Pack Isolation Matrix"),
+        ("tools/test_weather_runtime.js", "WeatherSystem 6-mode Runtime Gate"),
+        ("tools/test_time_lighting_runtime.js", "24h Time & Continuous Lighting Gate"),
+        ("tools/test_glsl_shaders.js", "GLSL onBeforeCompile Shader Gate"),
+    ]:
+        run_node_gate(rel, label)
 
-    # 0b2. 天气与时间系统无头运行时行为门禁（tools/test_weather_runtime.js）
-    wx_test = ROOT / "tools" / "test_weather_runtime.js"
-    if wx_test.exists():
-        r_wx = subprocess.run(["node", str(wx_test)], capture_output=True, text=True)
-        if r_wx.returncode != 0:
-            raise SystemExit(f"[FAIL] WeatherSystem 运行时行为门禁未通过:\n{r_wx.stdout}\n{r_wx.stderr}")
-        print(f"  {r_wx.stdout.strip()}")
-
-    # 0b2b. 24h 连续光照与动态阴影基座门禁（tools/test_time_lighting_runtime.js）
-    tl_test = ROOT / "tools" / "test_time_lighting_runtime.js"
-    if tl_test.exists():
-        r_tl = subprocess.run(["node", str(tl_test)], capture_output=True, text=True)
-        if r_tl.returncode != 0:
-            raise SystemExit(f"[FAIL] Time & Continuous Lighting 门禁未通过:\n{r_tl.stdout}\n{r_tl.stderr}")
-        print(f"  {r_tl.stdout.strip()}")
-
-    # 0b3. GLSL onBeforeCompile 着色器静态编译与签名门禁（tools/test_glsl_shaders.js）
-    glsl_test = ROOT / "tools" / "test_glsl_shaders.js"
-    if glsl_test.exists():
-        r_glsl = subprocess.run(["node", str(glsl_test)], capture_output=True, text=True)
-        if r_glsl.returncode != 0:
-            raise SystemExit(f"[FAIL] GLSL 着色器门禁未通过:\n{r_glsl.stdout}\n{r_glsl.stderr}")
-        print(f"  {r_glsl.stdout.strip()}")
-
-    # Gate 0d..0e: Legacy HKPhysicsKernel gates (run only when core/hk_physics_kernel.js exists)
-    _has_pk = (ROOT / "core" / "hk_physics_kernel.js").exists()
-    cp_script = ROOT / "tools" / "test_container_placement.js"
-    if _has_pk and cp_script.exists():
-        cp_res = subprocess.run(["node", str(cp_script)], cwd=str(ROOT), capture_output=True, text=True)
-        if cp_res.returncode != 0:
-            raise SystemExit(f"[FAIL] Container Placement Gate FAILED:\n{cp_res.stdout}\n{cp_res.stderr}")
-        else:
-            print(f"  [PASS] {cp_res.stdout.strip()}")
-
-    # Gate 0e: Unified Collider IR + Cross-Island Adversarial Physics Gate
-    uc_script = ROOT / "tools" / "test_unified_collision.js"
-    if _has_pk and uc_script.exists():
-        uc_res = subprocess.run(["node", str(uc_script)], cwd=str(ROOT), capture_output=True, text=True)
-        if uc_res.returncode != 0:
-            raise SystemExit(f"[FAIL] Unified Collision Gate FAILED:\n{uc_res.stdout}\n{uc_res.stderr}")
-        print(f"  [PASS] {uc_res.stdout.strip()}")
-    # Gate 0e: First-person raycast occlusion, direct-hit targeting & INTERACT_REACH SSOT gate
-    ir_script = ROOT / "tools" / "test_interaction_raycast.js"
-    if _has_pk and ir_script.exists():
-        ir_res = subprocess.run(["node", str(ir_script)], cwd=str(ROOT), capture_output=True, text=True)
-        if ir_res.returncode != 0:
-            raise SystemExit(f"[FAIL] Interaction Raycast Gate FAILED:\n{ir_res.stdout}\n{ir_res.stderr}")
-        print(f"  [PASS] {ir_res.stdout.strip()}")
-
-    # 0c. 历史高频踩坑静态红线门禁（05 光照 + 04 盲距 + 碰撞体契约 + SSOT 加载 + 清单完整性）
+    # 0c. 高频踩坑静态红线门禁
     violations = lint_repo_redlines(ROOT)
     if violations:
         raise SystemExit("[FAIL] 仓库红线静态门禁未通过:\n  - " + "\n  - ".join(violations))
-    print("  [PASS] Repo Redline Lint (05 lighting T/THREE, 04 raycast, collider schema, SSOT loader, manifest)")
-    # 0c2. 8 区 zone.meta.json propPacks 100% 覆盖 layout.js 中 HKProps.build* 调用门禁
+    print("  [PASS] Repo Redline Lint (lighting, raycast, collider schema, SSOT loader, manifest)")
+
+    # 0c2. zone.meta.json propPacks 100% 覆盖 layout.js 中 HKProps.build* 调用门禁
     amp_script = ROOT / "tools" / "audit_map_props.py"
-    if amp_script.exists():
-        r_amp = subprocess.run([sys.executable, str(amp_script), "--check-packs"], cwd=str(ROOT), capture_output=True, text=True)
-        if r_amp.returncode != 0:
-            raise SystemExit(f"[FAIL] audit_map_props --check-packs 未通过:\n{r_amp.stdout}\n{r_amp.stderr}")
-        amp_lines = [ln.strip() for ln in r_amp.stdout.splitlines() if ln.strip()]
-        print(f"  [PASS] {amp_lines[-1] if amp_lines else 'audit_map_props --check-packs OK'}")
+    if not amp_script.exists():
+        raise SystemExit("[FAIL] 缺少门禁脚本 tools/audit_map_props.py")
+    r_amp = subprocess.run([sys.executable, str(amp_script), "--check-packs"], cwd=str(ROOT), capture_output=True, text=True)
+    if r_amp.returncode != 0:
+        raise SystemExit(f"[FAIL] audit_map_props --check-packs 未通过:\n{r_amp.stdout}\n{r_amp.stderr}")
+    amp_lines = [ln.strip() for ln in r_amp.stdout.splitlines() if ln.strip()]
+    print(f"  [PASS] {amp_lines[-1] if amp_lines else 'audit_map_props --check-packs OK'}")
+
     # L-SUB1 / L-SUB2: Forbid stripping child colliders or replacing cafeTable with coarse OBB
     sub_lint_errs = []
     for jsf in sorted((ROOT / "core" / "props").rglob("*.js")):
@@ -266,38 +282,9 @@ def main():
         raise SystemExit("[FAIL] Sub-Asset Reuse Lint (L-SUB1/L-SUB2) FAILED:\n  " + "\n  ".join(sub_lint_errs))
     print("  [PASS] Sub-Asset Reuse Lint (0 collider-stripping, 0 coarse cafeTable overrides)")
 
-    # Gate 0e: Sub-Asset Fidelity Behavior Gate (tools/test_subasset_fidelity.js)
-    sf_script = ROOT / "tools" / "test_subasset_fidelity.js"
-    if _has_pk and sf_script.exists():
-        sf_res = subprocess.run(["node", str(sf_script)], cwd=str(ROOT), capture_output=True, text=True)
-        if sf_res.returncode != 0:
-            raise SystemExit(f"[FAIL] Sub-Asset Fidelity Gate FAILED:\n{sf_res.stdout}\n{sf_res.stderr}")
-        print(f"  [PASS] {sf_res.stdout.strip()}")
-
-
-    # 0d. 历史高频踩坑行为回归门禁（tools/test_repo_invariants.js，仅旧物理内核存在时执行）
-    inv_test = ROOT / "tools" / "test_repo_invariants.js"
-    if _has_pk and inv_test.exists():
-        r_inv = subprocess.run(["node", str(inv_test)], capture_output=True, text=True)
-        if r_inv.returncode != 0:
-            raise SystemExit(f"[FAIL] 仓库行为不变量门禁未通过:\n{r_inv.stdout}\n{r_inv.stderr}")
-        print(f"  {r_inv.stdout.strip()}")
-
-    # 0d2. 1 区全场景真源几何不变式永久门禁（Prop↔建筑穿透 / 电线走廊净空 / 多点支撑贴地 / 藤蔓生根）
-    z01_inv = ROOT / "tools" / "audit_zone01_invariants.js"
-    if z01_inv.exists():
-        r_z01 = subprocess.run(["node", str(z01_inv)], cwd=str(ROOT), capture_output=True, text=True)
-        if r_z01.returncode != 0:
-            raise SystemExit(f"[FAIL] 1 区全场景几何不变式门禁未通过:\n{r_z01.stdout}\n{r_z01.stderr}")
-        print("  [PASS] Zone 01 Full-Scene Geometric Invariants (0 arch-prop hits, wire clearance >= 3cm, support gap/dY <= 1.5cm, 0 floating vine roots)")
-
-    # 0f. Packs 07-12 全量变体 × 3 做旧档与贴地/通行/联动回归门禁（tools/test_packs07_12.js，仅旧物理内核存在时执行）
-    p712_test = ROOT / "tools" / "test_packs07_12.js"
-    if _has_pk and p712_test.exists():
-        r_p712 = subprocess.run(["node", str(p712_test)], cwd=str(ROOT), capture_output=True, text=True)
-        if r_p712.returncode != 0:
-            raise SystemExit(f"[FAIL] Packs 07-12 回归门禁未通过:\n{r_p712.stdout}\n{r_p712.stderr}")
-        print(f"  [PASS] {r_p712.stdout.strip()}")
+    # 0d. 高频踩坑行为与空间净空门禁
+    run_node_gate("tools/audit_zone01_invariants.js", "Zone 01 Full-Scene Geometric Invariants")
+    run_node_gate("tools/test_zone_spatial_clearance.js", "Zone Spatial Clearance & Collider Gate")
 
     # 0g. AGENTS.md 规则表完整性与路径有效性门禁
     agents_errs = lint_agents_md(ROOT)
@@ -305,22 +292,38 @@ def main():
         raise SystemExit("[FAIL] AGENTS.md 规则表门禁未通过:\n  - " + "\n  - ".join(agents_errs))
     print("  [PASS] AGENTS.md Rule Table Lint (0 orphans, 0 duplicate IDs, 100% valid paths)")
 
-    # 0e. @correct 物理与碰撞防呆回归门禁（tools/test_correct_invariants.js，仅旧物理内核存在时执行）
-    cor_test = ROOT / "tools" / "test_correct_invariants.js"
-    if _has_pk and cor_test.exists():
-        r_cor = subprocess.run(["node", str(cor_test)], capture_output=True, text=True)
-        if r_cor.returncode != 0:
-            raise SystemExit(f"[FAIL] @correct 物理与碰撞防呆回归门禁未通过:\n{r_cor.stdout}\n{r_cor.stderr}")
-        summary_line = [ln.strip() for ln in r_cor.stdout.splitlines() if "Summary:" in ln][-1] if "Summary:" in r_cor.stdout else "0 failures"
-        print(f"  [PASS] @correct Invariant Suite ({summary_line})")
+    # 1. SSOT sync checks (world.manifest.json <=> runtime_manifest.py + prop manifest counts)
+    manifest = json.loads((ROOT / "world.manifest.json").read_text(encoding="utf-8"))
+    pm = load_prop_manifest()
+    expected_core_modules = get_world_core_modules(pm)
+    if manifest.get("coreModules") != expected_core_modules:
+        raise SystemExit(
+            "[FAIL] world.manifest.json coreModules 与 tools/runtime_manifest.py 不一致；"
+            "请运行 python tools/merge.py 同步 (SSOT)"
+        )
+    packs = pm.get("packs", [])
+    actual_packs = len(packs)
+    actual_fams = sum(len(p.get("items") or []) for p in packs)
+    actual_vars = sum(sum(len(it.get("variants") or []) or 1 for it in (p.get("items") or [])) for p in packs)
+    lib_name = str(pm.get("libraryName") or "")
+    if not (str(actual_packs) in lib_name and str(actual_fams) in lib_name and str(actual_vars) in lib_name):
+        raise SystemExit(
+            f"[FAIL] core/props/manifest.json libraryName 与实际数量不符（{actual_packs}/{actual_fams}/{actual_vars}）: {lib_name}"
+        )
+    print(f"  [PASS] SSOT manifests synced (coreModules={len(expected_core_modules)}, props={actual_packs}/{actual_fams}/{actual_vars})")
 
-    # 0f. 区块空间净空、坡表蓝框穿天与曲线倒木碰撞对齐门禁（tools/test_zone_spatial_clearance.js）
-    sc_test = ROOT / "tools" / "test_zone_spatial_clearance.js"
-    if sc_test.exists():
-        r_sc = subprocess.run(["node", str(sc_test)], capture_output=True, text=True)
-        if r_sc.returncode != 0:
-            raise SystemExit(f"[ERROR] Zone spatial clearance gate failed!\n{r_sc.stdout}\n{r_sc.stderr}")
-        print("  [PASS] Zone spatial clearance, subsurface staticBoxes & curved-log collider gate OK")
+    # 2. Required active gates (missing or failure => FAIL)
+    for rel, label in REQUIRED_NODE_GATES:
+        if rel.endswith("test_foundation_batch2.js") and args.skip_dist_check:
+            print(f"  [SKIP] {label} (--skip-dist-check)")
+            continue
+        run_node_gate(rel, label)
+
+    # 3. dist freshness gate
+    if args.skip_dist_check:
+        print("  [SKIP] dist/*.html freshness check (--skip-dist-check)")
+    else:
+        check_dist_freshness()
 
     manifest = json.loads((ROOT / "world.manifest.json").read_text(encoding="utf-8"))
     metas = load_all_zone_metas()
@@ -372,17 +375,16 @@ def main():
         if m["num"] > 7:
             top_leaks = re.findall(r"^(?:const|let|var|function|class)\s+([A-Za-z_$][A-Za-z0-9_$]*)", code, re.M)
             assert not top_leaks, f"[FAIL] 扩展区 {zid} 存在顶层全局变量泄漏（请包裹在 IIFE 内）: {top_leaks}"
-            # 遵循 docs/specs/05_SPECIAL_LIGHTING_SPEC.md：禁止 RectAreaLight 与假光锥（ConeGeometry + AdditiveBlending），允许受控物理 PointLight/SpotLight
             if re.search(r"new\s+T\.RectAreaLight\b", code):
                 raise AssertionError(f"[FAIL] 扩展区 {zid} 违反 05_SPECIAL_LIGHTING_SPEC.md：禁止使用 RectAreaLight！")
             if "ConeGeometry" in code and "AdditiveBlending" in code:
                 print(f"  [WARN/LIGHTING] 扩展区 {zid} 同时包含 ConeGeometry 与 AdditiveBlending，请确认未构成假光锥（05_SPECIAL_LIGHTING_SPEC.md）")
 
-        print(f"  [ZONE OK] #{m['num']} {zid:30s} | nodes={am['stats'].get('namedNodes', 0):2d} | spawns={len(m['wildlifeSpawns'])} | lines={len(code.splitlines())}")
+        print(f"  [ZONE OK] #{m['num']} {zid:30s} | spawns={len(m['wildlifeSpawns'])} | lines={len(code.splitlines())}")
 
-    # 2. 全量区块自动试拆分语法回归（避免假绿灯）
+    # 4. 全量区块自动试拆分语法回归（避免假绿灯）
     if not args.skip_split_matrix:
-        print("=== Running full split syntax regression (all zones + --refs) ===")
+        print("=== Running full split syntax regression (all zones + dynamic --refs) ===")
         with tempfile.TemporaryDirectory() as td:
             tdir = Path(td)
             for m in metas:
@@ -390,20 +392,28 @@ def main():
                 export_split_html(m["id"], [], out_p)
                 check_html_js(out_p, quiet_ok=True)
                 check_preview_slots(out_p)
-            # 典型跨区 --refs 组合回归
-            if "07_east_school" in meta_map and "03_viaduct_rail" in meta_map:
-                out_ref = tdir / "preview_07_with_03.html"
-                export_split_html("07_east_school", ["03_viaduct_rail"], out_ref)
+            # Dynamic cross-zone --refs regression: derive from zone.meta.json seams (first 2 zones with a valid neighbor)
+            ref_pairs = []
+            for m in metas:
+                if m.get("templateOnly"):
+                    continue
+                for seam in (m.get("seams") or {}).values():
+                    nb = seam.get("neighbor")
+                    if nb and nb in meta_map and nb != m["id"]:
+                        ref_pairs.append((m["id"], nb))
+                        break
+                if len(ref_pairs) >= 2:
+                    break
+            for idx, (tz, rz) in enumerate(ref_pairs, 1):
+                out_ref = tdir / f"preview_{tz}_with_{rz}_{idx}.html"
+                export_split_html(tz, [rz], out_ref)
                 check_html_js(out_ref, quiet_ok=True)
                 check_preview_slots(out_ref)
-            if "02_east_shops" in meta_map and "01_core_street" in meta_map:
-                out_ref2 = tdir / "preview_02_with_01.html"
-                export_split_html("02_east_shops", ["01_core_street"], out_ref2)
-                check_html_js(out_ref2, quiet_ok=True)
-                check_preview_slots(out_ref2)
-        print("  [PASS] All single-zone & cross-ref split exports syntax & SHA-256 OK")
+            print(f"  [PASS] All single-zone & {len(ref_pairs)} dynamic cross-ref split exports syntax & SHA-256 OK")
+    else:
+        print("  [SKIP] split syntax matrix (--skip-split-matrix)")
 
-    # 3. 检查 dist/ 目录中所有现有产物
+    # 5. 检查 dist/ 目录中所有现有产物
     dist_dir = ROOT / "dist"
     if dist_dir.exists():
         print("=== Checking dist/*.html ===")
@@ -415,15 +425,6 @@ def main():
             elif html.name.startswith("prop_studio_"):
                 sha_info = _check_studio_sha256(html.read_text(encoding="utf-8"), html.name)
                 print(f"  [STUDIO SHA OK] {html.name} ({sha_info})")
-
-    # [Class 98] 静态 AST 红线门禁 + 201 变体双入口契约守卫（仅旧物理内核存在时执行）
-    redline_script = ROOT / "tools" / "audit_host_redlines.js"
-    if _has_pk and redline_script.exists():
-        print("=== Running Class 98: Host/Zone AST Redline & 201-Variant Contract Gate ===")
-        r_rl = subprocess.run(["node", str(redline_script)], cwd=str(ROOT), capture_output=True, text=True)
-        if r_rl.returncode != 0:
-            raise SystemExit(f"[FAIL] Class 98 Redline Gate FAILED:\n{r_rl.stdout}\n{r_rl.stderr}")
-        print("  " + r_rl.stdout.strip())
 
     if args.dual_host_diff:
         diff_script = ROOT / "tools" / "test_dual_host_diff.py"

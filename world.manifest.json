@@ -7,16 +7,21 @@
     "受控物理灯光统一遵循 docs/specs/05_SPECIAL_LIGHTING_SPEC.md：T0–T2 通电灯具允许受控 PointLight/SpotLight（decay>=1.5，严禁假光锥与 RectAreaLight）；T3 废土态（weathering>=0.80）默认断电熄灯，夜晚以银蓝月光与生物荧光为主",
     "主街道统一标高 streetY = 0.055，微缩剖面基底统一 baseY = -4.75，ひかり川水面 waterY = -2.15",
     "所有区块代码必须包裹在独立 IIFE 内，严禁在顶层声明裸 const/let/var/function 污染全局作用域",
-    "物理碰撞与移动统一接入 core/hk_physics_kernel.js（1/120s 固定步长 + Collide-and-Slide KCC + Swept CCD + 各向异性摩擦）；新增静止/可交互建筑与道具必须通过 HikarizakaZoneAPI.registerStaticBoxes(...) 注册，室内屋檐下调用 registerSnowShelter(...) 并对室内材质设 noSnow: true",
-    "公共资产库（core/props/ · 12包/60族/184变体）通过 tools/props_studio.py 双向导出与门禁合入；每个区块独立维护自己的 assets/ 与 assets.manifest.json，外部网页端严禁修改内核与参考邻区"
+    "物理碰撞与移动统一经 core/zones/zone_assembly.js 与 HKProps 资产自声明的多图元精确碰撞体（胶囊 / 圆柱 / 球体 / 可踩踏 OBB）驱动，严禁分区手写重复矩形 staticBoxes",
+    "公共资产库（core/props/ · 12包/74族/226变体）通过 tools/props_studio.py 双向导出与门禁合入；每个区块独立维护自己的 assets/ 与 assets.manifest.json，外部网页端严禁修改内核与参考邻区"
   ],
   "coreModules": [
     "core/engine/shell_head.html",
     "core/engine/three_bundle.js",
     "core/engine/engine_core.js",
+    "core/engine/lighting_profiles.js",
+    "core/engine/quality_director.js",
+    "core/engine/resource_pool.js",
     "core/engine/scene_helpers.js",
+    "core/engine/time_lighting_kernel.js",
     "core/engine/env_director.js",
     "core/engine/uniform_bus.js",
+    "core/engine/lighting_fx.js",
     "core/engine/audio_engine.js",
     "core/engine/prop_lifecycle.js",
     "core/engine/batch_static.js",
@@ -26,9 +31,10 @@
     "core/zones/zone_assembly.js",
     "core/props/shared_props.js",
     "core/engine/water_bridge.js",
+    "core/wildlife/wildlife_base.js",
+    "core/wildlife/world_adapter.js",
     "core/props/prop_static_polish.js",
-    "core/overview/render_loop.js",
-    "core/wildlife/wildlife_engine.js"
+    "core/overview/render_loop.js"
   ],
   "optionalSpecs": {
     "water_spec": "core/engine/optional/water_spec.js",
@@ -1177,8 +1183,8 @@
   "propLibrary": {
     "manifest": "core/props/manifest.json",
     "packs": 12,
-    "families": 66,
-    "variants": 201,
+    "families": 74,
+    "variants": 226,
     "runtimePre": [
       "core/engine/water_bridge.js"
     ],

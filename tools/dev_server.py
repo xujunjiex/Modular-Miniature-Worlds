@@ -39,7 +39,7 @@ from runtime_manifest import (
     SHELL_HEAD_FILE,
     THREE_BUNDLE_FILE,
 )
-from split import PRE_SYS_IDS, export_split_html, load_all_zone_metas, load_prop_packs_manifest, scaffold_new_zone
+from split import export_split_html, load_all_zone_metas, load_prop_packs_manifest, scaffold_new_zone
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -196,7 +196,9 @@ def render_modular_index_html(zones_param: str = "") -> str:
             scripts.append(f'<script src="/{rf}"></script>')
 
     # Local dev modular edit mode (main world zone selector + single-zone asset highlighter/exporter)
-    scripts.append('<script src="/core/overview/modular_edit_mode.js"></script>')
+    # Path comes from runtime_manifest.py SSOT (DEV_EXTRA_OVERVIEW_FILES), never hardcoded here.
+    for rf in _rm_live.get_dev_extra_overview_files():
+        scripts.append(f'<script src="/{rf}"></script>')
 
     # unified overview render loop LAST (auto-starts)
     for rf in get_world_post_zone_files():

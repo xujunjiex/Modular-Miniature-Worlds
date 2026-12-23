@@ -573,6 +573,8 @@
       _WTEX_CACHE.delete(firstKey);
     }
     _WTEX_CACHE.set(texKey, tex);
+    tex.userData = tex.userData || {};
+    tex.userData.__hkSharedTexture = true;
     return buildWeatheredMat(tex);
   }
 
@@ -680,6 +682,7 @@
         });
         if (mat.userData.noSnow) pooled.userData.noSnow = true;
         pooled.userData.__hkWeatheredPooled = true;
+        pooled.userData.__hkSharedMat = true;
         if (_WEATHERED_POOL.size < 2048) _WEATHERED_POOL.set(pooledKey, pooled);
       }
       const geo = mesh.geometry;
@@ -830,6 +833,7 @@
         _EXTRA_MAT_CACHE.delete(first);
       }
       _EXTRA_MAT_CACHE.set(_extraKey, mat);
+      mat.userData.__hkSharedMat = true;
     }
     return mat;
   }
@@ -948,7 +952,30 @@
     } else if (root.userData.electronicInteract && !root.userData.electronic) {
       root.userData.electronic = root.userData.electronicInteract;
     }
-    return { root, parts, propSource, seed, weathering };
+    // 4) 可逆生命周期：dispose() 从父节点卸载、注销运行时/照明发射器并安全释放独占 GPU 资源
+    const _dispose = function () {
+      try {
+        if (root.parent && typeof root.parent.remove === 'function') root.parent.remove(root);
+      } catch (_e) {}
+      try {
+        if (window.HKRuntime && window.HKRuntime.lifecycle &&
+            typeof window.HKRuntime.lifecycle.unregisterProp === 'function') {
+          window.HKRuntime.lifecycle.unregisterProp(root);
+        }
+      } catch (_e) {}
+      try {
+        if (window.HKLightingFX && typeof window.HKLightingFX.disposeEmittersUnder === 'function') {
+          window.HKLightingFX.disposeEmittersUnder(root);
+        }
+      } catch (_e) {}
+      try {
+        const rp = window.HKResourcePool || (window.HKRuntime && window.HKRuntime.resources);
+        if (rp && typeof rp.disposeObjectTree === 'function') rp.disposeObjectTree(root);
+      } catch (_e) {}
+    };
+    if (!root.userData) root.userData = {};
+    root.userData.dispose = _dispose;
+    return { root, parts, propSource, seed, weathering, dispose: _dispose };
   }
 
   // ==================== HKProps v3.2 多图元 3D 碰撞协议（OBB / 胶囊 / 圆柱 / 球体 + 实件跟随 + 展厅 B 键精准预览） ====================
@@ -2703,6 +2730,8 @@
     const tex = new T.CanvasTexture(cv);
     tex.colorSpace = T.SRGBColorSpace;
     tex.needsUpdate = true;
+    tex.userData = tex.userData || {};
+    tex.userData.__hkSharedTexture = true;
     PRINT_CACHE.set(key, tex);
     return tex;
   }
@@ -2730,6 +2759,9 @@
       noSnow,
     });
     if (noSnow) mat.userData.noSnow = true;
+    mat.userData.__hkSharedMat = true;
+    tex.userData = tex.userData || {};
+    tex.userData.__hkSharedTexture = true;
     TEX_CACHE.set(matKey, { mat, tex });
     return mat;
   }

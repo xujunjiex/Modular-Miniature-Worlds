@@ -1,3 +1,169 @@
+// ---------------------------------------------------------------------------
+// HKBatchProxy — logical asset root / render batch separation.
+// Each merged static prop root keeps its original mesh list (hidden, geometries
+// retained) so edit mode or runtime relocation can detach it from the merged
+// batch without losing the zero-overhead draw-call batching for everything else.
+// ---------------------------------------------------------------------------
+(function initHKBatchProxy(global) {
+  'use strict';
+  const records = new Map(); // root Object3D -> record
+  const byId = new Map();    // proxy id -> record
+  const activeBatches = new Set();
+  let nextId = 1;
+
+  function _THREE() {
+    return global.THREE || (global.DioramaThree && global.DioramaThree.THREE) || null;
+  }
+
+  function _rebuildBatchExcluding(batch, excludeRoot) {
+    if (!batch || !batch.geometry) return;
+    const meta = batch.userData && batch.userData.__hkBatchProxy;
+    if (!meta || meta.dead) return;
+    const oldRanges = Array.isArray(meta.ranges) ? meta.ranges : [];
+    const keep = oldRanges.filter((r) => r && r.root !== excludeRoot);
+    if (keep.length === oldRanges.length) return;
+    const geo = batch.geometry;
+    if (!keep.length) {
+      if (batch.parent) batch.parent.remove(batch);
+      try { geo.dispose(); } catch (_e) {}
+      activeBatches.delete(batch);
+      meta.dead = true;
+      meta.ranges = [];
+      return;
+    }
+    const T = _THREE();
+    if (!T) return;
+    let totalV = 0;
+    let totalI = 0;
+    for (let i = 0; i < keep.length; i++) {
+      totalV += keep[i].vCount;
+      if (geo.index) totalI += keep[i].iCount;
+    }
+    const newGeo = new T.BufferGeometry();
+    const attrNames = Object.keys(geo.attributes);
+    for (let a = 0; a < attrNames.length; a++) {
+      const attr = geo.attributes[attrNames[a]];
+      if (!attr || !attr.array) continue;
+      const size = attr.itemSize;
+      const Ctor = attr.array.constructor;
+      const arr = new Ctor(totalV * size);
+      let dst = 0;
+      for (let i = 0; i < keep.length; i++) {
+        const r = keep[i];
+        const src = r.vStart * size;
+        arr.set(attr.array.subarray(src, src + r.vCount * size), dst);
+        dst += r.vCount * size;
+      }
+      newGeo.setAttribute(attrNames[a], new T.BufferAttribute(arr, size, !!attr.normalized));
+    }
+    const newRanges = [];
+    if (geo.index) {
+      const oldIdx = geo.index.array;
+      const IndexCtor = totalV > 65535 ? Uint32Array : Uint16Array;
+      const newIdx = new IndexCtor(totalI);
+      let vDst = 0;
+      let iDst = 0;
+      for (let i = 0; i < keep.length; i++) {
+        const r = keep[i];
+        for (let j = 0; j < r.iCount; j++) {
+          newIdx[iDst + j] = oldIdx[r.iStart + j] - r.vStart + vDst;
+        }
+        newRanges.push({ vStart: vDst, vCount: r.vCount, iStart: iDst, iCount: r.iCount, root: r.root });
+        vDst += r.vCount;
+        iDst += r.iCount;
+      }
+      newGeo.setIndex(new T.BufferAttribute(newIdx, 1));
+    } else {
+      let vDst = 0;
+      for (let i = 0; i < keep.length; i++) {
+        const r = keep[i];
+        newRanges.push({ vStart: vDst, vCount: r.vCount, iStart: 0, iCount: 0, root: r.root });
+        vDst += r.vCount;
+      }
+    }
+    batch.geometry = newGeo;
+    try { geo.dispose(); } catch (_e) {}
+    meta.ranges = newRanges;
+  }
+
+  function registerProp(root, meshes, batch) {
+    if (!root || !batch) return null;
+    if (!root.userData) root.userData = {};
+    let rec = records.get(root);
+    if (!rec) {
+      rec = {
+        id: nextId++,
+        root,
+        propSource: root.userData.propSource || '',
+        meshes: [],
+        batches: new Set(),
+        detached: false,
+        bounds: null,
+      };
+      const T = _THREE();
+      if (T && T.Box3) {
+        try {
+          const b = new T.Box3().setFromObject(root);
+          if (isFinite(b.min.x) && isFinite(b.max.x)) {
+            rec.bounds = { min: [b.min.x, b.min.y, b.min.z], max: [b.max.x, b.max.y, b.max.z] };
+          }
+        } catch (_e) {}
+      }
+      records.set(root, rec);
+      byId.set(rec.id, rec);
+      root.userData.__hkBatchProxyId = rec.id;
+    }
+    if (Array.isArray(meshes)) {
+      for (let i = 0; i < meshes.length; i++) {
+        const m = meshes[i];
+        if (m && rec.meshes.indexOf(m) < 0) rec.meshes.push(m);
+      }
+    }
+    rec.batches.add(batch);
+    activeBatches.add(batch);
+    return rec.id;
+  }
+
+  function getStats() {
+    let detached = 0;
+    records.forEach((r) => { if (r.detached) detached++; });
+    return {
+      trackedProps: records.size,
+      detachedProps: detached,
+      batchCount: activeBatches.size,
+    };
+  }
+
+  function detachProp(rootOrId) {
+    let rec = null;
+    if (typeof rootOrId === 'number') rec = byId.get(rootOrId) || null;
+    else if (rootOrId && rootOrId.userData && rootOrId.userData.__hkBatchProxyId != null) {
+      rec = byId.get(rootOrId.userData.__hkBatchProxyId) || records.get(rootOrId) || null;
+    } else if (rootOrId) {
+      rec = records.get(rootOrId) || null;
+    }
+    if (!rec) return false;
+    if (rec.detached) return true;
+    rec.detached = true;
+    for (let i = 0; i < rec.meshes.length; i++) {
+      const m = rec.meshes[i];
+      if (m) m.visible = true;
+    }
+    const batches = Array.from(rec.batches);
+    rec.batches.clear();
+    for (let i = 0; i < batches.length; i++) {
+      _rebuildBatchExcluding(batches[i], rec.root);
+    }
+    return true;
+  }
+
+  const api = { getStats, detachProp };
+  global.HKBatchProxy = api;
+  global.HKRuntime = global.HKRuntime || {};
+  global.HKRuntime.batchProxy = api;
+  global.__HKBatchProxyInternal = { registerProp };
+})(typeof window !== 'undefined' ? window : globalThis);
+
 // Bake static meshes (including static non-interactive HKProps) into zero-clone indexed
 // merged TypedArrays by material to keep boot fast (<150ms) and orbiting 60fps on the full model.
 // Safe construction-time sibling merge for a single prop root:
@@ -479,6 +645,28 @@ function batchStatic(roots) {
     return '';
   }
 
+  function _findAssetRoot(obj) {
+    let cur = obj;
+    let start = null;
+    let ps = '';
+    while (cur) {
+      if (cur.userData && cur.userData.propSource) {
+        start = cur;
+        ps = cur.userData.propSource;
+        break;
+      }
+      cur = cur.parent;
+    }
+    if (!start) return null;
+    let top = start;
+    cur = start.parent;
+    while (cur && cur.userData && cur.userData.propSource === ps) {
+      top = cur;
+      cur = cur.parent;
+    }
+    return top;
+  }
+
   function collect(object, inHeroDetail) {
     if (!object || object.visible === false) return;
     if (object.name === 'wildlife_v3_root' || object.name === '共享水、阳光和微风' || object.name === '静态场景几何') return;
@@ -538,9 +726,18 @@ function batchStatic(roots) {
 
   const _tBatch0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
   let _mergedMeshesIn = 0, _mergedBatchesOut = 0;
-  world.updateMatrixWorld(true);
+  const _worldRef = (typeof world !== 'undefined' && world) ? world : (roots[0] && roots[0].isObject3D ? roots[0] : null);
+  if (_worldRef) _worldRef.updateMatrixWorld(true);
   for (let i = 0; i < roots.length; i++) collect(roots[i]);
-  const baked = group(world, 0, 0, 0, '静态场景几何');
+  const _bakedParent = (typeof world !== 'undefined' && world) ? world : (roots[0] && roots[0].isObject3D ? roots[0] : null);
+  let baked;
+  if (typeof group === 'function' && _bakedParent) {
+    baked = group(_bakedParent, 0, 0, 0, '静态场景几何');
+  } else {
+    baked = new T.Group();
+    baked.name = '静态场景几何';
+    if (_bakedParent && typeof _bakedParent.add === 'function') _bakedParent.add(baked);
+  }
   const _nMat = new T.Matrix3();
 
   function _mergeBucket(items, targetParent, useLocalMatrix) {
@@ -571,11 +768,14 @@ function batchStatic(roots) {
 
     let vOff = 0;
     let iOff = 0;
+    const itemRanges = [];
     for (let i = 0; i < items.length; i++) {
       const obj = items[i];
       const g = obj.geometry;
       const posAttr = g.attributes.position;
       const vc = posAttr.count;
+      const rangeVStart = vOff;
+      const rangeIStart = iOff;
       const mat4 = useLocalMatrix ? obj.matrix : obj.matrixWorld;
       const m = mat4.elements;
       const m0 = m[0], m1 = m[1], m2 = m[2];
@@ -699,6 +899,13 @@ function batchStatic(roots) {
         for (let j = 0; j < ic; j++) outIdx[iOff + j] = ia[j] + vOff;
         iOff += ic;
       }
+      itemRanges.push({
+        item: obj,
+        vStart: rangeVStart,
+        vCount: vc,
+        iStart: rangeIStart,
+        iCount: isIdx ? g.index.count : 0,
+      });
       vOff += vc;
     }
 
@@ -716,9 +923,17 @@ function batchStatic(roots) {
       batchMat = toon(0xffffff, { paint: o.paint, wind: o.wind, vertices: true, side: o.side, noSnow: o.noSnow });
     }
     const batch = isMesh
-      ? mesh(merged, batchMat, targetParent, first.castShadow, first.receiveShadow)
+      ? (typeof mesh === 'function'
+        ? mesh(merged, batchMat, targetParent, first.castShadow, first.receiveShadow)
+        : (() => {
+            const mm = new T.Mesh(merged, batchMat);
+            mm.castShadow = first.castShadow;
+            mm.receiveShadow = first.receiveShadow;
+            if (targetParent && typeof targetParent.add === 'function') targetParent.add(mm);
+            return mm;
+          })())
       : new T.LineSegments(merged, batchMat);
-    if (first.isLineSegments) targetParent.add(batch);
+    if (first.isLineSegments && !isMesh) targetParent.add(batch);
     if (first.customDepthMaterial) batch.customDepthMaterial = first.customDepthMaterial;
     const _ps = _resolvePropSource(first);
     if (_ps) batch.userData.propSource = _ps;
@@ -727,8 +942,46 @@ function batchStatic(roots) {
     if (useLocalMatrix && first.userData && first.userData.interactTag) batch.userData.interactTag = first.userData.interactTag;
     batch.name = (useLocalMatrix ? 'local_batch_' : '') + (batchMat.name || (first.parent ? first.parent.name : 'batched'));
 
+    let keepSet = null;
+    if (!useLocalMatrix) {
+      const proxyRanges = [];
+      const proxyGroups = new Map();
+      for (let i = 0; i < itemRanges.length; i++) {
+        const r = itemRanges[i];
+        const root = _findAssetRoot(r.item);
+        if (root) {
+          if (!proxyGroups.has(root)) proxyGroups.set(root, []);
+          proxyGroups.get(root).push(r.item);
+        }
+        proxyRanges.push({
+          vStart: r.vStart,
+          vCount: r.vCount,
+          iStart: r.iStart,
+          iCount: r.iCount,
+          root: root || null,
+        });
+      }
+      if (proxyGroups.size) {
+        batch.userData = batch.userData || {};
+        batch.userData.__hkBatchProxy = { ranges: proxyRanges };
+        keepSet = new Set();
+        const internal = (typeof window !== 'undefined' && window.__HKBatchProxyInternal) || null;
+        proxyGroups.forEach((meshList, root) => {
+          for (let i = 0; i < meshList.length; i++) keepSet.add(meshList[i]);
+          if (internal && typeof internal.registerProp === 'function') {
+            internal.registerProp(root, meshList, batch);
+          }
+        });
+      }
+    }
+
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
+      if (keepSet && keepSet.has(item)) {
+        // Logical asset root stays in place (hidden) with geometry retained so detachProp() can restore it.
+        item.visible = false;
+        continue;
+      }
       if (!useLocalMatrix && item.children.length) {
         for (const child of [...item.children]) targetParent.attach(child);
       }

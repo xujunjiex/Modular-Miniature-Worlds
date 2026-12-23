@@ -1881,6 +1881,30 @@
     renderer.render(scene, cam);
   }
 
+  function disposeEmittersUnder(root) {
+    if (!root) return 0;
+    const belongs = (obj) => {
+      let cur = obj;
+      while (cur) {
+        if (cur === root) return true;
+        cur = cur.parent;
+      }
+      return false;
+    };
+    let removed = 0;
+    for (let i = _emitters.length - 1; i >= 0; i--) {
+      const rec = _emitters[i];
+      if (!rec) continue;
+      if (belongs(rec.parent) || belongs(rec.light) || belongs(rec.targetObj)) {
+        _emitters.splice(i, 1);
+        try { if (rec.light && rec.light.parent) rec.light.parent.remove(rec.light); } catch (_e) {}
+        try { if (rec.targetObj && rec.targetObj.parent) rec.targetObj.parent.remove(rec.targetObj); } catch (_e) {}
+        removed++;
+      }
+    }
+    return removed;
+  }
+
   function tick(dt, elapsed, _ev) {
     const t = Number.isFinite(elapsed) ? elapsed : 0;
     const env = _getEnvState();
@@ -1895,6 +1919,7 @@
     EMITTER_PROFILES,
     DEFAULT_TIME_WINDOWS,
     registerEmitter,
+    disposeEmittersUnder,
     addVolumetricZone,
     addCanopyShafts,
     addApertureRays,

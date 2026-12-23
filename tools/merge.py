@@ -13,22 +13,31 @@ merge.py — 光坂町模块化世界合并与双模式交回引擎 (v2.1)
 """
 import argparse
 import datetime
+import io
 import json
 import re
 import subprocess
 import tempfile
+import uuid
+from contextlib import redirect_stdout
 from pathlib import Path
 from runtime_manifest import (
     get_core_pre_zone_files,
     get_prop_bundle_files,
     get_optional_spec_files,
     get_wildlife_bundle_files,
+    get_world_core_modules,
     get_world_post_zone_files,
     load_prop_manifest,
     load_wildlife_manifest,
 )
 
-from split import PRE_SYS_IDS, compute_readonly_sha256, load_all_zone_metas
+from split import (
+    compute_readonly_sha256,
+    export_split_html,
+    load_all_zone_metas,
+    load_prop_packs_manifest,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -38,40 +47,114 @@ def extract_between(text: str, start_tag: str, end_tag: str):
     return m.group(1) if m else None
 
 
+def _strip_js_comment_wrappers(s: str) -> str:
+    s = s.strip()
+    # Strip one or more leading/trailing line or block comments around the payload.
+    while s.startswith("//"):
+        nl = s.find("\n")
+        s = "" if nl < 0 else s[nl + 1:].lstrip()
+    s = re.sub(r"^/\*.*?\*/", "", s, flags=re.S).strip()
+    s = re.sub(r"/\*.*?\*/$", "", s, flags=re.S).strip()
+    return s
+
+
+def _strip_trailing_commas(s: str) -> str:
+    """Remove trailing commas before } or ] outside JSON string literals (no JS evaluation)."""
+    out = []
+    in_str = False
+    esc = False
+    i = 0
+    n = len(s)
+    while i < n:
+        ch = s[i]
+        if in_str:
+            out.append(ch)
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            i += 1
+            continue
+        if ch == '"':
+            in_str = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == ",":
+            j = i + 1
+            while j < n and s[j] in " \t\r\n":
+                j += 1
+            if j < n and s[j] in "}]":
+                i += 1
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def parse_json_or_js_literal(raw: str, label: str):
-    """优先按严格 JSON 解析；若网页 AI 误写了单引号/未引键/尾逗号/注释的 JS 对象，降级用 Node 安全解析。"""
+    """严格 JSON 解析：仅剥离 <script> / window.XXX = ...; 外壳与安全尾逗号，严禁任何 JS 表达式/函数求值。"""
     s = raw.strip()
     # 如果包在 <script type="application/json"> 内，先剥离标签
     m_script = re.search(r"<script[^>]*>(.*?)</script>", s, re.S)
     if m_script:
         s = m_script.group(1).strip()
-    # 如果仍是 JS 赋值形式 (window.XXX = {...};)，提取等号右侧
-    m_assign = re.search(r"=\s*([\{\[].*[\}\]])\s*;?\s*$", s, re.S)
+    s = _strip_js_comment_wrappers(s)
+    # 如果仍是 JS 赋值形式 (window.XXX = {...}; / var XXX = {...};)，提取等号右侧
+    m_assign = re.match(
+        r"^(?:window|globalThis|self)\.[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*(.*?);?\s*$",
+        s,
+        re.S,
+    )
+    if not m_assign:
+        m_assign = re.match(
+            r"^(?:const|let|var)\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=\s*(.*?);?\s*$",
+            s,
+            re.S,
+        )
     if m_assign:
         s = m_assign.group(1).strip()
+    if s.endswith(";"):
+        s = s[:-1].strip()
 
     try:
         return json.loads(s)
     except json.JSONDecodeError:
         pass
-
-    # 降级：用 Node vm.runInNewContext 安全求值纯字面量（零宿主权限）
-    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as tf:
-        tf.write(s)
-        tpath = Path(tf.name)
     try:
-        node_code = (
-            "const fs = require('fs'), vm = require('vm');"
-            "const src = fs.readFileSync(process.argv[1], 'utf8');"
-            "const val = vm.runInNewContext('(' + src + ')', Object.create(null), { timeout: 500 });"
-            "process.stdout.write(JSON.stringify(val));"
+        return json.loads(_strip_trailing_commas(s))
+    except json.JSONDecodeError as e:
+        raise SystemExit(
+            f"[ERROR] 无法解析 {label}：仅接受严格 JSON（可剥离 <script> / window.XXX = ...; 外壳与尾逗号），"
+            f"已拒绝任何 JS 表达式/函数求值：{e}"
         )
-        r = subprocess.run(["node", "-e", node_code, str(tpath)], capture_output=True, text=True)
-        if r.returncode != 0:
-            raise SystemExit(f"[ERROR] 无法解析 {label}（既非合法 JSON 也非合法 JS 对象字面量）：\n{r.stderr}")
-        return json.loads(r.stdout)
+
+
+def compute_expected_readonly_sha256(zone_id: str, ref_ids=None) -> str:
+    """从当前仓库真源即时生成只读模板并计算期望 SHA-256，绝不盲信外部 HTML 注释中的期望值。"""
+    refs = [str(r) for r in (ref_ids or []) if r]
+    # Write a transient template file directly in the repo root (no new temp directory)
+    # so sandboxed hosts with restricted temp/subdir ACLs still work; removed in finally.
+    out_path = ROOT / f".hk_readonly_{uuid.uuid4().hex}.html"
+    try:
+        with redirect_stdout(io.StringIO()):
+            export_split_html(zone_id, refs, out_path)
+        template_html = out_path.read_text(encoding="utf-8")
     finally:
-        tpath.unlink(missing_ok=True)
+        try:
+            out_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+    return compute_readonly_sha256(template_html, zone_id)
+
+
+def extract_ref_zone_ids(html_text: str) -> list:
+    m = re.search(r'"refZoneIds"\s*:\s*\[([^\]]*)\]', html_text)
+    if not m:
+        return []
+    return re.findall(r'"([^"]+)"', m.group(1))
 
 
 def check_js_syntax(code: str, label: str):
@@ -114,6 +197,19 @@ def sync_world_manifest() -> dict:
             "wildlifeConfig": m.get("wildlifeConfig"),
         })
     manifest["zones"] = synced
+    # Keep coreModules/propLibrary counts 100% synced with runtime_manifest + prop manifest (SSOT).
+    manifest["coreModules"] = get_world_core_modules(load_prop_manifest())
+    pm = load_prop_manifest()
+    packs = pm.get("packs", [])
+    fams = sum(len(p.get("items") or []) for p in packs)
+    variants = sum(
+        sum(len(it.get("variants") or []) or 1 for it in (p.get("items") or []))
+        for p in packs
+    )
+    pl = manifest.setdefault("propLibrary", {})
+    pl["packs"] = len(packs)
+    pl["families"] = fams
+    pl["variants"] = variants
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return manifest
 
@@ -124,28 +220,39 @@ def ingest_content(text: str, source_name: str, verify_readonly: bool, allow_cor
         raise SystemExit(f"[ERROR] 未在 {source_name} 中找到 SLOT:TARGET_ZONE_START:<zone_id> 标记")
     zone_id = m_id.group(1)
 
-    # 1. 完整 HTML 模式下先校验只读内核/邻区 SHA-256 指纹
+    # 1. 完整 HTML 模式下校验只读内核/邻区 SHA-256 指纹（同时对照仓库实时真源，不盲信 HTML 注释）
     if verify_readonly:
         m_hash = re.search(r"<!-- HIKARI_READONLY_SHA256: ([0-9a-f]{64}) -->", text)
-        if m_hash:
-            expected = m_hash.group(1)
-            actual = compute_readonly_sha256(text, zone_id)
-            if actual != expected:
-                msg = (
-                    f"[SECURITY/REDLINE] 检测到只读内核或参考邻区被篡改！\n"
-                    f"  文件: {source_name}\n"
-                    f"  期望指纹: {expected}\n"
-                    f"  实际指纹: {actual}\n"
-                    f"  外部 AI 严禁修改三大 SLOT 之外的任何代码；请将内核改动需求迁移至 SLOT:SPEC_PROPOSALS。\n"
-                    f"  （若确属你本人有意修改且确认风险，可附加 --allow-core-diff 强制导入三大 SLOT）"
-                )
-                if not allow_core_diff:
-                    raise SystemExit(msg)
-                print("[WARN] " + msg)
-            else:
-                print(f"[VERIFY] 只读内核与参考邻区 SHA-256 校验通过 ({expected[:12]}...)")
+        expected_comment = m_hash.group(1) if m_hash else None
+        actual = compute_readonly_sha256(text, zone_id)
+        ref_ids = extract_ref_zone_ids(text)
+        repo_expected = compute_expected_readonly_sha256(zone_id, ref_ids)
+        mismatch = None
+        if expected_comment and actual != expected_comment:
+            mismatch = (
+                f"  文件注释期望指纹: {expected_comment}\n"
+                f"  实际指纹: {actual}\n"
+            )
+        elif actual != repo_expected:
+            mismatch = (
+                f"  仓库真源实时期望指纹: {repo_expected}\n"
+                f"  实际指纹: {actual}\n"
+                f"  （文件注释指纹: {expected_comment or '缺失'}）\n"
+            )
+        if mismatch:
+            msg = (
+                f"[SECURITY/REDLINE] 检测到只读内核或参考邻区被篡改（或导出包已过期）！\n"
+                f"  文件: {source_name}\n{mismatch}"
+                f"  外部 AI 严禁修改三大 SLOT 之外的任何代码；请将内核改动需求迁移至 SLOT:SPEC_PROPOSALS。\n"
+                f"  （若确属你本人有意修改且确认风险，可附加 --allow-core-diff 强制导入三大 SLOT）"
+            )
+            if not allow_core_diff:
+                raise SystemExit(msg)
+            print("[WARN] " + msg)
         else:
-            print("[WARN] 未检测到 HIKARI_READONLY_SHA256 指纹（旧版导出包），跳过只读防篡改校验。")
+            print(f"[VERIFY] 只读内核与参考邻区 SHA-256 校验通过 (repo={repo_expected[:12]}... actual={actual[:12]}...)")
+        if not expected_comment:
+            print("[WARN] 未检测到 HIKARI_READONLY_SHA256 指纹注释（旧版导出包），已按仓库实时真源指纹核验。")
 
     # 2. 提取目标区块代码并先行语法校验
     start_tag = f"// === [SLOT:TARGET_ZONE_START:{zone_id}] ==="

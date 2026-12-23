@@ -1,6 +1,6 @@
 {
   "schemaVersion": "3.1",
-  "libraryName": "光坂町公共可复用资产库（HKProps v3.1 · 12 独立包 / 68 族 / 208 变体）",
+  "libraryName": "光坂町公共可复用资产库（HKProps v3.2 · 12 独立包 / 74 族 / 226 变体）",
   "updatedAt": "2026-12-20",
   "specRefs": [
     "docs/specs/00_GLOBAL_SPEC.md",
@@ -11,10 +11,10 @@
     "docs/specs/05_SPECIAL_LIGHTING_SPEC.md"
   ],
   "designRules": [
-    "1. 12 包 / 66 族 / 201 变体全部遵循 00~05 六份正交 SSOT 规范（无重复、无遗漏）。",
-    "2. 公共资产库与主世界共享同一份纯函数物理内核 core/hk_physics_kernel.js（1/120s 固定步长 + Collide-and-Slide KCC + Swept CCD + 切平面正交基各向异性摩擦张量）。",
+    "1. 12 包 / 74 族 / 226 变体全部遵循 00~05 六份正交 SSOT 规范（无重复、无遗漏）。",
+    "2. 公共资产库与主世界共享同一份纯静态微缩总览运行时内核（tools/runtime_manifest.py 为脚本加载顺序唯一真源：统一 toon() 做旧材质缓存、低/中/高三档质量与光照配置、共享资源池 HKResourcePool 与合批代理 HKBatchProxy），严禁另起炉灶复制第二套渲染/物理实现。",
     "3. 受控灯光遵循 05_SPECIAL_LIGHTING_SPEC.md：T0~T2 通电灯具允许受控物理点/聚光灯（decay>=1.5，严禁假光锥与 RectAreaLight），T3 废土态（weathering>=0.80）默认断电熄灯。",
-    "4. 所有公共资产默认按真实尺度建模、局部底座严丝合缝贴地（ground/mounted/hanging/ceiling 规范对齐），支持独立 seed 与 weathering (0..1) 演进。"
+    "4. 所有公共资产默认按真实尺度建模、局部底座严丝合缝贴地（ground/mounted/hanging/ceiling 规范对齐），支持独立 seed 与 weathering (0..1) 演进，并通过 finalizeProp(...).dispose() 完成可逆生命周期回收。"
   ],
   "packs": [
     {

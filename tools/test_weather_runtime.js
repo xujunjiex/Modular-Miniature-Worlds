@@ -7,9 +7,10 @@
  *   1. 零未捕获异常（直接抓捕内部 API 错调如 TimeSystem.getHour() 等运行时崩溃）
  *   2. 降雨（rain / sunshower / storm）：rainLines 可见、不透明度达标、drawRange > 0、雨丝真实下落且落于场景 Box3 内
  *   3. 降雪（snow）：snowPoints 可见、不透明度达标、雪花真实下落
- *   4. 强风（windy）：落叶可见且真实水平飘动
- *   5. 晴天（clear）：雨雪粒子归零隐藏
- *   6. 三档雨天视觉区分：sunshower / rain / storm 的雾密度、雨丝不透明度、光照系数严格分层
+ *   4. 雪后初霁（snowAfter）：无雨雪粒子、积雪深度趋近 1.0、微风与较清透雾效
+ *   5. 强风（windy）：落叶可见且真实水平飘动
+ *   6. 晴天（clear）：雨雪粒子归零隐藏
+ *   7. 三档雨天视觉区分：sunshower / rain / storm 的雾密度、雨丝不透明度、光照系数严格分层
  */
 'use strict';
 
@@ -130,6 +131,8 @@ function checkWeatherRuntime() {
         snowVisible: snowPoints.visible,
         snowOpacity: snowPoints.material.opacity,
         snowMoved,
+        snowDepth: State.snowDepth,
+        windStrength: State.windStrength,
         leafVisible: leafMeshes.some(m => m.visible),
         leafMoved,
         fogDensity: scene.fog.density,
@@ -143,6 +146,7 @@ function checkWeatherRuntime() {
     const rRain = runMode('rain', 40);
     const rStorm = runMode('storm', 40);
     const rSnow = runMode('snow', 40);
+    const rSnowAfter = runMode('snowAfter', 80);
     const rWindy = runMode('windy', 40);
     const rClear = runMode('clear', 60);
 
@@ -161,6 +165,12 @@ function checkWeatherRuntime() {
     if (rSnow) {
       assert(rSnow.snowVisible && rSnow.snowOpacity > 0.25, 'snow: snowPoints must be visible with opacity > 0.25 (got vis=' + rSnow.snowVisible + ', op=' + rSnow.snowOpacity + ')');
       assert(rSnow.snowMoved > 0, 'snow: snow vertices must move across ticks');
+    }
+    if (rSnowAfter) {
+      assert(rSnowAfter.snowDepth > 0.65, 'snowAfter: snow cover depth must build toward 1.0 (got ' + rSnowAfter.snowDepth.toFixed(3) + ')');
+      assert(!rSnowAfter.snowVisible && !rSnowAfter.rainVisible, 'snowAfter: no falling snow/rain particles (got snowVis=' + rSnowAfter.snowVisible + ', rainVis=' + rSnowAfter.rainVisible + ')');
+      assert(rSnowAfter.windStrength < 0.35 && rSnowAfter.windStrength > 0.05, 'snowAfter: calm post-snow breeze windStrength expected (got ' + rSnowAfter.windStrength.toFixed(3) + ')');
+      assert(rSnowAfter.fogDensity < rSnow.fogDensity, 'snowAfter fogDensity must be lighter than active snowfall (' + rSnowAfter.fogDensity.toFixed(5) + ' vs ' + rSnow.fogDensity.toFixed(5) + ')');
     }
     if (rWindy) {
       assert(rWindy.leafVisible && rWindy.leafMoved, 'windy: leaf meshes must be visible and moving');
@@ -186,7 +196,7 @@ function checkWeatherRuntime() {
     const uwd = window.HKWeatherUniforms && window.HKWeatherUniforms.uWindDir && window.HKWeatherUniforms.uWindDir.value;
     assert(uwd && Math.abs(uwd.x - State.windDir.x) < 0.01 && Math.abs(uwd.y - State.windDir.y) < 0.01, 'uWindDir uniform must stay synced to WorldState.windDir');
 
-    return { failures, summary: { rRain, rStorm, rSnow, rWindy, rClear, angDelta } };
+    return { failures, summary: { rRain, rStorm, rSnow, rSnowAfter, rWindy, rClear, angDelta } };
   })()`, sb, { filename: 'weather_test_runner.js' });
 
   // 8. Static/structural checks for foliage desync traveling wave & cat anti-spin watchdog & wasteland car auto-off
@@ -339,7 +349,7 @@ function runWeatherRuntimeGate() {
     for (const f of result.failures) console.error('  - ' + f);
     process.exit(1);
   }
-  console.log('[PASS] WeatherSystem Runtime Gate: 5/5 modes + dynamic wind + foliage desync + car auto-off + cat anti-spin OK (0 errors)');
+  console.log('[PASS] WeatherSystem Runtime Gate: 6/6 modes (rain/storm/snow/snowAfter/windy/clear) + dynamic wind + foliage desync + car auto-off + cat anti-spin OK (0 errors)');
 }
 
 if (require.main === module) {

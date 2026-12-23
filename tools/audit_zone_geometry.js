@@ -14,18 +14,29 @@ const path = require('path');
 const acorn = require('acorn');
 
 const ROOT = path.resolve(__dirname, '..');
-const zoneAssembly = require(path.join(ROOT, 'core/runtime/zone_assembly.js'));
+const zoneAssembly = require(path.join(ROOT, 'core/zones/zone_assembly.js'));
 
-const ZONES = [
-  '01_core_street',
-  '02_east_shops',
-  '03_viaduct_rail',
-  '04_south_park_subway',
-  '05_west_shrine',
-  '06_north_river_east_wetland',
-  '07_east_school',
-  '08_south_canal',
-];
+function loadZoneIdsFromMeta() {
+  const zonesDir = path.join(ROOT, 'zones');
+  const list = [];
+  if (!fs.existsSync(zonesDir)) return [];
+  for (const entry of fs.readdirSync(zonesDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const metaPath = path.join(zonesDir, entry.name, 'zone.meta.json');
+    if (!fs.existsSync(metaPath)) continue;
+    try {
+      const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+      if (meta && meta.templateOnly) continue;
+      list.push({ id: (meta && meta.id) || entry.name, num: Number(meta && meta.num) || 999 });
+    } catch (_e) {
+      list.push({ id: entry.name, num: 999 });
+    }
+  }
+  list.sort((a, b) => (a.num - b.num) || String(a.id).localeCompare(String(b.id)));
+  return list.map((z) => z.id);
+}
+
+const ZONES = loadZoneIdsFromMeta();
 
 const LEGACY_FOLIAGE_CALLEES = new Set([
   'foliageBuffer', 'tuft', 'fern', 'moss', 'addCohesiveCanopy',
