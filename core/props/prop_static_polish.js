@@ -667,7 +667,7 @@
       detailG.add(beaconGlobe);
 
       // Wide-angle shadow-casting SpotLight (routed to persistent Studio SpotPool): lights cabinet roof & surrounding ground while metal roof physically blocks interior bleed!
-      const beaconLight = new T.SpotLight(0xff3422, isLit ? 1.55 : (tier === 2 ? 0.35 : 0), 3.4, Math.PI * 0.46, 0.90, 2.0);
+      const beaconLight = HKProps.createManagedSpotLight(0xff3422, isLit ? 1.55 : (tier === 2 ? 0.35 : 0), 3.4, Math.PI * 0.46, 0.90, 2.0);
       beaconLight.position.set(0, 1.66, 0.02);
       const beaconTgt = new T.Object3D();
       beaconTgt.position.set(0, 0.0, 0.02);
@@ -1224,7 +1224,7 @@ function _enhanceBicycleStatic(r, opts) {
   }
 
   function _attachPooledSpot(root, pos, tgt, colorHex, maxI, tier, getEnabledFn) {
-    const sl = new T.SpotLight(colorHex, 0, 3.6, Math.PI * 0.42, 0.90, 1.5);
+    const sl = HKProps.createManagedSpotLight(colorHex, 0, 3.6, Math.PI * 0.42, 0.90, 1.5);
     sl.position.set(pos[0], pos[1], pos[2]);
     sl.castShadow = true;
     const tObj = new T.Object3D();

@@ -3244,17 +3244,18 @@ vAllowSnow = aSway.z;
         `{
   float bioAlive = vBio.w;
   if (bioAlive > 0.01) {
-    float bioPulse = 0.76 + 0.24 * sin(uWindTime * 1.45 + vBio.y);
+    float bioPulse = 0.80 + 0.20 * sin(uWindTime * 1.45 + vBio.y);
     float wetBoost = 1.0 + uWetness * 0.24;
-    float envBoost = mix(0.22, 1.32, uNightMix);
+    float envBoost = mix(0.32, 2.35, uNightMix);
     float spotN = fract(sin(dot(floor(vWorldPos * 36.0), vec3(127.1, 311.7, 74.7))) * 43758.5453);
-    float capFreckle = step(0.84, spotN) * (1.0 - vBio.z) * 0.42 * vBio.x;
+    float capFreckle = step(0.84, spotN) * (1.0 - vBio.z) * 0.46 * vBio.x;
     float snowMask = 1.0 - hkSnAmt * 0.82;
-    float glowAmt = (vBio.x * 0.92 + capFreckle) * bioPulse * wetBoost * envBoost * bioAlive * snowMask;
-    vec3 gillGlow = vec3(0.26, 0.96, 0.84);
-    vec3 rimGlow  = vec3(0.42, 0.92, 0.88);
-    vec3 bioTint  = mix(rimGlow, gillGlow, smoothstep(0.35, 0.92, vBio.x));
-    outgoingLight += bioTint * glowAmt * mix(0.68, 0.90, smoothstep(0.60, 0.95, vBio.x));
+    float capFloor = 0.52 + vBio.x * 1.25 + capFreckle;
+    float glowAmt = capFloor * bioPulse * wetBoost * envBoost * bioAlive * snowMask;
+    vec3 gillGlow = vec3(0.28, 1.00, 0.88);
+    vec3 rimGlow  = vec3(0.42, 0.96, 0.94);
+    vec3 bioTint  = mix(rimGlow, gillGlow, smoothstep(0.30, 0.90, vBio.x));
+    outgoingLight += bioTint * glowAmt * mix(0.84, 1.18, smoothstep(0.50, 0.95, vBio.x));
   }
 }
 #include <opaque_fragment>`
@@ -3845,7 +3846,7 @@ void main() {
 
     const sporeAnchors = [];
     const placedCaps = [];
-    const aliveGlobal = isBio ? Math.max(0.14, 1.0 - Math.max(0, weathering - 0.45) * 1.48) : 0.0;
+    const aliveGlobal = isBio ? Math.max(0.55, 1.0 - Math.max(0, weathering - 0.50) * 0.85) : 0.0;
 
     // 3D 防穿模碰撞检测：同时检查 伞盖-伞盖 椭球相交、菌柄-伞盖穿插、以及 根部间距
     const hasCollision3D = (baseP, tipP, capCenter, capR, capH, stemR) => {
@@ -4239,20 +4240,95 @@ void main() {
       sporesG.add(sporeMesh);
     }
 
-    // 显式触发碰撞（v3.2 植被类规范）：粗粒度 trigger 触发体（穿过触发荧光孢子飘散/微光脉冲动画，不挡脚！）
+    // 柔和体积光晕精灵（兜底自发光：即便未分到 6 盏实光槽位，夜晚在洞穴/墙角仍通透发亮）
+    if (isBio && typeof document !== 'undefined') {
+      if (!window.__hkBioHaloTex) {
+        const hc = document.createElement('canvas'); hc.width = 128; hc.height = 128;
+        const hctx = hc.getContext('2d');
+        const hg = hctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+        hg.addColorStop(0.0, 'rgba(130, 255, 236, 0.85)');
+        hg.addColorStop(0.35, 'rgba(64, 238, 212, 0.36)');
+        hg.addColorStop(0.72, 'rgba(38, 190, 182, 0.10)');
+        hg.addColorStop(1.0, 'rgba(32, 160, 160, 0.0)');
+        hctx.fillStyle = hg; hctx.fillRect(0, 0, 128, 128);
+        const ht = new T.CanvasTexture(hc);
+        ht.colorSpace = T.SRGBColorSpace;
+        window.__hkBioHaloTex = ht;
+      }
+      const haloMat = new T.SpriteMaterial({
+        map: window.__hkBioHaloTex,
+        color: cSpore.clone().lerp(new T.Color(0x66ffe8), 0.55),
+        transparent: true,
+        opacity: 0.72 * aliveGlobal,
+        blending: T.AdditiveBlending,
+        depthWrite: false,
+      });
+      const haloSp = new T.Sprite(haloMat);
+      const haloSc = (variant === 'sporeLog' ? 1.18 : 1.02) * Math.max(0.90, Number(opts.scale) || 1.0);
+      const haloH = haloSc * 0.54;
+      haloSp.position.set(0, Math.max(0.26, haloH * 0.5 + 0.02), variant === 'shelfBracket' ? 0.14 : 0);
+      haloSp.scale.set(haloSc, haloH, 1);
+      sporesG.add(haloSp);
+      let bioPhase = (seed * 1.37) % TAU;
+      const prevBioUpd = root.userData.update;
+      root.userData.update = (dt) => {
+        if (prevBioUpd) prevBioUpd(dt);
+        bioPhase += Math.min(0.05, Math.max(0.001, dt || 0.016)) * 1.45;
+        const isStudio = !!(typeof window !== 'undefined' && window.__hkStudio);
+        const nK = (typeof globalNightK !== 'undefined' && globalNightK) ? Number(globalNightK.value) : 0;
+        const rtSnap = (typeof window !== 'undefined' && window.HKRuntime && window.HKRuntime.envDirector && typeof window.HKRuntime.envDirector.getSnapshot === 'function')
+          ? window.HKRuntime.envDirector.getSnapshot() : null;
+        const nMix = isStudio ? 0.88 : Math.max(nK || 0, rtSnap && Number(rtSnap.nightK) || 0);
+        const pulse = 0.86 + 0.14 * Math.sin(bioPhase);
+        haloMat.opacity = Math.min(1.0, (0.10 + 0.88 * nMix) * pulse * aliveGlobal);
+        if (sporesG.userData.__bounceMat) {
+          sporesG.userData.__bounceMat.opacity = Math.min(0.85, (0.04 + 0.62 * nMix) * pulse * aliveGlobal);
+        }
+      };
+    }
+
+    // 显式触发碰撞（v3.2 植被类规范）：粗粒度 trigger 触发体（仅包络实体菌菇，不含下方贴地光晕盘！）
     const mTrig = HKP.colliderFromNode(root, { id: 'mushroom_trigger', kind: 'trigger', pad: 0.04 });
     if (mTrig) delete mTrig.node;
     root.userData.colliders = mTrig ? [mTrig] : [HKP.colliderCylinder('mushroom_trigger', [0, 0, 0], [0, 0.24, 0], 0.28, { kind: 'trigger' })];
 
-    // Class T / Phase 3 架构闭环：mode==='bio' 统一接入 HKLightingFX.registerEmitter('bio_mushroom')
+    // 贴地柔光反光盘（在碰撞体计算之后挂载，不膨胀物理包络；不受 GPU 6 槽 PointLight 抽签影响，同屏任意数量菌菇 100% 一致照地）
+    if (isBio && typeof document !== 'undefined' && window.__hkBioHaloTex) {
+      const bounceMat = new T.MeshBasicMaterial({
+        map: window.__hkBioHaloTex,
+        color: cSpore.clone().lerp(new T.Color(0x48ffe8), 0.60),
+        transparent: true,
+        opacity: 0.52 * aliveGlobal,
+        blending: T.AdditiveBlending,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+        toneMapped: false,
+        side: T.DoubleSide,
+      });
+      const bounceR = (variant === 'sporeLog' ? 0.96 : 0.84) * Math.max(0.90, Number(opts.scale) || 1.0);
+      const bounceMesh = new T.Mesh(new T.CircleGeometry(bounceR, 20), bounceMat);
+      bounceMesh.rotation.x = -Math.PI * 0.5;
+      bounceMesh.position.set(0, 0.022, 0);
+      bounceMesh.renderOrder = 6;
+      bounceMesh.userData.noCollider = true;
+      bounceMesh.userData.ignoreBounds = true;
+      sporesG.add(bounceMesh);
+      sporesG.userData.__bounceMat = bounceMat;
+    }
+
+    // 资产库原生绑定真实 3D 荧光实光（配合 16 槽非阴影 PointLight 池 + Gate L2 零饥饿门禁，每簇菌菇都能真实照亮周围岩壁/地面/物体，且同屏 100% 一致不抽签）
     if (isBio && !opts.noLocalLight) {
       const sc = Number(opts.scale) || 1.0;
       const mLightOpts = {
-        pos: [0, 0.24, 0],
+        pos: [0, 0.38, 0],
         seed,
-        intensityScale: Math.min(1.45, Math.max(0.85, sc * 1.35)),
+        intensityScale: Math.min(1.25, Math.max(0.90, sc)),
         distance: opts.distance,
         maxIntensity: opts.maxIntensity,
+        decay: opts.decay,
+        priority: opts.priority != null ? opts.priority : 2,
         inwardDir: opts.inwardDir || null,
         spotAngle: opts.spotAngle,
         spotPenumbra: opts.spotPenumbra,
@@ -4906,9 +4982,11 @@ float hkCanopyNoise(vec3 p) {
     const upWorld = new T.Vector3(0, 1, 0);
     const nLobes = lobeCount || 6;
 
+    const minExt = opts.minExtent != null ? opts.minExtent : 0.34;
+    const maxExt = opts.maxExtent != null ? opts.maxExtent : 0.72;
     for (let lobe = 0; lobe < nLobes; lobe++) {
       const angle = (lobe / Math.max(1, nLobes - 1)) * TAU + phase;
-      const extent = lobe === nLobes - 1 ? 0.08 : (0.34 + rn() * 0.38);
+      const extent = lobe === nLobes - 1 ? Math.min(0.08, minExt) : (minExt + rn() * Math.max(0.02, maxExt - minExt));
       const coreX = cx + Math.cos(angle) * rx * extent;
       const coreY = cy + (rn() - 0.46) * ry * 0.40;
       const coreZ = cz + Math.sin(angle) * rz * extent;
@@ -5837,25 +5915,27 @@ float hkCanopyNoise(vec3 p) {
       const leafDensityMul = tier === 0 ? 1.0 : tier === 1 ? 0.90 : tier === 2 ? 0.64 : 0.34;
       const lobeScale = tier >= 3 ? 0.64 : tier === 2 ? 0.84 : 1.0;
 
-      // 轻盈疏朗的红枫小叶簇（严格挂在 L2/L3 细梢上，分散铺展而非堆成大圆球！）
+      // 轻盈疏朗的红枫小叶簇（严格收束 maxExtent <= 0.24 并锚定在可见粗枝 r>=15mm 上，杜绝离体悬空！）
       const emitMapleTuft = (pt, rx, rz, shade, bW, lCount, lpLobe) => {
         const ry = rx * (0.34 + rn() * 0.06);
-        _pushHeroCanopyCluster(coreAcc, leafAcc, pt.x, pt.y + ry * 0.12, pt.z, rx * 0.56 * lobeScale, ry * 0.56 * lobeScale, rz * 0.56 * lobeScale, shade, maplePal, {
+        _pushHeroCanopyCluster(coreAcc, leafAcc, pt.x, pt.y + ry * 0.01, pt.z, rx * 0.54 * lobeScale, ry * 0.54 * lobeScale, rz * 0.54 * lobeScale, shade, maplePal, {
           rn, species: 'maple', branchW: bW,
           lobeCount: lCount,
           leafPerLobe: Math.max(8, Math.round(lpLobe * leafDensityMul)),
-          leafSizeMin: 0.135, leafSizeMax: 0.225,
+          leafSizeMin: 0.135, leafSizeMax: 0.220,
           pickDropFn: pickLeafDropParams,
           isDryProb: tier >= 3 ? 0.74 : tier === 2 ? 0.28 : 0.05,
           stemAcc, sproutTwigs: 0,
+          minExtent: 0.06, maxExtent: 0.24,
         });
       };
 
       const baseRot = rn() * TAU;
+      // 株立ち红枫：三支主干在根颈 0..0.46m 处先聚拢合股为统一粗根座，出地面后再优雅分叉，彻底避免斜坡上三根独立细干插出草皮！
       const trunkConfigs = [
-        { ang: baseRot,            hMul: 1.00, lean: 0.54, sBend: 0.28, rMul: 1.00, branchN: 4, isDead: false },
-        { ang: baseRot + 2.12,     hMul: 0.78, lean: 0.76, sBend: -0.28, rMul: 0.80, branchN: 4, isDead: tier >= 3 },
-        { ang: baseRot + 4.22,     hMul: 0.60, lean: 0.92, sBend: 0.26, rMul: 0.68, branchN: 3, isDead: false },
+        { ang: baseRot,            hMul: 1.00, lean: 0.44, sBend: 0.18, rMul: 1.00, branchN: 4, isDead: false },
+        { ang: baseRot + 2.12,     hMul: 0.78, lean: 0.60, sBend: -0.18, rMul: 0.82, branchN: 4, isDead: tier >= 3 },
+        { ang: baseRot + 4.22,     hMul: 0.62, lean: 0.70, sBend: 0.16, rMul: 0.70, branchN: 3, isDead: false },
       ];
 
       for (let ti = 0; ti < trunkConfigs.length; ti++) {
@@ -5863,31 +5943,33 @@ float hkCanopyNoise(vec3 p) {
         const tH = H * tc.hMul;
         const ca = Math.cos(tc.ang), sa = Math.sin(tc.ang);
         const perpX = -sa, perpZ = ca;
+        const collarH = Math.min(0.46, tH * 0.20);
         const tCrv = new T.CatmullRomCurve3([
-          new T.Vector3(ca * 0.06, 0, sa * 0.06),
-          new T.Vector3(ca * tc.lean * 0.24 + perpX * tc.sBend, tH * 0.32, sa * tc.lean * 0.24 + perpZ * tc.sBend),
-          new T.Vector3(ca * tc.lean * 0.74 - perpX * tc.sBend * 0.65, tH * 0.68, sa * tc.lean * 0.74 - perpZ * tc.sBend * 0.65),
-          new T.Vector3(ca * tc.lean + perpX * tc.sBend * 0.25, tH, sa * tc.lean + perpZ * tc.sBend * 0.25),
+          new T.Vector3(ca * 0.025, -0.02, sa * 0.025),
+          new T.Vector3(ca * 0.055, collarH, sa * 0.055),
+          new T.Vector3(ca * tc.lean * 0.30 + perpX * tc.sBend * 0.65, tH * 0.44, sa * tc.lean * 0.30 + perpZ * tc.sBend * 0.65),
+          new T.Vector3(ca * tc.lean * 0.72 - perpX * tc.sBend * 0.45, tH * 0.74, sa * tc.lean * 0.72 - perpZ * tc.sBend * 0.45),
+          new T.Vector3(ca * tc.lean + perpX * tc.sBend * 0.20, tH, sa * tc.lean + perpZ * tc.sBend * 0.20),
         ]);
-        const rTFn = u => rBase * tc.rMul * (0.28 * Math.pow(1 - u, 2.5) + 0.80 * (1 - u * 0.66)) + 0.011;
+        const rTFn = u => rBase * tc.rMul * (0.34 * Math.pow(1 - u, 2.4) + 0.80 * (1 - u * 0.66)) + 0.011;
         const tSwayFn = u => u * u * 0.09;
-        _pushTaperedTube(stemAcc, tCrv, 14, 8, rTFn, tSwayFn, 2.2, true);
+        _pushTaperedTube(stemAcc, tCrv, 16, 8, rTFn, tSwayFn, 2.2, true);
         recordCurveColliders(tCrv, rTFn, 4, 'trunk');
 
         for (let r = 0; r < 2; r++) {
           const ra = tc.ang + (r === 0 ? -0.55 : 0.55);
-          const rLen = 0.30 + rn() * 0.14;
+          const rLen = 0.28 + rn() * 0.12;
           const rCrv = new T.CatmullRomCurve3([
-            new T.Vector3(ca * 0.08, 0.14, sa * 0.08),
-            new T.Vector3(Math.cos(ra) * rLen * 0.55, 0.05, Math.sin(ra) * rLen * 0.55),
-            new T.Vector3(Math.cos(ra) * rLen, 0.01, Math.sin(ra) * rLen),
+            new T.Vector3(ca * 0.05, 0.16, sa * 0.05),
+            new T.Vector3(Math.cos(ra) * rLen * 0.55, 0.04, Math.sin(ra) * rLen * 0.55),
+            new T.Vector3(Math.cos(ra) * rLen, -0.04, Math.sin(ra) * rLen),
           ]);
-          _pushTaperedTube(stemAcc, rCrv, 6, 5, u => rBase * tc.rMul * 0.46 * (1 - u * 0.72), () => 0, 1.5, true);
+          _pushTaperedTube(stemAcc, rCrv, 6, 5, u => rBase * tc.rMul * 0.48 * (1 - u * 0.72), () => 0, 1.5, true);
         }
 
         if (tc.isDead) {
           _pushDeadSnagBranchTree(stemAcc, leafAcc, tCrv, rTFn, tSwayFn, maplePal, {
-            rn, species: 'maple', pickDropFn: pickLeafDropParams, keepWitheredTuft: true
+            rn, species: 'maple', pickDropFn: pickLeafDropParams, keepWitheredTuft: false
           });
           continue;
         }
@@ -5907,61 +5989,47 @@ float hkCanopyNoise(vec3 p) {
           const bp3 = new T.Vector3(lp0.x + bca * bLen, lp0.y + bRise * 0.92, lp0.z + bsa * bLen);
           const bCrv = new T.CatmullRomCurve3([lp0, bp1, bp2, bp3]);
           const bSwayFn = u => tSwayFn(lu) + u * 0.22;
-          const rBFn = u => rTFn(lu) * 0.66 * (1 - u * 0.68) + 0.008;
-          _pushTaperedTube(stemAcc, bCrv, 9, 5, rBFn, bSwayFn, 2.0, true);
+          const rBFn = u => Math.max(0.018, rTFn(lu) * 0.70 * (1 - u * 0.52) + 0.010);
+          _pushTaperedTube(stemAcc, bCrv, 9, 6, rBFn, bSwayFn, 2.0, true);
           recordCurveColliders(bCrv, rBFn, 2, 'bough');
 
-          // L2: 每根 L1 主枝分出 2 根优美二次侧枝，L2 再各分出 2 根纤细 L3 红枫梢！
+          // L2: 每根 L1 主枝分出 2 根清晰可见的粗实二次侧枝（r >= 15mm, 5 边），叶簇全部实锚在可见枝干上，彻底根除亚像素断枝悬空！
           for (let sb = 0; sb < 2; sb++) {
-            const su = sb === 0 ? 0.44 : 0.76;
+            const su = sb === 0 ? 0.46 : 0.76;
             const subP0 = bCrv.getPoint(su);
-            const subAng = bAng + (sb === 0 ? -0.62 : 0.58) + (rn() - 0.5) * 0.24;
-            const subLen = bLen * (sb === 0 ? 0.56 : 0.46);
+            const subAng = bAng + (sb === 0 ? -0.58 : 0.54) + (rn() - 0.5) * 0.22;
+            const subLen = bLen * (sb === 0 ? 0.48 : 0.40);
             const subCrv = new T.CatmullRomCurve3([
               subP0,
               subP0.clone().add(new T.Vector3(Math.cos(subAng) * subLen * 0.52, subLen * 0.34, Math.sin(subAng) * subLen * 0.52)),
               subP0.clone().add(new T.Vector3(Math.cos(subAng) * subLen, subLen * 0.38, Math.sin(subAng) * subLen)),
             ]);
             const subSway = u => bSwayFn(su) + u * 0.14;
-            const rSFn = u => Math.max(0.004, rBFn(su) * 0.62 * (1 - u * 0.65));
-            _pushTaperedTube(stemAcc, subCrv, 6, 4, rSFn, subSway, 1.4, true);
+            const rSFn = u => Math.max(0.015, rBFn(su) * 0.72 * (1 - u * 0.42));
+            _pushTaperedTube(stemAcc, subCrv, 6, 5, rSFn, subSway, 1.4, true);
             recordCurveColliders(subCrv, rSFn, 1, 'branch');
 
-            // L3 纤细末梢叉枝
-            for (let tb = 0; tb < 2; tb++) {
-              const tu = tb === 0 ? 0.55 : 0.92;
-              const tp0 = subCrv.getPoint(tu);
-              const tAng = subAng + (tb === 0 ? -0.52 : 0.52) + (rn() - 0.5) * 0.25;
-              const tLen = 0.24 + rn() * 0.14;
-              const tCrv = new T.CatmullRomCurve3([
-                tp0,
-                tp0.clone().add(new T.Vector3(Math.cos(tAng) * tLen * 0.55, 0.08 + rn() * 0.06, Math.sin(tAng) * tLen * 0.55)),
-                tp0.clone().add(new T.Vector3(Math.cos(tAng) * tLen, 0.10 + rn() * 0.06, Math.sin(tAng) * tLen)),
-              ]);
-              _pushTaperedTube(stemAcc, tCrv, 4, 3, u => Math.max(0.0025, rSFn(tu) * 0.55 * (1 - u * 0.6)), u => subSway(tu) + u * 0.10, 1.0, true);
-              if (tier < 3 || (lv + sb + tb) % 2 === 0) {
-                emitMapleTuft(tCrv.getPoint(0.95), 0.34 + rn() * 0.08, 0.30 + rn() * 0.08, lv >= tc.branchN - 1 ? 4 : 3, subSway(tu) + 0.08, 2, 18);
-              }
+            if (tier < 3 || (lv + sb) % 2 === 0) {
+              emitMapleTuft(subCrv.getPoint(0.60), 0.36 + rn() * 0.06, 0.32 + rn() * 0.06, lv >= tc.branchN - 1 ? 4 : 3, subSway(0.60), 3, 20);
             }
-
-            emitMapleTuft(subCrv.getPoint(0.95), 0.42 + rn() * 0.08, 0.38 + rn() * 0.08, 3, subSway(0.95), 3, 22);
+            emitMapleTuft(subCrv.getPoint(0.84), 0.42 + rn() * 0.07, 0.38 + rn() * 0.07, 3, subSway(0.84), 3, 24);
           }
 
-          emitMapleTuft(bCrv.getPoint(0.95), 0.46 + rn() * 0.08, 0.42 + rn() * 0.08, lv >= tc.branchN - 1 ? 4 : 3, bSwayFn(0.95), 3, 24);
+          emitMapleTuft(bCrv.getPoint(0.80), 0.46 + rn() * 0.07, 0.42 + rn() * 0.07, lv >= tc.branchN - 1 ? 4 : 3, bSwayFn(0.80), 3, 24);
         }
 
-        // 每根主干顶端的 Y 字双叉细枝顶冠（枝梢分明，绝不单棍顶球！）
+        // 每根主干顶端的 Y 字双叉粗实顶冠（r >= 16mm，枝梢分明，零断枝）
         const topP0 = tCrv.getPoint(0.94);
         for (let topB = 0; topB < 2; topB++) {
-          const tAng = tc.ang + (topB === 0 ? -0.65 : 0.65) + (rn() - 0.5) * 0.3;
-          const tLen = (ti === 0 ? 0.52 : 0.40) + rn() * 0.12;
+          const tAng = tc.ang + (topB === 0 ? -0.62 : 0.62) + (rn() - 0.5) * 0.26;
+          const tLen = (ti === 0 ? 0.44 : 0.34) + rn() * 0.08;
           const topCrv = new T.CatmullRomCurve3([
             topP0,
-            topP0.clone().add(new T.Vector3(Math.cos(tAng) * tLen * 0.52, tLen * 0.48, Math.sin(tAng) * tLen * 0.52)),
-            topP0.clone().add(new T.Vector3(Math.cos(tAng) * tLen, tLen * 0.56, Math.sin(tAng) * tLen)),
+            topP0.clone().add(new T.Vector3(Math.cos(tAng) * tLen * 0.52, tLen * 0.46, Math.sin(tAng) * tLen * 0.52)),
+            topP0.clone().add(new T.Vector3(Math.cos(tAng) * tLen, tLen * 0.52, Math.sin(tAng) * tLen)),
           ]);
-          _pushTaperedTube(stemAcc, topCrv, 6, 4, u => Math.max(0.004, rTFn(0.94) * 0.65 * (1 - u * 0.65)), u => tSwayFn(0.94) + u * 0.14, 1.4, true);
-          emitMapleTuft(topCrv.getPoint(0.95), (ti === 0 ? 0.52 : 0.42), (ti === 0 ? 0.48 : 0.38), ti === 0 ? 4 : 3, tSwayFn(0.98) + 0.12, 3, 26);
+          _pushTaperedTube(stemAcc, topCrv, 6, 5, u => Math.max(0.016, rTFn(0.94) * 0.72 * (1 - u * 0.40)), u => tSwayFn(0.94) + u * 0.14, 1.4, true);
+          emitMapleTuft(topCrv.getPoint(0.76), (ti === 0 ? 0.48 : 0.38), (ti === 0 ? 0.44 : 0.34), ti === 0 ? 4 : 3, tSwayFn(0.85) + 0.12, 3, 26);
         }
       }
 
@@ -5975,15 +6043,30 @@ float hkCanopyNoise(vec3 p) {
         roughness: 0.65, metalness: 0, rustWeight: 0, mossWeight: 0, stainWeight: 0.03, side: T.DoubleSide, seed: seed + idx * 19
       }));
       const mLeafGeo = createSpeciesLeafGeo('maple');
-      const mLeafN = tier === 0 ? 38 : tier === 1 ? 74 : tier === 2 ? 96 : 118;
+      const mLeafN = tier === 0 ? 28 : tier === 1 ? 48 : tier === 2 ? 64 : 80;
+      const sNorm = Array.isArray(opts.slopeNormal) && opts.slopeNormal.length >= 3
+        ? new T.Vector3(opts.slopeNormal[0], opts.slopeNormal[1], opts.slopeNormal[2]).normalize()
+        : null;
+      const hasSlope = sNorm && sNorm.y > 0.45 && (Math.abs(sNorm.x) > 0.05 || Math.abs(sNorm.z) > 0.05);
+      const maxLeafD = hasSlope ? 0.72 : 1.75;
       for (let l = 0; l < mLeafN; l++) {
         const a = rn() * TAU;
-        const d = 0.24 + Math.pow(rn(), 0.75) * 1.92;
+        const d = 0.20 + Math.pow(rn(), 0.80) * maxLeafD;
+        const lx = Math.cos(a) * d;
+        const lz = Math.sin(a) * d;
+        // 若位于山坡，沿坡面法线投影贴地，彻底杜绝下坡侧悬空红叶与浮影！
+        const slopeY = hasSlope ? (-(sNorm.x * lx + sNorm.z * lz) / sNorm.y) : 0;
         const lf = mesh(mLeafGeo, mLeafMats[l % mLeafMats.length], detailG, false, true);
-        const sc = 0.78 + rn() * 0.68;
+        const sc = 0.76 + rn() * 0.58;
         lf.scale.set(sc, sc, sc);
-        lf.position.set(Math.cos(a) * d, 0.008 + rn() * 0.008, Math.sin(a) * d);
-        lf.rotation.set((rn() - 0.5) * 0.09, rn() * TAU, (rn() - 0.5) * 0.09);
+        lf.position.set(lx, slopeY + 0.008 + rn() * 0.006, lz);
+        if (hasSlope) {
+          const pitchX = Math.atan2(sNorm.z, sNorm.y);
+          const rollZ = -Math.atan2(sNorm.x, sNorm.y);
+          lf.rotation.set(pitchX + (rn() - 0.5) * 0.06, rn() * TAU, rollZ + (rn() - 0.5) * 0.06);
+        } else {
+          lf.rotation.set((rn() - 0.5) * 0.09, rn() * TAU, (rn() - 0.5) * 0.09);
+        }
       }
       for (let f = 0; f < 24; f++) {
         const lf = mesh(mLeafGeo, mLeafMats[f % mLeafMats.length], detailG, false, false);
@@ -7366,6 +7449,7 @@ float hkCanopyNoise(vec3 p) {
     pts.renderOrder = 8;
     pts.frustumCulled = false;
     root.add(pts);
+    root.userData.hkGroundExempt = { reason: 'airborne_particles', note: '空中悬浮萤火虫粒子群' };
 
     // Phase 1 全局光效引擎接入：移除静止贴地质心 PointLight，改由 HKLightingFX.registerEmitter('bio_firefly')
     // 驱动领航萤火虫跟飞极微柔光 + 最小离地净空软化，彻底根治地面荧光绿死斑
@@ -7401,7 +7485,7 @@ float hkCanopyNoise(vec3 p) {
           leadSeed,
           driftAmp,
           floorY: estFloorY,
-          floorClearance: isCaveSpores ? 0.95 : 1.15,
+          floorClearance: isCaveSpores ? 0.85 : 0.58,
           seed,
           intensityScale: opts.intensityScale != null ? Number(opts.intensityScale) : 1.0,
           color: opts.lightColor != null ? opts.lightColor : (isCaveSpores ? 0x64f0da : undefined),

@@ -22,27 +22,53 @@
 
   const EMITTER_PROFILES = Object.freeze({
     bio_firefly: {
-      color: 0xd8ff72,
-      distance: 3.60,
-      decay: 1.35,
-      maxIntensity: 0.24,
-      priority: 1,
+      color: 0xe6ff7a,
+      distance: 3.20,
+      decay: 1.75,
+      maxIntensity: 1.15,
+      priority: 2,
       mode: 'lead_firefly',
       freq: 1.75,
-      minMul: 0.28,
-      drift: 0.30,
-      floorClearance: 1.05,
+      minMul: 0.45,
+      drift: 0.28,
+      floorClearance: 0.58,
       rainDim: 0.28,
     },
     bio_mushroom: {
-      color: 0x36f5e0,
-      distance: 4.20,
-      decay: 1.45,
-      maxIntensity: 1.75,
-      priority: 1,
+      color: 0x3ef5dc,
+      distance: 5.80,
+      decay: 1.65,
+      maxIntensity: 3.40,
+      priority: 2,
       mode: 'breathe',
       freq: 1.05,
-      minMul: 0.70,
+      minMul: 0.80,
+      drift: 0.0,
+      floorClearance: 0.32,
+      rainDim: 1.0,
+    },
+    cave_ambient_bio: {
+      color: 0x3ef5dc,
+      distance: 8.50,
+      decay: 1.55,
+      maxIntensity: 5.20,
+      priority: 3,
+      mode: 'breathe',
+      freq: 0.72,
+      minMul: 0.88,
+      drift: 0.0,
+      floorClearance: 0.35,
+      rainDim: 1.0,
+    },
+    bio_fish: {
+      color: 0x52fff0,
+      distance: 3.40,
+      decay: 1.60,
+      maxIntensity: 2.20,
+      priority: 1,
+      mode: 'breathe',
+      freq: 1.85,
+      minMul: 0.72,
       drift: 0.0,
       floorClearance: 0.0,
       rainDim: 1.0,
@@ -277,7 +303,7 @@
     let maxIntensity = Math.max(0, (o.maxIntensity != null ? Number(o.maxIntensity) : prof.maxIntensity) * scaleI);
 
     if (key === 'bio_firefly') {
-      maxIntensity = Math.min(maxIntensity, 0.28);
+      maxIntensity = Math.min(maxIntensity, 1.60);
     }
 
     const pos = Array.isArray(o.leadAnchor)

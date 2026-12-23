@@ -268,9 +268,22 @@
   }
 
   let _lastShadowSunPos = null;
+  let _lastShadowDir = null;
   let _cachedWorldBox = null;
   let _cachedWorldChildCount = -1;
   let _lastFrustumRadius = -1;
+
+  function _resolveViewFocus(cam, ctrl) {
+    if (!cam || !cam.isOrthographicCamera || !ctrl || !ctrl.target) return null;
+    const z = Math.max(0.1, Number(cam.zoom) || 1);
+    const halfW = Math.abs((cam.right || 12) - (cam.left || -12)) * 0.5 / z;
+    const halfH = Math.abs((cam.top || 9) - (cam.bottom || -9)) * 0.5 / z;
+    const viewRadius = Math.hypot(halfW, halfH) * 1.35 + 4.5;
+    return {
+      target: { x: ctrl.target.x, y: ctrl.target.y, z: ctrl.target.z },
+      viewRadius,
+    };
+  }
 
   function _resolveWorldBox(worldObj, T) {
     if (!worldObj || !T || !T.Box3) return null;
@@ -308,6 +321,7 @@
     const stormFlash = r.stormFlash !== undefined ? r.stormFlash : (global.WorldState ? global.WorldState.stormFlash : 0);
 
     const ev = kernel.evaluate(hour, wt, { weatherMode, stormFlash });
+    if (ev && ev.shadowDir) _lastShadowDir = ev.shadowDir;
 
     if (_sun) {
       _setColor(_sun.color, ev.sunColor);
@@ -320,6 +334,9 @@
 
       const autoUpdateShadow = !(_renderer && _renderer.shadowMap && _renderer.shadowMap.autoUpdate === false);
       const worldBox = _resolveWorldBox(_world, T);
+      const _cam = r.camera !== undefined ? r.camera : (typeof camera !== 'undefined' ? camera : null);
+      const _ctrl = r.controls !== undefined ? r.controls : (typeof controls !== 'undefined' ? controls : null);
+      const viewFocus = _resolveViewFocus(_cam, _ctrl);
       const thresh = kernel.SHADOW_MOVE_THRESHOLD || 0.14;
 
       // Class Q 架构不变量：autoUpdate=false 时严禁在未同步触发 shadowMap.needsUpdate 的帧修改 sun.position / 阴影矩阵
@@ -334,7 +351,7 @@
           worldBox.getSize(s);
           const rad = Math.hypot(s.x * 0.5, s.y * 0.5, s.z * 0.5);
           candR = Math.max(12.0, Math.min(56.0, rad * 1.12));
-          const dist = Math.max(38.0, candR * 1.85);
+          const dist = Math.max(48.0, candR * 1.85);
           const dl = Math.hypot(ev.shadowDir[0], ev.shadowDir[1], ev.shadowDir[2]) || 1;
           candX = c.x + (ev.shadowDir[0] / dl) * dist;
           candY = c.y + (ev.shadowDir[1] / dl) * dist;
@@ -349,7 +366,7 @@
       if (shouldFit) {
         let fitted = false;
         if (worldBox && typeof kernel.fitShadowFrustum === 'function') {
-          fitted = !!kernel.fitShadowFrustum(_sun, worldBox, ev.shadowDir);
+          fitted = !!kernel.fitShadowFrustum(_sun, worldBox, ev.shadowDir, undefined, viewFocus);
         }
         if (!fitted && _sun.position && typeof _sun.position.set === 'function') {
           _sun.position.set(ev.sunPos[0], ev.sunPos[1], ev.sunPos[2]);
@@ -528,6 +545,27 @@
     return ev;
   }
 
+  function syncShadowToCamera(refs) {
+    const kernel = HKRuntime.timeLightingKernel || global.HKTimeLightingKernel;
+    if (!kernel || typeof kernel.fitShadowFrustum !== 'function' || !_lastShadowDir) return false;
+    const r = refs || {};
+    const T = r.THREE || _getTHREE();
+    const _sun = r.sun !== undefined ? r.sun : (typeof sun !== 'undefined' ? sun : null);
+    const _world = r.world !== undefined ? r.world : (typeof world !== 'undefined' ? world : null);
+    const _cam = r.camera !== undefined ? r.camera : (typeof camera !== 'undefined' ? camera : null);
+    const _ctrl = r.controls !== undefined ? r.controls : (typeof controls !== 'undefined' ? controls : null);
+    const _renderer = r.renderer !== undefined ? r.renderer : (typeof renderer !== 'undefined' ? renderer : null);
+    if (!_sun || !_world) return false;
+    const worldBox = _resolveWorldBox(_world, T);
+    if (!worldBox) return false;
+    const viewFocus = _resolveViewFocus(_cam, _ctrl);
+    const ok = !!kernel.fitShadowFrustum(_sun, worldBox, _lastShadowDir, undefined, viewFocus);
+    if (ok && _renderer && _renderer.shadowMap) {
+      _renderer.shadowMap.needsUpdate = true;
+    }
+    return ok;
+  }
+
   function getState() {
     return _state;
   }
@@ -546,6 +584,7 @@
     applyMoonlightClamp,
     applyStudioPreset,
     applyTimeLighting,
+    syncShadowToCamera,
     publishFrame,
     getState,
     getPreset,
@@ -571,7 +610,7 @@
     : (global.THREE || (global.DioramaThree && global.DioramaThree.THREE));
   const HKRuntime = (global.HKRuntime = global.HKRuntime || {});
   const isStudio = !!(global.HIKARI_STAGE_CONFIG && global.HIKARI_STAGE_CONFIG.kind === 'studio');
-  const MAX_ACTIVE = 12;
+  const MAX_ACTIVE = 16;
   const ENTER_DIST_SQ = 18.0 * 18.0;
   const EXIT_DIST_SQ = 22.0 * 22.0;
   const TAU_SEC = 0.25;
@@ -594,7 +633,7 @@
   const _registered = new Set();
   const _recByLight = new WeakMap();
   const _poolByScene = new WeakMap();
-  const POOL_POINTS = 6;
+  const POOL_POINTS = 16;
   const POOL_SPOTS = 6;
   let _records = [];
   let _activeScene = null;
@@ -794,15 +833,48 @@
       if (rec.inBand && rec.targetIntensity > 0.001) candidates.push(i);
     }
 
-    candidates.sort((a, b) => {
-      const pa = (_records[a].light && _records[a].light.userData && Number(_records[a].light.userData.lightPriority)) || 0;
-      const pb = (_records[b].light && _records[b].light.userData && Number(_records[b].light.userData.lightPriority)) || 0;
-      if (pb !== pa) return pb - pa;
-      return _records[a].distSq - _records[b].distSq;
-    });
+    const focusUnderground = _focus.y < -0.5;
+    const scoreSort = (a, b) => {
+      const ra = _records[a], rb = _records[b];
+      const basePa = (ra.light && ra.light.userData && Number(ra.light.userData.lightPriority)) || 0;
+      const basePb = (rb.light && rb.light.userData && Number(rb.light.userData.lightPriority)) || 0;
+      if (basePb !== basePa) return basePb - basePa;
+      return ra.distSq - rb.distSq;
+    };
+    // Dual-pool guaranteed budget within MAX_ACTIVE (6):
+    // Surface lights (y >= -0.5) and underground cave/subway lights (y < -0.5) never starve each other,
+    // even in isometric overview where OrbitControls target.y stays >= 0 while the cutaway is visible.
+    const surfaceCands = [];
+    const underCands = [];
+    for (let k = 0; k < candidates.length; k++) {
+      const idx = candidates[k];
+      const r = _records[idx];
+      if (r.pos && r.pos.y < -0.5) underCands.push(idx);
+      else surfaceCands.push(idx);
+    }
+    surfaceCands.sort(scoreSort);
+    underCands.sort(scoreSort);
+
     const remainSlots = Math.max(0, MAX_ACTIVE - pinnedCount);
     const chosen = new Set();
-    for (let k = 0; k < Math.min(remainSlots, candidates.length); k++) chosen.add(candidates[k]);
+    if (surfaceCands.length === 0) {
+      for (let k = 0; k < Math.min(remainSlots, underCands.length); k++) chosen.add(underCands[k]);
+    } else if (underCands.length === 0) {
+      for (let k = 0; k < Math.min(remainSlots, surfaceCands.length); k++) chosen.add(surfaceCands[k]);
+    } else {
+      const targetUnder = focusUnderground ? Math.min(10, remainSlots) : Math.min(8, remainSlots);
+      const takeUnder = Math.min(targetUnder, underCands.length);
+      const takeSurf = Math.min(remainSlots - takeUnder, surfaceCands.length);
+      for (let k = 0; k < takeUnder; k++) chosen.add(underCands[k]);
+      for (let k = 0; k < takeSurf; k++) chosen.add(surfaceCands[k]);
+      // Spillover any unused slots to the other pool so all 6 slots remain available
+      let uPtr = takeUnder, sPtr = takeSurf;
+      while (chosen.size < remainSlots && (uPtr < underCands.length || sPtr < surfaceCands.length)) {
+        if (focusUnderground && uPtr < underCands.length) chosen.add(underCands[uPtr++]);
+        else if (sPtr < surfaceCands.length) chosen.add(surfaceCands[sPtr++]);
+        else if (uPtr < underCands.length) chosen.add(underCands[uPtr++]);
+      }
+    }
 
     let activeCount = pinnedCount;
     for (let i = 0; i < _records.length; i++) {

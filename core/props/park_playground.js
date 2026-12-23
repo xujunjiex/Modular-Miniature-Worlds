@@ -24,6 +24,8 @@
     const hardwareG   = group(root, 0, 0, 0, 'hardware');
     const leftSwingG  = group(root, 0, 0, 0, 'leftSwing');
     const rightSwingG = group(root, 0, 0, 0, 'rightSwing');
+    leftSwingG.userData.noBatch = true;
+    rightSwingG.userData.noBatch = true;
 
     const yellowMat = HKP.makeToonMat({ map: _psMetalTex(seed, tier, 0xd8a634), color: 0xffffff });
     const topBarMat = HKP.makeToonMat({ map: _psMetalTex(seed + 5, tier, 0x8e5638), color: 0xffffff });
@@ -119,6 +121,8 @@
       for (let k = 0; k < linkCount; k++) {
         const m = new T.Mesh(_linkGeo, chainMat);
         m.castShadow = true;
+        m.userData.dynamic = true;
+        m.userData.noBatch = true;
         parentObj.add(m);
         links.push(m);
       }
@@ -298,6 +302,7 @@
     const physR = { theta: -0.06 + (rnd() - 0.5) * 0.06, omega: 0 };
     const physS = { theta: 0.04, omega: 0 };
     let localT = 0;
+    let _physAccum = 0;
 
     const swingPendulums = [
       {
@@ -439,6 +444,15 @@
         const vy = r * sinT * omega;
         p.outerCorner.x = ox; p.outerCorner.y = oy; p.outerCorner.z = oz;
         p.outerCorner.px = ox; p.outerCorner.py = oy - vy * _SUB_DT_REF; p.outerCorner.pz = oz - vz * _SUB_DT_REF;
+        if (p.tailChain) {
+          const tc = p.tailChain;
+          for (let i = 0; i <= tc.N; i++) {
+            const nd = tc.nodes[i];
+            const ty = oy - i * tc.segLen;
+            nd.x = ox; nd.y = ty; nd.z = oz;
+            nd.px = ox; nd.py = ty - vy * _SUB_DT_REF; nd.pz = oz - vz * _SUB_DT_REF;
+          }
+        }
       }
       p._syncedTheta = theta;
       p._syncedOmega = omega;
@@ -573,8 +587,9 @@
     }
 
     function _stepVerletPhysics(cdt) {
-      const SUBS = 4;
-      const subDt = cdt / SUBS;
+      // 固定 250Hz 物理子步累加器（FIXED_SUB_DT === _SUB_DT_REF === 0.004s）：
+      // 彻底消除主场景 30fps 节流 / 16ms↔33ms 变步长下 Verlet 隐式速度 (x-px) 失真与 4× 重力下坠颤动！
+      const subDt = _SUB_DT_REF;
       const subDt2 = subDt * subDt;
       const G = -9.81;
 
@@ -586,8 +601,13 @@
         }
       }
 
-      for (let s = 0; s < SUBS; s++) {
-        const tNow = localT + (s + 1) * subDt;
+      _physAccum = Math.min(_physAccum + cdt, subDt * 12);
+      let steps = 0;
+      while (_physAccum >= subDt && steps < 12) {
+        _physAccum -= subDt;
+        steps++;
+        localT += subDt;
+        const tNow = localT;
         // 1) Verlet 积分（重力 + 空间梯度微风 + 链节惯性阻尼）
         for (let ci = 0; ci < allChains.length; ci++) {
           const ch = allChains[ci];
@@ -724,8 +744,7 @@
         }
       },
       onUpdate: (dt) => {
-        const cdt = Math.min(0.04, Math.max(0.001, dt || 0.016));
-        localT += cdt;
+        const cdt = Math.min(0.045, Math.max(0.001, dt || 0.016));
         for (let pi = 0; pi < swingPendulums.length; pi++) {
           if (swingPendulums[pi].bumpCooldown > 0) {
             swingPendulums[pi].bumpCooldown = Math.max(0, swingPendulums[pi].bumpCooldown - cdt);

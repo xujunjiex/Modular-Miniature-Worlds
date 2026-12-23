@@ -45,7 +45,12 @@ function batchStatic(roots) {
   function _isProtectedRuntimeNode(obj) {
     if (!obj || !obj.userData) return false;
     const ud = obj.userData;
-    return Boolean(ud.noBatch || ud.hkCutawayId || (ud.hkBuoyancy && ud.hkBuoyancy.enabled !== false));
+    return Boolean(
+      ud.noBatch || ud.hkCutawayId ||
+      ud.__swingPhysics || ud.__vehiclePhysics || ud.__movableRigid ||
+      ud.__tabletopPhysics || ud.__containerPhysics || ud.hkPortable ||
+      (ud.hkBuoyancy && ud.hkBuoyancy.enabled !== false)
+    );
   }
 
   function _hasProtectedAncestor(obj) {
@@ -59,9 +64,8 @@ function batchStatic(roots) {
 
   function isInteractiveSubtree(obj) {
     const ud = obj.userData || {};
-    // Note: ud.interactTag alone (e.g. static uwabakiShoes / stationery metadata) does NOT make
-    // a non-electronic, non-mechanical prop dynamic; overview_interact only uses hitTag when
-    // the prop root has electronic or interactables.
+    // Any prop with runtime update, electronic FX, mechanical interactables, pickupables, or physics
+    // MUST remain 100% unmutated by batchStatic so Prop Studio and Main Scene never diverge.
     if (ud.dynamic || ud.clickTarget || _isProtectedRuntimeNode(obj)) return true;
     if (protectedSet.has(obj)) return true;
     const ps = ud.propSource || '';
@@ -70,7 +74,8 @@ function batchStatic(roots) {
     if (!isPassiveFoliage) {
       const elec = ud.electronic || ud.electronicInteract || null;
       if (elec && !elec.studioOnly) return true;
-      if (Array.isArray(ud.interactables) && ud.interactables.some((it) => it && it.id !== 'roll')) return true;
+      if (Array.isArray(ud.interactables) && ud.interactables.length > 0) return true;
+      if (Array.isArray(ud.pickupables) && ud.pickupables.length > 0) return true;
       if (typeof ud.update === 'function') return true;
     }
     if (ud.noMerge && !ps) return true;
@@ -126,6 +131,8 @@ function batchStatic(roots) {
   function collectLocalSiblings(object, animNodes) {
     if (!object || object.visible === false) return;
     if (_hasProtectedAncestor(object)) return;
+    if (object.name && _movingPartNameRe.test(object.name)) return;
+    if (object.userData && (object.userData.dynamic || object.userData.noBatch)) return;
     if (object.name === 'wildlife_v3_root' || object.name === '共享水、阳光和微风' || object.name === '静态场景几何') return;
     if (object.name === 'GlobalColliderVisualizer' || object.name === '__HK_COLLIDER_REGISTRY_VIS__' || object.name === '__HK_OVERVIEW_DEBUG__') return;
     if (!animNodes) {
@@ -208,7 +215,9 @@ function batchStatic(roots) {
       return;
     }
     if (!inHeroDetail && isInteractiveSubtree(object)) {
-      collectLocalSiblings(object);
+      // [Rule 100 / Studio-Scene Parity] Never run collectLocalSiblings on interactive/animated subtrees:
+      // heuristic name-regex merging strips unnamed closure-animated meshes (Verlet chains, gauges, faucets, wheels)
+      // and causes Studio-vs-Scene divergence. Static props & architecture still batch at 100% efficiency.
       return;
     }
 

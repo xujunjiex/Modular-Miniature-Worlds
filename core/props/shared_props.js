@@ -682,6 +682,7 @@
       rx: opts.rx || 0,
       ry: opts.ry || 0,
       rz: opts.rz || 0,
+      rotOrder: opts.rotOrder || null,
       scale: opts.scale != null ? opts.scale : (opts.s != null ? opts.s : 1),
       skipWorldInteract: !!opts.skipWorldInteract,
     };
@@ -707,7 +708,8 @@
     if (m) {
       delete root.userData.__hkDeferredMount;
       root.position.set(m.x, m.y, m.z);
-      if (m.rx || m.ry || m.rz) root.rotation.set(m.rx, m.ry, m.rz);
+      if (m.rotOrder) root.rotation.order = m.rotOrder;
+      if (m.rx || m.ry || m.rz) root.rotation.set(m.rx, m.ry, m.rz, m.rotOrder || root.rotation.order);
       if (m.scale !== 1) root.scale.setScalar(m.scale);
       if (m.parent) m.parent.add(root);
     }
@@ -2113,6 +2115,30 @@
     return ctrl;
   }
 
+  // ==================== 统一受管局部光源工厂（Gate L1 唯一合法入口） ====================
+  // 统一强制 Spec 05 衰减下限（decay >= 1.5）并自动注册 HKLightBudgetGovernor，严禁资产与分区私建裸光源。
+  function createManagedPointLight(color = 0xffffff, intensity = 0, distance = 5.0, decay = 2.0) {
+    const safeDecay = Math.max(1.5, Number.isFinite(Number(decay)) ? Number(decay) : 2.0);
+    const light = new T.PointLight(color, intensity, distance, safeDecay);
+    light.userData = light.userData || {};
+    light.userData.__hkManagedLight = true;
+    if (typeof window !== 'undefined' && window.HKLightBudgetGovernor && typeof window.HKLightBudgetGovernor.registerLight === 'function') {
+      try { window.HKLightBudgetGovernor.registerLight(light); } catch (_e) {}
+    }
+    return light;
+  }
+
+  function createManagedSpotLight(color = 0xffffff, intensity = 0, distance = 5.0, angle = Math.PI * 0.34, penumbra = 0.88, decay = 2.0) {
+    const safeDecay = Math.max(1.5, Number.isFinite(Number(decay)) ? Number(decay) : 2.0);
+    const light = new T.SpotLight(color, intensity, distance, angle, penumbra, safeDecay);
+    light.userData = light.userData || {};
+    light.userData.__hkManagedLight = true;
+    if (typeof window !== 'undefined' && window.HKLightBudgetGovernor && typeof window.HKLightBudgetGovernor.registerLight === 'function') {
+      try { window.HKLightBudgetGovernor.registerLight(light); } catch (_e) {}
+    }
+    return light;
+  }
+
   // ==================== Class T 统一分层局部实光工厂（杜绝“只自发光不照亮周围”） ====================
   // 不同类型夜晚发光体拥有各自鲜明的色温、物理衰减半径与呼吸/闪烁波形，全部纳入 HKLightBudgetGovernor 管理。
   const LIGHT_PROFILES = Object.freeze({
@@ -2525,6 +2551,72 @@
     }
   }
 
+  function _unwrapPropRoot(objOrHandle) {
+    if (!objOrHandle) return null;
+    return (objOrHandle.root && objOrHandle.root.isObject3D) ? objOrHandle.root : objOrHandle;
+  }
+
+  /**
+   * 通用摆位期支撑面落位解算（按真实世界顶点 Box3 精确贴合支撑顶面，0 悬空 0 穿模）：
+   * - surfaceOrY 可传精确世界 Y 数值，或直接传支撑物 Object3D / prop handle（自动取 exactWorldBounds.maxY）。
+   * - 自动刷新浮力基准高度（buoy.baseY = null），确保与 HKRuntime.buoyancy 完全兼容。
+   */
+  function seatOnSurface(objOrHandle, surfaceOrY, opts = {}) {
+    const obj = _unwrapPropRoot(objOrHandle);
+    if (!obj) return null;
+    let supportTopY = null;
+    if (typeof surfaceOrY === 'number' && Number.isFinite(surfaceOrY)) {
+      supportTopY = surfaceOrY;
+    } else {
+      const supObj = _unwrapPropRoot(surfaceOrY);
+      if (supObj) {
+        supObj.updateMatrixWorld(true);
+        const sb = exactWorldBounds(supObj);
+        if (Number.isFinite(sb.maxY)) supportTopY = sb.maxY;
+      }
+    }
+    if (!Number.isFinite(supportTopY)) return null;
+    const sinkBias = Number.isFinite(opts.sinkBias) ? Number(opts.sinkBias) : 0;
+    obj.updateMatrixWorld(true);
+    const b = exactWorldBounds(obj);
+    if (Number.isFinite(b.minY)) {
+      const deltaY = (supportTopY - sinkBias) - b.minY;
+      if (Math.abs(deltaY) > 1e-6) {
+        obj.position.y += deltaY;
+        obj.updateMatrixWorld(true);
+      }
+    }
+    const finalB = exactWorldBounds(obj);
+    obj.userData = obj.userData || {};
+    obj.userData.hkSeatedSupportY = supportTopY;
+    if (obj.userData.hkBuoyancy) {
+      obj.userData.hkBuoyancy.baseY = null;
+      obj.userData.hkBuoyancy.baseWorldY = null;
+    }
+    invalidateColliderCache(obj);
+    return { root: obj, bounds: finalB, supportTopY };
+  }
+
+  /**
+   * 通用逐层堆叠解算（将 items[0] 落位到 baseSurfaceOrY，后续每件精确落位到前一件真实 Box3 顶面）：
+   * - opts.sinkBias 仅作用于第 2 件及以上的柔软接触微压（刚体默认 0.000m，麻袋可用 0.006~0.008m）。
+   */
+  function stackProps(items, baseSurfaceOrY, opts = {}) {
+    if (!Array.isArray(items) || items.length === 0) return [];
+    const results = [];
+    const stackSink = Number.isFinite(opts.sinkBias) ? Number(opts.sinkBias) : 0;
+    const baseSink = Number.isFinite(opts.baseSinkBias) ? Number(opts.baseSinkBias) : 0;
+    let curSupport = baseSurfaceOrY;
+    for (let i = 0; i < items.length; i++) {
+      const res = seatOnSurface(items[i], curSupport, { sinkBias: i === 0 ? baseSink : stackSink });
+      if (res) {
+        results.push(res);
+        curSupport = res.root;
+      }
+    }
+    return results;
+  }
+
   // ==================== 资产级原生浮力系统 (HKP.setBuoyancy + HKRuntime.buoyancy) ====================
   const _buoyantItems = [];
   const _waterVolumes = new Map();
@@ -2780,8 +2872,12 @@
     snapToCeiling,
     createSparkFx,
     attachSpecSpotLight,
+    createManagedPointLight,
+    createManagedSpotLight,
     LIGHT_PROFILES,
     attachTypedLocalLight,
+    seatOnSurface,
+    stackProps,
     setBuoyancy,
     attachElectronicFX,
     triggerWorldPropEntry,

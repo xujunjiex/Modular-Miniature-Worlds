@@ -128,8 +128,9 @@ function resize() {
     camera.bottom = -visible * .5;
   }
   camera.updateProjectionMatrix();
-  const maxDpr = _isStudioLoop ? (_isIntegratedGPU ? 1.35 : 1.75) : (_isIntegratedGPU ? 1.0 : 1.25);
-  const pxBudget = _isStudioLoop ? (_isIntegratedGPU ? 2200000 : 3100000) : (_isIntegratedGPU ? 1350000 : 1850000);
+  // Rule 101: Studio 与主场景统一像素比与像素预算，杜绝主场景画质降级
+  const maxDpr = _isIntegratedGPU ? 1.35 : 1.75;
+  const pxBudget = _isIntegratedGPU ? 2200000 : 3100000;
   pixelRatio = Math.min(window.devicePixelRatio || 1, maxDpr, Math.sqrt(pxBudget / (width * height)));
   renderer.setPixelRatio(pixelRatio);
   renderer.setSize(width, height, false);
@@ -261,7 +262,8 @@ function frame(now) {
   const _tsLoop = (typeof TimeSystem !== 'undefined' && TimeSystem) || window.TimeSystem || (window.Hikarizaka && window.Hikarizaka.TimeSystem);
   const _timeFastFwd = !!(_tsLoop && _tsLoop.isFastForwarding);
   const shouldRender = _isStudioLoop ? true : (dirty || moved || _timeFastFwd || !still);
-  if (shouldRender && (now - lastRender > (_isStudioLoop ? 0 : (moved ? 11 : 25)))) {
+  // Rule 101: Studio 与主场景统一 60fps vsync 帧步进（严禁对主场景做静默 30fps 节流导致 dt 分叉）
+  if (shouldRender) {
     window.__HIKARI_FRAME_ID = (window.__HIKARI_FRAME_ID || 0) + 1;
     const _rawFrameDt = lastRender > 0 ? Math.max(0.001, (now - lastRender) * 0.001) : 0.016;
     const _interactDt = Math.min(0.35, _rawFrameDt);
@@ -326,10 +328,17 @@ function frame(now) {
       viewScale.value = clamp(vh / 230, 1.9, 6.4) * pixelRatio * Math.sqrt(camera.zoom || 1);
     }
     const _activeRenderCam = _binoActive ? window.__hkBinoCamera : camera;
+    if (!_isStudioLoop && (moved || dirty) && RT && RT.envDirector && typeof RT.envDirector.syncShadowToCamera === 'function') {
+      try { RT.envDirector.syncShadowToCamera({ sun, world, camera: _activeRenderCam, controls, renderer }); } catch (_e) {}
+    }
     if (window.HKLightBudgetGovernor && typeof window.HKLightBudgetGovernor.tick === 'function') {
       try { window.HKLightBudgetGovernor.tick(frameDt, _activeRenderCam); } catch (_e) {}
     }
-    renderer.render(scene, _activeRenderCam);
+    if (window.HKLightingFX && typeof window.HKLightingFX.renderWithDepthTruncation === 'function') {
+      window.HKLightingFX.renderWithDepthTruncation(renderer, scene, _activeRenderCam);
+    } else {
+      renderer.render(scene, _activeRenderCam);
+    }
     lastRender = now;
     dirty = false;
   }

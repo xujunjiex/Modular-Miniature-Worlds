@@ -137,7 +137,7 @@
     const visit = (node, vegRoot) => {
       if (!node) return;
       if (node.userData && node.userData.propSource) return; // HKProps subtree excluded (owned by HKProps colliders)
-      if (node.isMesh && node.geometry && node.visible && !node.isLine && !node.isLineSegments && !node.isPoints) {
+      if (node.isMesh && !node.isInstancedMesh && !(node.userData && node.userData.noCollide) && node.geometry && node.visible && !node.isLine && !node.isLineSegments && !node.isPoints) {
         const mat = Array.isArray(node.material) ? node.material[0] : node.material;
         if (mat && !mat.transparent && !skipMats.has(mat)) {
           tmpBox.setFromObject(node);

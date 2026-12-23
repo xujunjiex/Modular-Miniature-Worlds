@@ -1549,7 +1549,7 @@
       }
       curve(trimG, woodDark, [[-0.085, 0.276, 0], [-0.07, 0.312, 0], [0, 0.318, 0], [0.07, 0.312, 0], [0.085, 0.276, 0]], 0.009, 12, 8);
       for (const hx of [-0.085, 0.085]) rounded(trimG, brassMat, hx, 0.278, 0, 0.026, 0.014, 0.024, 0.003);
-      const radioLight = new T.SpotLight(0xffb448, 0, 0.42, Math.PI * 0.26, 0.95, 2.0);
+      const radioLight = HKProps.createManagedSpotLight(0xffb448, 0, 0.42, Math.PI * 0.26, 0.95, 2.0);
       radioLight.position.set(0.10, 0.165, 0.145);
       const radioTgt = new T.Object3D(); radioTgt.position.set(0.10, 0.08, 0.36); detailG.add(radioTgt);
       radioLight.target = radioTgt; detailG.add(radioLight);
@@ -1689,7 +1689,7 @@
 
       const blSpark = HKP.createSparkFx(shadeG, 0.002, 0.004, 0.0);
       // 真实物理衰减(decay=2)柔和桌面聚光灯，绝不爆白地面！
-      const blSpot = new T.SpotLight(0xffd27a, 0, 2.4, Math.PI * 0.34, 0.88, 2.0);
+      const blSpot = HKProps.createManagedSpotLight(0xffd27a, 0, 2.4, Math.PI * 0.34, 0.88, 2.0);
       blSpot.position.set(0, -0.012, 0.0);
       const blTgt = new T.Object3D(); blTgt.position.set(0, -0.55, 0.04); shadeG.add(blTgt);
       blSpot.target = blTgt; shadeG.add(blSpot);
@@ -1918,7 +1918,7 @@
       });
       ellipsoid(hangPivot, pBulbMat, 0, -0.632, 0, 0.034, 0.044, 0.034);
 
-      const plSpot = new T.SpotLight(0xffcf78, 0, 3.4, Math.PI * 0.30, 0.88, 2.0);
+      const plSpot = HKProps.createManagedSpotLight(0xffcf78, 0, 3.4, Math.PI * 0.30, 0.88, 2.0);
       plSpot.position.set(0, -0.64, 0);
       plSpot.userData.lightPriority = 2;
       const plTgt = new T.Object3D(); plTgt.position.set(0, -3.5, 0); hangPivot.add(plTgt);
@@ -2096,7 +2096,7 @@
       const tvLightTarget = new T.Object3D();
       tvLightTarget.position.set(-0.06, 0.08, 1.55);
       tvRig.add(tvLightTarget);
-      const tvLight = new T.SpotLight(0x88c8ff, 0, 3.0, Math.PI * 0.42, 0.90, 2.0);
+      const tvLight = HKProps.createManagedSpotLight(0x88c8ff, 0, 3.0, Math.PI * 0.42, 0.90, 2.0);
       tvLight.position.set(-0.06, 0.26, 0.24);
       tvLight.target = tvLightTarget;
       tvRig.add(tvLight);
@@ -2539,7 +2539,7 @@
       const coreMat = new T.MeshStandardMaterial({ color: 0x26282c, emissive: 0xff5a18, emissiveIntensity: 0, roughness: 0.7 });
       cylinder(detailG, coreMat, [0, 0.212, 0], [0, 0.455, 0], 0.068, 16);
       const khSpark = HKP.createSparkFx(detailG, 0, 0.26, 0.085);
-      const khLight = new T.PointLight(0xff5e1a, 0, 3.2, 2.0); khLight.position.set(0, 0.34, 0); detailG.add(khLight);
+      const khLight = HKProps.createManagedPointLight(0xff5e1a, 0, 3.2, 2.0); khLight.position.set(0, 0.34, 0); detailG.add(khLight);
       let khT = 0, khPhase = 0;
       HKP.attachElectronicFX(root, {
         id: 'keroseneHeater', label: '煤油炉点火旋钮',

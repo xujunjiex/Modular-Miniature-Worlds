@@ -273,7 +273,7 @@
     const bgGy = mix(a.m.bg[4], b.m.bg[4], s);
     const bgCss = `radial-gradient(ellipse at ${bgGx.toFixed(1)}% ${bgGy.toFixed(1)}%, ${hexToCss(bg0)} 0%, ${hexToCss(bg1)} 50%, ${hexToCss(bg2)} 100%)`;
 
-    const shadowRadius = smoothNightK >= 0.70 ? 3.2 : (smoothNightK > 0.20 ? 2.2 : 1.2);
+    const shadowRadius = smoothNightK >= 0.70 ? 2.4 : (smoothNightK > 0.20 ? 1.6 : 1.0);
     const shaftWeather = isSunUp ? clamp(sunMul, 0, 1) : clamp(moonMul, 0, 1);
     const shaftFade = (0.18 + 0.82 * crossFade) * shaftWeather;
 
@@ -306,25 +306,47 @@
   }
 
   /**
-   * Compute active-zone Box3 fitted shadow camera bounds & texel-snapped light position/target.
-   * Guarantees 0 clipped corners for both single-zone previews (~1.28cm/texel) and merged worlds.
+   * Compute camera-focus-aware Box3 fitted shadow camera bounds & world-origin texel-snapped light.
+   * Rule 101: When zoomed into a local prop/area (`viewFocus`), tightens frustum to quantized 2m
+   * steps around the active camera target (~0.49-0.98cm/texel, matching Prop Studio clarity)
+   * while keeping `dist` derived from full `worldBox` so off-screen tall casters never clip.
    */
-  function fitShadowFrustum(sunLight, worldBox, shadowDirArr, mapRes) {
+  function fitShadowFrustum(sunLight, worldBox, shadowDirArr, mapRes, viewFocus) {
     if (!sunLight || !sunLight.shadow || !sunLight.shadow.camera || !worldBox) return false;
     const T = global.THREE || (global.DioramaThree && global.DioramaThree.THREE);
     if (!T || !T.Vector3) return false;
     if (typeof worldBox.isEmpty === 'function' && worldBox.isEmpty()) return false;
 
     const cam = sunLight.shadow.camera;
-    const center = new T.Vector3();
+    const worldCenter = new T.Vector3();
     const size = new T.Vector3();
-    worldBox.getCenter(center);
+    worldBox.getCenter(worldCenter);
     worldBox.getSize(size);
-    const radius = Math.hypot(size.x * 0.5, size.y * 0.5, size.z * 0.5);
-    const fitR = clamp(radius * 1.12, 12.0, 56.0);
+    const worldRadius = Math.hypot(size.x * 0.5, size.y * 0.5, size.z * 0.5);
+    const worldFitR = clamp(worldRadius * 1.12, 12.0, 56.0);
+
+    let fitR = worldFitR;
+    const center = worldCenter.clone();
+    if (viewFocus && Number.isFinite(viewFocus.viewRadius) && viewFocus.viewRadius > 0) {
+      const rawFocusR = clamp(viewFocus.viewRadius, 8.0, worldFitR);
+      const quantR = Math.min(worldFitR, Math.ceil(rawFocusR / 2.0) * 2.0);
+      if (quantR < worldFitR * 0.95) {
+        fitR = quantR;
+        const vt = viewFocus.target;
+        if (vt && Number.isFinite(vt.x) && Number.isFinite(vt.y) && Number.isFinite(vt.z)) {
+          center.set(
+            clamp(vt.x, worldBox.min.x, worldBox.max.x),
+            clamp(vt.y, worldBox.min.y, worldBox.max.y),
+            clamp(vt.z, worldBox.min.z, worldBox.max.z)
+          );
+        }
+      }
+    }
+
     const res = Math.max(512, Number(mapRes) || (sunLight.shadow.mapSize ? sunLight.shadow.mapSize.x : 2048) || 2048);
     const texelSize = (fitR * 2.0) / res;
-    const dist = Math.max(38.0, fitR * 1.85);
+    // Keep light distance anchored to full worldFitR so tall off-screen casters never clip cam.near
+    const dist = Math.max(48.0, worldFitR * 1.85);
 
     const dir = new T.Vector3(shadowDirArr[0], shadowDirArr[1], shadowDirArr[2]).normalize();
     cam.left = -fitR;
@@ -332,7 +354,10 @@
     cam.top = fitR;
     cam.bottom = -fitR;
     cam.near = 0.5;
-    cam.far = dist * 2.4 + fitR;
+    cam.far = dist * 2.4 + worldFitR;
+
+    // Texel-proportional normalBias prevents both shadow acne and thin-chain peter-panning
+    sunLight.shadow.normalBias = clamp(texelSize * 0.65, 0.008, 0.028);
 
     const basePos = center.clone().addScaledVector(dir, dist);
     cam.position.copy(basePos);
@@ -363,7 +388,7 @@
     if (sunLight.shadow && typeof sunLight.shadow.updateMatrices === 'function') {
       sunLight.shadow.updateMatrices(sunLight);
     }
-    return true;
+    return { ok: true, fitR, worldFitR, texelSize, mapRes: res };
   }
 
   const api = {

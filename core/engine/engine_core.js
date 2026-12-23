@@ -149,8 +149,8 @@ const globalWeatherUniforms = {
   uNightMix:     globalNightK,
 };
 window.HKWeatherUniforms = globalWeatherUniforms;
-const HK_SNOW_SOLID_PARAMS   = { value: new T.Vector3(0.42, 0.95, 0.30) };
-const HK_SNOW_FOLIAGE_PARAMS = { value: new T.Vector3(0.56, 0.76, 0.44) };
+const HK_SNOW_SOLID_PARAMS   = { value: new T.Vector3(0.24, 0.96, 0.20) };
+const HK_SNOW_FOLIAGE_PARAMS = { value: new T.Vector3(0.52, 0.78, 0.42) };
 function applyHKSnowV2Shader(shader, isFoliage = false, extraFragCommon = '', extraColorChunk = '') {
   shader.uniforms.uSnowCover = globalSnowUniform;
   shader.uniforms.uWetness = globalWeatherUniforms.uWetness;
@@ -213,10 +213,12 @@ if (uSnowCover > 0.01) {
 #include <opaque_fragment>`);
   }
 }
-sun.shadow.mapSize.set(2048, 2048);
-sun.shadow.normalBias = .045;
-sun.shadow.bias = -.00013;
-sun.shadow.radius = 1.2;
+const _maxShadowTex = (typeof renderer !== 'undefined' && renderer && renderer.capabilities && renderer.capabilities.maxTextureSize) || 2048;
+const _shadowMapRes = _maxShadowTex >= 4096 ? 4096 : 2048;
+sun.shadow.mapSize.set(_shadowMapRes, _shadowMapRes);
+sun.shadow.normalBias = 0.014;
+sun.shadow.bias = -0.00012;
+sun.shadow.radius = 1.0;
 sun.castShadow = true;
 const sky = new T.HemisphereLight(0xeffdff, 0x89aba3, 1.05);
 const bounce = new T.DirectionalLight(0xbceaf4, .32);
@@ -268,6 +270,23 @@ float waterLace(vec2 p, float time) {
   return pow(clamp((a + b) * .5, 0.0, 1.0), 11.0);
 }
 `;
+
+// 方向光保留 6 阶 toonRamp 三渲二色阶；局部 PointLight/SpotLight 改用平滑连续漫反射，彻底消除平地同心圆光斑
+const _RE_DIRECT_LOCAL_SMOOTH_PARS = `#include <lights_toon_pars_fragment>
+void RE_Direct_LocalSmooth( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in ToonMaterial material, inout ReflectedLight reflectedLight ) {
+  float dotNL = dot( geometryNormal, directLight.direction );
+  float softWrap = smoothstep( -0.18, 0.92, dotNL );
+  vec3 irradiance = vec3( softWrap * 0.90 ) * directLight.color;
+  reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );
+}`;
+const _SMOOTH_LOCAL_LIGHTS_BEGIN = (() => {
+  const src = (T.ShaderChunk && T.ShaderChunk.lights_fragment_begin) || '';
+  if (!src) return '#include <lights_fragment_begin>';
+  const dirMarker = '#if ( NUM_SUN_LIGHTS > 0 )';
+  const splitIdx = src.indexOf(dirMarker);
+  if (splitIdx < 0) return '#include <lights_fragment_begin>';
+  return src.slice(0, splitIdx).replace(/\bRE_Direct\s*\(/g, 'RE_Direct_LocalSmooth(') + src.slice(splitIdx);
+})();
 
 const _toonMatCache = new Map();
 const _PAINT_MODE_ID = { plain: 0, cement: 1, tile: 2, road: 3, soil: 4, rust: 5, wood: 6, canopy: 7, leaf: 8 };
@@ -360,24 +379,30 @@ function toon(color, options = {}) {
     `;
     const unifiedSnow = `
       if (uNoSnow < 0.5 && (uSnowCover > 0.001 || uWetness > 0.001)) {
-        float sAbove = smoothstep(-0.22, -0.02, vSite.y);
+        // 5区西南露天塌方坑口（顶板已坍塌直面天空）放行积雪，其余地下车厢底/有顶站台/地下室仍保持干燥无雪
+        float inZ05Crater = smoothstep(-19.8, -19.2, vSite.x) * (1.0 - smoothstep(-11.6, -10.8, vSite.x))
+                          * smoothstep(12.0, 12.6, vSite.z) * (1.0 - smoothstep(18.0, 18.6, vSite.z))
+                          * smoothstep(-3.45, -2.80, vSite.y);
+        float sAbove = clamp(smoothstep(-0.22, -0.02, vSite.y) + inZ05Crater, 0.0, 1.0);
         float inOrigRoof = uUseWorldShelters * smoothstep(-5.75, -5.25, vSite.x) * (1.0 - smoothstep(0.95, 1.45, vSite.x))
                          * smoothstep(-5.85, -5.35, vSite.z) * (1.0 - smoothstep(0.55, 1.05, vSite.z))
                          * (1.0 - smoothstep(5.55, 6.05, vSite.y));
         float inEastRoof = uUseWorldShelters * smoothstep(7.85, 8.35, vSite.x) * (1.0 - smoothstep(13.25, 13.75, vSite.x))
                          * smoothstep(-6.05, -5.55, vSite.z) * (1.0 - smoothstep(0.65, 1.15, vSite.z))
                          * (1.0 - smoothstep(6.25, 6.75, vSite.y));
-        float inSubCan   = uUseWorldShelters * smoothstep(1.60, 2.10, vSite.x) * (1.0 - smoothstep(6.10, 6.60, vSite.x))
-                         * smoothstep(8.40, 8.90, vSite.z) * (1.0 - smoothstep(11.80, 12.30, vSite.z))
-                         * (1.0 - smoothstep(1.60, 2.00, vSite.y));
+        // 地铁南口玻璃雨棚精确遮雪区（x: 4.30..9.05, z: 8.45..11.40, y < 2.20），修复旧版偏西 2.65m 导致公园草坪缺雪空洞
+        float inSubCan   = uUseWorldShelters * smoothstep(4.30, 4.60, vSite.x) * (1.0 - smoothstep(8.75, 9.05, vSite.x))
+                         * smoothstep(8.45, 8.70, vSite.z) * (1.0 - smoothstep(11.15, 11.40, vSite.z))
+                         * (1.0 - smoothstep(1.85, 2.20, vSite.y));
         float sShelter   = 1.0 - clamp(inOrigRoof + inEastRoof + inSubCan, 0.0, 1.0);
         float sUnderTree = (1.0 - smoothstep(3.2, 6.8, length((vSite.xz - vec2(-1.45, -0.40)) * vec2(1.0, 0.78))))
                          * (1.0 - smoothstep(4.6, 5.5, vSite.y));
         float sCanopyMul = mix(1.0, 0.36, sUnderTree);
         float sNoise     = paintNoise(vSite * 1.18);
+        // 放宽山坡/陡坡草皮与塌方泥坡的法线积雪阈值（0.18..0.50），立面直墙(n.y≈0)仍严格无雪，消除陡坡绿/棕缺雪空洞
         float sUp        = uPaintMode > 6.5
           ? smoothstep(0.08, 0.65, vWorldN.y + 0.34 + (sNoise - 0.5) * 0.25) * 0.76
-          : smoothstep(0.45, 0.76, vWorldN.y + (sNoise - 0.5) * 0.26);
+          : smoothstep(0.18, 0.50, vWorldN.y + (sNoise - 0.5) * 0.16);
         float snowAmt    = clamp(uSnowCover * 1.18 * sUp * sAbove * sShelter * sCanopyMul, 0.0, 1.0);
         diffuseColor.rgb *= mix(1.0, 0.78, uWetness * sAbove * sShelter * (1.0 - snowAmt));
         diffuseColor.rgb  = mix(diffuseColor.rgb, vec3(0.95, 0.97, 1.00), snowAmt);
@@ -419,6 +444,8 @@ function toon(color, options = {}) {
     `;
     program.fragmentShader = program.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWorldN;\nuniform float uSnowCover;\nuniform float uWetness;\nuniform float uNightMix;\nuniform float uRainLevel;\nuniform float uPaintMode;\nuniform float uNoSnow;\nuniform float uUseWorldShelters;\n' + paintFunctions)
+      .replace('#include <lights_toon_pars_fragment>', _RE_DIRECT_LOCAL_SMOOTH_PARS)
+      .replace('#include <lights_fragment_begin>', _SMOOTH_LOCAL_LIGHTS_BEGIN)
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + unifiedTreatment + unifiedSnow)
       .replace('#include <opaque_fragment>', unifiedFinish + '\n#include <opaque_fragment>');
   };

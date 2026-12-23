@@ -96,8 +96,12 @@
         cylinder(frameG, frameMat, [stX + 0.02 * sc, stY - 0.11 * sc, 0], [htX, htTopY - 0.10 * sc, 0], tubeR * 0.85, 8);
       }
     }
-    // 侧撑脚架（落地稳固支撑）
-    cylinder(frameG, chromeMat, [rx + 0.08 * sc, wy - 0.02 * sc, 0.04 * sc], [rx + 0.02 * sc, 0.01, 0.17 * sc], 0.009 * sc, 6);
+    // 侧撑脚架（直立停放时展开着地；侧倒放置或 kickstand:false 时自动收折贴合后下叉，避免脚撑单点顶起整车悬空）
+    const kickstandFolded = (opts.kickstand === false) || Math.abs(opts.rx || 0) > 0.55;
+    const ksEnd = kickstandFolded
+      ? [rx - 0.20 * sc, wy - 0.03 * sc, 0.06 * sc]
+      : [rx + 0.02 * sc, 0.01, 0.17 * sc];
+    cylinder(frameG, chromeMat, [rx + 0.08 * sc, wy - 0.02 * sc, 0.04 * sc], ksEnd, 0.009 * sc, 6);
 
     // 儿童车双侧辅助小轮
     if (isKids) {
@@ -233,7 +237,7 @@
       HKP.colliderCapsule('front_fork',  [htX, htBotY, 0], [fx, wy, 0], 0.024 * sc, { node: rollG }),
       HKP.colliderCapsule('chain_stay',  [bbX, bbY, 0], [rx, wy, 0], 0.026 * sc, { node: rollG }),
       HKP.colliderCapsule('seat_stay',   [stX, stY - 0.04 * sc, 0], [rx, wy, 0], 0.024 * sc, { node: rollG }),
-      HKP.colliderCapsule('kickstand',   [rx + 0.08 * sc, wy - 0.02 * sc, 0.04 * sc], [rx + 0.02 * sc, 0.01, 0.17 * sc], 0.014 * sc, { node: rollG }),
+      HKP.colliderCapsule('kickstand',   [rx + 0.08 * sc, wy - 0.02 * sc, 0.04 * sc], ksEnd, 0.014 * sc, { node: rollG }),
       // 五通牙盘与脚踏圆柱
       HKP.colliderCylinder('drivetrain', [bbX, bbY, -0.115 * sc], [bbX, bbY, 0.115 * sc], 0.095 * sc, { node: rollG }),
       // 鞍座紧凑 OBB

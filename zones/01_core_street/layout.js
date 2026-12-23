@@ -1593,7 +1593,7 @@ for (const [wi, u] of [0.22, 0.42, 0.72, 0.85].entries()) {
   _arcPool.add(_arcBoltsGroup);
   cables.add(_arcPool);
   // 常驻点光源：从启动起即计入场景 NUM_POINT_LIGHTS，点击时仅改位置与 intensity，绝不触发着色器重编译
-  const _wireZapLight = new T.PointLight(0x7be6ff, 0.0, 6.2, 2.0);
+  const _wireZapLight = HKProps.createManagedPointLight(0x7be6ff, 0.0, 6.2, 2.0);
   _wireZapLight.name = 'street_wire_zap_light';
   _wireZapLight.position.set(0.34, 3.85, 1.96);
   cables.add(_wireZapLight);
@@ -1895,7 +1895,7 @@ for (let i = 0; i < rockAnchors.length; i++) {
 // [v3] 洞穴手写低模鱼群/蝾螈/蝙蝠已彻底移除（高精 v3 物种由 wildlife_engine.js 统一驱动，仅保留蝾螈落点锚点）
 const [sx, sy, sz] = rockAnchors[1];
 window.__caveSalaAnchor = { x: sx, y: sy - 0.01, z: sz };
-const caveLight = new T.PointLight(0x64f0da, 2.2, 11.5, 1.5);
+const caveLight = HKProps.createManagedPointLight(0x64f0da, 2.2, 11.5, 1.5);
 caveLight.position.set(-3.6, -2.75, -4.4);
 scene.add(caveLight);
 

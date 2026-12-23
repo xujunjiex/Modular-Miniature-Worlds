@@ -500,39 +500,63 @@
     }
   }
 
-  // 挂载非蒙皮隐形点击球 + 概览点击交互（纯全局概览模式，零 FP 依赖）
+  // 挂载非蒙皮隐形点击球并 100% 统一注册进 HKOverviewInteract 总览交互总线（零私自 pointerup / 零双轨射线）
+  const _cleanAnimalLabel = (ent) => {
+    const raw = (ent && (ent.name || ent.id)) ? String(ent.name || ent.id) : '小动物';
+    return raw.replace(/[（(][^）)]*[）)]/g, '').trim() || raw;
+  };
   const hitTargets = [];
-  for (const ent of entities) {
+  const _oi = window.HKOverviewInteract;
+  const _canReg = !!(_oi && typeof _oi.registerClickTarget === 'function');
+  for (let ei = 0; ei < entities.length; ei++) {
+    const ent = entities[ei];
+    if (!ent) continue;
+    const label = _cleanAnimalLabel(ent);
     if (Array.isArray(ent.hitMembers) && ent.hitMembers.length) {
-      for (const hm of ent.hitMembers) {
-        if (hm && hm.obj) hitTargets.push({ obj: hm.obj, onHit: hm.onHit });
+      for (let mi = 0; mi < ent.hitMembers.length; mi++) {
+        const hm = ent.hitMembers[mi];
+        if (!hm || !hm.obj) continue;
+        hm.obj.userData.allowTransparentRaycast = true;
+        hm.obj.userData.__hkHitProxy = true;
+        const objs = [hm.obj];
+        if (hm.obj.parent && hm.obj.parent !== ent.root && hm.obj.parent !== wildlifeRoot) {
+          objs.push(hm.obj.parent);
+        }
+        const tid = `wildlife:${ent.id || ei}:${mi}`;
+        hm.obj.userData.__hkWildlifeTargetId = tid;
+        hitTargets.push({ id: tid, obj: hm.obj, objects: objs, label, onHit: hm.onHit });
+        if (_canReg) {
+          _oi.registerClickTarget(tid, {
+            label,
+            category: 'wildlife',
+            objects: objs,
+            onClick: () => {
+              if (typeof hm.onHit === 'function') hm.onHit();
+              return true;
+            },
+          });
+        }
       }
     } else if (ent.root && typeof ent.interact === 'function') {
       const hs = addHitSphere(ent.root, 0.34, 0, ent.targetOffsetY || 0.16, 0);
-      hitTargets.push({ obj: hs, onHit: () => ent.interact() });
+      const objs = [hs, ent.root];
+      const tid = `wildlife:${ent.id || ei}`;
+      hs.userData.__hkWildlifeTargetId = tid;
+      hitTargets.push({ id: tid, obj: hs, objects: objs, label, onHit: () => ent.interact() });
+      if (_canReg) {
+        _oi.registerClickTarget(tid, {
+          label,
+          category: 'wildlife',
+          objects: objs,
+          onClick: () => {
+            ent.interact();
+            return true;
+          },
+        });
+      }
     }
   }
   const hitMeshes = hitTargets.map(h => h.obj);
-  const wRay = new T.Raycaster();
-  const wPtr = new T.Vector2();
-  let pdX = 0, pdY = 0;
-  window.addEventListener('pointerdown', (e) => { pdX = e.clientX; pdY = e.clientY; }, { passive: true });
-  window.addEventListener('pointerup', (e) => {
-    if (e.button !== 0 || window.__HIKARI_WORKBENCH_ACTIVE) return;
-    if (Math.hypot(e.clientX - pdX, e.clientY - pdY) > 7) return;
-    if (e.target && e.target.tagName !== 'CANVAS') return;
-    if (typeof renderer === 'undefined' || !renderer || !renderer.domElement) return;
-    const rect = renderer.domElement.getBoundingClientRect();
-    wPtr.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    wPtr.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-    const activeCam = (window.__hkBinocularActive && window.__hkBinoCamera) ? window.__hkBinoCamera : camera;
-    wRay.setFromCamera(wPtr, activeCam);
-    const hits = wRay.intersectObjects(hitMeshes, false);
-    if (hits.length) {
-      const target = hitTargets.find(h => h.obj === hits[0].object);
-      if (target && typeof target.onHit === 'function') target.onHit();
-    }
-  });
 
   // 桥接主场景电线电击事件 -> 小麻雀群触电坠落 + 同伴惊飞 + 大麻雀飞离
   const spFlock = entities.find(e => e.id === 'sparrow_wire_flock');

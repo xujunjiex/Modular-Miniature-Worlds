@@ -918,7 +918,7 @@
         cutBtn.className = toggleBtn.className || '';
         const _syncCutBtn = (isHidden) => {
           cutBtn.textContent = isHidden ? '👁️ 显示隔板' : '🧱 隐藏隔板';
-          cutBtn.title = isHidden ? '恢复显示建筑外墙、顶板与地下室隔板（快捷键 H）' : '一键隐藏遮挡视线的建筑隔板/外墙/地下室围墙以便查看室内（快捷键 H）';
+          cutBtn.title = isHidden ? '恢复显示地下室挡板（快捷键 H）' : '一键隐藏遮挡视线的地下室挡板以便查看内部（快捷键 H）';
           cutBtn.style.background = isHidden ? 'rgba(20, 150, 136, 0.92)' : '';
           cutBtn.style.color = isHidden ? '#f2fffd' : '';
           cutBtn.style.borderColor = isHidden ? 'rgba(110, 245, 224, 0.78)' : '';
@@ -934,7 +934,7 @@
           }
           const hidden = window.HKCutaway.toggle();
           const n = window.HKCutaway.getCount();
-          _toast(hidden ? `🧱 已隐藏 ${n} 处外墙/隔板（按 H 恢复）` : '👁️ 已恢复显示全部外墙/隔板', 2200);
+          _toast(hidden ? `🧱 已隐藏 ${n} 处地下隔板（按 H 恢复）` : '👁️ 已恢复显示地下隔板', 2200);
         });
         toggleBtn.parentElement.insertBefore(cutBtn, toggleBtn.nextSibling);
       }
@@ -954,7 +954,7 @@
         if (window.HKCutaway && typeof window.HKCutaway.toggle === 'function') {
           const hidden = window.HKCutaway.toggle();
           const n = window.HKCutaway.getCount();
-          _toast(hidden ? `🧱 已隐藏 ${n} 处外墙/隔板（按 H 恢复）` : '👁️ 已恢复显示全部外墙/隔板', 2200);
+          _toast(hidden ? `🧱 已隐藏 ${n} 处地下隔板（按 H 恢复）` : '👁️ 已恢复显示地下隔板', 2200);
         }
       }
     });

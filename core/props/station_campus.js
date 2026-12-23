@@ -586,7 +586,7 @@
     const sparkMat = new T.MeshBasicMaterial({ color: 0xffd27a });
     let sparkLight = null;
     if (tier >= 2) {
-      sparkLight = new T.PointLight(0xff9a44, 0, 0.85);
+      sparkLight = HKProps.createManagedPointLight(0xff9a44, 0, 0.85);
       sparkLight.position.copy(sparkOrigin);
       sparkParent.add(sparkLight);
     }

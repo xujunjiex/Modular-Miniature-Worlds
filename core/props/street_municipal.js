@@ -405,7 +405,399 @@
     const weathering = HKP.quantizeWeathering(opts.weathering != null ? opts.weathering : 0.38);
     const rawVar = opts.variant || 'standard';
     const variant = (rawVar === 'default' || rawVar === 'damaged') ? 'standard' : rawVar;
+    const isLinkedSpan = (variant === 'linkedSpan' || variant === 'linkedEnd');
+    const hasCurvedEnd = (variant === 'curvedEnd' || variant === 'linkedEnd');
     const rn = HKP.makeRng(seed + 19);
+
+    // ==================== 0A) 公路波形钢板多跨连续共享立柱变体（waveBeamRun / linkedRun + railStyle:'waveBeam'） ====================
+    if (variant === 'waveBeamRun' || (variant === 'linkedRun' && opts.railStyle === 'waveBeam')) {
+      const spanList = Array.isArray(opts.spans) && opts.spans.length
+        ? opts.spans
+        : Array.from({ length: Math.max(2, Number(opts.spanCount) || 3) }, () => ({ damageMode: 'intact' }));
+      const spanW = opts.spanWidth || 1.50;
+      const nSpans = spanList.length;
+      const totalW = nSpans * spanW;
+      const hBase = 0.74;
+      const postR = 0.042;
+      const beamY = 0.56;
+      const beamOffZ = 0.078;
+      const crashDirZ = opts.crashDirZ != null ? Math.sign(opts.crashDirZ || -1) : -1;
+      const endCapLeft = opts.endCapLeft != null ? !!opts.endCapLeft : true;
+      const endCapRight = opts.endCapRight != null ? !!opts.endCapRight : true;
+
+      const paintPool = [0xdce0dd, 0xcfd6d2, 0xe4e2d8];
+      const paintHex = paintPool[Math.floor(rn() * paintPool.length)];
+      const wJitter = () => clamp(weathering + (rn() - 0.5) * 0.18, 0.05, 1.0);
+      const basePaint = HKP.makeWeatheredMat(paintHex, { seed, weathering, style: 'paint' });
+      const altPaint = HKP.makeWeatheredMat(paintHex, { seed: seed + 31, weathering: wJitter(), style: 'paint' });
+      const baseRust = HKP.makeWeatheredMat(0x7a4329, { seed: seed + 7, weathering: Math.min(1, weathering + 0.20), style: 'metal' });
+      const baseSteel = HKP.makeWeatheredMat(0x6e7674, { seed: seed + 13, weathering, style: 'metal' });
+      const darkBoltMat = HKP.makeWeatheredMat(0x4b5154, { seed: seed + 17, weathering: Math.min(1, weathering + 0.12), style: 'metal' });
+      const refRedMat = HKP.makeWeatheredMat(tier >= 2 ? 0xa84b3c : 0xd43b2c, { seed: seed + 37, weathering, style: 'paint' });
+      const refWhiteMat = HKP.makeWeatheredMat(0xf0f2ee, { seed: seed + 41, weathering: Math.max(0.08, weathering * 0.45), style: 'paint' });
+
+      const root = HKP.createPropRoot(parent, opts, opts.name || `公路波形护栏_waveBeamRun_T${tier}`, 'street_municipal/guardrail');
+      const postsG = group(root, 0, 0, 0, 'guardrail_sharedPosts');
+      const railsG = group(root, 0, 0, 0, 'guardrail_rails');
+      const debrisG = group(root, 0, 0, 0, 'guardrail_fallenDebris');
+      const gCols = [];
+
+      const postRigs = [];
+      let hasDebris = false;
+      for (let i = 0; i <= nSpans; i++) {
+        const sx = -totalW * 0.5 + i * spanW;
+        const prevMode = i > 0 ? (spanList[i - 1].damageMode || 'intact') : 'intact';
+        const nextMode = i < nSpans ? (spanList[i].damageMode || 'intact') : 'intact';
+        const isSheared = (prevMode === 'crashedOut' && nextMode === 'crashedOut')
+          || (prevMode === 'shearedCollapse' && i > 0 && i < nSpans)
+          || (prevMode === 'crashedOut' && nextMode === 'brokenMid')
+          || (prevMode === 'brokenMid' && nextMode === 'crashedOut');
+        let leanX = 0, leanZ = 0;
+        if (!isSheared) {
+          if (prevMode === 'lean' || nextMode === 'lean') {
+            leanX = crashDirZ * (0.18 + rn() * 0.06);
+            leanZ = (prevMode === 'lean' ? -0.05 : 0.05);
+          } else if (prevMode === 'uprooted' || nextMode === 'uprooted') {
+            leanX = crashDirZ * (0.34 + rn() * 0.08);
+            leanZ = (prevMode === 'uprooted' ? -0.10 : 0.10);
+          } else if (prevMode === 'brokenMid' || nextMode === 'brokenMid' || prevMode === 'crashedOut' || nextMode === 'crashedOut') {
+            leanX = crashDirZ * (0.14 + rn() * 0.06);
+            leanZ = (prevMode === 'brokenMid' || prevMode === 'crashedOut') ? 0.07 : -0.07;
+          } else if (prevMode === 'dent' || nextMode === 'dent') {
+            leanX = crashDirZ * 0.05;
+          }
+        }
+        const euler = new T.Euler(leanX, 0, leanZ, 'XYZ');
+        const axis = new T.Vector3(0, 1, 0).applyEuler(euler).normalize();
+        const forwardZ = new T.Vector3(0, 0, 1).applyEuler(euler).normalize();
+        const base = new T.Vector3(sx, 0, 0);
+        const ptAt = (h) => base.clone().addScaledVector(axis, h);
+        const beamAnchor = ptAt(beamY).addScaledVector(forwardZ, beamOffZ);
+        const topPt = ptAt(hBase);
+        postRigs.push({ i, sx, axis, forwardZ, base, beamAnchor, topPt, isSheared, prevMode, nextMode });
+
+        const postMat = (rn() < weathering * 0.40) ? baseRust : baseSteel;
+        // 4-bolt cast-iron base flange resting cleanly on y=0
+        box(postsG, baseSteel, sx, 0.012, 0, 0.16, 0.024, 0.16, true);
+        for (const [bx, bz] of [[-0.056, -0.056], [0.056, -0.056], [-0.056, 0.056], [0.056, 0.056]]) {
+          cylinder(postsG, darkBoltMat, [sx + bx, 0.022, bz], [sx + bx, 0.036, bz], 0.0085, 6);
+        }
+        if (isSheared) {
+          const stumpH = 0.16 + rn() * 0.07;
+          cylinder(postsG, baseRust, [sx, 0.024, 0], [sx, stumpH, 0], postR, 10);
+          _addBrokenPipeCap(postsG, baseRust, M.dark, new T.Vector3(sx, stumpH, 0), new T.Vector3(0, 1, 0), postR, rn);
+          gCols.push(HKP.colliderCapsule(`wpost_stump_${i}`, [sx, 0.02, 0], [sx, stumpH, 0], postR + 0.008));
+          // Fallen steel post lying flat on the crash side (zero floating)
+          const fpA = new T.Vector3(sx - 0.08, postR, crashDirZ * 0.24);
+          const fpB = new T.Vector3(sx + 0.44, postR, crashDirZ * (0.34 + rn() * 0.08));
+          cylinder(debrisG, baseSteel, [fpA.x, fpA.y, fpA.z], [fpB.x, fpB.y, fpB.z], postR, 10);
+          const fpDir = fpB.clone().sub(fpA).normalize();
+          _addBrokenPipeCap(debrisG, baseRust, M.dark, fpA, fpDir.clone().negate(), postR, rn);
+          ellipsoid(debrisG, baseSteel, fpB.x, fpB.y, fpB.z, postR * 1.06, 0.022, postR * 1.06, smoothStone);
+          gCols.push(HKP.colliderCapsule(`wpost_fallen_${i}`, fpA, fpB, postR + 0.008));
+          hasDebris = true;
+        } else {
+          cylinder(postsG, postMat, [sx, 0.024, 0], [topPt.x, topPt.y, topPt.z], postR, 10);
+          ellipsoid(postsG, baseSteel, topPt.x, topPt.y + 0.005, topPt.z, postR * 1.08, 0.022, postR * 1.08, smoothStone);
+          // Standard steel blockout bracket (防阻块/托架) connecting post to W-beam
+          const brkA = ptAt(beamY);
+          const brkMid = brkA.clone().lerp(beamAnchor, 0.55);
+          const brkBox = box(postsG, baseSteel, brkMid.x, brkMid.y, brkMid.z, 0.072, 0.21, Math.max(0.055, beamOffZ), true);
+          brkBox.rotation.copy(euler);
+          gCols.push(HKP.colliderCapsule(`wpost_${i}`, [sx, 0.02, 0], [topPt.x, topPt.y, topPt.z], postR + 0.008));
+        }
+      }
+
+      let damagedCount = 0;
+      const addSplicePlate = (rig) => {
+        if (rig.isSheared) return;
+        const p = rig.beamAnchor.clone().addScaledVector(rig.forwardZ, 0.030);
+        const sp = box(railsG, baseSteel, p.x, p.y, p.z, 0.092, 0.26, 0.012, false);
+        sp.rotation.set(0, 0, 0);
+        for (const [bx, by] of [[-0.026, 0.072], [0.026, 0.072], [-0.026, -0.072], [0.026, -0.072]]) {
+          const bp = p.clone().add(new T.Vector3(bx, by, 0.006));
+          cylinder(railsG, darkBoltMat, [bp.x, bp.y, bp.z - 0.006], [bp.x, bp.y, bp.z + 0.007], 0.009, 6);
+        }
+      };
+
+      for (let k = 0; k < nSpans; k++) {
+        const mode = spanList[k].damageMode || 'intact';
+        if (mode !== 'intact') damagedCount++;
+        const rigL = postRigs[k], rigR = postRigs[k + 1];
+        const pL = rigL.isSheared ? new T.Vector3(rigL.sx, 0.22, crashDirZ * 0.24) : rigL.beamAnchor.clone();
+        const pR = rigR.isSheared ? new T.Vector3(rigR.sx, 0.22, crashDirZ * 0.24) : rigR.beamAnchor.clone();
+        const spanMat = (k % 2 === 0) ? basePaint : altPaint;
+
+        if (mode === 'brokenMid' || mode === 'crashedOut') {
+          const splitU = mode === 'crashedOut' ? (0.44 + (rn() - 0.5) * 0.08) : (0.48 + (rn() - 0.5) * 0.08);
+          const pSplit = pL.clone().lerp(pR, splitU);
+          const peelOut = mode === 'crashedOut' ? 0.34 : 0.22;
+          const pLEnd = new T.Vector3(pSplit.x - 0.14, 0.148, pSplit.z + crashDirZ * peelOut);
+          const pREnd = new T.Vector3(pSplit.x + 0.15, 0.148, pSplit.z + crashDirZ * (peelOut * 0.85));
+          const cL = new T.CatmullRomCurve3([
+            pL,
+            pL.clone().lerp(pLEnd, 0.52).add(new T.Vector3(0, -0.05, crashDirZ * 0.06)),
+            pLEnd,
+          ]);
+          const cR = new T.CatmullRomCurve3([
+            pREnd,
+            pR.clone().lerp(pREnd, 0.52).add(new T.Vector3(0, -0.05, crashDirZ * 0.05)),
+            pR,
+          ]);
+          const twistAmp = mode === 'crashedOut' ? 0.36 : 0.22;
+          const crushAmp = mode === 'crashedOut' ? 0.42 : 0.30;
+          mesh(_buildWaveBeamAlongCurve(cL, 12, u => crashDirZ * u * u * twistAmp, u => u * u * crushAmp), spanMat, railsG, true, true);
+          mesh(_buildWaveBeamAlongCurve(cR, 12, u => -crashDirZ * (1 - u) * (1 - u) * twistAmp, u => (1 - u) * (1 - u) * crushAmp), altPaint, railsG, true, true);
+          _pushCurveRibbonObbs(gCols, `wspan${k}_brk_L`, cL, 0, 1, 0.145, 0.048, 'solid', 3);
+          _pushCurveRibbonObbs(gCols, `wspan${k}_brk_R`, cR, 0, 1, 0.145, 0.048, 'solid', 3);
+        } else {
+          const hitU = 0.42 + rn() * 0.16;
+          const pMid = pL.clone().lerp(pR, hitU);
+          let twistPeak = 0.025, crushPeak = 0.0;
+          if (mode === 'dent') {
+            pMid.z += crashDirZ * (0.12 + rn() * 0.05);
+            pMid.y -= 0.028;
+            twistPeak = 0.16 * crashDirZ;
+            crushPeak = 0.32;
+          } else if (mode === 'uprooted' || mode === 'shearedCollapse') {
+            pMid.z += crashDirZ * 0.10;
+            pMid.y = Math.max(0.20, pMid.y - 0.08);
+            twistPeak = 0.20 * crashDirZ;
+            crushPeak = 0.24;
+          } else if (mode === 'lean') {
+            pMid.z += crashDirZ * 0.04;
+            twistPeak = 0.07 * crashDirZ;
+          }
+          const c3 = new T.CatmullRomCurve3([pL, pMid, pR]);
+          const geo = _buildWaveBeamAlongCurve(c3, 18,
+            u => Math.exp(-Math.pow((u - hitU) * 4.8, 2)) * twistPeak,
+            u => Math.exp(-Math.pow((u - hitU) * 5.2, 2)) * crushPeak
+          );
+          mesh(geo, spanMat, railsG, true, true);
+          _pushCurveRibbonObbs(gCols, `wspan${k}_beam`, c3, 0, 1, 0.145, 0.048, 'solid', 4);
+        }
+        // Lap-joint splice plate + 4-bolt cluster at shared intermediate post
+        if (k > 0) addSplicePlate(rigL);
+      }
+
+      // Japanese standard rolled sleeve end-cap (袖ビーム): curved wrap-around wing + rolled steel bead + reflector
+      const addSleeveEndCap = (dirSign) => {
+        const rig = dirSign > 0 ? postRigs[nSpans] : postRigs[0];
+        if (rig.isSheared) return;
+        const p0 = rig.beamAnchor.clone();
+        const p1 = p0.clone().add(new T.Vector3(dirSign * 0.11, 0, -0.018));
+        const p2 = p0.clone().add(new T.Vector3(dirSign * 0.20, -0.004, -0.082));
+        const p3 = p0.clone().add(new T.Vector3(dirSign * 0.22, -0.006, -0.155));
+        const cPts = dirSign > 0 ? [p0, p1, p2, p3] : [p3, p2, p1, p0];
+        const cWing = new T.CatmullRomCurve3(cPts);
+        mesh(_buildWaveBeamAlongCurve(cWing, 12, () => 0, () => 0.08), basePaint, railsG, true, true);
+        // Rolled tubular steel terminal bead at sleeve end
+        cylinder(railsG, baseSteel, [p3.x, p3.y - 0.140, p3.z], [p3.x, p3.y + 0.140, p3.z], 0.026, 10);
+        // Retroreflective red/white end marker band on curved nose
+        const pRef = cWing.getPoint(dirSign > 0 ? 0.52 : 0.48);
+        box(railsG, refWhiteMat, pRef.x, pRef.y + 0.042, pRef.z + 0.036, 0.042, 0.056, 0.012, false);
+        box(railsG, refRedMat,   pRef.x, pRef.y - 0.042, pRef.z + 0.036, 0.042, 0.056, 0.012, false);
+        _pushCurveRibbonObbs(gCols, `wcap_${dirSign > 0 ? 'R' : 'L'}`, cWing, 0, 1, 0.145, 0.048, 'solid', 2);
+      };
+      if (endCapLeft) addSleeveEndCap(-1);
+      if (endCapRight) addSleeveEndCap(1);
+      if (!hasDebris) root.remove(debrisG);
+
+      root.userData.colliders = gCols;
+      root.userData.guardrailRunMeta = {
+        spanCount: nSpans,
+        postCount: nSpans + 1,
+        damagedCount,
+        hasWaveBeam: true,
+        endCapLeft,
+        endCapRight,
+      };
+      return HKP.finalizeProp(root, { posts: postsG, rails: railsG, fallenDebris: hasDebris ? debrisG : null }, 'street_municipal/guardrail', seed, weathering);
+    }
+
+    // ==================== 0) 多跨连续共享立柱变体（linkedRun） ====================
+    if (variant === 'linkedRun') {
+      const spanList = Array.isArray(opts.spans) && opts.spans.length
+        ? opts.spans
+        : Array.from({ length: Math.max(2, Number(opts.spanCount) || 3) }, () => ({ damageMode: 'intact' }));
+      const spanW = opts.spanWidth || 1.60;
+      const nSpans = spanList.length;
+      const totalW = nSpans * spanW;
+      const hBase = 0.78;
+      const postR = 0.033;
+      const topClampY = hBase - 0.058;
+      const midClampY = hBase * 0.46;
+      const endCapLeft = !!opts.endCapLeft;
+      const endCapRight = !!opts.endCapRight;
+
+      const paintPool = [0xeae2cd, 0xdfe4dc, 0xe6dfd0];
+      const paintHex = paintPool[Math.floor(rn() * paintPool.length)];
+      const wJitter = () => clamp(weathering + (rn() - 0.5) * 0.20, 0.05, 1.0);
+      const basePaint = HKP.makeWeatheredMat(paintHex, { seed, weathering, style: 'paint' });
+      const altPaint = HKP.makeWeatheredMat(paintHex, { seed: seed + 31, weathering: wJitter(), style: 'paint' });
+      const baseRust = HKP.makeWeatheredMat(0x7a4329, { seed: seed + 7, weathering: Math.min(1, weathering + 0.18), style: 'metal' });
+      const baseSteel = HKP.makeWeatheredMat(0x6e7674, { seed: seed + 13, weathering, style: 'metal' });
+      const concMat = HKP.makeWeatheredMat(0x989a92, { seed: seed + 29, weathering, style: 'concrete' });
+      const refRedMat = HKP.makeWeatheredMat(tier >= 2 ? 0xa24d40 : 0xc63c30, { seed: seed + 37, weathering, style: 'paint' });
+
+      const root = HKP.createPropRoot(parent, opts, opts.name || `市政护栏_linkedRun_T${tier}`, 'street_municipal/guardrail');
+      const postsG = group(root, 0, 0, 0, 'guardrail_sharedPosts');
+      const railsG = group(root, 0, 0, 0, 'guardrail_rails');
+      const footG = group(root, 0, 0, 0, 'guardrail_concreteFoot');
+      const gCols = [];
+
+      const postRigs = [];
+      for (let i = 0; i <= nSpans; i++) {
+        const sx = -totalW * 0.5 + i * spanW;
+        const prevMode = i > 0 ? (spanList[i - 1].damageMode || 'intact') : 'intact';
+        const nextMode = i < nSpans ? (spanList[i].damageMode || 'intact') : 'intact';
+        let leanZ = 0, leanX = 0;
+        if (prevMode === 'lean' && i === nSpans) { leanZ = -0.18; leanX = 0.05; }
+        else if (nextMode === 'lean' && i === 0) { leanZ = 0.18; leanX = -0.05; }
+        else if (prevMode === 'lean' || nextMode === 'lean') { leanZ = (prevMode === 'lean' ? -0.10 : 0.10); leanX = (rn() - 0.5) * 0.06; }
+        else if (prevMode === 'brokenMid' || nextMode === 'brokenMid') {
+          const pullDir = prevMode === 'brokenMid' ? 1 : -1;
+          leanZ = pullDir * 0.07;
+          leanX = -0.04;
+        }
+        const euler = new T.Euler(leanX, 0, leanZ, 'XYZ');
+        const axis = new T.Vector3(0, 1, 0).applyEuler(euler).normalize();
+        const base = new T.Vector3(sx, 0, 0);
+        const ptAt = (h) => base.clone().addScaledVector(axis, h);
+        const rig = { i, sx, base, euler, axis, topClamp: ptAt(topClampY), midClamp: ptAt(midClampY), postBody: null };
+        postRigs.push(rig);
+
+        const embeddedEnd = (endCapRight && i === nSpans) || (endCapLeft && i === 0);
+        const postBody = group(postsG, sx, 0, 0, `sharedPost_${i}`);
+        postBody.rotation.copy(euler);
+        rig.postBody = postBody;
+        const pm = HKP.makeWeatheredMat(paintHex, { seed: seed + 5 + i * 11, weathering: wJitter(), style: 'paint' });
+        const flangeMat = tier >= 2 ? baseRust : baseSteel;
+        if (!embeddedEnd) {
+          box(postsG, baseSteel, sx, 0.016, 0, 0.155, 0.032, 0.155, true);
+          for (const bx of [-0.052, 0.052]) {
+            for (const bz of [-0.052, 0.052]) {
+              cylinder(postsG, flangeMat, [sx + bx, 0.030, bz], [sx + bx, 0.048, bz], 0.0085, 6);
+            }
+          }
+          cylinder(postBody, flangeMat, [0, 0.030, 0], [0, 0.092, 0], postR * 1.28, 10);
+          gCols.push({ id: `flange_${i}`, kind: 'solid', shape: 'obb', box: [sx - 0.08, sx + 0.08, 0, 0.036, -0.08, 0.08] });
+        }
+        cylinder(postBody, pm, [0, 0.08, 0], [0, hBase, 0], postR, 10);
+        ellipsoid(postBody, pm, 0, hBase + 0.004, 0, postR * 1.06, 0.022, postR * 1.06, smoothStone);
+        for (const cy of [topClampY, midClampY]) {
+          cylinder(postBody, baseSteel, [0, cy - 0.026, 0], [0, cy + 0.026, 0], postR + 0.007, 10);
+          if (i > 0) cylinder(postBody, baseSteel, [-postR - 0.024, cy, 0], [-postR + 0.004, cy, 0], 0.031, 8);
+          if (i < nSpans) cylinder(postBody, baseSteel, [postR - 0.004, cy, 0], [postR + 0.024, cy, 0], 0.031, 8);
+          box(postBody, flangeMat, 0, cy, postR + 0.010, 0.030, 0.034, 0.018, true);
+        }
+        gCols.push(HKP.colliderCylinder(`post_${i}`, [0, 0.02, 0], [0, hBase + 0.024, 0], postR + 0.010, { node: postBody }));
+      }
+
+      let damagedCount = 0;
+      for (let k = 0; k < nSpans; k++) {
+        const mode = spanList[k].damageMode || 'intact';
+        if (mode !== 'intact') damagedCount++;
+        const topL = postRigs[k].topClamp.clone();
+        const topR = postRigs[k + 1].topClamp.clone();
+        const midL = postRigs[k].midClamp.clone();
+        const midR = postRigs[k + 1].midClamp.clone();
+        const spanMat = k % 2 === 0 ? basePaint : altPaint;
+
+        const addBars = (cTop, cMid, uList) => {
+          for (let vi = 0; vi < uList.length; vi++) {
+            const pT = cTop.getPoint(uList[vi]);
+            const pM = cMid.getPoint(uList[vi]);
+            const vec = pT.clone().sub(pM);
+            const len = vec.length();
+            if (len < 0.08) continue;
+            const dir = vec.divideScalar(len);
+            const pA = pM.clone().addScaledVector(dir, 0.004);
+            const pB = pT.clone().addScaledVector(dir, -0.004);
+            cylinder(railsG, mode === 'intact' ? baseSteel : baseRust, [pA.x, pA.y, pA.z], [pB.x, pB.y, pB.z], 0.0125, 8);
+            gCols.push(HKP.colliderCapsule(`span${k}_vbar_${vi}`, pA, pB, 0.016));
+          }
+        };
+        const addRef = (cTop, u) => {
+          const pA = cTop.getPoint(clamp(u - 0.04, 0.04, 0.96));
+          const pB = cTop.getPoint(clamp(u + 0.04, 0.04, 0.96));
+          cylinder(railsG, refRedMat, [pA.x, pA.y, pA.z], [pB.x, pB.y, pB.z], 0.0295, 10);
+        };
+
+        if (mode === 'brokenMid') {
+          const splitU = 0.46 + (rn() - 0.5) * 0.08;
+          const mTB = topL.clone().lerp(topR, splitU);
+          const mMB = midL.clone().lerp(midR, splitU);
+          const hitDirZ = (k % 2 === 0 ? 1 : -1);
+          const tLEnd = new T.Vector3(mTB.x - 0.07, 0.034, mTB.z + hitDirZ * 0.10);
+          const tREnd = new T.Vector3(mTB.x + 0.08, 0.034, mTB.z + hitDirZ * 0.08);
+          const mLEnd = new T.Vector3(mMB.x - 0.08, 0.024, mMB.z + hitDirZ * 0.08);
+          const mREnd = new T.Vector3(mMB.x + 0.08, 0.024, mMB.z + hitDirZ * 0.06);
+          const cTopL = new T.CatmullRomCurve3([topL, topL.clone().lerp(tLEnd, 0.52).add(new T.Vector3(0, -0.04, hitDirZ * 0.02)), tLEnd]);
+          const cTopR = new T.CatmullRomCurve3([topR, topR.clone().lerp(tREnd, 0.52).add(new T.Vector3(0, -0.04, hitDirZ * 0.02)), tREnd]);
+          const cMidL = new T.CatmullRomCurve3([midL, midL.clone().lerp(mLEnd, 0.52).add(new T.Vector3(0, -0.02, hitDirZ * 0.015)), mLEnd]);
+          const cMidR = new T.CatmullRomCurve3([midR, midR.clone().lerp(mREnd, 0.52).add(new T.Vector3(0, -0.02, hitDirZ * 0.015)), mREnd]);
+          mesh(new T.TubeGeometry(cTopL, 12, 0.027, 8, false), spanMat, railsG, true, true);
+          mesh(new T.TubeGeometry(cTopR, 12, 0.027, 8, false), altPaint, railsG, true, true);
+          mesh(new T.TubeGeometry(cMidL, 10, 0.021, 8, false), spanMat, railsG, true, true);
+          mesh(new T.TubeGeometry(cMidR, 10, 0.021, 8, false), altPaint, railsG, true, true);
+          _addBrokenPipeCap(railsG, baseRust, M.dark, tLEnd, cTopL.getTangent(1), 0.027, rn);
+          _addBrokenPipeCap(railsG, baseRust, M.dark, tREnd, cTopR.getTangent(1), 0.027, rn);
+          _addBrokenPipeCap(railsG, baseRust, M.dark, mLEnd, cMidL.getTangent(1), 0.021, rn);
+          _addBrokenPipeCap(railsG, baseRust, M.dark, mREnd, cMidR.getTangent(1), 0.021, rn);
+          addRef(cTopL, 0.45);
+          addBars(cTopL, cMidL, [0.52]);
+          addBars(cTopR, cMidR, [0.52]);
+          _pushCurveCapsules(gCols, `span${k}_brk_tl`, cTopL, 0, 1, 0.030, 'solid', 3);
+          _pushCurveCapsules(gCols, `span${k}_brk_tr`, cTopR, 0, 1, 0.030, 'solid', 3);
+          _pushCurveCapsules(gCols, `span${k}_brk_ml`, cMidL, 0, 1, 0.024, 'solid', 3);
+          _pushCurveCapsules(gCols, `span${k}_brk_mr`, cMidR, 0, 1, 0.024, 'solid', 3);
+        } else {
+          const midTop = topL.clone().lerp(topR, 0.5);
+          const midMid = midL.clone().lerp(midR, 0.5);
+          if (mode === 'dent') {
+            midTop.z += 0.11; midTop.y -= 0.03;
+            midMid.z += 0.08; midMid.y -= 0.02;
+          }
+          const cTop = new T.CatmullRomCurve3([topL, midTop, topR]);
+          const cMid = new T.CatmullRomCurve3([midL, midMid, midR]);
+          mesh(new T.TubeGeometry(cTop, 16, 0.027, 8, false), spanMat, railsG, true, true);
+          mesh(new T.TubeGeometry(cMid, 16, 0.021, 8, false), spanMat, railsG, true, true);
+          addRef(cTop, 0.24);
+          addRef(cTop, 0.76);
+          addBars(cTop, cMid, [0.27, 0.50, 0.73]);
+          _pushCurveCapsules(gCols, `span${k}_top`, cTop, 0, 1, 0.030, 'solid', 4);
+          _pushCurveCapsules(gCols, `span${k}_mid`, cMid, 0, 1, 0.024, 'solid', 4);
+        }
+      }
+
+      let hasFoot = false;
+      const addEndCap = (dirSign) => {
+        const rig = dirSign > 0 ? postRigs[nSpans] : postRigs[0];
+        const endX = rig.sx + dirSign * 0.22;
+        const cArc = new T.CatmullRomCurve3([
+          rig.topClamp.clone(),
+          new T.Vector3(rig.topClamp.x + dirSign * 0.14, rig.topClamp.y - 0.015, rig.topClamp.z),
+          new T.Vector3(endX, Math.max(0.28, rig.topClamp.y - 0.16), rig.topClamp.z * 0.5),
+          new T.Vector3(endX, 0.08, 0),
+        ]);
+        mesh(new T.TubeGeometry(cArc, 14, 0.027, 10, false), basePaint, railsG, true, true);
+        const arcMidPt = cArc.getPoint(0.68);
+        cylinder(railsG, basePaint, [rig.midClamp.x, rig.midClamp.y, rig.midClamp.z], [arcMidPt.x, arcMidPt.y, arcMidPt.z], 0.021, 8);
+        const rA = cArc.getPoint(0.62), rB = cArc.getPoint(0.78);
+        cylinder(railsG, refRedMat, [rA.x, rA.y, rA.z], [rB.x, rB.y, rB.z], 0.0295, 10);
+        box(footG, concMat, rig.sx + dirSign * 0.11, 0.060, 0, 0.38, 0.12, 0.24, true);
+        hasFoot = true;
+        _pushCurveCapsules(gCols, `endCap_${dirSign > 0 ? 'R' : 'L'}`, cArc, 0, 1, 0.030, 'solid', 4);
+      };
+      if (endCapLeft) addEndCap(-1);
+      if (endCapRight) addEndCap(1);
+      if (!hasFoot) root.remove(footG);
+
+      root.userData.colliders = gCols;
+      root.userData.guardrailRunMeta = { spanCount: nSpans, damagedCount, hasWaveBeam: false };
+      return HKP.finalizeProp(root, { posts: postsG, rails: railsG, concreteFoot: hasFoot ? footG : null }, 'street_municipal/guardrail', seed, weathering);
+    }
 
     // 4 态损伤原型抽选：支持 AI 显式指定 damageMode，也支持 auto 按 seed 程序化随机
     const reqMode = opts.damageMode || 'auto';
@@ -421,9 +813,9 @@
       crashMode = tier === 3 ? Math.floor(rn() * 4) : -1;
     }
 
-    // curvedEnd 右侧有标志性圆弧端头与混凝土墩，受损时优先伤左侧以保留特征辨识度
+    // curvedEnd / linkedEnd 右侧有标志性圆弧端头与混凝土墩，受损时优先伤左侧以保留特征辨识度
     let dmgSide = opts.dmgSide != null ? (opts.dmgSide < 0 ? -1 : 1) : (rn() < 0.5 ? -1 : 1);
-    if (variant === 'curvedEnd' && (t2Mode === 1 || crashMode === 1 || crashMode === 2 || crashMode === 3)) dmgSide = -1;
+    if (hasCurvedEnd && (t2Mode === 1 || crashMode === 1 || crashMode === 2 || crashMode === 3)) dmgSide = -1;
 
     const brokenMid = opts.brokenMid != null ? opts.brokenMid : (crashMode === 0);
     const uprootedFoot = opts.uprootedFoot != null ? opts.uprootedFoot : (crashMode === 1);
@@ -618,8 +1010,15 @@
       // 记录真实旋转子节点：显式碰撞盒直接挂 node（歪斜/连根拔起时自动跟随，绝不留在站立位）
       rig.postBody = postBody;
 
-      // curvedEnd 右侧立柱与弯头端管直接预埋进端头混凝土防撞墩（不再重复放方形法兰底板，0 穿模！）
-      const embeddedInEndCurb = (variant === 'curvedEnd' && rig.side > 0);
+      // linkedSpan / linkedEnd 省略左侧立柱（直接以套筒对接前一段的右立柱，实现模块化无缝续接）
+      if ((isLinkedSpan || opts.connectLeft) && rig.side < 0) {
+        for (const cy of [topClampRatio, midClampRatio]) {
+          cylinder(pg, baseSteel, [rig.sx, cy, 0], [rig.sx + 0.055, cy, 0], 0.031, 8);
+        }
+        return pg;
+      }
+      // curvedEnd / linkedEnd 右侧立柱与弯头端管直接预埋进端头混凝土防撞墩（不再重复放方形法兰底板，0 穿模！）
+      const embeddedInEndCurb = (hasCurvedEnd && rig.side > 0);
       if (embeddedInEndCurb) {
         cylinder(postBody, variant === 'waveBeam' ? baseSteel : pm, [0, 0.08, 0], [0, hBase, 0], postR, 10);
       } else {
@@ -657,8 +1056,9 @@
     const gCols = [];
     for (const rig of [rigL, rigR]) {
       const sideTag = rig.side < 0 ? 'left' : 'right';
+      if ((isLinkedSpan || opts.connectLeft) && rig.side < 0) continue;
       if (rig.postBody) {
-        if (!(variant === 'curvedEnd' && rig.side > 0)) {
+        if (!(hasCurvedEnd && rig.side > 0)) {
           gCols.push({ id: `flange_${sideTag}`, kind: 'solid', shape: 'obb', box: [rig.sx - 0.08, rig.sx + 0.08, 0, 0.036, -0.08, 0.08] });
         }
         gCols.push(HKP.colliderCylinder(`post_${sideTag}`, [0, 0.02, 0], [0, hBase + 0.024, 0], postR + 0.010, { node: rig.postBody }));
@@ -671,7 +1071,7 @@
       }
     }
 
-    if (variant === 'curvedEnd') {
+    if (hasCurvedEnd) {
       // 端头混凝土防撞墩居中包覆右立柱 (halfW) 与弯头收口管 (halfW+0.22)，无额外法兰穿模
       if (tier >= 2) {
         _buildCrackedConcreteFoot(footG, concMat, baseRust, halfW + 0.11, 0, rn, 0, 0, 1.25);
@@ -971,8 +1371,8 @@
         _pushCurveCapsules(gCols, 'rail_mid', cMid, 0, 1, 0.024, 'solid', 4);
       }
 
-      // curvedEnd 专属 90° 平滑圆弧弯管收口（严格从右柱 topR/midR 出发落入端头混凝土墩！）
-      if (variant === 'curvedEnd' && !rigR.isMissing && !rigR.isSheared) {
+      // curvedEnd / linkedEnd 专属 90° 平滑圆弧弯管收口（严格从右柱 topR/midR 出发落入端头混凝土墩！）
+      if (hasCurvedEnd && !rigR.isMissing && !rigR.isSheared) {
         const endX = halfW + 0.22;
         const endTop = topR.clone();
         const endMid = midR.clone();
@@ -2110,7 +2510,7 @@
         if (!allowElectric) return bulb;
 
         // 聚光灯严格置于灯罩底沿下方 y=-0.095 向下照射，彻底杜绝无阴影光源反向穿罩照亮金属盖顶！
-        const slSpot = new T.SpotLight(0xffa940, 0, 7.8, Math.PI * 0.30, 0.92, 2.0);
+        const slSpot = HKProps.createManagedSpotLight(0xffa940, 0, 7.8, Math.PI * 0.30, 0.92, 2.0);
         slSpot.position.set(0, -0.095, 0);
         slSpot.userData.lightPriority = 10;
         const slTarget = new T.Object3D();
@@ -2170,7 +2570,7 @@
         cylinder(targetG, darkMetalMat, [0, -0.050, 0], [0.012, -0.022, 0.006], 0.005, 6);
         if (!allowElectric) return outerCone;
         const slSpark = HKP.createSparkFx(targetG, 0, -0.04, 0);
-        const slSparkLight = new T.PointLight(0x9be2ff, 0, 1.6, 2.0);
+        const slSparkLight = HKProps.createManagedPointLight(0x9be2ff, 0, 1.6, 2.0);
         slSparkLight.position.set(0, -0.08, 0);
         targetG.add(slSparkLight);
 
@@ -2744,7 +3144,7 @@
     const vmLightTarget = new T.Object3D();
     vmLightTarget.position.set(0, winY - 0.60, frontFaceZ + 2.20);
     winG.add(vmLightTarget);
-    const vmLight = new T.SpotLight(0xd2ecff, tier <= 1 ? 3.2 : (tier === 2 ? 1.6 : 0), 4.2, Math.PI * 0.38, 0.92, 2.0);
+    const vmLight = HKProps.createManagedSpotLight(0xd2ecff, tier <= 1 ? 3.2 : (tier === 2 ? 1.6 : 0), 4.2, Math.PI * 0.38, 0.92, 2.0);
     vmLight.position.set(0, winY, frontFaceZ + 0.04);
     vmLight.userData.lightPriority = 10;
     vmLight.target = vmLightTarget;
@@ -3650,11 +4050,11 @@
     pbRoofLight.name = 'pb_roof_light';
     pbRoofLight.userData = pbRoofLight.userData || {};
     pbRoofLight.userData.interactTag = 'roof_light';
-    const pbSpot = new T.SpotLight(0xfff0cc, tier <= 1 ? 3.2 : 0, 4.5, Math.PI * 0.42, 0.85, 2.0);
+    const pbSpot = HKProps.createManagedSpotLight(0xfff0cc, tier <= 1 ? 3.2 : 0, 4.5, Math.PI * 0.42, 0.85, 2.0);
     pbSpot.position.set(0, baseH + H - 0.07, 0);
     const pbSpotTgt = new T.Object3D(); pbSpotTgt.position.set(0, baseH, 0); frameG.add(pbSpotTgt);
     pbSpot.target = pbSpotTgt; frameG.add(pbSpot);
-    const pbFill = new T.PointLight(0xffe6b0, tier <= 1 ? 0.65 : 0, 2.2, 2.0);
+    const pbFill = HKProps.createManagedPointLight(0xffe6b0, tier <= 1 ? 0.65 : 0, 2.2, 2.0);
     pbFill.position.set(0, baseH + H - 0.25, 0.08); frameG.add(pbFill);
     const setBoothLight = (k) => { pbCeilMat.emissiveIntensity = k * 1.5; pbSpot.intensity = k * 3.4; pbFill.intensity = k * 0.68; };
 
@@ -4472,7 +4872,7 @@
     }
 
     // ==================== 3D 电火花粒子池 + 前向防透罩聚光灯（按离地 3.4m 照度反算：decay=1.5 跨过 Toon 阈值，0 透罩） ====================
-    const sparkLight = new T.SpotLight(0xffb84d, 0, 7.8, Math.PI * 0.34, 0.90, 1.5);
+    const sparkLight = HKProps.createManagedSpotLight(0xffb84d, 0, 7.8, Math.PI * 0.34, 0.90, 1.5);
     sparkLight.position.set(HEAD_X, HEAD_Y - 0.04, 0.28);
     const sparkTarget = new T.Object3D();
     sparkTarget.position.set(HEAD_X, HEAD_Y - 2.9, 1.8);
@@ -4500,7 +4900,7 @@
       }
     }
 
-    const ctrlSparkLight = new T.PointLight(0x7ad7ff, 0, 1.5, 2.0);
+    const ctrlSparkLight = HKProps.createManagedPointLight(0x7ad7ff, 0, 1.5, 2.0);
     ctrlSparkLight.position.set(0.24, 1.04, 0.22);
     ctrlSparkLight.userData.lightPriority = 8;
     lampG.add(ctrlSparkLight);
@@ -5113,10 +5513,10 @@
     defaultEnabled: true,
     items: [
       {
-        id: 'guardrail', fnName: 'buildGuardrail', label: '市政管状护栏',
-        variants: ['standard', 'curvedEnd', 'waveBeam'], approxSize: [1.45, 0.78, 0.20],
+        id: 'guardrail', fnName: 'buildGuardrail', label: '市政与公路护栏',
+        variants: ['standard', 'linkedSpan', 'linkedEnd', 'linkedRun', 'curvedEnd', 'waveBeam', 'waveBeamRun'], approxSize: [1.45, 0.78, 0.20],
         parts: ['leftPost', 'rightPost', 'rails', 'concreteFoot'], mountType: 'ground',
-        usageNote: '3 原厂款（双横管 / 路口弯管收口 / W型波纹钢板）× 4 态风化；废土毁坏态由 seed 随机生成中段撞断、连根撬翻或整段倾倒。',
+        usageNote: '支持市政单跨(standard)/续接跨(linkedSpan)/连续排(linkedRun)/圆弧端(curvedEnd)，以及公路波纹板单跨(waveBeam)与共享立柱可连接公路连续排(waveBeamRun，含防阻块、搭接螺栓、袖ビーム圆弧端头与撞毁形态)。',
       },
       {
         id: 'parkBench', fnName: 'buildParkBench', label: '昭和木钢长椅',
@@ -5339,7 +5739,7 @@
   // 创建严格定向 SpotLight（符合规范：decay >= 1.5、无假光锥、位于灯罩下方）
   function attachSignSpotLight(parent, colorHex, pos, targetPos, distance = 3.2, angle = Math.PI * 0.34, maxIntensity = 3.2) {
     const clampedI = Math.min(maxIntensity, 4.0);
-    const spot = new T.SpotLight(colorHex, 0, Math.min(distance, 3.4), Math.min(angle, Math.PI * 0.36), 0.88, 2.0);
+    const spot = HKProps.createManagedSpotLight(colorHex, 0, Math.min(distance, 3.4), Math.min(angle, Math.PI * 0.36), 0.88, 2.0);
     spot.position.set(pos[0], pos[1], pos[2]);
     spot.castShadow = true;
     spot.shadow.mapSize.set(256, 256);
@@ -5595,7 +5995,7 @@
         makeCyl(panelPiv, brokenMat, [0.62, cy - 0.04, 0.110], [0.54, cy - 0.34, 0.118], 0.0095, 0.0095, 8);
         if (typeof HKP.createSparkFx === 'function') {
           sparkFx = HKP.createSparkFx(panelPiv, 0.68, cy + 0.26, 0.10);
-          sparkLight = new T.PointLight(0x9be2ff, 0, 1.5, 2.0);
+          sparkLight = HKProps.createManagedPointLight(0x9be2ff, 0, 1.5, 2.0);
           sparkLight.position.set(0.68, cy + 0.26, 0.14);
           panelPiv.add(sparkLight);
         }
@@ -5881,7 +6281,7 @@
         makeCyl(panelPiv, new T.MeshStandardMaterial({ color: 0x5c6064 }), [0.09, 1.72, 0.092], [0.16, 2.04, 0.115], 0.011, 0.011, 8, false);
         if (typeof HKP.createSparkFx === 'function') {
           sparkFx = HKP.createSparkFx(panelPiv, 0.11, 1.98, 0.11);
-          sparkLight = new T.PointLight(0x9be2ff, 0, 1.5, 2.0);
+          sparkLight = HKProps.createManagedPointLight(0x9be2ff, 0, 1.5, 2.0);
           sparkLight.position.set(0.11, 1.98, 0.15);
           panelPiv.add(sparkLight);
         }
@@ -6127,7 +6527,7 @@
           lightTargets.push({ light: sl.light, maxIntensity: sl.maxIntensity, flicker: isWaste });
         } else if (typeof HKP.createSparkFx === 'function') {
           sparkFx = HKP.createSparkFx(signPiv, cx + lx + 0.045, 0.30 + 0.035, 0.28);
-          sparkLight = new T.PointLight(0x9be2ff, 0, 1.5, 2.0);
+          sparkLight = HKProps.createManagedPointLight(0x9be2ff, 0, 1.5, 2.0);
           sparkLight.position.set(cx + lx + 0.045, 0.30 + 0.035, 0.29);
           signPiv.add(sparkLight);
         }
@@ -6221,7 +6621,7 @@
           lightTargets.push({ light: sl.light, maxIntensity: sl.maxIntensity, flicker: isWaste });
         } else if (typeof HKP.createSparkFx === 'function') {
           sparkFx = HKP.createSparkFx(sfPiv, cx + lx + 0.035, 0.255 - 0.016, 0.27);
-          sparkLight = new T.PointLight(0x9be2ff, 0, 1.5, 2.0);
+          sparkLight = HKProps.createManagedPointLight(0x9be2ff, 0, 1.5, 2.0);
           sparkLight.position.set(cx + lx + 0.035, 0.255 - 0.016, 0.28);
           sfPiv.add(sparkLight);
         }

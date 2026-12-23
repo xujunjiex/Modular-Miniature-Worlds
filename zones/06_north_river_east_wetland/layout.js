@@ -266,8 +266,55 @@
   const culX = 11.40, culR = 0.625, culFloorY = -2.95, culCenterY = culFloorY + culR, culTopY = culFloorY + culR * 2; // 1.25m 紧凑圆形管！
   const culSlotHW = culR + 0.04;
 
-  // 路基土体（绕开圆形涵管矩形槽位，再由圆孔端墙与圆柱筒体严密包覆！）
-  box(northScene, M.soil, (-7.25 + (culX - culSlotHW)) * 0.5, -2.21, -11.33, (culX - culSlotHW) - (-7.25), 4.38, 8.04, true);
+  // 通用路基真开孔工具（在路基土体中切出井口竖井通道，杜绝井盖下方被实心土块封死！）
+  const addSoilBoxWithHole = (parent, x0, x1, z0, z1, yBot, yTop, hx, hz, hr, shaftFloorY = -1.32) => {
+    const hX0 = Math.max(x0, hx - hr), hX1 = Math.min(x1, hx + hr);
+    const hZ0 = Math.max(z0, hz - hr), hZ1 = Math.min(z1, hz + hr);
+    const fullH = yTop - yBot, fullCY = (yBot + yTop) * 0.5;
+    const fullD = z1 - z0, fullCZ = (z0 + z1) * 0.5;
+    if (hX0 > x0 + 0.01) box(parent, M.soil, (x0 + hX0) * 0.5, fullCY, fullCZ, hX0 - x0, fullH, fullD, true);
+    if (x1 > hX1 + 0.01) box(parent, M.soil, (hX1 + x1) * 0.5, fullCY, fullCZ, x1 - hX1, fullH, fullD, true);
+    if (hZ0 > z0 + 0.01) box(parent, M.soil, (hX0 + hX1) * 0.5, fullCY, (z0 + hZ0) * 0.5, hX1 - hX0, fullH, hZ0 - z0, true);
+    if (z1 > hZ1 + 0.01) box(parent, M.soil, (hX0 + hX1) * 0.5, fullCY, (hZ1 + z1) * 0.5, hX1 - hX0, fullH, z1 - hZ1, true);
+    if (shaftFloorY > yBot + 0.02) {
+      box(parent, M.soil, (hX0 + hX1) * 0.5, (yBot + shaftFloorY) * 0.5, (hZ0 + hZ1) * 0.5, hX1 - hX0, shaftFloorY - yBot, hZ1 - hZ0, true);
+    }
+  };
+  // 06 区深暗干涸检查井筒（干涸积泥底 + 锈蚀钢爬梯，与 HKProps.manholeRound 内置顶段爬梯 0° 无缝衔接）
+  const buildDryInspectionShaft = (parent, mx, my, mz, ry, name) => {
+    const sg = group(parent, mx, my, mz, name || 'z06_dry_manhole_shaft');
+    sg.rotation.y = ry || 0;
+    const wallMat = new T.MeshStandardMaterial({ color: 0x26292d, roughness: 0.94, metalness: 0.06, side: T.BackSide });
+    wallMat.userData = { noSnow: true };
+    const wall = mesh(new T.CylinderGeometry(0.296, 0.296, 1.09, 28, 1, true), wallMat, sg, false, true);
+    wall.position.y = -0.715;
+    const siltMat = new T.MeshStandardMaterial({ color: 0x241d17, roughness: 0.96, metalness: 0.04 });
+    siltMat.userData = { noSnow: true };
+    const bottom = mesh(new T.CircleGeometry(0.30, 28), siltMat, sg, false, true);
+    bottom.rotation.x = -Math.PI * 0.5;
+    bottom.position.y = -1.25;
+    const mudMoundMat = new T.MeshStandardMaterial({ color: 0x33281e, roughness: 0.95, metalness: 0.03 });
+    mudMoundMat.userData = { noSnow: true };
+    for (const [ox, oz, rx, ryS, rz] of [[-0.08, 0.05, 0.11, 0.032, 0.09], [0.09, -0.06, 0.09, 0.026, 0.08], [0.02, 0.12, 0.07, 0.022, 0.06]]) {
+      const m = mesh(new T.SphereGeometry(1, 8, 6), mudMoundMat, sg, false, true);
+      m.scale.set(rx, ryS, rz);
+      m.position.set(ox, -1.245, oz);
+    }
+    const rustLadderMat = new T.MeshStandardMaterial({ color: 0x5d3927, roughness: 0.88, metalness: 0.28 });
+    rustLadderMat.userData = { noSnow: true };
+    for (const sx of [-0.11, 0.11]) {
+      cylinder(sg, rustLadderMat, [sx, -1.23, -0.250], [sx, -0.16, -0.250], 0.0075, 8);
+    }
+    for (const ly of [-0.25, -0.45, -0.65, -0.85, -1.05]) {
+      cylinder(sg, rustLadderMat, [-0.11, ly, -0.245], [0.11, ly, -0.245], 0.009, 8);
+    }
+    return sg;
+  };
+  sharedZone06.addSoilBoxWithHole = addSoilBoxWithHole;
+  sharedZone06.buildDryInspectionShaft = buildDryInspectionShaft;
+
+  // 路基土体（绕开圆形涵管矩形槽位 + 北岸井盖(1.25,-10.45)竖井开孔！）
+  addSoilBoxWithHole(northScene, -7.25, culX - culSlotHW, -15.35, -7.31, -4.40, -0.02, 1.25, -10.45, 0.34, -1.32);
   box(northScene, M.soil, ((culX + culSlotHW) + xMax) * 0.5,  -2.21, -11.33, xMax - (culX + culSlotHW),    4.38, 8.04, true);
   box(northScene, M.soil, culX, (culTopY + (-0.02)) * 0.5,    -11.33, culSlotHW * 2, (-0.02) - culTopY, 8.04, true);
   box(northScene, M.soil, culX, (-4.40 + culFloorY) * 0.5,    -11.33, culSlotHW * 2, culFloorY - (-4.40), 8.04, true);
@@ -436,7 +483,7 @@
       return { dist, rEdge, steep, ang };
     };
 
-    const buildSculptedRoadMesh = (parent, x0, x1, zN, zS, nx, nz, crackSegs, potholes = []) => {
+    const buildSculptedRoadMesh = (parent, x0, x1, zN, zS, nx, nz, crackSegs, potholes = [], manholes = []) => {
       const zMid = (zN + zS) * 0.5;
       const halfZ = (zS - zN) * 0.5;
       const cBase = new T.Color(0x636e6b);
@@ -502,6 +549,11 @@
           const sh = evalPotholeShape(dx * cR - dz * sR, dx * sR + dz * cR, p);
           if (sh.dist < sh.rEdge * 1.16) return true;
         }
+        for (let mi = 0; mi < manholes.length; mi++) {
+          const mh = manholes[mi];
+          const mr = mh.r || 0.345;
+          if (Math.hypot(x - mh.cx, z - mh.cz) < mr) return true;
+        }
         return false;
       };
 
@@ -509,9 +561,21 @@
       for (let iz = 0; iz <= nz; iz++) {
         const z = zN + (zS - zN) * (iz / nz);
         for (let ix = 0; ix <= nx; ix++) {
-          const x = x0 + (x1 - x0) * (ix / nx);
-          const ev = evalRoad(x, z);
-          pos.push(x, ev.y, z);
+          let x = x0 + (x1 - x0) * (ix / nx);
+          let zUse = z;
+          // 井口边缘顶点径向外推至铸铁井圈法兰下方 (r=0.355)，确保内井口(0.296)零锯齿侵入且外缘(0.422)严密无漏缝
+          for (let mi = 0; mi < manholes.length; mi++) {
+            const mh = manholes[mi];
+            const dx = x - mh.cx, dz = zUse - mh.cz;
+            const d = Math.hypot(dx, dz);
+            const snapR = mh.snapR || 0.355;
+            if (d > 1e-4 && d < snapR) {
+              x = mh.cx + (dx / d) * snapR;
+              zUse = mh.cz + (dz / d) * snapR;
+            }
+          }
+          const ev = evalRoad(x, zUse);
+          pos.push(x, ev.y, zUse);
           col.push(ev.r, ev.g, ev.b);
         }
       }
@@ -520,7 +584,7 @@
         const zc = zN + (zS - zN) * ((iz + 0.5) / nz);
         for (let ix = 0; ix < nx; ix++) {
           const xc = x0 + (x1 - x0) * ((ix + 0.5) / nx);
-          // 真正物理镂空坑洞内部三角面，使凹坑深处真正低于主路面且绝不穿模！
+          // 真正物理镂空坑洞与井口内部三角面，使凹坑与井筒深处真正通透且绝不穿帮！
           if (isInsideCutout(xc, zc)) continue;
           const a = iz * stride + ix, b = a + 1, c = a + stride, d = c + 1;
           idx.push(a, c, b, b, c, d);
@@ -961,7 +1025,8 @@
   ];
   const northCrackSegs = northCrackBranches.flatMap(b => b.segs);
 
-  const northRoadObj = _R57.buildSculptedRoadMesh(northScene, -7.25, xMax, zRdN, zRdS, 240, 56, northCrackSegs, northPotholes);
+  const northManholes = [{ cx: 1.25, cz: -10.45, r: 0.345, snapR: 0.355 }];
+  const northRoadObj = _R57.buildSculptedRoadMesh(northScene, -7.25, xMax, zRdN, zRdS, 240, 56, northCrackSegs, northPotholes, northManholes);
   for (const p of northPotholes) {
     _R57.buildMaster3DSpallCrater(northScene, p, northRoadObj.evalY, roadWeedBuf, nLists.aggDk, nLists.aggLt, nLists.aggEa, northRoadObj.evalFull);
   }
@@ -984,11 +1049,12 @@
     if (zi === 2) continue;
     strip(northScene, M.stripe, 2.95 + zi * 0.85, -7.85 + (zi % 2) * 0.04, 0.36, zi % 2 ? 0.86 : 0.98, 0, 0.066);
   }
-  // [HKProps v3.2] 北岸公路昭和铸铁井盖（真中空井圈 + 通用可拆卸铸铁盖，精确贴合沥青路面 y≈0.058）
+  // [HKProps v3.3] 北岸公路昭和铸铁井盖（真物理开孔 + 深暗干井筒 + 锈蚀钢爬梯）
   zone06Adopt(northScene, HKProps.buildRoadSurfaceProps(northScene, {
     variant: 'manholeRound', x: 1.25, y: 0.058, z: -10.45, ry: 0,
-    seed: 611, weathering: 0.72, name: '北岸公路昭和铸铁井盖',
+    seed: 611, weathering: 0.72, openShaft: true, name: '北岸公路昭和铸铁井盖',
   }));
+  buildDryInspectionShaft(northScene, 1.25, 0.058, -10.45, 0, 'z06_north_dry_manhole_shaft');
 
   // 分段 L 型混凝土排水侧沟 + 真镂空 9 栅条铸铁雨水篦子
   // [HKProps v3.2] 原 x=8.8 手写篦子升级为公共资产 drainGrate（其余手写篦子保持原样）
@@ -1087,50 +1153,24 @@
   _R57.flushInstanced(northScene, nLists);
   zone06PlaceWeeds(northScene, zone06RoadWeedSpots.splice(0), 900);
 
-  // [HKProps] 北岸连续性昭和金属护栏（21 段全部替换为 HKProps.buildGuardrail 标准资产，自带显式多原语碰撞）
+  // [HKProps] 北岸马路路缘可连接公路波形护栏（紧贴北侧路缘石 z=-14.36 面向车行道 +Z，共享立柱 + 袖ビーム圆弧端头，精准避让反射镜与路灯杆）
   zone06Adopt(northScene, HKProps.buildGuardrail(northScene, {
-    variant: 'standard', damageMode: 'auto', x: 2.61, y: 0.072, z: -15.28, ry: 0,
-    seed: 701, weathering: 0.72, name: '北岸东护栏1',
+    variant: 'waveBeamRun', x: 4.80, y: 0.166, z: -14.36, ry: 0,
+    spanWidth: 1.40, endCapLeft: true, endCapRight: true, crashDirZ: -1,
+    spans: [{ damageMode: 'intact' }, { damageMode: 'intact' }, { damageMode: 'intact' }],
+    seed: 701, weathering: 0.76, name: '北岸东公路连续护栏_西段',
   }));
   zone06Adopt(northScene, HKProps.buildGuardrail(northScene, {
-    variant: 'standard', damageMode: 'dent', x: 3.92, y: 0.072, z: -15.28, ry: 0,
-    seed: 702, weathering: 0.73, name: '北岸东护栏2',
+    variant: 'waveBeamRun', x: 12.10, y: 0.166, z: -14.36, ry: 0,
+    spanWidth: 1.50, endCapLeft: true, endCapRight: true, crashDirZ: -1,
+    spans: [{ damageMode: 'intact' }, { damageMode: 'intact' }, { damageMode: 'dent' }, { damageMode: 'intact' }],
+    seed: 705, weathering: 0.78, name: '北岸东公路连续护栏_东段',
   }));
   zone06Adopt(northScene, HKProps.buildGuardrail(northScene, {
-    variant: 'standard', damageMode: 'lean', x: 5.23, y: 0.072, z: -15.28, ry: 0,
-    seed: 703, weathering: 0.75, name: '北岸东护栏3',
-  }));
-  zone06Adopt(northScene, HKProps.buildGuardrail(northScene, {
-    variant: 'standard', damageMode: 'brokenMid', x: 6.54, y: 0.072, z: -15.28, ry: 0,
-    seed: 704, weathering: 0.77, name: '北岸东护栏4',
-  }));
-  zone06Adopt(northScene, HKProps.buildGuardrail(northScene, {
-    variant: 'standard', damageMode: 'uprooted', x: 7.85, y: 0.072, z: -15.28, ry: 0,
-    seed: 705, weathering: 0.78, name: '北岸东护栏5',
-  }));
-  zone06Adopt(northScene, HKProps.buildGuardrail(northScene, {
-    variant: 'standard', damageMode: 'shearedCollapse', x: 9.16, y: 0.072, z: -15.28, ry: 0,
-    seed: 706, weathering: 0.79, name: '北岸东护栏6',
-  }));
-  zone06Adopt(northScene, HKProps.buildGuardrail(northScene, {
-    variant: 'standard', damageMode: 'cantilever', x: 10.47, y: 0.072, z: -15.28, ry: 0,
-    seed: 707, weathering: 0.81, name: '北岸东护栏7',
-  }));
-  zone06Adopt(northScene, HKProps.buildGuardrail(northScene, {
-    variant: 'waveBeam', damageMode: 'auto', x: 11.78, y: 0.072, z: -15.28, ry: 0,
-    seed: 708, weathering: 0.82, name: '北岸东护栏8',
-  }));
-  zone06Adopt(northScene, HKProps.buildGuardrail(northScene, {
-    variant: 'waveBeam', damageMode: 'dent', x: 13.09, y: 0.072, z: -15.28, ry: 0,
-    seed: 709, weathering: 0.84, name: '北岸东护栏9',
-  }));
-  zone06Adopt(northScene, HKProps.buildGuardrail(northScene, {
-    variant: 'waveBeam', damageMode: 'lean', x: 14.4, y: 0.072, z: -15.28, ry: 0,
-    seed: 710, weathering: 0.85, name: '北岸东护栏10',
-  }));
-  zone06Adopt(northScene, HKProps.buildGuardrail(northScene, {
-    variant: 'curvedEnd', damageMode: 'auto', x: -6.45, y: 0.072, z: -15.28, ry: 0,
-    seed: 711, weathering: 0.8, name: '北岸西护栏',
+    variant: 'waveBeamRun', x: -4.25, y: 0.166, z: -14.36, ry: 0,
+    spanWidth: 1.20, endCapLeft: true, endCapRight: true, crashDirZ: -1,
+    spans: [{ damageMode: 'intact' }, { damageMode: 'intact' }],
+    seed: 711, weathering: 0.80, name: '北岸西公路连续护栏',
   }));
 
   // [HKProps v3.2] 北岸东西道路凸面镜（各自独立 seed / 朝向；底座+全长杆+高空镜盘显式碰撞，精确落于路缘台地 y=0.11）
@@ -1225,9 +1265,9 @@
     x: 8.35, y: 0.11, z: -14.85, ry: -Math.PI * 0.5,
     variant: 'streetLamp', damageMode: 'bentNeck', seed: 609, weathering: 0.88, name: '沿河东路灯_bentNeck',
   }));
-  const northStreetLight1 = new T.PointLight(0xffcb78, 0.0, 14, 1.6);
+  const northStreetLight1 = HKProps.createManagedPointLight(0xffcb78, 0.0, 14, 1.6);
   northStreetLight1.position.set(-5.8, 4.3, -13.5); northDynamic.add(northStreetLight1);
-  const northStreetLight2 = new T.PointLight(0xffc970, 0.0, 15, 1.6);
+  const northStreetLight2 = HKProps.createManagedPointLight(0xffc970, 0.0, 15, 1.6);
   northStreetLight2.position.set(8.35, 4.3, -13.8); northDynamic.add(northStreetLight2);
 
   // ---------- 2. C区：破败风化双层堤岸 + 紧凑圆形排水涵管 + 圆形破损防水门 + 三渲二自定义水体Shader ----------
@@ -4296,7 +4336,7 @@ staticRoots.push(eastScene);
   // 3) 东侧直行柏油公路（100% 对齐原北路 z_center = -11.60, 宽 5.30，零错位、零过白地砖！）
   const eX0 = 19.50, eX1 = 35.50, eW = eX1 - eX0, eCX = (eX0 + eX1) * 0.5;
   box(eastScene, M.base, eCX, -4.575, -11.33, eW, 0.35, 8.04, true);
-  box(eastScene, M.soil, eCX, -2.21,  -11.33, eW, 4.38, 8.04, true);
+  sharedZone06.addSoilBoxWithHole(eastScene, eX0, eX1, -15.35, -7.31, -4.40, -0.02, 25.20, -10.65, 0.34, -1.32);
   // [v58] 东延段公路同步升级：3D 日式井盖 + 合理应力裂纹 + 三层锐利阶梯脱轨剥落坑 + 细节底土与零穿模昭和人行道！
   const _E57 = sharedZone06.roadKit;
   const eastRoadWeedBuf = true;
@@ -4322,7 +4362,8 @@ staticRoots.push(eastScene);
   ];
   const eastCrackSegs = eastCrackBranches.flatMap(b => b.segs);
 
-  const eastRoadObj = _E57.buildSculptedRoadMesh(eastScene, eX0, eX1, ezRdN, ezRdS, 152, 56, eastCrackSegs, eastPotholes);
+  const eastManholes = [{ cx: 25.20, cz: -10.65, r: 0.345, snapR: 0.355 }];
+  const eastRoadObj = _E57.buildSculptedRoadMesh(eastScene, eX0, eX1, ezRdN, ezRdS, 152, 56, eastCrackSegs, eastPotholes, eastManholes);
   for (const p of eastPotholes) {
     _E57.buildMaster3DSpallCrater(eastScene, p, eastRoadObj.evalY, eastRoadWeedBuf, eLists.aggDk, eLists.aggLt, eLists.aggEa, eastRoadObj.evalFull);
   }
@@ -4338,11 +4379,12 @@ staticRoots.push(eastScene);
   ]) {
     _E57.addNatural3DDash(eastScene, dx0, dx1, -11.57, 0.145, eastRoadObj.evalY, mode, sd);
   }
-  // [HKProps v3.2] 东延段公路昭和铸铁井盖（同规格独立 seed，精确贴合东段沥青 y≈0.060）
+  // [HKProps v3.3] 东延段公路昭和铸铁井盖（真物理开孔 + 深暗干井筒 + 锈蚀钢爬梯）
   zone06Adopt(eastScene, HKProps.buildRoadSurfaceProps(eastScene, {
     variant: 'manholeRound', x: 25.20, y: 0.060, z: -10.65, ry: 0,
-    seed: 612, weathering: 0.78, name: '东延段公路昭和铸铁井盖',
+    seed: 612, weathering: 0.78, openShaft: true, name: '东延段公路昭和铸铁井盖',
   }));
+  sharedZone06.buildDryInspectionShaft(eastScene, 25.20, 0.060, -10.65, 0, 'z06_east_dry_manhole_shaft');
 
   _E57.buildSegmentedGutterAndGrates(eastScene, eX0, eX1, -14.05, true, [22.4, 28.6, 33.2], eLists.grates);
   _E57.buildSegmentedGutterAndGrates(eastScene, eX0, eX1,  -9.09, false, [], eLists.grates);
@@ -4439,46 +4481,28 @@ staticRoots.push(eastScene);
     const slab = box(eastScene, mat, tx, ty, tz, 0.68, 0.055, 0.54, true);
     slab.rotation.set(rx, ry, rz);
   }
-  // [HKProps] 东延段北侧人行道昭和白色双横杆护栏（全部替换为 HKProps.buildGuardrail 原版资产）
+  // [HKProps] 东延段马路路缘可连接公路波形护栏（z=-14.36 紧贴车行道缘石；3号车位置连续撞毁外翻，破木栈桥 x:27.55..30.15 彻底断开并加袖ビーム收口！）
   zone06Adopt(eastScene, HKProps.buildGuardrail(eastScene, {
-    variant: 'waveBeam', damageMode: 'brokenMid', x: 20.81, y: 0.072, z: -15.36, ry: 0,
-    seed: 712, weathering: 0.72, name: '东延段北侧护栏1',
+    variant: 'waveBeamRun', x: 23.60, y: 0.166, z: -14.36, ry: 0,
+    spanWidth: 1.44, endCapLeft: true, endCapRight: true, crashDirZ: -1,
+    spans: [
+      { damageMode: 'lean' },
+      { damageMode: 'crashedOut' },
+      { damageMode: 'brokenMid' },
+      { damageMode: 'dent' },
+      { damageMode: 'intact' },
+    ],
+    seed: 712, weathering: 0.78, name: '东延段公路连续护栏_西撞毁段',
   }));
   zone06Adopt(eastScene, HKProps.buildGuardrail(eastScene, {
-    variant: 'waveBeam', damageMode: 'uprooted', x: 22.26, y: 0.072, z: -15.36, ry: 0,
-    seed: 713, weathering: 0.73, name: '东延段北侧护栏2',
-  }));
-  zone06Adopt(eastScene, HKProps.buildGuardrail(eastScene, {
-    variant: 'waveBeam', damageMode: 'shearedCollapse', x: 23.71, y: 0.072, z: -15.36, ry: 0,
-    seed: 714, weathering: 0.75, name: '东延段北侧护栏3',
-  }));
-  zone06Adopt(eastScene, HKProps.buildGuardrail(eastScene, {
-    variant: 'waveBeam', damageMode: 'cantilever', x: 25.16, y: 0.072, z: -15.36, ry: 0,
-    seed: 715, weathering: 0.77, name: '东延段北侧护栏4',
-  }));
-  zone06Adopt(eastScene, HKProps.buildGuardrail(eastScene, {
-    variant: 'curvedEnd', damageMode: 'dent', x: 26.61, y: 0.072, z: -15.36, ry: 0,
-    seed: 716, weathering: 0.78, name: '东延段北侧护栏5',
-  }));
-  zone06Adopt(eastScene, HKProps.buildGuardrail(eastScene, {
-    variant: 'curvedEnd', damageMode: 'lean', x: 28.06, y: 0.072, z: -15.36, ry: 0,
-    seed: 717, weathering: 0.79, name: '东延段北侧护栏6',
-  }));
-  zone06Adopt(eastScene, HKProps.buildGuardrail(eastScene, {
-    variant: 'curvedEnd', damageMode: 'brokenMid', x: 29.51, y: 0.072, z: -15.36, ry: 0,
-    seed: 718, weathering: 0.81, name: '东延段北侧护栏7',
-  }));
-  zone06Adopt(eastScene, HKProps.buildGuardrail(eastScene, {
-    variant: 'curvedEnd', damageMode: 'uprooted', x: 30.96, y: 0.072, z: -15.36, ry: 0,
-    seed: 719, weathering: 0.82, name: '东延段北侧护栏8',
-  }));
-  zone06Adopt(eastScene, HKProps.buildGuardrail(eastScene, {
-    variant: 'curvedEnd', damageMode: 'shearedCollapse', x: 32.41, y: 0.072, z: -15.36, ry: 0,
-    seed: 720, weathering: 0.84, name: '东延段北侧护栏9',
-  }));
-  zone06Adopt(eastScene, HKProps.buildGuardrail(eastScene, {
-    variant: 'curvedEnd', damageMode: 'cantilever', x: 33.86, y: 0.072, z: -15.36, ry: 0,
-    seed: 721, weathering: 0.85, name: '东延段北侧护栏10',
+    variant: 'waveBeamRun', x: 32.675, y: 0.166, z: -14.36, ry: 0,
+    spanWidth: 1.45, endCapLeft: true, endCapRight: true, crashDirZ: -1,
+    spans: [
+      { damageMode: 'intact' },
+      { damageMode: 'intact' },
+      { damageMode: 'intact' },
+    ],
+    seed: 719, weathering: 0.80, name: '东延段公路连续护栏_东段',
   }));
   // 歪斜插在冲毁边缘草丛里的「川辺注意」警示牌（HKProps.buildStreetPost warningSign 原版资产）
   zone06Adopt(eastScene, HKProps.buildStreetPost(eastScene, {

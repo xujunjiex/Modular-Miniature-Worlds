@@ -2386,7 +2386,7 @@ const EM = {
     const sg = _createSculptedBurlapSack(sackG, { tier, seed, variant });
     const col = variant === 'standingOpen'
       ? { type: 'cylinder', tag: 'bough', a: [0, 0, 0], b: [0, 0.37, 0], radius: 0.192, radialSegs: 14 }
-      : { type: 'box', tag: 'bough', center: [0, 0.085, 0], size: [0.48, 0.17, 0.34] };
+      : { type: 'box', tag: 'bough', center: [0, 0.091, 0], size: [0.48, 0.182, 0.34] };
     _iwBindColliders(root, [col]);
     let dustTimer = 0;
     HKP.attachElectronicFX(root, {

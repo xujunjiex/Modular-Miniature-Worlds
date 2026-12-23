@@ -114,9 +114,12 @@
   }
   for (let bi = 0; bi < ZONE04_SHELL_BOXES.length; bi++) zone04RegisterShellBox(ZONE04_SHELL_BOXES[bi]);
 
-  function zone04Adopt(parent, built) {
+  function zone04Adopt(parent, built, adoptOpts) {
     const root = built && built.root ? built.root : built;
     if (!root) return built;
+    if (adoptOpts && Number.isFinite(adoptOpts.seatY) && window.HKProps && typeof window.HKProps.seatOnSurface === 'function') {
+      window.HKProps.seatOnSurface(root, adoptOpts.seatY);
+    }
     const propSource = (root.userData && root.userData.propSource) || `zone04/${root.name || 'prop'}`;
     if (window.HKRuntime && window.HKRuntime.zoneAssembly && typeof window.HKRuntime.zoneAssembly.placeProp === 'function') {
       window.HKRuntime.zoneAssembly.placeProp(parent, root, {
@@ -170,18 +173,23 @@
       box(southGround, pick(tileColors), x, 0.095, z, 0.50, range(0.095, 0.14), 0.45);
     }
   }
-  // [HKProps v3.2] 南侧沿街市政管状护栏：8 段全部显式数值落位（人行道路缘 y=0.16），
-  // 每段唯一 (variant, damageMode) + 唯一 seed（401..499），碰撞体由资产内部全量显式生成。
-  // 注：不再使用外层 rx/rz 旋转整体护栏（会把根节点转离地平面导致 [GROUNDING DRIFT]），
-  //     倾倒/折断全部由 damageMode 在资产内部完成并自动贴地。
-  zone04Adopt(southGround, HKProps.buildGuardrail(southGround, { variant: 'standard', damageMode: 'dent',            x:  -5.20, y: 0.16, z: 7.48, ry:  0.02, seed: 430, weathering: 0.42 }));
-  zone04Adopt(southGround, HKProps.buildGuardrail(southGround, { variant: 'standard', damageMode: 'lean',            x:  -3.60, y: 0.16, z: 7.48, ry: -0.03, seed: 431, weathering: 0.50 }));
-  zone04Adopt(southGround, HKProps.buildGuardrail(southGround, { variant: 'standard', damageMode: 'brokenMid',       x:  -2.00, y: 0.16, z: 7.48, ry:  0.04, seed: 432, weathering: 0.66 }));
-  zone04Adopt(southGround, HKProps.buildGuardrail(southGround, { variant: 'standard', damageMode: 'uprooted',        x:   1.20, y: 0.16, z: 7.48, ry: -0.10, seed: 433, weathering: 0.90 }));
-  zone04Adopt(southGround, HKProps.buildGuardrail(southGround, { variant: 'standard', damageMode: 'shearedCollapse', x:   2.60, y: 0.16, z: 7.48, ry:  0.08, seed: 434, weathering: 0.87 }));
-  zone04Adopt(southGround, HKProps.buildGuardrail(southGround, { variant: 'waveBeam', damageMode: 'brokenMid',       x:  10.20, y: 0.16, z: 7.48, ry: -0.16, seed: 435, weathering: 0.83 }));
-  zone04Adopt(southGround, HKProps.buildGuardrail(southGround, { variant: 'standard', damageMode: 'cantilever',      x:  11.80, y: 0.16, z: 7.48, ry:  0.06, seed: 436, weathering: 0.74 }));
-  zone04Adopt(southGround, HKProps.buildGuardrail(southGround, { variant: 'curvedEnd', damageMode: 'uprooted',       x:  13.40, y: 0.16, z: 7.48, ry:  0.15, seed: 437, weathering: 0.91 }));
+  // [HKProps v3.3] 南侧沿街市政管状连续护栏（linkedRun 共享立柱无缝连接，0 断档 / 0 双柱 / 0 公路护栏混入）
+  // 公园西段 3 跨连续（2 完好 + 1 微倾）、公园东段 2 跨连续（1 完好 + 1 中段撞断）、地铁东段 3 跨连续 + 90° 圆弧收口
+  zone04Adopt(southGround, HKProps.buildGuardrail(southGround, {
+    variant: 'linkedRun', x: -3.60, y: 0, z: 7.48, ry: 0, spanWidth: 1.60,
+    spans: [{ damageMode: 'intact' }, { damageMode: 'intact' }, { damageMode: 'lean' }],
+    seed: 430, weathering: 0.48, name: '市政连续护栏_公园西段',
+  }), { seatY: 0.228 });
+  zone04Adopt(southGround, HKProps.buildGuardrail(southGround, {
+    variant: 'linkedRun', x: 1.85, y: 0, z: 7.48, ry: 0, spanWidth: 1.60,
+    spans: [{ damageMode: 'intact' }, { damageMode: 'brokenMid' }],
+    seed: 433, weathering: 0.56, name: '市政连续护栏_公园东段',
+  }), { seatY: 0.228 });
+  zone04Adopt(southGround, HKProps.buildGuardrail(southGround, {
+    variant: 'linkedRun', x: 11.85, y: 0, z: 7.48, ry: 0, spanWidth: 1.60, endCapRight: true,
+    spans: [{ damageMode: 'intact' }, { damageMode: 'intact' }, { damageMode: 'intact' }],
+    seed: 435, weathering: 0.46, name: '市政连续护栏_地铁东段',
+  }), { seatY: 0.228 });
   buildCutWall(-7.25, 7.25, -7.25, 18.00, 0.04, -0.92, 12, southGround);
   buildCutWall(-7.25, 18.00, 14.80, 18.00, 0.04, -0.92, 22, southGround);
   box(southGround, M.base, 3.775, -4.58, 12.625, 22.05, 0.35, 10.75);
@@ -286,20 +294,17 @@ for (let i = 0; i < 7; i++) {
   }));
 window.__hkParkPhoneEntry = (window.HKRuntime && window.HKRuntime.lifecycle && window.HKRuntime.lifecycle.getRecord(booth)?.interactiveEntry) || null;
 
-// [HKProps 统一资产库重构] 锈蚀破败昭和儿童滑梯改由 HKProps.buildParkSlide 构建（自带 10 个立柱/扶梯/平台/滑槽多图元碰撞体）
-// [Slide Polish] 废土公园微倾做旧：rx=0.032 / ry=-0.26 / rz=-0.042。倾斜后最高柱础角较根原点抬升 +0.066m。
-// 注：runtimePost static polish 首帧会把可见包围盒底面吸附到初始 opts.y；此处传 opts.y=-0.088（目标世界 Box3.min.y），
-// 首帧后根节点实际 y≈0.004，全部 8 座柱础最低角 ≤0.070m 稳嵌 y=0.075 公园草地（零悬空脚；整梯 Box3.min.y ≈ -0.088m）。
+// [HKProps 统一资产库重构] 锈蚀破败昭和儿童滑梯：weathering=0.90 触发 T3 完整锈蚀/青苔/藤蔓/断档踏步/弯折护栏，seatY=0.075 精准贴地
   const { root: slide } = zone04Adopt(southPark, HKProps.buildParkSlide(southPark, {
-    variant: 'metalSlide', x: -4.60, y: -0.088, z: 12.60, rx: 0.032, ry: -0.26, rz: -0.042,
-    seed: 411, weathering: 0.78, name: '锈蚀破败儿童滑梯',
-  }));
+    variant: 'metalSlide', x: -4.90, y: 0, z: 12.65, rx: 0, ry: -0.26, rz: 0,
+    seed: 411, weathering: 0.90, name: '锈蚀破败儿童滑梯',
+  }), { seatY: 0.075 });
 
-// [HKProps 统一资产库重构] 倾斜双人秋千架改由 HKProps.buildParkSwing 构建（自带 A 字钢架 cylinder + 真实单摆物理 + 掉落座板拾取）
+// [HKProps 统一资产库重构] 双人秋千架：四脚水平稳落公园草地 y=0.075（避开踏步石与沙坑，消除单脚下陷与欧拉角风险）
   const swingBuilt = zone04Adopt(southPark, HKProps.buildParkSwing(southPark, {
-    variant: 'doubleSwing', x: 0.65, y: 0.12, z: 14.50, rx: -0.04, ry: 0.25, rz: 0.11,
+    variant: 'doubleSwing', x: 0.90, y: 0, z: 14.65, rx: 0, ry: 0.22, rz: 0,
     seed: 412, weathering: 0.72, name: '破损秋千架',
-  }));
+  }), { seatY: 0.075 });
   const swing = swingBuilt.root;
   const swingSeat = swingBuilt.parts.leftSwing || swing;
   const _swPhysRef = (swing.userData && swing.userData.__swingPhysics) || null;
@@ -316,46 +321,44 @@ window.__hkParkPhoneEntry = (window.HKRuntime && window.HKRuntime.lifecycle && w
     },
   };
 
-// [HKProps 统一资产库重构] 公园独立昭和防灾广播电线杆归位至 04_south_park_subway，改由 HKProps.buildPaHornSpeaker('parkPole') 构建
+// [HKProps 统一资产库重构] 公园独立昭和防灾广播电线杆：避开倾倒矮墙与沙坑石环，精准贴地 y=0.075
   const { root: paSpeaker } = zone04Adopt(southPark, HKProps.buildPaHornSpeaker(southPark, {
-    variant: 'parkPole', x: -2.45, y: 0.12, z: 9.55, ry: 0.15,
+    variant: 'parkPole', x: -4.25, y: 0, z: 9.78, ry: 0.15,
     seed: 415, weathering: 0.62, name: '公园昭和防灾广播电线杆',
-  }));
+  }), { seatY: 0.075 });
 window.__hkPaSpeaker = paSpeaker;
 
-// [HKProps v3.2] 侧翻公园木椅 & 完好水泥基座长椅：唯一 (variant, damageMode) + seed
+// [HKProps v3.2] 侧翻公园木椅 & 完好水泥基座长椅：避开枯死老树与倒地路灯并精准贴地 y=0.075
   const { root: benchToppled } = zone04Adopt(southPark, HKProps.buildParkBench(southPark, {
-    x: -3.15, y: 0.08, z: 15.85, ry: 0.32,
+    x: -2.80, y: 0, z: 17.05, ry: 0.12,
     variant: 'classicIron', damageMode: 'overturned', seed: 402, weathering: 0.86, name: '侧翻公园木椅',
-  }));
+  }), { seatY: 0.075 });
   const { root: benchOk } = zone04Adopt(southPark, HKProps.buildParkBench(southPark, {
-    x: 1.2, y: 0.08, z: 10.6,
+    x: 1.2, y: 0, z: 10.6,
     variant: 'concreteBase', damageMode: 'intact', seed: 403, weathering: 0.52, name: '公园长椅',
-  }));
+  }), { seatY: 0.075 });
 // 裂开的旧沙坑
 torus(southPark, M.concrete, -2.2, 0.20, 11.4, 1.22, 0.16, 20).rotation.x = Math.PI / 2;
 surface(southPark, M.dust, organicOutline(-2.2, 11.4, 1.15, 1.15, 18, 0.05), 0.18);
-// [HKProps v3.2] 公园蔬果周转筐移至沙坑外干净草地 (0.35, 0.075, 11.65)（距沙坑中心 2.56m > 1.65m），
-// 避开沙坑石环 (-2.2,11.4,R=1.22)、踏步石、benchOk 与秋千；红陶花盆保持原地落位 y=0.075。
+// [HKProps v3.2] 公园蔬果周转筐与红陶花盆（花盆避开广播电线杆基座）
   const { root: parkBasketV32 } = zone04Adopt(southPark, HKProps.buildCratesAndBoxes(southPark, {
-    x: 0.35, y: 0.075, z: 11.65, ry: 0.22,
+    x: 0.35, y: 0, z: 11.65, ry: 0.22,
     variant: 'produceCrate', seed: 425, weathering: 0.72, name: '公园蔬果筐',
-  }));
+  }), { seatY: 0.075 });
   const { root: parkPotV32 } = zone04Adopt(southPark, HKProps.buildDebrisScatter(southPark, {
-    x: -3.15, y: 0.075, z: 9.65, ry: -0.20,
+    x: -5.15, y: 0, z: 9.65, ry: -0.20,
     variant: 'pottedPlant', seed: 426, weathering: 0.68, name: '公园红陶花盆',
-  }));
-// [HKProps v3.2] 倾倒昭和公园路灯：snappedPole 为断杆死灯——资产内部严格零 SpotLight / 零 PointLight /
-// 零 streetLampPower 交互；底座与整根倒地杆均带显式圆柱/胶囊碰撞，贴公园草地 y=0.08。
+  }), { seatY: 0.075 });
+// [HKProps v3.2] 倾倒昭和公园路灯：贴公园草地 y=0.075
   const { root: parkLamp } = zone04Adopt(southPark, HKProps.buildStreetPost(southPark, {
-    x: -5.95, y: 0.08, z: 14.35, ry: -0.15,
+    x: -5.95, y: 0, z: 14.35, ry: -0.15,
     variant: 'streetLamp', damageMode: 'snappedPole', seed: 440, weathering: 0.92, name: '倾倒公园路灯',
-  }));
-  // [HKProps 统一资产库重构] 公园枯死老树改由原版 HKProps.buildHeroTrees('deadTree') 构建（自带多段 capsule 树干/枯枝碰撞体）
+  }), { seatY: 0.075 });
+  // [HKProps 统一资产库重构] 公园枯死老树：精准贴地 y=0.075 零悬空
   const { root: deadTree } = zone04Adopt(southPark, HKProps.buildHeroTrees(southPark, {
-    variant: 'deadTree', x: -5.55, y: 0.09, z: 16.25, ry: 0.35, scale: 0.85,
+    variant: 'deadTree', x: -5.55, y: 0, z: 16.25, ry: 0.35, scale: 0.85,
     seed: 413, weathering: 0.72, name: '公园枯死老树',
-  }));
+  }), { seatY: 0.075 });
 
 // [HKProps 统一植被资产] 公园蕨类、青苔、野草与蒲公英全量迁移至 buildGroundFlora（受 ZONE04_SOLID_FOOTPRINTS 净空保护）
 for (const [idx, [fx, fz, fs]] of [
@@ -432,9 +435,9 @@ for (const [rx, rz, rsz] of [[3.38, 8.05, 0.14], [3.12, 8.26, 0.12], [3.44, 8.22
   cobble(subEntry, rx, 0.14, rz, rsz, M.broken, 0.55);
 }
   const { root: subSignPole } = zone04Adopt(subEntry, HKProps.buildRetroSignboard(subEntry, {
-    variant: 'subwayPylon', x: 3.25, y: 0.14, z: 8.15, rx: 0.20, ry: 0.12, rz: 0.28,
+    variant: 'subwayPylon', x: 3.30, y: 0, z: 8.22, rx: 0, ry: 0.08, rz: 0,
     seed: 414, weathering: 0.65, name: '地铁站口立牌',
-  }));
+  }), { seatY: 0.145 });
 // [HKProps 统一碰撞规范] 14 级地铁下行阶梯（逐级 climbable OBB 踏面）+ 两侧扶手（cylinder）
   const subEntryStairs = group(subEntry, 0, 0, 0, '地铁南口下行阶梯');
   subEntryStairs.userData.noMerge = true;
@@ -503,7 +506,7 @@ box(subwayG, EM.safetyYellow, 3.775, -3.33, 14.46, 22.05, 0.03, 0.26);
 // 西侧护栏缩短至 x = 7.20（避让西移后的站务亭），4 台真闸机并排零重叠，碰撞体 100% 由 HKProps 多图元自声明
 box(subwayG, M.steel, 0.05, -2.86, 11.45, 14.30, 0.92, 0.12, true);
 box(subwayG, M.steel, 14.35, -2.86, 11.45,  0.90, 0.92, 0.12, true);
-const ticketGateXs = [9.25, 10.53, 11.81, 13.09];
+const ticketGateXs = [9.45, 10.73, 12.01, 13.29];
 const ticketGateWeatherings = [0.88, 0.42, 0.90, 0.86];
 const ticketGateSeeds = [466, 467, 468, 469];
 let ticketGate2 = null;
@@ -558,7 +561,7 @@ zone04Adopt(subwayG, HKProps.buildPipesAndValves(subwayG, {
   variant: 'breakerBox', seed: 445, weathering: 0.82, name: '站台高压配电箱',
 }));
 zone04Adopt(subwayG, HKProps.buildPipesAndValves(subwayG, {
-  x: 13.20, y: -3.35, z: 9.35, ry: Math.PI * 0.5,
+  x: 13.45, y: -3.35, z: 8.02, ry: 0,
   variant: 'valveAssembly', seed: 446, weathering: 0.88, name: '站台工业管阀',
 }));
 // [HKProps v3.2] 站台分类垃圾箱 / 铁皮垃圾桶（地面 y=-3.35 精确落地）
@@ -588,10 +591,10 @@ for (const sx of [4.25, 12.05]) {
 }
 // 地下应急出口绿灯（夏夜微微闪烁）
 box(subwayG, EM.emergencyGreen, 8.85, -1.18, 11.25, 0.56, 0.24, 0.10);
-  const subLight1 = new T.PointLight(0x88f0c8, 0.45, 9.5, 1.5);
+  const subLight1 = HKProps.createManagedPointLight(0x88f0c8, 0.45, 9.5, 1.5);
   subLight1.position.set(8.8, -1.65, 11.6);
   window.HKRuntime.zoneAssembly.registerZoneLight(subwayG, subLight1, { zoneId: '04_south_park_subway' });
-  const subLight2 = new T.PointLight(0xffe1a6, 0.35, 9.5, 1.5);
+  const subLight2 = HKProps.createManagedPointLight(0xffe1a6, 0.35, 9.5, 1.5);
   subLight2.position.set(-2.5, -1.75, 14.5);
   window.HKRuntime.zoneAssembly.registerZoneLight(subwayG, subLight2, { zoneId: '04_south_park_subway' });
 
@@ -721,7 +724,7 @@ for (const lx of [-1.75, 0.0, 1.55]) {
   box(subCar, EM.lampWarm, lx, 0.858, 0, 0.88, 0.02, 0.13);
 }
 // 地下铁车厢无供电：在敞开车门与站台榕树根旁生长荧光蘑菇与萤火虫，提供柔和自然微光！
-  const subCarLight = new T.PointLight(0x88f6d4, 0.55, 7.2, 1.5);
+  const subCarLight = HKProps.createManagedPointLight(0x88f6d4, 0.55, 7.2, 1.5);
   // 原场景灯光世界坐标 (-3.6, -2.55, trackZ - 0.5)；挂载至放大后的 subCar 下需换算回父局部坐标保持世界位置一致
   subCarLight.position.set(
     (-3.6 - subCar.position.x) / subCar.scale.x,
@@ -761,18 +764,45 @@ for (const [rx, rz] of [[-5.3, 12.4], [-1.7, 12.4], [2.2, 12.4], [-3.2, 9.6], [-
 }
 zone04Adopt(subwayG, HKProps.buildGroundFlora(subwayG, { variant: 'fern', x: -4.8, y: -3.35, z: 12.9, ry: 0.35, scale: 0.56, seed: 562, weathering: 0.72 }));
 zone04Adopt(subwayG, HKProps.buildGroundFlora(subwayG, { variant: 'fern', x:  1.9, y: -3.35, z: 12.8, ry: -0.85, scale: 0.52, seed: 563, weathering: 0.70 }));
-// Phase 2 全局光效引擎：地铁出入口体积丁达尔（sun.shadow.map 真实遮挡裁剪）
-if (window.HKLightingFX && typeof window.HKLightingFX.addVolumetricZone === 'function') {
-  window.HKLightingFX.addVolumetricZone({
+// 地铁南口丁达尔光束：改用 addCanopyShafts 软深度裁切斜射光柱（depthTest:true + uSceneDepth），
+// 严格锚定在碎裂玻璃雨棚下方空腔（第 2/3/4 跨破口），彻底消除 addVolumetricZone 的屋顶穿出与椽条锯齿三角块
+if (window.HKLightingFX && typeof window.HKLightingFX.addCanopyShafts === 'function') {
+  window.HKLightingFX.addCanopyShafts({
     id: 'zone04_subway_shaft',
     parent: subwayG,
-    bounds: { min: [3.20, -3.25, 8.00], max: [8.80, 2.50, 13.80] },
-    density: 0.66,
-    striation: 0.65,
-    heightFalloff: 0.30,
-    power: 0.38,
+    nightAtten: 0.22,
+    maxSwingDeg: 10,
+    shafts: [
+      { top: [7.62, 1.78, 9.75], low: [8.18, -2.85, 10.15], r: [0.32, 0.78], power: 0.34 },
+      { top: [6.62, 1.94, 9.85], low: [7.22, -2.55, 10.22], r: [0.24, 0.62], power: 0.26 },
+      { top: [5.68, 2.08, 9.95], low: [6.28, -1.95, 10.28], r: [0.20, 0.52], power: 0.22 },
+    ],
   });
 }
+
+// 4D. 地面公园与地铁口 SSOT 生物夜光层次（冷青荧光菌菇 × 3 + 暖黄绿萤火虫群 × 2，严控在 HKLightBudgetGovernor 6 盏预算内）
+zone04Adopt(southPark, HKProps.buildBioMushrooms(southPark, {
+  x: 3.92, y: 0.145, z: 8.62, ry: 0.55, scale: 0.85,
+  variant: 'cluster', mode: 'bio', seed: 452, weathering: 0.72, name: '地铁口墙根荧光菌菇',
+}));
+zone04Adopt(southPark, HKProps.buildBioMushrooms(southPark, {
+  x: 2.30, y: 0.08, z: 9.55, ry: -0.42, scale: 0.88,
+  variant: 'cluster', mode: 'bio', seed: 453, weathering: 0.74, name: '公园矮墙荧光菌菇',
+}));
+zone04Adopt(southPark, HKProps.buildBioMushrooms(southPark, {
+  x: -4.45, y: 0.08, z: 16.55, ry: 0.85, scale: 0.92,
+  variant: 'bellLantern', mode: 'bio', seed: 454, weathering: 0.76, name: '枯树根阴湿荧光菌菇',
+}));
+zone04Adopt(southPark, HKProps.buildFireflySwarm(southPark, {
+  x: -0.95, y: 0.08, z: 13.75,
+  variant: 'meadow', count: 14, spread: [2.6, 1.1, 2.4],
+  seed: 455, name: '公园秋千草坪萤火虫群',
+}));
+zone04Adopt(southPark, HKProps.buildFireflySwarm(southPark, {
+  x: 5.35, y: 0.14, z: 12.65,
+  variant: 'ruinCorner', count: 12, spread: [2.2, 1.2, 1.8],
+  seed: 456, name: '地铁口广场萤火虫群',
+}));
 
 // ----------------------------------------------------------------------------
 // [Slice 3] Zone-04 Walkable Heightfield: sandbox stone torus rim, 7 stepping stone slabs &
@@ -849,7 +879,6 @@ if (window.HikarizakaZoneAPI && typeof window.HikarizakaZoneAPI.onPostCoreReady 
     // [Step 3] 过渡荒地旧动态包裹层已全部剥离；道具统一由 HKProps 原版资产经 zone04Adopt 静态落位。
     const parkEdgeRoot = group(world, 0, 0, 0, '南侧公园过渡荒地_静态');
     staticRoots.push(parkEdgeRoot);
-    zone04StampComposite(parkEdgeRoot, 'zone04/parkEdgeScenery');
     // [HKProps 统一植被资产] 过渡边与荒地植被全量由 HKProps.buildGroundFlora 构建，零遗留私有植物函数
   // 【图 4 补景：公园绿草坪与泥土交界处 (x=3.15, z: 9.05..17.85) 三层自然生态过渡边】
   for (const [kz, kl, tiltX, tiltY, tiltZ] of [
@@ -884,58 +913,61 @@ if (window.HikarizakaZoneAPI && typeof window.HikarizakaZoneAPI.onPostCoreReady 
     const pv = rounded(parkEdgeRoot, (px + pz) % 2 < 1 ? M.slab : M.concrete, px, 0.080, pz, 0.52, 0.048, 0.50, 0.015);
     pv.rotation.set(0.02, ry, rz);
   }
+  // 东侧过渡荒地地表基准为 M.earth y=0.020，所有资产统一通过 adoptEastEarth 自动贴地
+  const adoptEastEarth = (built) => zone04Adopt(parkEdgeRoot, built, { seatY: 0.020 });
+
   // 2) [HKProps v3.0] 腐朽断板昭和公园木长椅（接入 street_municipal/parkBench looseSlats 损毁态）
-  const { root: pBench } = zone04Adopt(parkEdgeRoot, HKProps.buildParkBench(parkEdgeRoot, {
-    x: 12.45, y: 0.075, z: 11.15, ry: -0.32,
+  const { root: pBench } = adoptEastEarth(HKProps.buildParkBench(parkEdgeRoot, {
+    x: 12.45, y: 0, z: 11.15, ry: -0.32,
     variant: 'classicIron', damageMode: 'looseSlats', seed: 410, weathering: 0.78, name: '腐朽断板公园长椅',
   }));
 
-  // 3) [HKProps 统一资产库] 过渡荒地铁皮垃圾桶（原版 trashBin 静态落位，避让腐朽长椅东端）
-  zone04Adopt(parkEdgeRoot, HKProps.buildUtilityBins(parkEdgeRoot, {
-    variant: 'trashBin', x: 13.55, y: 0.08, z: 10.42, ry: 0.62,
+  // 3) [HKProps 统一资产库] 过渡荒地铁皮垃圾桶（避让腐朽长椅东端，零穿模贴地）
+  adoptEastEarth(HKProps.buildUtilityBins(parkEdgeRoot, {
+    variant: 'trashBin', x: 13.95, y: 0, z: 10.25, ry: 0.62,
     seed: 412, weathering: 0.74, openAmount: 0, name: '过渡荒地铁皮垃圾桶',
   }));
 
-  // 2 只独立精雕易拉罐（统一资产库 HKProps.buildBottlesAndCans，经 zoneAssembly 落位）
-  zone04Adopt(parkEdgeRoot, HKProps.buildBottlesAndCans(parkEdgeRoot, {
-    variant: 'sodaCan', seed: 591, weathering: 0.72, x: 13.72, y: 0.106, z: 10.95, ry: 0.68, name: '红白旧汽水罐',
+  // 2 只独立精雕易拉罐（统一资产库 HKProps.buildBottlesAndCans，贴合荒地 M.earth）
+  adoptEastEarth(HKProps.buildBottlesAndCans(parkEdgeRoot, {
+    variant: 'sodaCan', seed: 591, weathering: 0.72, x: 13.72, y: 0, z: 10.95, ry: 0.68, name: '红白旧汽水罐',
   }));
-  zone04Adopt(parkEdgeRoot, HKProps.buildBottlesAndCans(parkEdgeRoot, {
-    variant: 'coffeeCan', seed: 592, weathering: 0.76, x: 13.54, y: 0.106, z: 11.16, ry: -0.45, name: '蓝银旧咖啡罐',
+  adoptEastEarth(HKProps.buildBottlesAndCans(parkEdgeRoot, {
+    variant: 'coffeeCan', seed: 592, weathering: 0.76, x: 13.54, y: 0, z: 11.16, ry: -0.45, name: '蓝银旧咖啡罐',
   }));
 
-  // 揉皱废纸团改用 HKProps.buildCleaningAndPaper('paperWad') 原版资产（多褶皱废纸团 + 真实球体碰撞）
-  zone04Adopt(parkEdgeRoot, HKProps.buildCleaningAndPaper(parkEdgeRoot, {
-    variant: 'paperWad', x: 13.84, y: 0.10, z: 10.80, ry: 0.35,
+  // 揉皱废纸团改用 HKProps.buildCleaningAndPaper('paperWad') 原版资产
+  adoptEastEarth(HKProps.buildCleaningAndPaper(parkEdgeRoot, {
+    variant: 'paperWad', x: 13.84, y: 0, z: 10.80, ry: 0.35,
     seed: 594, weathering: 0.74, name: '过渡荒地揉皱废纸团',
   }));
 
-  // 4) [HKProps 统一资产库] 过渡荒地旧安全锥（原版 trafficCone 静态落位）
-  zone04Adopt(parkEdgeRoot, HKProps.buildUtilityBins(parkEdgeRoot, {
-    variant: 'trafficCone', x: 13.35, y: 0.08, z: 13.65, ry: -0.75, scale: 0.78,
+  // 4) [HKProps 统一资产库] 过渡荒地旧安全锥
+  adoptEastEarth(HKProps.buildUtilityBins(parkEdgeRoot, {
+    variant: 'trafficCone', x: 13.35, y: 0, z: 13.65, ry: -0.75, scale: 0.78,
     seed: 415, weathering: 0.65, name: '过渡荒地旧安全锥',
   }));
 
-  // [HKProps 统一岩石资产] 2 处过渡荒地岩石全量升级为 buildLandscapeRocks 多球体精确碰撞
-  zone04Adopt(parkEdgeRoot, HKProps.buildLandscapeRocks(parkEdgeRoot, {
-    variant: 'mossBoulder', x: 12.05, y: 0.08, z: 13.85, ry: 0.45, scale: 0.58,
+  // [HKProps 统一岩石资产] 2 处过渡荒地岩石
+  adoptEastEarth(HKProps.buildLandscapeRocks(parkEdgeRoot, {
+    variant: 'mossBoulder', x: 12.05, y: 0, z: 13.85, ry: 0.45, scale: 0.58,
     seed: 585, weathering: 0.72, name: '过渡荒地青苔石A',
   }));
-  zone04Adopt(parkEdgeRoot, HKProps.buildLandscapeRocks(parkEdgeRoot, {
-    variant: 'rubbleStone', x: 14.32, y: 0.08, z: 11.75, ry: 1.15, scale: 0.52,
+  adoptEastEarth(HKProps.buildLandscapeRocks(parkEdgeRoot, {
+    variant: 'rubbleStone', x: 14.32, y: 0, z: 11.75, ry: 1.15, scale: 0.52,
     seed: 586, weathering: 0.68, name: '过渡荒地碎岩B',
   }));
-  // [HKProps 统一植被资产] 过渡荒地灌木、蒲公英与蕨类全量迁移至 buildGroundFlora
-  zone04Adopt(parkEdgeRoot, HKProps.buildGroundFlora(parkEdgeRoot, { variant: 'wildShrub', x: 14.55, y: 0.08, z: 10.18, ry: 0.40, scale: 0.62, seed: 587, weathering: 0.66 }));
-  zone04Adopt(parkEdgeRoot, HKProps.buildGroundFlora(parkEdgeRoot, { variant: 'wildShrub', x: 12.75, y: 0.08, z: 14.35, ry: 1.75, scale: 0.70, seed: 588, weathering: 0.64 }));
-  zone04Adopt(parkEdgeRoot, HKProps.buildGroundFlora(parkEdgeRoot, { variant: 'dandelion', x: 14.72, y: 0.08, z: 10.58, ry: 0.90, scale: 0.56, seed: 589, weathering: 0.54 }));
+  // [HKProps 统一植被资产] 过渡荒地灌木、蒲公英与蕨类全部贴地 M.earth
+  adoptEastEarth(HKProps.buildGroundFlora(parkEdgeRoot, { variant: 'wildShrub', x: 14.55, y: 0, z: 10.18, ry: 0.40, scale: 0.62, seed: 587, weathering: 0.66 }));
+  adoptEastEarth(HKProps.buildGroundFlora(parkEdgeRoot, { variant: 'wildShrub', x: 12.75, y: 0, z: 14.35, ry: 1.75, scale: 0.70, seed: 588, weathering: 0.64 }));
+  adoptEastEarth(HKProps.buildGroundFlora(parkEdgeRoot, { variant: 'dandelion', x: 14.72, y: 0, z: 10.58, ry: 0.90, scale: 0.56, seed: 589, weathering: 0.54 }));
   for (const [idx, [fx, fz, sc]] of [
     [11.85, 10.20, 0.52], [13.65, 12.65, 0.56], [12.15, 15.05, 0.52],
     [14.38, 13.02, 0.52], [14.62, 15.18, 0.58], [14.75,  9.25, 0.48],
   ].entries()) {
     if (!isZone04Clear(fx, fz, 0.14)) continue;
-    zone04Adopt(parkEdgeRoot, HKProps.buildGroundFlora(parkEdgeRoot, {
-      variant: 'fern', x: fx, y: 0.08, z: fz, ry: idx * 1.05, scale: sc, seed: 590 + idx, weathering: 0.64,
+    adoptEastEarth(HKProps.buildGroundFlora(parkEdgeRoot, {
+      variant: 'fern', x: fx, y: 0, z: fz, ry: idx * 1.05, scale: sc, seed: 590 + idx, weathering: 0.64,
     }));
   }
   });

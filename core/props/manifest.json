@@ -393,8 +393,10 @@
           "label": "市政管状护栏",
           "variants": [
             "standard",
+            "linkedRun",
             "curvedEnd",
-            "waveBeam"
+            "waveBeam",
+            "waveBeamRun"
           ],
           "parts": [
             "leftPost",
@@ -1424,6 +1426,23 @@
             "tap",
             "bucket",
             "water"
+          ]
+        },
+        {
+          "id": "bioFish",
+          "fnName": "buildBioFish",
+          "fn": "HKProps.buildBioFish(parent, opts)",
+          "mountType": "water",
+          "label": "溶洞发光水生小鱼",
+          "variants": [
+            "caveGhost",
+            "goldenKoi"
+          ],
+          "parts": [
+            "body",
+            "fins",
+            "tail",
+            "glow"
           ]
         }
       ]

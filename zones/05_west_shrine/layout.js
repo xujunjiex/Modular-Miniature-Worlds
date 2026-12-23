@@ -23,6 +23,8 @@
   const westScene = group(world, 0, 0, 0, '西侧里山神社ひかり稲荷');
   staticRoots.push(westScene);
   const westDynamic = group(world, 0, 0, 0, '西侧动态与生态');
+  westDynamic.userData.dynamic = true;
+  westDynamic.userData.noBatch = true;
   const westAnim = { pinwheel: null, pinwheelBoost: 0, swayProps: [], bellGroup: null, bellSwing: 0, ginkgoLeaves: [], fireflies: [], subFish: [] };
   window.__westAnim = westAnim;
 
@@ -706,6 +708,7 @@ function sculptedRock(parent, x, y, z, sx, sy, sz, seed = 1, mat = WP.stone, ry 
     const qJitter = new T.Quaternion().setFromEuler(new T.Euler(Math.sin(seed) * 0.06, 0, Math.cos(seed * 1.3) * 0.06));
     m.quaternion.copy(qSlope).multiply(qYaw).multiply(qJitter);
   } else {
+    m.rotation.order = 'YXZ';
     m.rotation.set(Math.sin(seed) * (chunky ? 0.36 : 0.06), ry, Math.cos(seed * 1.3) * (chunky ? 0.32 : 0.06));
   }
   if (chunky) outline(m, lineInk, 48);
@@ -776,7 +779,7 @@ for (const [sx, sy, sz, sw, sd, rx, rz] of [
 ]) box(westScene, WP.concrete, sx, sy, sz, sw, 0.14, sd, true).rotation.set(rx, 0.12, rz);
 waterSurface([[-10.65, -6.95], [-7.26, -6.95], [-7.26, -0.35], [-10.65, -0.35]], -4.16, 'interior');
 for (const [rx, rz, sc] of [[-7.88, -6.35, 0.76], [-8.25, -0.95, 0.78], [-9.45, -6.65, 0.72]]) {
-  sculptedRock(westScene, rx, -4.24 + (sc * 0.7) * 0.28, rz, sc * 1.2, sc * 0.7, sc * 1.1, rx * 5 + rz, WP.stoneMoss, rx);
+  sculptedRock(westScene, rx, -4.38 + (sc * 0.7) * 0.28, rz, sc * 1.2, sc * 0.7, sc * 1.1, rx * 5 + rz, WP.stoneMoss, rx);
 }
 box(westScene, WP.concrete, -13.25, -1.46, -2.95, 12.00, 0.18, 8.60, true);
 box(westScene, WP.concrete, -13.25, -2.90,  1.20, 12.00, 2.70, 0.26, true);
@@ -888,7 +891,7 @@ for (let ax = -18.2; ax <= -11.8; ax += 3.2) {
     [-7.85, -5.32, 0.28, WP.stoneMoss], [-7.78, -2.18, 0.30, WP.concrete], [-9.45, -4.55, 0.18, WP.concrete],
     [-9.42, -2.92, 0.20, WP.concrete], [-8.38, -4.82, 0.16, WP.rockDark], [-8.40, -2.66, 0.18, WP.rockDark],
   ]) {
-    sculptedRock(westScene, rx, -4.24 + (sc * 0.65) * 0.24, rz, sc * 1.15, sc * 0.65, sc, rx * 9 + rz, mat, rx);
+    sculptedRock(westScene, rx, -4.32 + (sc * 0.65) * 0.24, rz, sc * 1.15, sc * 0.65, sc, rx * 9 + rz, mat, rx);
   }
 
   // 破墙北侧斜倒的锈蚀铁皮防爆半门（带斑驳「立入禁止」字样）+ 被碎石压瘪的旧铝水壶
@@ -899,9 +902,9 @@ for (let ax = -18.2; ax <= -11.8; ax += 3.2) {
   box(bDoor, WP.rustMetal, 0, -0.62, 0, 0.10, 0.08, 0.94, true);
   box(bDoor, WP.rustMetal, 0.05, 0.06, 0.32, 0.06, 0.22, 0.06, true); // 门锁把手
   plaque(bDoor, 0.64, 0.26, -0.05, 0.22, 0, vintagePrint('立入禁止', '防空区画・保安扉', '#c9b38c', '#7a2c22', true, 220, 88)).rotation.y = -Math.PI / 2;
-  // 旧铝水壶（HKProps.buildCafeDessertSet('thermos') 原版资产取代手写圆柱）
+  // 旧铝水壶（稳立于完整混凝土地坪边缘 x=-10.95, y=-4.24，消除东侧塌陷板悬空与浸水）
   zone05Adopt(westScene, HKProps.buildCafeDessertSet(westScene, {
-    variant: 'thermos', x: -9.28, y: -4.24, z: -5.12, ry: 1.15, scale: 0.88,
+    variant: 'thermos', x: -10.95, y: -4.24, z: -5.12, ry: 1.15, scale: 0.88,
     seed: 567, weathering: 0.80, name: '防空洞旧铝水壶',
   }));
 }
@@ -956,9 +959,9 @@ for (const [jv, jx, jy, jz, jry, jsd, jn] of [
 // 防空洞荧光菌菇群：与地坪 y = -4.24 零悬空贴合，bio 荧光态 + trigger 触发孢子
 zone05Adopt(westScene, HKProps.buildBioMushrooms(westScene, { variant: 'cluster', mode: 'bio', x: -17.65, y: -4.24, z: -6.15, ry: 0.40, seed: 540, weathering: 0.72, name: '防空洞荧光菌菇A' }));
 zone05Adopt(westScene, HKProps.buildBioMushrooms(westScene, { variant: 'bellLantern', mode: 'bio', x: -13.85, y: -4.24, z: -6.35, ry: 1.10, seed: 541, weathering: 0.74, name: '防空洞荧光菌菇B' }));
-zone05Adopt(westScene, HKProps.buildBioMushrooms(westScene, { variant: 'sporeLog', mode: 'bio', x: -17.30, y: -4.24, z: -2.05, ry: -0.60, seed: 542, weathering: 0.68, name: '防空洞朽木菌床' }));
-// 防空洞角落地面积存的粗麻口粮袋（HKProps.buildCellarStorageItems 原版资产，取代旧手写沙袋）
-for (const [sx, sz, sry, sd] of [[-18.55, -1.80, 0.25, 523], [-18.42, -1.12, -0.35, 524], [-18.58, -0.48, 0.55, 525], [-17.95, -1.45, 1.05, 526], [-17.88, -0.78, -0.80, 527]]) {
+zone05Adopt(westScene, HKProps.buildBioMushrooms(westScene, { variant: 'sporeLog', mode: 'bio', x: -16.55, y: -4.24, z: -2.35, ry: -0.60, seed: 542, weathering: 0.68, name: '防空洞朽木菌床' }));
+// 防空洞角落地面积存的粗麻口粮袋（间距 >= 0.78m，消除袋间与菌床穿模）
+for (const [sx, sz, sry, sd] of [[-18.60, -1.98, 0.25, 523], [-18.55, -1.18, -0.35, 524], [-18.60, -0.38, 0.55, 525], [-17.75, -1.58, 1.05, 526], [-17.75, -0.78, -0.80, 527]]) {
   zone05Adopt(westScene, HKProps.buildCellarStorageItems(westScene, {
     variant: 'burlapSack', x: sx, y: -4.24, z: sz, ry: sry, seed: sd, weathering: 0.74, name: '防空洞粗麻口粮袋',
   }));
@@ -1161,7 +1164,7 @@ for (const [mx, my, mz, sx, sy, sz, mat] of [
   [-14.60, -2.75,  9.50, 3.60, 3.30, 3.40, WP.rockDark],
   [-14.70, -2.80, 12.40, 3.60, 3.15, 3.20, M.soil],
   [-11.85, -2.25, 14.15, 2.55, 2.15, 1.55, M.soil],
-  [-13.55, -2.40, 14.10, 2.85, 2.25, 1.55, WP.rockDark],
+  [-13.55, -2.60, 14.10, 2.85, 2.25, 1.55, WP.rockDark],
   // 前排向东自然倾泻至站台边缘的塌方滑坡泥舌与棱角巨岩
   [-10.85, -3.05,  8.55, 2.05, 1.95, 1.95, M.soil],
   [-10.75, -2.85, 10.35, 2.15, 2.10, 2.10, M.soil],
@@ -1215,8 +1218,9 @@ for (const [mx, my, mz, sx, sy, sz, mat] of [
 // [Class 72 / 2A] 折断混凝土顶板贴合滑坡面抬升至坡表上方（杜绝棕色泥皮斜切穿透与底面露钢筋），并标记 kind: 'climbable' 供玩家顺坡下行探索地铁逃生口
 const roofSlabY = westTerrainY(-14.25, 14.35) + 0.22;
 const roofSlab = group(westScene, -14.25, roofSlabY, 14.35);
+roofSlab.rotation.order = 'YXZ';
 roofSlab.rotation.set(0.56, -0.14, 0.14);
-box(roofSlab, WP.tunnelDark, 0, 0, 0, 2.65, 0.26, 2.45, true);
+box(roofSlab, toon(0x5a5e62, { paint: 'cement' }), 0, 0, 0, 2.65, 0.26, 2.45, true);
 roofSlab.userData.noMerge = true;
 roofSlab.userData.colliders = [{ id: 'collapsed_roof_slab', kind: 'climbable', shape: 'obb', center: [0, 0, 0], size: [2.65, 0.26, 2.45] }];
 HKProps.tagPropSource(roofSlab, 'zone05/roofSlab');
@@ -1235,7 +1239,7 @@ for (const [mx, my, mz, sx, sy, sz, mat] of [
 // 3) 紧贴整个 ~38° 滑坡面半埋分布的厚重立体山岩与泥土草皮块（严格不越出西/南剖面，零悬空！）
 for (const [rx, rz, sx, sy, sz, mat] of [
   [-17.60, 14.30, 1.50, 1.28, 1.40, WP.stoneMoss], [-16.15, 13.55, 1.12, 0.96, 1.04, WP.concrete],
-  [-18.15, 13.20, 1.32, 1.14, 1.24, WP.rockDark],  [-13.85, 12.65, 1.02, 0.86, 0.94, WP.stone],
+  [-18.15, 13.20, 1.32, 1.14, 1.24, WP.rockDark],  [-15.05, 13.45, 1.02, 0.86, 0.94, WP.stone],
   [-12.50, 14.50, 0.90, 0.78, 0.86, WP.concrete],  [-16.75, 16.65, 1.35, 1.15, 1.25, WP.stone],
 ]) {
   const gy = westTerrainY(rx, rz);
@@ -1271,7 +1275,8 @@ for (const [cx, cz, cs, cMat] of [
 }
 // [HKProps 统一植被资产] 塌方滑坡面蕨类与青苔改用 buildGroundFlora
 for (let si = 0; si < 5; si++) {
-  const [tx, tz, sc] = [[-17.4, 14.5, 0.80], [-15.8, 13.8, 0.72], [-15.2, 14.2, 0.65], [-11.4, 14.1, 0.58], [-17.2, 16.2, 0.72]][si];
+  // 塌方坡青苔岩3 从 (-15.2, 14.2) 移至 (-16.05, 14.75)，彻底避开倒伏赤松主干零穿模
+  const [tx, tz, sc] = [[-17.4, 14.5, 0.80], [-15.8, 13.8, 0.72], [-16.05, 14.75, 0.65], [-11.4, 14.1, 0.58], [-17.2, 16.2, 0.72]][si];
   const ty = Math.max(westTerrainY(tx, tz), (tx > -15.2 && tx < -11.2 && tz > 15.2) ? -1.22 : -99);
   zone05Adopt(westScene, HKProps.buildLandscapeRocks(westScene, {
     variant: 'mossBoulder', climbable: true, x: tx, y: ty, z: tz, ry: tx * 1.3,
@@ -1282,19 +1287,23 @@ for (let si = 0; si < 5; si++) {
   zone05Adopt(westScene, HKProps.buildGroundFlora(westScene, { variant: 'fern', x: fpx, y: westTerrainY(fpx, fpz), z: fpz, ry: si * 1.3, scale: sc * 0.88, seed: 600 + si, weathering: 0.62, slopeNormal: westSlopeNormal(fpx, fpz), name: '塌方坡蕨类' + (si + 1) }));
   zone05Adopt(westScene, HKProps.buildGroundFlora(westScene, { variant: 'moss', x: mpx, y: westTerrainY(mpx, mpz), z: mpz, ry: si * 1.7, scale: sc * 0.82, seed: 610 + si, weathering: 0.68, slopeNormal: westSlopeNormal(mpx, mpz), name: '塌方坡青苔' + (si + 1) }));
 }
-// 4) 崖口一棵连根拔起、枝干扭曲横斜在塌方滑坡与车厢上方的老赤松（带根球 + 苍绿松针团）
+// 4) 崖口一棵连根拔起、自然搭架在折断混凝土顶板上表面的老赤松（严格沿 roofSlab 上平面抬升，零穿模零悬空）
 // [Class 77] 主干碰撞体直接由与 taper() 相同的 CatmullRomCurve3 分 8 段等参采样，彻底杜绝直线弦偏移；根球碰撞由下方 sculptedRock(..., true) 唯一承载，删除重复悬空大球！
 {
+  roofSlab.updateMatrixWorld(true);
+  const _slabUp = new T.Vector3(0, 1, 0).applyQuaternion(roofSlab.quaternion).normalize();
+  const _slabTopCtr = roofSlab.position.clone().addScaledVector(_slabUp, 0.13);
+  const _slabTopY = (x, z) => _slabTopCtr.y - (_slabUp.x * (x - _slabTopCtr.x) + _slabUp.z * (z - _slabTopCtr.z)) / Math.max(0.25, _slabUp.y);
   const p0 = [-16.40, westTerrainY(-16.40, 13.15) + 0.22, 13.15];
-  const p1 = [-15.05, westTerrainY(-15.05, 14.05) + 0.24, 14.05];
-  const p2 = [-13.55, westTerrainY(-13.55, 14.55) + 0.28, 14.55];
-  const p3 = [-12.20, westTerrainY(-12.20, 14.95) + 0.30, 14.95];
+  const p1 = [-15.05, Math.max(westTerrainY(-15.05, 14.05) + 0.26, _slabTopY(-15.05, 14.05) + 0.20), 14.05];
+  const p2 = [-13.55, Math.max(westTerrainY(-13.55, 14.55) + 0.28, _slabTopY(-13.55, 14.55) + 0.16), 14.55];
+  const p3 = [-12.20, Math.max(westTerrainY(-12.20, 14.95) + 0.30, _slabTopY(-12.20, 14.95) + 0.12), 14.95];
   const pinePts = [p0, p1, p2, p3];
   const pineRadii = [0.21, 0.15, 0.10, 0.025];
   taper(westScene, WP.barkPine, pinePts, pineRadii, { steps: 16, sides: 7, rugged: 0.14 });
-  // [Class 59] 所有分枝与根须严禁 2 点直线圆锥，必须 ≥3 点弯曲且末端收尖扎入泥土根球
-  taper(westScene, WP.barkPine, [p1, [-15.35, p1[1] + 0.24, 14.40], [-15.65, p1[1] + 0.40, 14.78]], [0.095, 0.050, 0.012], { steps: 10, sides: 6 });
-  taper(westScene, WP.barkPine, [p2, [-13.15, p2[1] + 0.20, 15.08], [-12.80, p2[1] + 0.34, 15.55]], [0.075, 0.042, 0.010], { steps: 8, sides: 6 });
+  // [Class 59] 所有分枝与根须严禁 2 点直线圆锥，必须 ≥3 点弯曲且高于顶板平面零穿模
+  taper(westScene, WP.barkPine, [p1, [-15.35, p1[1] + 0.26, 14.40], [-15.65, p1[1] + 0.44, 14.78]], [0.095, 0.050, 0.012], { steps: 10, sides: 6 });
+  taper(westScene, WP.barkPine, [p2, [-13.15, p2[1] + 0.24, 15.08], [-12.80, p2[1] + 0.42, 15.55]], [0.075, 0.042, 0.010], { steps: 8, sides: 6 });
   // 泥土根球团（sculptedRock(..., true) 自带精确贴合碰撞体）+ 4 条自然弯曲下扎入土的收尖根系
   sculptedRock(westScene, p0[0] - 0.14, p0[1] - 0.04, p0[2] - 0.10, 0.56, 0.42, 0.52, 591, M.soil, 0.8, true);
   for (let r = 0; r < 4; r++) {
@@ -1413,47 +1422,63 @@ const { root: trashBin } = zone05Adopt(westScene, HKProps.buildUtilityBins(westS
   x: -8.75, y: -3.35, z: 11.45, ry: 0.65,
   variant: 'streetBin', seed: 505, weathering: 0.72, name: '地下站台旧绿垃圾桶',
 }));
-// 湿站台/洞穴根部的荧光菌菇群（bio 荧光态，trigger 穿行触发孢子，严格贴站台面）
-zone05Adopt(westScene, HKProps.buildBioMushrooms(westScene, { variant: 'cluster', mode: 'bio', x: -9.75, y: -3.35, z: 9.55, ry: 0.30, seed: 543, weathering: 0.75, name: '地下站台荧光菌菇A' }));
-zone05Adopt(westScene, HKProps.buildBioMushrooms(westScene, { variant: 'bellLantern', mode: 'bio', x: -8.45, y: -3.35, z: 13.35, ry: 1.40, seed: 544, weathering: 0.77, name: '地下站台荧光菌菇B' }));
-// 扩展西南地下岩石角落清澈积水潭 + 密集生物荧光植物、游动发光小鱼与青蓝微光照明！
-waterSurface([[-19.22, 12.65], [-7.26, 12.65], [-7.26, 17.95], [-19.22, 17.95]], -4.10, 'interior');
-const swBioLight = new T.PointLight(0x52ebd6, 1.55, 12.0, 1.5);
-swBioLight.position.set(-16.6, -3.15, 16.2);
-westDynamic.add(swBioLight);
-const swGlowFish = [];
-const swFishMat = new T.MeshBasicMaterial({ color: 0x7efce8 });
-const swFishTailMat = new T.MeshBasicMaterial({ color: 0xffd57a });
-for (let fi = 0; fi < 5; fi++) {
-  const fg = group(westDynamic, -16.8 + fi * 0.72, -4.16, 15.6 + (fi % 3) * 0.75);
-  ellipsoid(fg, swFishMat, 0, 0, 0, 0.11, 0.042, 0.036, smoothStone);
-  const tf = mesh(new T.ConeGeometry(0.036, 0.085, 4), swFishTailMat, fg, false, false);
-  tf.position.set(-0.12, 0, 0); tf.rotation.z = Math.PI / 2;
-  swGlowFish.push({ g: fg, tf, cx: -16.4 + (fi - 2) * 0.65, cz: 16.0 + (fi % 2 ? 0.6 : -0.5), rx: 0.85 + (fi % 3) * 0.25, rz: 0.62, spd: 0.75 + fi * 0.14, ph: fi * 1.4 });
-}
-animators.push((t) => {
-  for (const f of swGlowFish) {
-    const a = t * f.spd + f.ph;
-    const nx = f.cx + Math.cos(a) * f.rx, nz = f.cz + Math.sin(a * 1.3) * f.rz;
-    const dx = -Math.sin(a) * f.rx, dz = Math.cos(a * 1.3) * 1.3 * f.rz;
-    f.g.position.set(nx, -4.17 + Math.sin(t * 2.2 + f.ph) * 0.025, nz);
-    f.g.rotation.y = Math.atan2(-dz, dx);
-    f.tf.rotation.y = Math.sin(t * 14 + f.ph) * 0.42;
-  }
-});
-// 洞穴荧光菌菇群（HKProps.buildBioMushrooms 原版资产取代手写低模小球菌菇）
-for (let mi = 0; mi < 7; mi++) {
-  const [mx, my, mz] = [[-15.8, -4.08, 17.3], [-14.2, -4.08, 17.5], [-10.4, -3.28, 13.8], [-17.8, -4.08, 17.2], [-18.4, -3.82, 15.8], [-17.2, -3.76, 14.4], [-16.3, -3.95, 13.5]][mi];
+// 湿站台/左侧塌方岩坡的荧光菌菇群（Tier-1 解耦自发光+贴地柔光盘，同屏全部 100% 统一发光、彻底移出积水沟！）
+zone05Adopt(westScene, HKProps.buildBioMushrooms(westScene, { variant: 'cluster', mode: 'bio', x: -9.75, y: -3.35, z: 9.55, ry: 0.30, scale: 1.08, seed: 543, weathering: 0.25, name: '地下站台荧光菌菇A' }));
+zone05Adopt(westScene, HKProps.buildBioMushrooms(westScene, { variant: 'bellLantern', mode: 'bio', x: -8.45, y: -3.35, z: 13.35, ry: 1.40, scale: 1.12, seed: 544, weathering: 0.25, name: '地下站台荧光菌菇B' }));
+zone05Adopt(westScene, HKProps.buildBioMushrooms(westScene, { variant: 'cluster', mode: 'bio', x: -10.40, y: -3.35, z: 13.80, ry: 2.10, scale: 1.08, seed: 554, weathering: 0.25, name: '地下站台荧光菌菇C' }));
+// 左侧暗区塌方岩坡与干湿岩阶（全部高于水面 -4.10m，照亮左侧暗区、与下方水沟鱼群彻底分离生态位）
+const leftSlopeBioCoords = [
+  [-17.55, 14.85, 1.15, 'cluster', 550],
+  [-16.45, 13.85, 1.12, 'bellLantern', 551],
+  [-14.85, 13.65, 1.10, 'cluster', 552],
+];
+for (let mi = 0; mi < leftSlopeBioCoords.length; mi++) {
+  const [mx, mz, msc, mvar, mseed] = leftSlopeBioCoords[mi];
   zone05Adopt(westScene, HKProps.buildBioMushrooms(westScene, {
-    variant: mi % 2 === 0 ? 'cluster' : 'bellLantern', mode: 'bio', x: mx, y: my, z: mz,
-    ry: mi * 0.9, seed: 550 + mi, weathering: 0.72, name: '洞穴荧光菌菇群' + (mi + 1),
+    variant: mvar, mode: 'bio', x: mx, y: westTerrainY(mx, mz), z: mz,
+    ry: mi * 1.15, scale: msc, seed: mseed, weathering: 0.25, name: '左侧岩坡荧光菌菇' + (mi + 1),
   }));
 }
+// 沉没车厢内部柔光（仅 1 盏车厢中心泛光，与各簇菌菇自带 3D 实光协同，总数严格 <= 16 槽零饥饿）
+if (window.HKLightingFX && typeof window.HKLightingFX.registerEmitter === 'function') {
+  window.HKLightingFX.registerEmitter(westDynamic, 'cave_ambient_bio', {
+    pos: [-12.8, -2.70, 16.3], color: 0x42f8e0, maxIntensity: 4.2, distance: 8.2, decay: 1.55, priority: 2, floorY: -4.20, seed: 557,
+  });
+}
+// 扩展西南地下岩石角落清澈积水潭（水沟专留给资产库原生发光鱼群自由游动，零蘑菇混摆）
+waterSurface([[-19.22, 12.65], [-7.26, 12.65], [-7.26, 17.95], [-19.22, 17.95]], -4.10, 'interior');
+// [HKProps 统一资产库] 地下积水潭 5 条溶洞发光鱼（资产库原生绑定昼夜自发光鱼身、水下光晕与水面柔光盘，全群 100% 均匀发光）
+for (let fi = 0; fi < 5; fi++) {
+  const [cx, cz] = [
+    [-14.35, 17.15],
+    [-13.45, 17.40],
+    [-12.55, 17.20],
+    [-11.65, 17.42],
+    [-13.05, 16.95],
+  ][fi];
+  zone05Adopt(westDynamic, HKProps.buildBioFish(westDynamic, {
+    variant: 'caveGhost',
+    x: cx, y: -4.13, z: cz,
+    scale: 1.04 + (fi % 3) * 0.06,
+    seed: 545 + fi,
+    phase: fi * 1.4,
+    swimPath: { cx, cy: -4.13, cz, rx: 0.58 + (fi % 3) * 0.14, rz: 0.20, speed: 0.72 + fi * 0.12, phase: fi * 1.4, figure8: true },
+    name: '溶洞荧光鱼' + (fi + 1),
+  }));
+}
+// 车厢南侧浅水带 2 条溶洞发光鱼同样走 HKProps.buildBioFish 统一资产
 for (let fi = 0; fi < 2; fi++) {
-  const fg = group(westDynamic, -9.8 + fi * 1.6, -4.18, 17.45 + fi * 0.22);
-  ellipsoid(fg, glowMushroomMat, 0, 0, 0, 0.09, 0.035, 0.03, smoothStone);
-  mesh(new T.ConeGeometry(0.03, 0.07, 4), glowMushroomMat, fg).position.set(-0.10, 0, 0);
-  westAnim.subFish.push({ g: fg, bx: -9.8 + fi * 1.6, bz: 17.45 + fi * 0.22, phase: fi * 2.5 });
+  const bx = -10.2 + fi * 1.35;
+  const bz = 17.42 + fi * 0.14;
+  zone05Adopt(westDynamic, HKProps.buildBioFish(westDynamic, {
+    variant: 'caveGhost',
+    x: bx, y: -4.16, z: bz,
+    scale: 0.96 + fi * 0.08,
+    seed: 558 + fi,
+    phase: fi * 2.5,
+    swimPath: { cx: bx, cy: -4.16, cz: bz, rx: 0.95, rz: 0.22, speed: 0.58 + fi * 0.12, phase: fi * 2.5, figure8: false },
+    name: '地下车厢荧光鱼' + (fi + 1),
+  }));
 }
 
 // ---------- 3. 四层植被（金黄古银杏 + 苍绿山松 + 灌木芒草 + 蕨类野花爬藤） ----------
@@ -1497,17 +1522,9 @@ zone05Adopt(westScene, HKProps.buildHeroTrees(westScene, {
   variant: 'pine', x: -9.55, y: slopeGroundY(-9.55, -2.15, 0.48, 0.06), z: -2.15,
   ry: -1.10, scale: 0.60, seed: 502, weathering: 0.45, name: '东侧山腰苍松',
 }));
-// 山头主景树组合：红枫 / 古樱 / 赤松（树冠茂密饱满，天气风化 0.25~0.52；全山仅保留上方 1 棵枯树作点缀）
+// 山头主景树组合：仅保留南坡苍翠赤松（按用户要求已移除西坡秋日红枫与拜殿东侧古樱，保持陡坡干净无底座悬边）
 zone05Adopt(westScene, HKProps.buildHeroTrees(westScene, {
-  variant: 'autumnMaple', x: -11.85, y: slopeGroundY(-11.85, -5.15, 0.52, 0.06), z: -5.15,
-  ry: 1.10, scale: 0.74, seed: 504, weathering: 0.42, name: '西坡秋日红枫',
-}));
-zone05Adopt(westScene, HKProps.buildHeroTrees(westScene, {
-  variant: 'sakura', x: -16.75, y: slopeGroundY(-16.75, 3.75, 0.50, 0.06), z: 3.75,
-  ry: 0.50, scale: 0.78, seed: 505, weathering: 0.40, name: '拜殿东侧古樱',
-}));
-zone05Adopt(westScene, HKProps.buildHeroTrees(westScene, {
-  variant: 'pine', x: -17.55, y: slopeGroundY(-17.55, 6.65, 0.50, 0.06), z: 6.65,
+  variant: 'pine', x: -16.45, y: slopeGroundY(-16.45, 6.95, 0.50, 0.06), z: 6.95,
   ry: 2.05, scale: 0.72, seed: 506, weathering: 0.44, name: '南坡苍翠赤松',
 }));
 
@@ -1659,11 +1676,11 @@ zone05Adopt(westScene, HKProps.buildUtilityBins(westScene, {
 }));
 // [HKProps 统一资产库重构] 参道口落石警示牌改由 HKProps.buildStreetPost({ variant: 'warningSign' }) 构建（自带立柱 cylinder + 牌面 obb）
 zone05Adopt(westScene, HKProps.buildStreetPost(westScene, {
-  variant: 'warningSign', x: -8.35, y: westTerrainY(-8.35, 6.78), z: 6.78,
+  variant: 'warningSign', x: -8.15, y: westTerrainY(-8.15, 6.45), z: 6.45,
   ry: 0.25, seed: 561, weathering: 0.65, name: '参道落石警示牌',
 }));
-// [HKProps v3.2] 参道入口路基凸面镜 + 地表植被（东缘钳制带 westTerrainY === 0.055，显式贴地）
-zone05Adopt(westScene, HKProps.buildStreetLandmarks(westScene, { variant: 'convexMirror', x: -8.88, y: 0.055, z: 6.95, ry: 2.50, seed: 547, weathering: 0.68, name: '参道入口凸面镜' }));
+// [HKProps v3.2] 参道入口路基凸面镜 + 地表植被（改用 westTerrainY 实测坡面高程贴地，消除 -85mm 埋入）
+zone05Adopt(westScene, HKProps.buildStreetLandmarks(westScene, { variant: 'convexMirror', x: -8.98, y: westTerrainY(-8.98, 7.05), z: 7.05, ry: 2.50, seed: 547, weathering: 0.68, name: '参道入口凸面镜' }));
 zone05Adopt(westScene, HKProps.buildGroundFlora(westScene, { variant: 'grassTuft', x: -8.55, y: 0.055, z: 7.28, ry: 0.40, seed: 545, weathering: 0.55, name: '参道口野草' }));
 zone05Adopt(westScene, HKProps.buildGroundFlora(westScene, { variant: 'moss', x: -8.90, y: 0.055, z: 2.90, ry: 1.20, seed: 546, weathering: 0.60, name: '参道口青苔' }));
 
@@ -1780,13 +1797,19 @@ ellipsoid(bellG, WP.goldBronze, 0, -0.06, 0, 0.20, 0.18, 0.16, smoothStone);
 westAnim.bellGroup = bellG;
 zone05ClickTarget('zone05_bell', { object: bellG, label: '摇动拜殿古铜铃绪', onClick: ringBell });
 
-// [山顶神社坍塌屋檐丁达尔光束 + 拜殿夜晚微光补光] 解决夜晚神社漆黑看不清细节的问题！
+// [山顶神社坍塌屋檐丁达尔光束 + 拜殿夜晚微光补光] 光束顶端收束于破损屋顶缺口(hy+3.48)内不穿顶，暖光纳入 HKLightingFX 昼关夜开
 if (window.__addDynamicShaft) {
-  window.__addDynamicShaft({ top: [hx + 1.05, hy + 5.25, hz + 0.65], low: [hx - 0.15, hy + 0.35, hz - 0.15], r: [0.34, 0.98], power: 0.42 }, 19);
+  window.__addDynamicShaft({ top: [hx + 0.62, hy + 3.48, hz + 0.85], low: [hx - 0.10, hy + 0.52, hz + 0.10], floorY: hy + 0.52, r: [0.28, 0.78], power: 0.42 }, 19);
 }
-const shrineWarmLight = new T.PointLight(0xffcb82, 0.95, 9.5, 1.5);
-shrineWarmLight.position.set(hx + 0.25, hy + 2.15, hz + 0.65);
-westDynamic.add(shrineWarmLight);
+if (window.HKLightingFX && typeof window.HKLightingFX.registerEmitter === 'function') {
+  window.HKLightingFX.registerEmitter(westDynamic, 'fixture_warm', {
+    pos: [hx + 0.25, hy + 2.15, hz + 0.65], color: 0xffcb82, maxIntensity: 1.55, distance: 7.2, decay: 1.75, priority: 3, floorY: hy + 0.52, seed: 548,
+  });
+} else if (typeof HKProps !== 'undefined' && typeof HKProps.attachTypedLocalLight === 'function') {
+  HKProps.attachTypedLocalLight(westDynamic, 'fixture_warm', {
+    pos: [hx + 0.25, hy + 2.15, hz + 0.65], color: 0xffcb82, maxIntensity: 1.55, distance: 7.2, decay: 1.75, priority: 3, seed: 548,
+  });
+}
 
 const altar = group(haiden, -0.15, 0.90, -0.78); altar.rotation.set(0, 0.08, 0.06);
 box(altar, WP.woodAged, 0, 0, 0, 1.44, 0.74, 0.58, true);
@@ -1903,11 +1926,7 @@ for (const [bx, bz, sx, sy, sz, sd] of [[-9.35, 9.55, 0.74, 0.56, 0.68, 51], [-8
   }));
 }
 cylinder(westScene, WP.rustMetal, [-10.15, westTerrainY(-10.15, 9.75) + 0.12, 9.75], [-9.45, westTerrainY(-9.45, 9.95) + 0.08, 9.95], 0.055, 7);
-// 奥の院古道木路牌（HKProps.buildStreetPost warningSign 原版资产取代手写木牌）
-zone05Adopt(westScene, HKProps.buildStreetPost(westScene, {
-  variant: 'warningSign', damageMode: 'leaning', x: -8.88, y: westTerrainY(-8.88, 8.58), z: 8.58,
-  ry: 0.62, seed: 569, weathering: 0.70, name: '奥の院古道破损路牌',
-}));
+// 已移除与参道落石警示牌重复的第二块黄色「注意 立入禁止」warningSign（待用户确认保留清爽或改木质古道指路牌）
 
 const deck = group(westScene, 0, 0, 0);
 for (const [px, pz] of [[-10.85, 10.35], [-10.85, 11.90], [-10.85, 13.45], [-12.95, 10.35], [-12.95, 13.45]]) cylinder(deck, WP.woodDark, [px, westTerrainY(px, pz) - 0.15, pz], [px, 2.46, pz], 0.068, 6);
@@ -1998,10 +2017,26 @@ zone05Adopt(westScene, HKProps.buildRiverbankProps(westScene, {
 
 // [v3] 旧手写低模赤狐已彻底移除（高精 SDF 赤狐由 core/wildlife/wildlife_engine.js 统一驱动，含抚摸/祈福交互）
 
-// 飘落金黄银杏叶（16片） + 夜间萤火虫（10只）
-const leafDropMat = new T.MeshBasicMaterial({ color: 0xf2c84b, side: T.DoubleSide });
+// 飘落金黄银杏叶（16片，使用真实银杏扇叶几何体 + 受昼夜环境光照的 toon 材质，消除深夜发光像素方块）
+const ginkgoLeafGeo = (() => {
+  const g = new T.BufferGeometry();
+  // 扇形二裂银杏叶轮廓（柄底 -> 左翼 -> 中央缺刻 -> 右翼）
+  const verts = new Float32Array([
+    0.000, 0.000, -0.055,  // 0: 叶柄基部
+   -0.058, 0.006,  0.015,  // 1: 左外缘
+   -0.036, 0.010,  0.052,  // 2: 左扇顶
+   -0.005, 0.004,  0.026,  // 3: 中央浅裂缺口
+    0.036, 0.010,  0.052,  // 4: 右扇顶
+    0.058, 0.006,  0.015,  // 5: 右外缘
+  ]);
+  g.setAttribute('position', new T.BufferAttribute(verts, 3));
+  g.setIndex([0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5]);
+  g.computeVertexNormals();
+  return g;
+})();
+const leafDropMat = toon(0xe6bc3e, { side: T.DoubleSide });
 for (let i = 0; i < 16; i++) {
-  const lm = mesh(new T.PlaneGeometry(0.11, 0.11), leafDropMat, westDynamic, false, false);
+  const lm = mesh(ginkgoLeafGeo, leafDropMat, westDynamic, false, false);
   const x = -19.2 + (i % 4) * 0.85, z = -6.8 + Math.floor(i / 4) * 0.80;
   lm.position.set(x, westTerrainY(x, z) + 5.8 - (i % 5) * 0.8, z);
   westAnim.ginkgoLeaves.push({ m: lm, bx: x, bz: z, phase: i * 1.3, spd: 0.45 + (i % 4) * 0.12 });
@@ -2016,8 +2051,11 @@ for (let i = 0; i < 14; i++) {
 zone05Adopt(westDynamic, HKProps.buildFireflySwarm(westDynamic, {
   variant: 'meadow',
   anchors: westFfAnchors,
-  lightOffsets: [[-14.5, westTerrainY(-14.5, -1.2) + 1.35, -1.2, 0.95]],
-  lightPriority: 1,
+  lightOffsets: [
+    [-14.5, westTerrainY(-14.5, -1.2) + 0.62, -1.2, 0.95],
+    [-11.8, westTerrainY(-11.8, 4.2) + 0.62, 4.2, 0.85],
+  ],
+  lightPriority: 2,
   seed: 551,
   name: '西山里山夏夜萤火虫群',
 }));
@@ -2054,9 +2092,14 @@ animators.push((t) => {
     }
   }
   for (const sf of westAnim.subFish) {
-    sf.g.position.x = sf.bx + Math.sin(t * 0.65 + sf.phase) * 1.4;
-    sf.g.position.z = sf.bz + Math.cos(t * 0.45 + sf.phase) * 0.35;
-    sf.g.rotation.y = Math.cos(t * 0.65 + sf.phase) >= 0 ? 0 : Math.PI;
+    const ax = sf.ampX || 0.95, az = sf.ampZ || 0.22;
+    const dx = Math.cos(t * 0.65 + sf.phase) * 0.65 * ax;
+    const dz = -Math.sin(t * 0.45 + sf.phase) * 0.45 * az;
+    sf.g.position.x = sf.bx + Math.sin(t * 0.65 + sf.phase) * ax;
+    sf.g.position.y = -4.16 + Math.sin(t * 2.0 + sf.phase) * 0.02;
+    sf.g.position.z = sf.bz + Math.cos(t * 0.45 + sf.phase) * az;
+    sf.g.rotation.y = Math.atan2(-dz, dx);
+    if (sf.tf) sf.tf.rotation.y = Math.sin(t * 13 + sf.phase) * 0.40;
   }
 });
 

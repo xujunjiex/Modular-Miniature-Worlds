@@ -100,6 +100,15 @@ var __rabbit_exports = (function (ctx, scene, EnvState, animators, StudioVFX, sh
     }
 
     const agent = registerDynamicCollider(cfg.id, cfg.home[0], cfg.home[1], 0.24);
+    // 出生位碰撞安全脱困兜底：确保任何分区道具微调都不会让小兔开局嵌入实心体
+    if (HK && HK.Collide && HK.Collide.built && typeof HK.Collide.resolveCircle === 'function') {
+      const _spawnGY = (typeof groundYAt === 'function') ? groundYAt(agent.x, agent.z) : 0.088;
+      const _spRes = HK.Collide.resolveCircle({ x: agent.x, z: agent.z, y: _spawnGY + 0.06, r: agent.r, h: 0.45 });
+      if (_spRes && _spRes.hit) {
+        agent.x = _spRes.x; agent.z = _spRes.z;
+        root.position.x = _spRes.x; root.position.z = _spRes.z;
+      }
+    }
     // 兔笼坡道的连续高度函数：x 从 RAMP_BASE_X(地面) 线性走到 HUT_IN_X(笼内地板)，
     // 高度用 smoothstep 过渡（两端斜率 0，起坡和到顶都不会有台阶感）。
     // 和老 sampleHutchRampY 的区别：老函数在 x<=-2.72 处直接跳成 0.64，且顶面比地板低 3cm。
@@ -113,7 +122,7 @@ var __rabbit_exports = (function (ctx, scene, EnvState, animators, StudioVFX, sh
     };
     const st = {
       id: cfg.id, name: cfg.name, root, action: 'forage_nibble', timer: 2.0, wpIdx: 0,
-      x: cfg.home[0], y: 0, z: cfg.home[1], tx: cfg.home[0], tz: cfg.home[1],
+      x: agent.x, y: 0, z: agent.z, tx: agent.x, tz: agent.z,
       yaw: 0.4, hopPhase: 0, hopSmooth: 0, inHutch: false, hut: 'out', hutStage: 0,
       pose: { bRx: 0, bSx: 1, bSy: 1, bSz: 1, bY: 0, hRx: 0, hRy: 0, hRz: 0, flL: 0, flR: 0, flRzL: 0, flRzR: 0, bl: 0, earRx: 0 }
     };

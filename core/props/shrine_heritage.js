@@ -285,9 +285,27 @@
     }
     colliders.push({ type: 'box', tag: 'trunk', center: [0, 0.13, 0], size: [0.48, 0.26, 0.48] });
 
+    const _isNightForCandle = () => {
+      if (typeof window !== 'undefined' && window.__hkStudio) return true;
+      const nK = (typeof globalNightK !== 'undefined' && globalNightK) ? Number(globalNightK.value) : 0;
+      const sK = (typeof globalSunsetK !== 'undefined' && globalSunsetK) ? Number(globalSunsetK.value) : 0;
+      const rtSnap = (typeof window !== 'undefined' && window.HKRuntime && window.HKRuntime.envDirector && typeof window.HKRuntime.envDirector.getSnapshot === 'function')
+        ? window.HKRuntime.envDirector.getSnapshot()
+        : null;
+      const nMix = Math.max(nK || 0, rtSnap && Number(rtSnap.nightK) || 0);
+      const sMix = Math.max(sK || 0, rtSnap && Number(rtSnap.sunsetK) || 0);
+      return nMix >= 0.14 || sMix >= 0.30;
+    };
     let candleObj = null;
-    let lit = tier <= 2;
+    let manualLit = null; // null = 随昼夜自动点亮；true/false = 手动点击覆盖
+    let lit = tier <= 2 && _isNightForCandle();
     let emberTimer = 0;
+    const lanternLightBaseI = tier === 2 ? 1.55 : 1.75;
+    const lanternEmitter = (tier <= 2 && window.HKLightingFX && typeof window.HKLightingFX.registerEmitter === 'function')
+      ? window.HKLightingFX.registerEmitter(root, 'fixture_warm', {
+          pos: [0, 1.31, 0], color: 0xffc670, maxIntensity: lanternLightBaseI, distance: 6.4, decay: 1.75, priority: 3, floorY: 0.0, seed,
+        })
+      : null;
 
     function buildHollowFirebox(parentObj) {
       // 真 4 角石柱镂空火袋（0.32×0.30×0.32）+ 顶底石框
@@ -411,8 +429,14 @@
         if (tier >= 3) {
           emberTimer = 1.6;
         } else {
-          lit = !lit;
+          const curLit = manualLit !== null ? manualLit : _isNightForCandle();
+          manualLit = !curLit;
+          lit = manualLit;
         }
+      },
+      onReset: () => {
+        manualLit = null;
+        emberTimer = 0;
       },
       onUpdate: (dt) => {
         const cdt = Math.min(0.05, Math.max(0.001, dt || 0.016));
@@ -425,10 +449,16 @@
             candleObj.setLit(false);
           }
         } else {
-          paperMat.color.setHex(lit ? (tier === 2 ? 0xffd27a : 0xffe9b0) : 0x9b9484);
+          lit = manualLit !== null ? manualLit : _isNightForCandle();
+          paperMat.color.setHex(lit ? (tier === 2 ? 0xffd478 : 0xffeaa8) : 0xc6bfb0);
           if (candleObj) {
             candleObj.setLit(lit);
-            if (lit) candleObj.update(cdt, 1.0);
+            if (lit) candleObj.update(cdt, 1.05);
+          }
+          if (lanternEmitter && lanternEmitter.record) {
+            lanternEmitter.record.alwaysOn = (manualLit === true);
+            lanternEmitter.record.maxIntensity = lit ? lanternLightBaseI : 0;
+            if (!lit && lanternEmitter.light) lanternEmitter.light.intensity = 0;
           }
         }
       },
@@ -655,6 +685,12 @@
     let candlesLit = tier <= 2;
     let prayerGlow = null;
     let prayerTimer = 0;
+    const jizoLightBaseI = tier === 2 ? 1.15 : 1.30;
+    const jizoEmitter = (variant === 'jizoShrine' && tier <= 2 && window.HKLightingFX && typeof window.HKLightingFX.registerEmitter === 'function')
+      ? window.HKLightingFX.registerEmitter(root, 'fixture_warm', {
+          pos: [-0.15, 0.56, 0.24], color: 0xffbe66, maxIntensity: jizoLightBaseI, distance: 4.8, decay: 1.80, priority: 3, floorY: 0.0, seed,
+        })
+      : null;
 
     // 加性柔光参拜光晕贴图（替代 PointLight，避免 SwiftShader 异常）
     const glowC = document.createElement('canvas'); glowC.width = 64; glowC.height = 64;
@@ -906,7 +942,13 @@
         const tag = (hitCtx && hitCtx.tag) || 'detail';
         if (tag === 'candle' && candles.length) {
           candlesLit = !candlesLit;
+          root.userData.__jizoManualCandle = candlesLit;
           candles.forEach(c => c.setLit(candlesLit));
+          if (jizoEmitter && jizoEmitter.record) {
+            jizoEmitter.record.alwaysOn = (candlesLit === true);
+            jizoEmitter.record.maxIntensity = candlesLit ? jizoLightBaseI : 0;
+            if (!candlesLit && jizoEmitter.light) jizoEmitter.light.intensity = 0;
+          }
           api.statusText = candlesLit ? '石台供烛已点燃，温暖烛火在微风中轻曳' : '供烛已吹熄，留下袅袅余烟';
           return;
         }
@@ -923,6 +965,7 @@
       onReset: (api) => {
         prayerTimer = 0;
         pwOmega = tier <= 1 ? 2.4 : tier === 2 ? 0.9 : 0.0;
+        root.userData.__jizoManualCandle = null;
         candlesLit = tier <= 2;
         candles.forEach((c, idx) => c.setLit(idx === 0 ? tier <= 2 : tier <= 1));
         api.statusText = '已复位';
@@ -937,8 +980,28 @@
         for (const bf of bibFlutters) {
           bf.update(cdt, prayerTimer > 0 ? 0.75 : 0);
         }
-        for (const cObj of candles) {
-          cObj.update(cdt, prayerTimer > 0 ? 1.15 : 0.92);
+        if (candles.length) {
+          const isStudio = (typeof window !== 'undefined' && !!window.__hkStudio);
+          const nK = (typeof globalNightK !== 'undefined' && globalNightK) ? Number(globalNightK.value) : 0;
+          const sK = (typeof globalSunsetK !== 'undefined' && globalSunsetK) ? Number(globalSunsetK.value) : 0;
+          const rtSnap = (typeof window !== 'undefined' && window.HKRuntime && window.HKRuntime.envDirector && typeof window.HKRuntime.envDirector.getSnapshot === 'function')
+            ? window.HKRuntime.envDirector.getSnapshot() : null;
+          const nMix = Math.max(nK || 0, rtSnap && Number(rtSnap.nightK) || 0);
+          const sMix = Math.max(sK || 0, rtSnap && Number(rtSnap.sunsetK) || 0);
+          const autoLit = (tier <= 2) && (isStudio || nMix >= 0.14 || sMix >= 0.30);
+          const effLit = (root.userData.__jizoManualCandle !== undefined && root.userData.__jizoManualCandle !== null)
+            ? !!root.userData.__jizoManualCandle : autoLit;
+          candlesLit = effLit;
+          candles.forEach((cObj, idx) => {
+            const cOn = effLit && (idx === 0 ? tier <= 2 : tier <= 1);
+            cObj.setLit(cOn);
+            if (cOn) cObj.update(cdt, prayerTimer > 0 ? 1.15 : 0.96);
+          });
+          if (jizoEmitter && jizoEmitter.record) {
+            jizoEmitter.record.alwaysOn = (root.userData.__jizoManualCandle === true);
+            jizoEmitter.record.maxIntensity = effLit ? jizoLightBaseI : 0;
+            if (!effLit && jizoEmitter.light) jizoEmitter.light.intensity = 0;
+          }
         }
         if (prayerGlow) {
           if (prayerTimer > 0) {

@@ -2875,6 +2875,8 @@
     const m = new T.Mesh(HIT_SPHERE_GEO, HIT_SPHERE_MAT);
     m.position.set(ox, oy, oz); m.scale.setScalar(radius);
     m.userData.isHitSphere = true;
+    m.userData.allowTransparentRaycast = true;
+    m.userData.__hkHitProxy = true;
     parent.add(m); return m;
   };
 
@@ -3073,7 +3075,7 @@
     }
     const propRoots = window.__HIKARI_PROP_COLLIDER_ROOTS;
     if (propRoots && propRoots.length && window.HKProps && typeof window.HKProps.getWorldColliders === 'function') {
-      const pad = ar + 0.16;
+      const pad = ar + 0.22;
       for (let i = 0; i < propRoots.length; i++) {
         const pr = propRoots[i];
         if (!pr || !pr.parent || !pr.visible || (pr.userData && pr.userData.__hkDynamicBody)) continue;
@@ -3281,7 +3283,7 @@
           const clx = Math.max(c.x0, Math.min(prevX, c.x1));
           const clz = Math.max(c.z0, Math.min(prevZ, c.z1));
           const ox = prevX - clx, oz = prevZ - clz, od = Math.hypot(ox, oz);
-          const safeD = agent.r + 0.38;
+          const safeD = agent.r + 0.48;
           if (od < safeD) {
             const nx = od > 1e-4 ? ox / od : (prevX - (c.x0 + c.x1) * 0.5 >= 0 ? 1 : -1);
             const nz = od > 1e-4 ? oz / od : (prevZ - (c.z0 + c.z1) * 0.5 >= 0 ? 1 : -1);

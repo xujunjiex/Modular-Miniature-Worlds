@@ -4196,6 +4196,229 @@
     }, 'water_facilities/rainwaterBarrelSet', seed, weathering);
   }
 
+  // =========================================================================
+  // 7. 溶洞荧光鱼（bioFish · v1.0 资产库 SSOT：半透明蓝青幽灵鱼 / 暖金尾斑锦鲤 + 铰接摆尾 + 昼夜微光）
+  // =========================================================================
+  function buildBioFish(parent, opts = {}) {
+    const seed = opts.seed != null ? opts.seed : 540;
+    const weathering = HKP.quantizeWeathering(opts.weathering != null ? opts.weathering : 0.20);
+    const variant = opts.variant === 'goldenKoi' ? 'goldenKoi' : 'caveGhost';
+    const sc = opts.scale != null ? Number(opts.scale) : 1.0;
+    const root = HKP.createPropRoot(parent, opts, `prop_bioFish_${variant}`, 'water_facilities/bioFish');
+    root.userData.dynamic = true;
+    root.userData.noBatch = true;
+    root.userData.noMerge = true;
+
+    const bodyG = group(root, 0, 0, 0, 'body');
+    const finsG = group(root, 0, 0, 0, 'fins');
+    const tailG = group(root, -0.105 * sc, 0, 0, 'tail');
+    const glowG = group(root, 0, 0, 0, 'glow');
+
+    const isKoi = variant === 'goldenKoi';
+    const bodyDayCol = new T.Color(isKoi ? 0xffc864 : 0x62f4e2);
+    const bodyNightCol = new T.Color(isKoi ? 0xffe08a : 0x8cfff4);
+    const stripeDayCol = new T.Color(isKoi ? 0xff7c30 : 0xa8fff6);
+    const stripeNightCol = new T.Color(isKoi ? 0xffb866 : 0xe0ffff);
+    const finCol = isKoi ? 0xffe8a8 : 0x98fff2;
+    const haloHex = isKoi ? 0xffc45e : 0x52fff0;
+
+    const bodyMat = new T.MeshBasicMaterial({
+      color: bodyDayCol.clone(),
+      transparent: !isKoi,
+      opacity: isKoi ? 0.98 : 0.92,
+      toneMapped: false,
+    });
+    const stripeMat = new T.MeshBasicMaterial({ color: stripeDayCol.clone(), toneMapped: false });
+    const finMat = new T.MeshBasicMaterial({
+      color: finCol,
+      transparent: true,
+      opacity: isKoi ? 0.90 : 0.82,
+      side: T.DoubleSide,
+      toneMapped: false,
+    });
+    const eyeMat = new T.MeshBasicMaterial({ color: 0x0d1b24 });
+
+    // 1) 流线型鱼身（Lathe 旋转体沿 +X 朝向游动）
+    const lathePts = [
+      new T.Vector2(0.001, -0.115 * sc),
+      new T.Vector2(0.015 * sc, -0.085 * sc),
+      new T.Vector2(0.032 * sc, -0.025 * sc),
+      new T.Vector2(0.042 * sc,  0.032 * sc),
+      new T.Vector2(0.034 * sc,  0.075 * sc),
+      new T.Vector2(0.018 * sc,  0.105 * sc),
+      new T.Vector2(0.001,  0.120 * sc),
+    ];
+    const bodyGeo = new T.LatheGeometry(lathePts, 10);
+    bodyGeo.rotateZ(-Math.PI / 2);
+    bodyGeo.scale(1.0, 1.08, 0.72);
+    const bodyMesh = new T.Mesh(bodyGeo, bodyMat);
+    bodyG.add(bodyMesh);
+
+    // 背部发光纵纹斑带
+    const stripeGeo = new T.BoxGeometry(0.11 * sc, 0.012 * sc, 0.016 * sc);
+    const stripeMesh = new T.Mesh(stripeGeo, stripeMat);
+    stripeMesh.position.set(0.005 * sc, 0.034 * sc, 0);
+    bodyG.add(stripeMesh);
+
+    // 双眼
+    const eyeGeo = new T.SphereGeometry(0.0065 * sc, 6, 5);
+    for (const ez of [-1, 1]) {
+      const em = new T.Mesh(eyeGeo, eyeMat);
+      em.position.set(0.078 * sc, 0.011 * sc, ez * 0.020 * sc);
+      bodyG.add(em);
+    }
+
+    // 2) 背鳍 + 左右胸鳍（薄片流体几何）
+    const dorsalShape = new T.Shape();
+    dorsalShape.moveTo(-0.045 * sc, 0);
+    dorsalShape.lineTo(0.035 * sc, 0);
+    dorsalShape.lineTo(-0.022 * sc, 0.044 * sc);
+    dorsalShape.closePath();
+    const dorsalMesh = new T.Mesh(new T.ShapeGeometry(dorsalShape), finMat);
+    dorsalMesh.position.set(-0.005 * sc, 0.036 * sc, 0);
+    finsG.add(dorsalMesh);
+
+    const pecShape = new T.Shape();
+    pecShape.moveTo(0, 0);
+    pecShape.lineTo(-0.048 * sc, -0.018 * sc);
+    pecShape.lineTo(-0.022 * sc, -0.034 * sc);
+    pecShape.closePath();
+    const pecGeo = new T.ShapeGeometry(pecShape);
+    for (const pz of [-1, 1]) {
+      const pm = new T.Mesh(pecGeo, finMat);
+      pm.position.set(0.026 * sc, -0.010 * sc, pz * 0.026 * sc);
+      pm.rotation.x = pz * 0.65;
+      pm.rotation.y = pz * 0.28;
+      finsG.add(pm);
+    }
+
+    // 3) 铰接分叉尾鳍（挂在 tailG 枢轴上摆动）
+    const tailShape = new T.Shape();
+    tailShape.moveTo(0, 0);
+    tailShape.lineTo(-0.082 * sc,  0.048 * sc);
+    tailShape.lineTo(-0.048 * sc,  0.000);
+    tailShape.lineTo(-0.082 * sc, -0.048 * sc);
+    tailShape.closePath();
+    const tailMesh = new T.Mesh(new T.ShapeGeometry(tailShape), finMat);
+    tailG.add(tailMesh);
+
+    // 4) 柔和水中生物微光晕精灵（受昼夜驱动，保证暗水里清晰通透可见）
+    let haloMat = null;
+    if (typeof document !== 'undefined') {
+      if (!window.__hkBioFishHaloTex) {
+        const hc = document.createElement('canvas'); hc.width = 64; hc.height = 64;
+        const hctx = hc.getContext('2d');
+        const hg = hctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+        hg.addColorStop(0.0, 'rgba(255, 255, 255, 0.90)');
+        hg.addColorStop(0.42, 'rgba(255, 255, 255, 0.34)');
+        hg.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+        hctx.fillStyle = hg; hctx.fillRect(0, 0, 64, 64);
+        const ht = new T.CanvasTexture(hc);
+        ht.colorSpace = T.SRGBColorSpace;
+        window.__hkBioFishHaloTex = ht;
+      }
+      haloMat = new T.SpriteMaterial({
+        map: window.__hkBioFishHaloTex,
+        color: haloHex,
+        transparent: true,
+        opacity: 0.85,
+        blending: T.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+      });
+      const haloSp = new T.Sprite(haloMat);
+      haloSp.position.set(0, 0.06 * sc, 0);
+      haloSp.scale.set(0.68 * sc, 0.34 * sc, 1);
+      haloSp.renderOrder = 12;
+      glowG.add(haloSp);
+      // 水下柔光波纹反光盘（随鱼游动，不受 GPU 6 槽预算淘汰，每条鱼 100% 一致照亮水面）
+      const waterGlowMat = new T.MeshBasicMaterial({
+        map: window.__hkBioFishHaloTex,
+        color: haloHex,
+        transparent: true,
+        opacity: 0.58,
+        blending: T.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+        side: T.DoubleSide,
+      });
+      const waterGlowDisc = new T.Mesh(new T.CircleGeometry(0.32 * sc, 16), waterGlowMat);
+      waterGlowDisc.rotation.x = -Math.PI * 0.5;
+      waterGlowDisc.position.set(0, 0.03 * sc, 0);
+      waterGlowDisc.renderOrder = 11;
+      glowG.add(waterGlowDisc);
+      glowG.userData.__waterGlowMat = waterGlowMat;
+    }
+
+    // 4b) Tier-1 集群水生发光资产解耦：默认依靠自发光+水下光晕+水面柔光盘实现全群 100% 一致照明，
+    // 仅在显式传 opts.forceLocalLight === true 时才挂载独立 GPU 实光。
+    if (opts.forceLocalLight === true) {
+      const fLightOpts = {
+        pos: [0, 0.14 * sc, 0],
+        color: haloHex,
+        seed,
+        intensityScale: Math.min(1.4, Math.max(0.8, sc)),
+        distance: opts.distance,
+        maxIntensity: opts.maxIntensity,
+        priority: opts.priority != null ? opts.priority : 1,
+        name: `bioFishGlow_${seed}`,
+      };
+      if (typeof window !== 'undefined' && window.HKLightingFX && typeof window.HKLightingFX.registerEmitter === 'function') {
+        window.HKLightingFX.registerEmitter(root, 'bio_fish', fLightOpts);
+      } else if (typeof HKP.attachTypedLocalLight === 'function') {
+        HKP.attachTypedLocalLight(root, 'bio_fish', fLightOpts);
+      }
+    }
+
+    // 5) 内置摆尾 + 自主游动轨迹 + 昼夜荧光强度更新钩子（通过 propLifecycle 自动驱动）
+    const swimPath = opts.swimPath || null;
+    let simT = Number(opts.phase) || (seed * 0.73);
+    const tailFreq = Number(opts.tailFreq) || 12.5;
+    const prevFishUpd = root.userData.update;
+    root.userData.update = (dt) => {
+      if (prevFishUpd) prevFishUpd(dt);
+      const cdt = Math.min(0.05, Math.max(0.001, dt || 0.016));
+      simT += cdt;
+      tailG.rotation.y = Math.sin(simT * tailFreq) * 0.44;
+      bodyG.rotation.y = Math.sin(simT * tailFreq - 0.6) * 0.08;
+      if (swimPath) {
+        const spd = Number(swimPath.speed) || 0.75;
+        const ph = Number(swimPath.phase) || 0;
+        const a = simT * spd + ph;
+        const zFreq = swimPath.figure8 ? 1.3 : 1.0;
+        const rx = Number(swimPath.rx) || 0.75;
+        const rz = Number(swimPath.rz) || 0.45;
+        const nx = swimPath.cx + Math.cos(a) * rx;
+        const nz = swimPath.cz + Math.sin(a * zFreq) * rz;
+        const dx = -Math.sin(a) * rx;
+        const dz = Math.cos(a * zFreq) * zFreq * rz;
+        const ny = swimPath.cy + Math.sin(simT * 2.1 + ph) * 0.022;
+        root.position.set(nx, ny, nz);
+        root.rotation.y = Math.atan2(-dz, dx);
+      }
+      const isStudio = !!(typeof window !== 'undefined' && window.__hkStudio);
+      const nK = (typeof globalNightK !== 'undefined' && globalNightK) ? Number(globalNightK.value) : 0;
+      const rtSnap = (typeof window !== 'undefined' && window.HKRuntime && window.HKRuntime.envDirector && typeof window.HKRuntime.envDirector.getSnapshot === 'function')
+        ? window.HKRuntime.envDirector.getSnapshot() : null;
+      const nMix = isStudio ? 0.92 : Math.max(nK || 0, rtSnap && Number(rtSnap.nightK) || 0);
+      const pulse = 0.88 + 0.12 * Math.sin(simT * 2.8);
+      bodyMat.color.copy(bodyDayCol).lerp(bodyNightCol, nMix).multiplyScalar(1.0 + 0.55 * nMix * pulse);
+      stripeMat.color.copy(stripeDayCol).lerp(stripeNightCol, nMix).multiplyScalar(1.0 + 0.85 * nMix * pulse);
+      if (haloMat) {
+        haloMat.opacity = Math.min(1.0, (0.20 + 0.80 * nMix) * pulse);
+      }
+      if (glowG.userData.__waterGlowMat) {
+        glowG.userData.__waterGlowMat.opacity = Math.min(0.85, (0.08 + 0.65 * nMix) * pulse);
+      }
+    };
+
+    root.userData.colliders = [HKP.colliderCylinder('biofish_trigger', [-0.10 * sc, 0, 0], [0.10 * sc, 0, 0], 0.05 * sc, { kind: 'trigger' })];
+    return HKP.finalizeProp(root, {
+      body: bodyG, fins: finsG, tail: tailG, glow: glowG,
+    }, 'water_facilities/bioFish', seed, weathering);
+  }
+  HKP.buildBioFish = buildBioFish;
+
   HKP.registerPack({
     id: 'water_facilities',
     label: '💧 水体设施与微水景包',
@@ -4208,6 +4431,7 @@
       { id: 'parkDrinkingFountain', fnName: 'buildParkDrinkingFountain', label: '昭和公园圆弧水磨石直饮水台', variants: ['terrazzoDual'], approxSize: [0.94, 1.02, 0.70], parts: ['base', 'column', 'highBasin', 'lowBasin', 'faucets', 'water'], wearLevel: 'L3', mountType: 'ground', usageNote: '细腻昭和水磨石收腰台体 + 马赛克瓷砖腰带 + 防滑踏阶/条栅地漏 + 双真中空圆碗与 45° 弧形直饮喷泉。' },
       { id: 'gardenStandpipe', fnName: 'buildGardenStandpipe', label: '日式红砖立水栓与浇花软管盘', variants: ['dualTapStandpipe'], approxSize: [0.80, 0.87, 0.76], parts: ['pad', 'pillar', 'pan', 'faucet', 'hose', 'water'], wearLevel: 'L3', mountType: 'ground', usageNote: '昭和红砖砌筑双龙头立水栓 + 零穿模分层软管盘与扳机喷枪 + 椭圆鹅卵石真中空石水钵。' },
       { id: 'rainwaterBarrelSet', fnName: 'buildRainwaterBarrelSet', label: '昭和屋檐天沟雨水收集桶站', variants: ['eaveCollector'], approxSize: [1.14, 1.52, 0.78], parts: ['eaveWall', 'stand', 'barrel', 'downspout', 'tap', 'bucket', 'water'], wearLevel: 'L3', mountType: 'ground', usageNote: '3D 烧杉下见板与波纹铁皮屋檐背墙 + 无缝天沟落水管 + 半开滤网视水桶与液位管 + 正中对齐复用打水桶。' },
+      { id: 'bioFish', fnName: 'buildBioFish', label: '溶洞发光水生小鱼', variants: ['caveGhost', 'goldenKoi'], approxSize: [0.28, 0.11, 0.10], parts: ['body', 'fins', 'tail', 'glow'], wearLevel: 'L1', mountType: 'water', usageNote: '流线型鱼身 + 背鳍胸鳍 + 铰接分叉摆尾 + 昼夜微光晕，支持 caveGhost 半透明蓝青幽灵鱼与 goldenKoi 暖金尾斑锦鲤双变体。' },
     ],
   }, {
     buildWoodenRowboat: HKP.buildWoodenRowboat,
@@ -4216,5 +4440,6 @@
     buildParkDrinkingFountain,
     buildGardenStandpipe,
     buildRainwaterBarrelSet,
+    buildBioFish,
   });
 })();

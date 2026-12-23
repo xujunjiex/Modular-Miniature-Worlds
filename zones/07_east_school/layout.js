@@ -378,9 +378,9 @@
     variant: 'umbrella', x: 26.60, y: 0.32, z: 13.44, ry: 0.55,
     scale: 0.72, seed: 738, weathering: 0.70, name: '玄关雨伞架里的旧伞',
   }));
-  // 踏步上落单的一只旧室内鞋（HKProps.buildUwabakiShoes 标准便携鞋）
+  // 踏步上落单的一只旧室内鞋（HKProps.buildUwabakiShoes 标准便携鞋，贴合石阶踏步顶面 y = 0.26）
   zone07Adopt(scG, HKProps.buildUwabakiShoes(scG, {
-    variant: 'redToe', x: 27.04, y: 0.16, z: 12.48, ry: 0.65,
+    variant: 'redToe', x: 27.04, y: 0.26, z: 12.48, ry: 0.65,
     seed: 737, weathering: 0.62, name: '玄关落单的旧室内鞋（上履き）',
   }));
   // [v66 图2修复] 昭和玄关真实上下滑轨 + 可推拉木格磨砂玻璃拉门（完全嵌合门框零穿模，[E]/点击可滑动开关！）
@@ -440,14 +440,14 @@
   for (const sy of [0.12, 0.42, 0.72]) box(shoeCab, EP.cedarLite, 0, sy, 0.01, cabW - 0.06, 0.026, cabD - 0.04, true);
   // 柜顶名牌贴条
   for (const nx of [-0.42, 0, 0.42]) box(shoeCab, M.paper, nx, cabH - 0.02, cabD * 0.5 + 0.006, 0.24, 0.032, 0.008);
-  // [HKProps Single Source of Truth · @correct] 鞋柜室内鞋统一升级为高精便携标准资产 HKProps.buildUwabakiShoes（[E]可拾取）
+  // [HKProps Single Source of Truth · @correct] 鞋柜室内鞋统一升级为高精便携标准资产 HKProps.buildUwabakiShoes（每格放 1 双，避免同格双鞋互穿）
   const uwabakiPlacements = [
-    [-0.46, 0.135, 0.02,  0.08, 'redToe',  711],
-    [-0.36, 0.135, 0.03, -0.14, 'redToe',  712],
-    [-0.05, 0.435, 0.01,  0.22, 'blueToe', 713],
-    [ 0.06, 0.435, 0.04, -0.06, 'blueToe', 714],
-    [ 0.38, 0.735, 0.02, -0.28, 'redToe',  715],
-    [ 0.48, 0.735, 0.05,  0.35, 'redToe',  716],
+    [-0.42, 0.135, 0.02,  0.08, 'redToe',  711],
+    [ 0.00, 0.135, 0.03, -0.12, 'redToe',  712],
+    [ 0.00, 0.435, 0.01,  0.14, 'blueToe', 713],
+    [ 0.42, 0.435, 0.03, -0.06, 'blueToe', 714],
+    [-0.42, 0.735, 0.02, -0.16, 'redToe',  715],
+    [ 0.42, 0.735, 0.04,  0.18, 'redToe',  716],
   ];
   for (const [lx, ly, lz, ry, v, sd] of uwabakiPlacements) {
     zone07Adopt(scG, HKProps.buildUwabakiShoes(scG, {
@@ -464,10 +464,11 @@
   const dutyBoard = box(scG, EP.cedarLite, 25.32, flY + 1.48, 10.75, 0.03, 0.42, 0.34, true);
   dutyBoard.rotation.x = 0.18; // 歪斜挂在走廊墙上的旧值日牌
   // [HKProps Single Source of Truth · @correct] 校舍壁挂广播号角与走廊扫帚统一替换为标准资产
-  zone07Adopt(scG, HKProps.buildPaHornSpeaker(scG, {
+  const { root: paHornRoot } = zone07Adopt(scG, HKProps.buildPaHornSpeaker(scG, {
     variant: 'wallHorn', x: 25.36, y: flY + 2.30, z: 11.20, ry: Math.PI * 0.5,
     seed: 734, weathering: 0.58, name: '昭和校舍号角喇叭',
   }));
+  paHornRoot.userData.hkGroundExempt = { reason: 'wall_mounted', note: '校舍走廊外墙壁挂广播号角喇叭' };
   const { root: corMop } = zone07Adopt(scG, HKProps.buildCleaningAndPaper(scG, {
     variant: 'woodenMop', x: 25.95, y: flY + 0.08, z: 13.85, ry: 0.78,
     seed: 735, weathering: 0.65, name: '走廊倒地旧拖把',
@@ -824,7 +825,8 @@
       buildSchoolBook((idx + 2) % 4, idx + 3, bx2, deskTopY, bz2, yaw - 0.32, 761 + idx * 4 + ((idx + 2) % 4));
     }
 
-    const cx = dx - Math.sin(yaw) * 0.44, cz = dz - Math.cos(yaw) * 0.44;
+    const chairOffset = 0.58 + Math.abs(tilt) * 0.16;
+    const cx = dx - Math.sin(yaw) * chairOffset, cz = dz - Math.cos(yaw) * chairOffset;
     const chairYaw = yaw + tilt * 0.18;
     zone07Adopt(scG, HKProps.buildSeating(scG, {
       x: cx, y: flY + 0.03, z: cz, ry: chairYaw,
@@ -845,31 +847,32 @@
     }));
   });
 
-  // [HKProps Single Source of Truth · @correct] 职员室办公桌改由 buildTablesAndDesks('workBench') 原版资产（桌面顶 y = 1.30）
+  // [HKProps Single Source of Truth · @correct] 职员室办公桌改由 buildTablesAndDesks('workBench') 原版资产（实际桌面顶 y = 1.216）
   zone07Adopt(scG, HKProps.buildTablesAndDesks(scG, {
     variant: 'workBench', x: 23.15, y: flY + 0.03, z: 18.25, ry: 0,
     seed: 720, weathering: 0.58, name: '职员室办公桌',
   }));
+  const staffDeskTopY = 1.216;
   // 1) 银行台灯
   zone07Adopt(scG, HKProps.buildRetroAppliances(scG, {
-    variant: 'bankerLamp', x: 22.72, y: 1.30, z: 18.44, ry: -0.35,
+    variant: 'bankerLamp', x: 22.72, y: staffDeskTopY, z: 18.44, ry: -0.35,
     seed: 721, weathering: 0.58, name: '职员室办公桌银行台灯',
   }));
-  // 2) 陶瓷茶杯与茶托 / 教案册与钢笔 / 铁质笔筒 / 复古台历（全部 hkPortable: true，[E]可拾取！）
+  // 2) 陶瓷茶杯与茶托 / 教案册与钢笔 / 铁质笔筒 / 复古台历（全部 hkPortable: true，严密贴合桌面 y = 1.216）
   zone07Adopt(scG, HKProps.buildCampusStationery(scG, {
-    variant: 'teacupSaucer', x: 23.56, y: 1.30, z: 18.14, ry: 0.20,
+    variant: 'teacupSaucer', x: 23.56, y: staffDeskTopY, z: 18.14, ry: 0.20,
     seed: 751, weathering: 0.42, name: '职员室陶瓷茶杯',
   }));
   zone07Adopt(scG, HKProps.buildCampusStationery(scG, {
-    variant: 'lessonLedger', x: 22.92, y: 1.30, z: 18.18, ry: 0.12,
+    variant: 'lessonLedger', x: 22.92, y: staffDeskTopY, z: 18.18, ry: 0.12,
     seed: 752, weathering: 0.48, name: '职员室教案册',
   }));
   zone07Adopt(scG, HKProps.buildCampusStationery(scG, {
-    variant: 'penCup', x: 23.62, y: 1.30, z: 18.42, ry: -0.15,
+    variant: 'penCup', x: 23.62, y: staffDeskTopY, z: 18.42, ry: -0.15,
     seed: 753, weathering: 0.45, name: '职员室铁质笔筒',
   }));
   zone07Adopt(scG, HKProps.buildCampusStationery(scG, {
-    variant: 'deskCalendar', x: 23.30, y: 1.30, z: 18.44, ry: -0.22,
+    variant: 'deskCalendar', x: 23.30, y: staffDeskTopY, z: 18.44, ry: -0.22,
     seed: 754, weathering: 0.44, name: '职员室复古台历',
   }));
 
@@ -940,6 +943,7 @@
     { name: 'wood_crate',       x0: 26.85, x1: 27.85, z0: 14.05, z1: 15.05 },
     { name: 'clock_tower',      x0: 23.15, x1: 24.15, z0: 5.72, z1: 6.68 },
     { name: 'rabbit_hutch',     x0: 20.38, x1: 22.32, z0: 7.28, z1: 8.92 },
+    { name: 'hutch_bucket',     x0: 21.55, x1: 22.15, z0: 6.55, z1: 7.15 },
     { name: 'ginkgo_trunk',     x0: 22.05, x1: 23.28, z0: 2.65, z1: 3.88 },
     { name: 'podium_flag',      x0: 31.10, x1: 33.72, z0: -3.45, z1: -1.35 },
     { name: 'equip_chalk',      x0: 31.92, x1: 34.15, z0: -0.62, z1: 1.06 },
@@ -1155,11 +1159,11 @@
   }));
 
   zone07Adopt(eastScene, HKProps.buildCampusSportsGear(eastScene, {
-    variant: 'relayBaton', batonColor: 'red', x: 31.95, y: 0.088, z: 0.205, ry: -0.29,
+    variant: 'relayBaton', batonColor: 'red', x: 31.52, y: 0.088, z: 0.12, ry: -0.29,
     seed: 743, weathering: 0.45, name: '红色运动接力棒',
   }));
   zone07Adopt(eastScene, HKProps.buildCampusSportsGear(eastScene, {
-    variant: 'relayBaton', batonColor: 'yellow', x: 32.08, y: 0.088, z: 0.38, ry: 0.28,
+    variant: 'relayBaton', batonColor: 'yellow', x: 31.58, y: 0.088, z: 0.56, ry: 0.28,
     seed: 744, weathering: 0.45, name: '黄色运动接力棒',
   }));
   // 操场褪色残缺「跳房子」粉笔圈（半被砂土落叶掩埋）
@@ -1174,28 +1178,30 @@
     seed: 731, weathering: 0.68, name: '4龙头瓷砖户外洗手池',
   });
 
-  // [HKProps v3.2] 5D. 校园外墙水电件 + 操场/校门公共街具（外墙件贴墙 z=0，地面件严格贴操场/地面）
-  HKProps.buildAcOutdoorUnit(eastScene, {
+  // [HKProps v3.2] 5D. 校园外墙水电件 + 操场/校门公共街具（外墙件贴墙并显式声明 wall_mounted，地面件严格贴操场/地面）
+  const { root: wallAcRoot } = zone07Adopt(eastScene, HKProps.buildAcOutdoorUnit(eastScene, {
     variant: 'wallBracket', x: 34.30, y: 1.78, z: 20.90, ry: Math.PI / 2,
     seed: 730, weathering: 0.78,
-  });
-  HKProps.buildPipesAndValves(eastScene, {
+  }));
+  wallAcRoot.userData.hkGroundExempt = { reason: 'wall_mounted', note: '东翼教室外墙空调挂架' };
+  const { root: wallMeterRoot } = zone07Adopt(eastScene, HKProps.buildPipesAndValves(eastScene, {
     variant: 'wallMeterBox', x: 34.30, y: 1.55, z: 19.70, ry: Math.PI / 2,
     seed: 731, weathering: 0.82,
-  });
-  HKProps.buildWallUtilities(eastScene, {
+  }));
+  wallMeterRoot.userData.hkGroundExempt = { reason: 'wall_mounted', note: '东翼教室外墙水电表箱' };
+  zone07Adopt(eastScene, HKProps.buildWallUtilities(eastScene, {
     variant: 'drainPipeSet', x: 34.30, y: 0.09, z: 20.25, ry: Math.PI / 2,
     seed: 732, weathering: 0.80,
-  });
-  HKProps.buildUtilityBins(eastScene, {
+  }));
+  zone07Adopt(eastScene, HKProps.buildUtilityBins(eastScene, {
     variant: 'trashBin', x: 23.35, y: 0.09, z: -2.95, ry: 0.35,
     seed: 725, weathering: 0.76,
-  });
-  // [Class 93] 移离洗手池内建接水桶 (22.39, -0.33)，改放兔笼旁空地彻底杜绝双桶套娃穿模
-  HKProps.buildUtilityBins(eastScene, {
-    variant: 'hollowBucket', x: 22.85, y: 0.09, z: 7.45, ry: -0.40,
+  }));
+  // [Class 93+] 移至兔笼北侧靠边位 (21.85, 6.85)，把兔笼坡道正前方完全腾空给小兔子
+  zone07Adopt(eastScene, HKProps.buildUtilityBins(eastScene, {
+    variant: 'hollowBucket', x: 21.85, y: 0.09, z: 6.85, ry: -0.40,
     seed: 726, weathering: 0.68, name: '兔笼旁接水桶',
-  });
+  }));
   HKProps.buildCratesAndBoxes(eastScene, {
     variant: 'woodCrate', x: 27.35, y: 0.09, z: 14.55, ry: 0.18,
     seed: 727, weathering: 0.66,
@@ -1401,6 +1407,8 @@
     }
     instLeaves.instanceMatrix.needsUpdate = true;
     if (instLeaves.instanceColor) instLeaves.instanceColor.needsUpdate = true;
+    instLeaves.name = '银杏落叶厚毯';
+    instLeaves.userData.noCollide = true;
     instLeaves.receiveShadow = true;
     eastScene.add(instLeaves);
   }

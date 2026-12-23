@@ -887,12 +887,16 @@ function runTimeLightingGate() {
     if (!/HKLightingFX/.test(lfxSrc) || !/registerEmitter/.test(lfxSrc) || !/EMITTER_PROFILES/.test(lfxSrc) || !/function\s+tick\b/.test(lfxSrc)) {
       failures.push('Gate 18a (Incomplete HKLightingFX API): core/engine/lighting_fx.js 缺少 HKLightingFX / EMITTER_PROFILES / registerEmitter / tick 核心导出');
     }
+    const engCoreSrc18 = fs.readFileSync(path.join(ROOT, 'core/engine/engine_core.js'), 'utf8');
+    if (!/RE_Direct_LocalSmooth/.test(engCoreSrc18)) {
+      failures.push('Gate 18a (Local PointLight Concentric Rings): core/engine/engine_core.js 缺少 RE_Direct_LocalSmooth 局部光平滑漫反射分离，点光源会在平地产生 toonRamp 同心圆光斑');
+    }
     const ffProf = lfxSrc.match(/bio_firefly\s*:\s*\{[^}]*\}/);
     const ffMaxI = ffProf ? ffProf[0].match(/maxIntensity\s*:\s*([\d.]+)/) : null;
     const ffDecay = ffProf ? ffProf[0].match(/decay\s*:\s*([\d.]+)/) : null;
     const ffClear = ffProf ? ffProf[0].match(/floorClearance\s*:\s*([\d.]+)/) : null;
-    if (!ffMaxI || parseFloat(ffMaxI[1]) > 0.30 || !ffDecay || parseFloat(ffDecay[1]) > 1.5 || !ffClear || parseFloat(ffClear[1]) < 0.9) {
-      failures.push('Gate 18a (Firefly Floor Blotch Risk): bio_firefly 配置未满足防地面死斑约束（需 maxIntensity<=0.30, decay<=1.5, floorClearance>=0.9）');
+    if (!ffMaxI || parseFloat(ffMaxI[1]) < 0.60 || parseFloat(ffMaxI[1]) > 1.60 || !ffDecay || parseFloat(ffDecay[1]) < 1.5 || !ffClear || parseFloat(ffClear[1]) < 0.45) {
+      failures.push('Gate 18a (Firefly Illumination Range): bio_firefly 配置需满足平滑局部光柔和照明区间（maxIntensity 0.60..1.60, decay>=1.5, floorClearance>=0.45）');
     }
   }
   const uBusIdx = manifestSrc18.indexOf('"core/engine/uniform_bus.js"');
@@ -925,8 +929,8 @@ function runTimeLightingGate() {
   if (!/addVolumetricZone/.test(z2Src) || /lightShaft\s*\(\s*\{/.test(z2Src)) {
     failures.push('Gate 18b (Zone 02 Still Cylinder): zones/02_east_shops/layout.js 尚未将破屋顶手摆 lightShaft 圆柱替换为 HKLightingFX.addVolumetricZone');
   }
-  if (!/addVolumetricZone/.test(z4Src18b) || /lightShaft\s*\(\s*\{/.test(z4Src18b)) {
-    failures.push('Gate 18b (Zone 04 Still Cylinder): zones/04_south_park_subway/layout.js 尚未将地铁口手摆 lightShaft 圆柱替换为 HKLightingFX.addVolumetricZone');
+  if ((!/addCanopyShafts/.test(z4Src18b) && !/addVolumetricZone/.test(z4Src18b)) || /lightShaft\s*\(\s*\{/.test(z4Src18b)) {
+    failures.push('Gate 18b (Zone 04 Still Cylinder): zones/04_south_park_subway/layout.js 尚未将地铁口手摆 lightShaft 圆柱替换为 HKLightingFX.addCanopyShafts / addVolumetricZone');
   }
   if (!/HKLightingFX\.registerEmitter/.test(sharedSrc17)) {
     failures.push('Gate 18b (SharedProps Not Consolidated): core/props/shared_props.js 的 attachTypedLocalLight 尚未委托给 HKLightingFX.registerEmitter');

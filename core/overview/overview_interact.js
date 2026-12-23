@@ -445,11 +445,32 @@
       if (Array.isArray(entry.objects)) for (let i = 0; i < entry.objects.length; i++) if (entry.objects[i]) set.add(entry.objects[i]);
       if (Array.isArray(entry.meshes)) for (let i = 0; i < entry.meshes.length; i++) if (entry.meshes[i]) set.add(entry.meshes[i]);
     }
-    const wv3 = window.__HIKARI_WILDLIFE_V3__;
-    if (wv3 && wv3.wildlifeRoot) set.add(wv3.wildlifeRoot);
     _hoverTargets = Array.from(set);
     _hoverTargetsAt = now;
     return _hoverTargets;
+  }
+
+  function _isInteractionBlocked() {
+    return !!(window.__hkBinocularActive || window.__HK_MODULAR_EDIT_ACTIVE || window.__HIKARI_WORKBENCH_ACTIVE);
+  }
+
+  function _isOccludedByOpaqueScene(rc, targetObj, targetDist) {
+    if (!_scene || !rc || !Number.isFinite(targetDist)) return false;
+    let sceneHits = [];
+    try { sceneHits = rc.intersectObjects(_scene.children, true) || []; } catch (_e) { return false; }
+    for (let i = 0; i < sceneHits.length; i++) {
+      const sh = sceneHits[i];
+      if (!sh || !Number.isFinite(sh.distance)) continue;
+      if (sh.distance >= targetDist - 0.12) return false;
+      const o = sh.object;
+      if (!o || o === targetObj || _isDescendant(o, targetObj) || _isDescendant(targetObj, o)) continue;
+      if (_isSkippedNode(o)) continue;
+      if (o.userData && (o.userData.__hkHitProxy || o.userData.isHitSphere)) continue;
+      const mat = Array.isArray(o.material) ? o.material[0] : o.material;
+      if (mat && mat.transparent && (mat.opacity === undefined || mat.opacity < 0.85)) continue;
+      return true;
+    }
+    return false;
   }
 
   function _raycastAtClientXY(clientX, clientY, interactiveOnly) {
@@ -473,6 +494,10 @@
       const h = hits[i];
       if (!h || !Number.isFinite(h.distance)) continue;
       if (_isSkippedNode(h.object)) continue;
+      if (interactiveOnly && !_isStudio) {
+        const cls = classifyHit(h.object);
+        if (cls && cls.kind === 'registered' && _isOccludedByOpaqueScene(rc, h.object, h.distance)) continue;
+      }
       return h;
     }
     return null;
@@ -522,7 +547,7 @@
     if (!_downActive) return;
     _downActive = false;
     if (e.button !== 0) return;
-    if (window.__hkBinocularActive || window.__HK_MODULAR_EDIT_ACTIVE) return;
+    if (_isInteractionBlocked()) { _hideTip(); return; }
     const dx = e.clientX - _downX, dy = e.clientY - _downY;
     if (dx * dx + dy * dy > 36) return; // drag, not a click
     const hit = _raycastAtClientXY(e.clientX, e.clientY, false);
@@ -533,23 +558,15 @@
     if (handled) _hideTip();
   }
 
-  function _onPointerMove(e) {
-    if (window.__hkBinocularActive || window.__HK_MODULAR_EDIT_ACTIVE) { _hideTip(); return; }
-    if (_downActive && (Math.abs(e.clientX - _downX) > 6 || Math.abs(e.clientY - _downY) > 6)) {
-      // dragging orbit: hide hover tooltip while moving camera
-      _hideTip();
-      return;
-    }
-    const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
-    if (now - _lastHoverT < 55) return;
-    _lastHoverT = now;
-    if (!_renderer || !_renderer.domElement) return;
+  function hoverAt(clientX, clientY) {
+    if (_isInteractionBlocked()) { _hideTip(); return null; }
+    if (!_renderer || !_renderer.domElement) return null;
     const rect = _renderer.domElement.getBoundingClientRect();
-    if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) { _hideTip(); return; }
-    const hit = _raycastAtClientXY(e.clientX, e.clientY, true);
-    if (!hit) { _hideTip(); return; }
+    if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) { _hideTip(); return null; }
+    const hit = _raycastAtClientXY(clientX, clientY, true);
+    if (!hit) { _hideTip(); return null; }
     const cls = classifyHit(hit.object);
-    if (!cls) { _hideTip(); return; }
+    if (!cls) { _hideTip(); return null; }
     let label = cls.label || '';
     if (cls.kind === 'electronicPart') {
       const qb = Array.isArray(cls.target.quickButtons) ? cls.target.quickButtons.find((b) => b && b.tag === cls.tag) : null;
@@ -563,8 +580,22 @@
       const cur = (it._targetVal !== undefined) ? Number(it._targetVal) : Number(it.value || 0);
       label = `${it.label || it.id || '互动物件'} · ${cur > 0.5 ? '点击关闭' : '点击打开'}`;
     }
-    if (label) _showTip(label, e.clientX, e.clientY);
+    if (label) _showTip(label, clientX, clientY);
     else _hideTip();
+    return { cls, label, hit };
+  }
+
+  function _onPointerMove(e) {
+    if (_isInteractionBlocked()) { _hideTip(); return; }
+    if (_downActive && (Math.abs(e.clientX - _downX) > 6 || Math.abs(e.clientY - _downY) > 6)) {
+      // dragging orbit: hide hover tooltip while moving camera
+      _hideTip();
+      return;
+    }
+    const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    if (now - _lastHoverT < 55) return;
+    _lastHoverT = now;
+    hoverAt(e.clientX, e.clientY);
   }
 
   function _onPointerLeave() { _hideTip(); }
@@ -583,11 +614,13 @@
 
   // Programmatic click (used by tests / accessibility)
   function clickAt(clientX, clientY) {
-    const hit = _raycastAtClientXY(clientX, clientY);
+    if (_isInteractionBlocked()) { _hideTip(); return null; }
+    const hit = _raycastAtClientXY(clientX, clientY, false);
     if (!hit) return null;
     const cls = classifyHit(hit.object);
     if (!cls) return null;
     const ok = _performClassified(cls, hit.object, hit);
+    if (ok) _hideTip();
     return ok ? cls : null;
   }
 
@@ -606,6 +639,7 @@
     unregisterClickTarget,
     getClickTargets: () => Array.from(clickTargets.values()),
     classifyHit,
+    hoverAt,
     clickAt,
     clickCenter,
     findPropRoot,

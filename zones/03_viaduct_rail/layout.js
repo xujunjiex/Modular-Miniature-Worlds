@@ -35,10 +35,20 @@
   }
   for (let bi = 0; bi < ZONE03_SHELL_BOXES.length; bi++) zone03RegisterShellBox(ZONE03_SHELL_BOXES[bi]);
 
-  function zone03Adopt(parent, built) {
+  const ZONE03_EARTH_Y = 0.020;
+  const ZONE03_ASPHALT_Y = 0.055;
+  function zone03SurfaceY(x, z) {
+    if (z >= 1.80 && z <= 7.25 && x >= 14.80 && x <= 19.50) return ZONE03_ASPHALT_Y;
+    return ZONE03_EARTH_Y;
+  }
+
+  function zone03Adopt(parent, built, adoptOpts) {
     const root = built && built.root ? built.root : built;
     if (!root) return built;
     const propSource = (root.userData && root.userData.propSource) || `zone03/${root.name || 'prop'}`;
+    if (adoptOpts && typeof adoptOpts.seatY === 'number' && window.HKProps && typeof window.HKProps.seatOnSurface === 'function') {
+      window.HKProps.seatOnSurface(root, adoptOpts.seatY);
+    }
     if (window.HKRuntime && window.HKRuntime.zoneAssembly && typeof window.HKRuntime.zoneAssembly.placeProp === 'function') {
       window.HKRuntime.zoneAssembly.placeProp(parent, root, {
         x: root.position ? root.position.x : 0,
@@ -70,13 +80,17 @@
   for (const [x, z, w, l, rot] of [
     [14.8, 5.18, 0.065, 1.40, Math.PI / 2], [17.8, 5.18, 0.065, 1.30, Math.PI / 2],
   ]) strip(railGround, M.yellow, x, z, w, l, rot);
-  // [HKProps SSOT] 路边倾倒护栏改由 buildGuardrail 原版资产（实测倾斜后最低点贴沥青 y=0.055）
+  // [HKProps SSOT] 路边破损护栏双脚平放贴沥青 y=0.055（禁用 rx/rz 单脚悬空倾角，由 brokenMid 表现破损态）
   const bg = group(railGround, 0, 0, 0, '桥下倾倒锈护栏');
-  zone03Adopt(bg, HKProps.buildGuardrail(bg, {
+  const z3Guardrail = HKProps.buildGuardrail(bg, {
     variant: 'standard', damageMode: 'brokenMid',
-    x: 14.75, y: 0.157, z: 4.95, rx: 0.10, ry: 1.45, rz: -0.24,
+    x: 14.92, y: 0.0, z: 4.95, rx: 0, ry: 1.45, rz: 0,
     seed: 303, weathering: 0.86, name: '高架桥下倾倒锈护栏',
-  }));
+  });
+  zone03Adopt(bg, z3Guardrail);
+  if (window.HKProps && typeof window.HKProps.seatOnSurface === 'function') {
+    window.HKProps.seatOnSurface(z3Guardrail, 0.055);
+  }
   // 南侧沿街人行道高架段 (x: 14.80..19.50, z: 7.25..9.05)
   for (let i = 40; i < 48; i++) {
     const x = -7.0 + i * 0.55;
@@ -99,9 +113,11 @@
   buildCutWall(14.80, 18.00, 19.50, 18.00, 0.04, -0.92, 6, railGround);
   box(railGround, M.base, 17.15, -4.58, 5.375, 4.70, 0.35, 25.25);
 
-  // #3 深层实心岩土与东/北地质切面嵌岩 (Class R 修复：顶面齐平 y=+0.02 消除浮空断层)
-  box(railGround, M.soil, 17.100, -2.19,  4.30, 4.60, 4.42, 6.48);
-  box(railGround, M.soil, 17.095, -2.19, -3.05, 4.59, 4.42, 8.20);
+  // #3 深层实心岩土与东/北地质切面嵌岩（顶面 y=-0.005 低于地表 M.earth y=+0.020 达 25mm，底面齐平 M.base y=-4.405，彻底消除共面 Z-fighting）
+  box(railGround, M.soil, 17.100, -2.205,  4.30, 4.60, 4.40, 6.48);
+  box(railGround, M.soil, 17.095, -2.205, -3.05, 4.59, 4.40, 8.20);
+  // 封实地铁顶板 (y=-0.70) 与地表 M.earth (y=+0.020) 之间的 0.70m 土层，消除西侧透空与剖面嵌岩浮空
+  box(railGround, M.soil, 17.150, -0.355, 12.78, 4.66, 0.69, 10.42);
   for (const [bx, by, bz, rx, ry, rz] of [
     [15.2, -2.4, -7.26, 0.52, 0.26, 0.16], [17.6, -3.5, -7.26, 0.58, 0.30, 0.18],
     [19.52, -2.3, -4.2, 0.16, 0.28, 0.52], [19.52, -3.4, 0.8, 0.18, 0.30, 0.58], [19.52, -2.6, 4.8, 0.16, 0.25, 0.48],
@@ -150,9 +166,9 @@
 (function buildPierEarlyTrashBin() {
   const pierEarlyProps = group(extRoot, 0, 0, 0, '高架桥墩早期街具');
   zone03Adopt(pierEarlyProps, HKProps.buildUtilityBins(pierEarlyProps, {
-    variant: 'trashBin', x: 18.85, y: 0.075, z: -2.35, ry: 0.24,
+    variant: 'trashBin', x: 18.85, y: 0.0, z: -2.35, ry: 0.24,
     seed: 330, weathering: 0.80, name: '桥墩下镀锌铁皮垃圾桶',
-  }));
+  }), { seatY: ZONE03_EARTH_Y });
 })();
 
 // ----------------------------------------------------------------------------
@@ -401,7 +417,7 @@ book(trainG, -0.18, -0.83, 0.35, 0.55);
 cylinder(trainG, M.yellow, [0.22, -0.84, -0.65], [0.46, -0.28, -0.35], 0.018, 6);
 animators.push((t) => { trainStraps.rotation.z = Math.sin(t * 1.4) * 0.10; });
 // 车厢内微弱暖光（黄昏/夏夜点亮）
-const trainGlow = new T.PointLight(0xffd796, 0.0, 5.5, 1.5);
+const trainGlow = HKProps.createManagedPointLight(0xffd796, 0.0, 5.5, 1.5);
 trainGlow.position.set(railX, 6.3, 1.8);
 scene.add(trainGlow);
 // 车顶青苔与藤蔓
@@ -428,8 +444,8 @@ zone03Adopt(trainG, HKProps.buildWallVinesAndIvy(trainG, {
 }));
 
 // 3C. 中间坠落砸在马路上的单线破损桥体残段（锯齿断裂混凝土 + 崩裂护栏 + 弯折钢筋 + 扭曲钢轨！）
-const fallenDeck = group(railGroup, railX, 0.72, 6.65, '坠落高架残段');
-fallenDeck.rotation.set(0.24, 0.08, -0.14);
+const fallenDeck = group(railGroup, railX, 0.96, 6.65, '坠落高架残段');
+fallenDeck.rotation.set(0.14, 0.08, -0.10);
 const fallenPoly = [
   [-1.58, -1.85], [-0.75, -2.18], [-0.05, -1.72], [0.78, -2.08], [1.56, -1.65],
   [1.60, 1.55], [0.85, 2.02], [0.12, 1.68], [-0.62, 2.12], [-1.52, 1.72]
@@ -457,16 +473,20 @@ for (const ox of [-0.52, 0.52]) {
   curve(fallenDeck, M.rust, [[ox, 0.48, 1.55], [ox + 0.05, 0.44, 2.05], [ox + 0.16, 0.12, 2.48]], 0.044, 10, 6);
   curve(fallenDeck, M.rust, [[ox, 0.48, -1.55], [ox - 0.06, 0.55, -2.02], [ox - 0.18, 0.28, -2.42]], 0.044, 10, 6);
 }
-// 两端断口露出的弯折锈蚀钢筋
+// 两端断口露出的弯折锈蚀钢筋（严控下垂不穿破地面）
 chipRebar(fallenDeck, [[-1.2, 1.82], [-0.45, 2.08], [0.25, 1.74], [1.05, 1.94]], 0.26, 12, true);
 chipRebar(fallenDeck, [[-1.15, -1.92], [-0.35, -2.02], [0.42, -1.88], [1.15, -1.82]], 0.26, 12, true);
-// 坠落冲击区封补底角碎石垫层 + 散落多面体水泥碎块（彻底去除粗糙直角棕色小方块！）
+// 坠落冲击区封补底角碎石垫层 + 散落多面体水泥碎块（避开西侧护栏足迹 x < 15.50, z < 6.10）
 for (let i = 0; i < 32; i++) {
-  cobble(railGroup, railX + range(-2.3, 2.2), 0.11, range(4.2, 9.4), range(0.12, 0.40), pick([M.broken, M.concrete, M.slab]), 0.52);
+  const cx = railX + range(-2.3, 2.2);
+  const cz = range(4.2, 9.4);
+  const cr = range(0.12, 0.40);
+  if (cx < 15.50 && cz < 6.10) continue;
+  cobble(railGroup, cx, 0.08, cz, cr, pick([M.broken, M.concrete, M.slab]), 0.52);
 }
 // 沿断桥砸地底角补实碎混凝土堆与泥土垫坡，严密封堵断桥底角黑洞缝隙！
 for (const [fx, fz, fr] of [[railX - 1.35, 8.25, 0.56], [railX - 0.55, 8.65, 0.62], [railX + 0.65, 8.55, 0.58], [railX + 1.45, 7.95, 0.52], [railX - 1.55, 6.85, 0.50]]) {
-  cobble(railGroup, fx, 0.16, fz, fr, M.broken, 0.45);
+  cobble(railGroup, fx, 0.14, fz, fr, M.broken, 0.45);
 }
 
 // 3D. 东南角：单线高架铁路南半段（z: +10.40 -> +18.00，与北段同宽 3.25、单线双钢轨！）
@@ -495,9 +515,11 @@ buildCatenarySpan(16.8, 18.0);
 // 从南断口门架（z=11.4）断裂垂落向坠落残桥的接触网断线 + HKProps 原版垂落藤蔓！
 curve(railGroup, M.dark, [[railX, 9.75, 11.4], [railX - 0.16, 8.70, 10.1], [railX - 0.34, 6.85, 9.1], [railX - 0.28, 4.95, 8.6]], 0.015, 20, 5);
 curve(railGroup, M.steel, [[railX, 9.15, 11.4], [railX + 0.18, 8.05, 10.0], [railX + 0.38, 6.10, 8.8], [railX + 0.52, 4.20, 8.2]], 0.017, 20, 5);
+// hangingCurtain 局部横蔓沿 X、正面朝 +Z；旋转 ry=-Math.PI/2 使其贴南段西护栏外立面 (x=railX-1.61) 朝西垂落，
+// 顶部横蔓贴齐护栏外上沿 (y=5.83 -> 5.83 - 2.18*1.35 = 2.89)，彻底避开接触网立柱、护栏与钢轨
 zone03Adopt(railGroup, HKProps.buildWallVinesAndIvy(railGroup, {
-  variant: 'hangingCurtain', x: railX - 1.52, y: 3.20, z: 11.40, ry: 0,
-  scale: 1.35, seed: 332, weathering: 0.78, name: '南断口门架垂落藤蔓',
+  variant: 'hangingCurtain', x: railX - 1.63, y: 2.89, z: 11.55, ry: -Math.PI / 2,
+  scale: 1.35, seed: 332, weathering: 0.78, soilBase: 'none', name: '南断口门架垂落藤蔓',
 }));
 
 // ----------------------------------------------------------------------------
@@ -509,188 +531,199 @@ if (window.HikarizakaZoneAPI && typeof window.HikarizakaZoneAPI.onPostCoreReady 
   window.HikarizakaZoneAPI.onPostCoreReady('03_viaduct_rail', () => {
     const railPierRoot = group(world, 0, 0, 0, '高架桥墩废墟_静态');
     staticRoots.push(railPierRoot);
+    const adoptGround = (obj) => {
+      const rootObj = (obj && obj.root) ? obj.root : obj;
+      const px = rootObj && rootObj.position ? rootObj.position.x : 16.5;
+      const pz = rootObj && rootObj.position ? rootObj.position.z : 10.0;
+      return zone03Adopt(railPierRoot, obj, {
+        seatY: zone03SurfaceY(px, pz),
+      });
+    };
 
-    // 1) 钟口水泥涵管堆 + 垫石 + 被雨淋湿的旧报纸（全部 HKProps 标准资产）
-    zone03Adopt(railPierRoot, HKProps.buildConcretePipes(railPierRoot, {
-      variant: 'pyramid3', x: 14.97, y: 0.075, z: 14.08, ry: Math.PI * 0.5 + 0.04,
+    // 1) 钟口水泥涵管堆 + 垫石 + 被雨淋湿的旧报纸（全部 HKProps 标准资产，统一贴合地表基准）
+    adoptGround(HKProps.buildConcretePipes(railPierRoot, {
+      variant: 'pyramid3', x: 14.97, y: 0, z: 14.08, ry: Math.PI * 0.5 + 0.04,
       scale: 0.84, seed: 305, weathering: 0.78, name: '钟口水泥涵管堆',
     }));
     for (const r of [
-      { variant: 'mossBoulder', x: 14.48, y: 0.072, z: 13.14, ry: 0.2, scale: 0.30, seed: 354 },
-      { variant: 'mossBoulder', x: 15.48, y: 0.072, z: 15.00, ry: 0.6, scale: 0.34, seed: 355 },
-      { variant: 'mossBoulder', x: 14.52, y: 0.072, z: 14.98, ry: 1.1, scale: 0.28, seed: 356 },
-      { variant: 'rubbleStone', x: 15.54, y: 0.072, z: 13.22, ry: 0.9, scale: 0.82, seed: 357 },
-      { variant: 'rubbleStone', x: 15.65, y: 0.072, z: 15.55, ry: 0.4, scale: 0.95, seed: 358 },
-      { variant: 'mossBoulder', x: 18.42, y: 0.072, z: 15.35, ry: 0.5, scale: 0.46, seed: 359 },
-      { variant: 'mossBoulder', x: 17.85, y: 0.072, z: 9.55,  ry: 0.8, scale: 0.42, seed: 360 },
-      { variant: 'rubbleStone', x: 16.25, y: 0.072, z: 1.25,  ry: 0.2, scale: 0.98, seed: 361 },
-      { variant: 'mossBoulder', x: 18.25, y: 0.072, z: -1.85, ry: 0.6, scale: 0.44, seed: 362 },
+      { variant: 'mossBoulder', x: 14.48, z: 13.14, ry: 0.2, scale: 0.30, seed: 354 },
+      { variant: 'mossBoulder', x: 15.48, z: 15.00, ry: 0.6, scale: 0.34, seed: 355 },
+      { variant: 'mossBoulder', x: 14.52, z: 14.98, ry: 1.1, scale: 0.28, seed: 356 },
+      { variant: 'rubbleStone', x: 15.54, z: 13.22, ry: 0.9, scale: 0.82, seed: 357 },
+      { variant: 'rubbleStone', x: 15.65, z: 15.55, ry: 0.4, scale: 0.95, seed: 358 },
+      { variant: 'mossBoulder', x: 18.42, z: 15.35, ry: 0.5, scale: 0.46, seed: 359 },
+      { variant: 'mossBoulder', x: 17.85, z: 9.55,  ry: 0.8, scale: 0.42, seed: 360 },
+      { variant: 'rubbleStone', x: 16.25, z: 1.25,  ry: 0.2, scale: 0.98, seed: 361 },
+      { variant: 'mossBoulder', x: 18.25, z: -1.85, ry: 0.6, scale: 0.44, seed: 362 },
     ]) {
-      zone03Adopt(railPierRoot, HKProps.buildLandscapeRocks(railPierRoot, {
-        variant: r.variant, x: r.x, y: r.y, z: r.z, ry: r.ry, scale: r.scale,
+      adoptGround(HKProps.buildLandscapeRocks(railPierRoot, {
+        variant: r.variant, x: r.x, y: 0, z: r.z, ry: r.ry, scale: r.scale,
         seed: r.seed, weathering: 0.84, name: '桥墩下天然棱角石',
       }));
     }
     for (const p of [
-      { x: 15.48, y: 0.078, z: 14.55, ry:  0.18, seed: 341 },
-      { x: 15.85, y: 0.076, z: 14.92, ry:  1.40, seed: 342 },
-      { x: 16.25, y: 0.076, z: 12.95, ry: -0.50, seed: 343 },
-      { x: 17.32, y: 0.076, z: 11.68, ry:  0.80, seed: 344 },
+      { x: 15.48, z: 14.55, ry:  0.18, seed: 341 },
+      { x: 15.85, z: 14.92, ry:  1.40, seed: 342 },
+      { x: 16.25, z: 12.95, ry: -0.50, seed: 343 },
+      { x: 17.32, z: 11.68, ry:  0.80, seed: 344 },
     ]) {
-      zone03Adopt(railPierRoot, HKProps.buildCleaningAndPaper(railPierRoot, {
-        variant: 'newspaper', x: p.x, y: p.y, z: p.z, ry: p.ry,
+      adoptGround(HKProps.buildCleaningAndPaper(railPierRoot, {
+        variant: 'newspaper', x: p.x, y: 0, z: p.z, ry: p.ry,
         scale: 0.58, seed: p.seed, weathering: 0.82, name: '桥墩下被雨淋湿的旧报纸',
       }));
     }
 
-    // 2) 桥下废弃昭和旧自行车（HKProps.buildBicycle，侧倒贴地：旋转后最低点 -0.262 + y = 0.072 地面）
-    zone03Adopt(railPierRoot, HKProps.buildBicycle(railPierRoot, {
-      variant: 'mamachari', x: 16.48, y: 0.334, z: 10.65, rx: Math.PI * 0.5, ry: 0.85,
+    // 2) 桥下废弃昭和旧自行车（rotOrder='YXZ' + rx=1.42 侧卧贴地，脚撑自动收折，车体倒向南侧净空区且轮胎/脚踏/车把多点稳固着地）
+    const z3Bike = HKProps.buildBicycle(railPierRoot, {
+      variant: 'mamachari', x: 17.10, y: 0, z: 10.05, rx: 1.42, ry: 0.25, rotOrder: 'YXZ',
       seed: 308, weathering: 0.86, name: '桥下废弃旧自行车',
-    }));
+    });
+    adoptGround(z3Bike);
 
     // 3) 废弃落叶超市手推车（HKProps.buildShoppingCart）
-    zone03Adopt(railPierRoot, HKProps.buildShoppingCart(railPierRoot, {
-      variant: 'cartStandard', x: 17.05, y: 0.070, z: 14.15, ry: -2.35,
+    adoptGround(HKProps.buildShoppingCart(railPierRoot, {
+      variant: 'cartStandard', x: 17.05, y: 0, z: 14.15, ry: -2.35,
       seed: 312, weathering: 0.72, name: '废弃落叶超市手推车',
     }));
 
-    // 4) 统一水体规范 DioramaWaterSpec — 降雨动态累积浅泥洼 (严格收束于 #3 边界 x >= 14.82)
+    // 4) 统一水体规范 DioramaWaterSpec — 降雨动态累积浅泥洼 (严格收束于 #3 边界 x >= 14.82，贴合 M.earth 基准)
     const pierPuddlePoly = [
       [14.82, 10.55], [14.88, 10.24], [15.32, 10.16], [15.86, 10.34],
       [16.06, 10.72], [15.92, 11.16], [15.45, 11.36], [14.92, 11.24], [14.84, 10.94]
     ];
-    surface(railPierRoot, M.earth, pierPuddlePoly, 0.064);
+    surface(railPierRoot, M.earth, pierPuddlePoly, ZONE03_EARTH_Y + 0.006);
     for (const [idx, [px, pz]] of [[15.14, 10.56], [15.48, 10.94], [15.06, 11.16]].entries()) {
-      zone03Adopt(railPierRoot, HKProps.buildLandscapeRocks(railPierRoot, {
-        variant: idx === 1 ? 'rubbleStone' : 'mossBoulder', x: px, y: 0.070, z: pz,
+      adoptGround(HKProps.buildLandscapeRocks(railPierRoot, {
+        variant: idx === 1 ? 'rubbleStone' : 'mossBoulder', x: px, y: 0, z: pz,
         ry: idx * 0.8, scale: idx === 1 ? 0.42 : 0.16, seed: 363 + idx,
         weathering: 0.86, name: '泥洼边碎石',
       }));
     }
     if (window.DioramaWaterSpec && typeof window.DioramaWaterSpec.createStandardPool === 'function') {
-      window.DioramaWaterSpec.createStandardPool(pierPuddlePoly, 0.076, 'pond', { rainAccum: true });
+      window.DioramaWaterSpec.createStandardPool(pierPuddlePoly, ZONE03_EARTH_Y + 0.016, 'pond', { rainAccum: true });
     }
 
     // 5) 破损方地砖（建筑地面碎片保留）+ 啤酒筐 + 玻璃瓶/罐 + 纸箱/木箱 + 靠墩铁管
     for (const [tx, tz, ry, rz] of [[16.45, 15.18, 0.08, 0.03], [17.02, 15.24, -0.05, -0.02], [16.52, 15.72, 0.12, -0.04], [17.10, 15.78, -0.08, 0.03]]) {
-      const pv = rounded(railPierRoot, tx > 16.8 ? M.slab : M.concrete, tx, 0.082, tz, 0.50, 0.045, 0.48, 0.015);
+      const pv = rounded(railPierRoot, tx > 16.8 ? M.slab : M.concrete, tx, ZONE03_EARTH_Y + 0.022, tz, 0.50, 0.045, 0.48, 0.015);
       pv.rotation.set(0.02, ry, rz);
     }
-    zone03Adopt(railPierRoot, HKProps.buildCratesAndBoxes(railPierRoot, {
-      variant: 'beerCrate', x: 17.12, y: 0.074, z: 12.68, ry: 0.38,
+    adoptGround(HKProps.buildCratesAndBoxes(railPierRoot, {
+      variant: 'beerCrate', x: 17.12, y: 0, z: 12.68, ry: 0.38,
       seed: 321, weathering: 0.78, fillRate: 0, name: '桥下塑料啤酒筐',
     }));
-    zone03Adopt(railPierRoot, HKProps.buildCratesAndBoxes(railPierRoot, {
-      variant: 'beerCrate', x: 15.42, y: 0.294, z: 9.72, ry: -0.82, rz: Math.PI * 0.48,
+    adoptGround(HKProps.buildCratesAndBoxes(railPierRoot, {
+      variant: 'beerCrate', x: 15.42, y: 0, z: 9.72, ry: -0.82, rz: Math.PI * 0.5, rotOrder: 'YXZ',
       seed: 322, weathering: 0.82, fillRate: 0, name: '侧翻红色啤酒筐',
     }));
     for (const b of [
-      { variant: 'sakeBottle',   x: 15.82, y: 0.074, z:  9.90, ry:  1.22, seed: 349, name: '侧翻筐旁绿玻璃啤酒瓶' },
-      { variant: 'ramuneBottle', x: 15.58, y: 0.075, z: 13.92, ry:  0.50, seed: 350, name: '涵管旁蓝玻璃弹珠汽水瓶' },
-      { variant: 'sakeBottle',   x: 17.02, y: 0.074, z: 12.44, ry: -0.40, seed: 351, name: '啤酒筐旁绿玻璃瓶' },
-      { variant: 'sodaCan',      x: 17.50, y: 0.074, z: 12.50, ry:  0.20, seed: 352, name: '桥下复古果汁汽水罐' },
-      { variant: 'coffeeCan',    x: 17.64, y: 0.074, z: 11.12, ry: -0.36, seed: 353, name: '桥下深焙珈琲铁罐' },
+      { variant: 'sakeBottle',   x: 15.82, z:  9.90, ry:  1.22, seed: 349, name: '侧翻筐旁绿玻璃啤酒瓶' },
+      { variant: 'ramuneBottle', x: 16.22, z: 13.86, ry:  0.50, seed: 350, name: '涵管旁蓝玻璃弹珠汽水瓶' },
+      { variant: 'sakeBottle',   x: 16.68, z: 12.35, ry: -0.40, seed: 351, name: '啤酒筐旁绿玻璃瓶' },
+      { variant: 'sodaCan',      x: 17.50, z: 12.50, ry:  0.20, seed: 352, name: '桥下复古果汁汽水罐' },
+      { variant: 'coffeeCan',    x: 18.18, z: 11.08, ry: -0.36, seed: 353, name: '桥下深焙珈琲铁罐' },
     ]) {
-      zone03Adopt(railPierRoot, HKProps.buildBottlesAndCans(railPierRoot, {
-        variant: b.variant, x: b.x, y: b.y, z: b.z, ry: b.ry,
+      adoptGround(HKProps.buildBottlesAndCans(railPierRoot, {
+        variant: b.variant, x: b.x, y: 0, z: b.z, ry: b.ry,
         seed: b.seed, weathering: 0.76, name: b.name,
       }));
     }
-    zone03Adopt(railPierRoot, HKProps.buildCratesAndBoxes(railPierRoot, {
-      variant: 'cardboardBox', x: 17.68, y: 0.074, z: 10.95, ry: 0.52,
+    adoptGround(HKProps.buildCratesAndBoxes(railPierRoot, {
+      variant: 'cardboardBox', x: 18.58, y: 0, z: 10.58, ry: 0.52,
       seed: 323, weathering: 0.82, openAmount: 0.16, name: '旧瓦楞纸箱',
     }));
-    zone03Adopt(railPierRoot, HKProps.buildCratesAndBoxes(railPierRoot, {
-      variant: 'woodCrate', x: 18.80, y: 0.074, z: 11.70, ry: 0.28,
+    adoptGround(HKProps.buildCratesAndBoxes(railPierRoot, {
+      variant: 'woodCrate', x: 18.80, y: 0, z: 11.70, ry: 0.28,
       seed: 340, weathering: 0.80, fillRate: 0.35, name: '桥墩旁旧木货箱',
     }));
-    zone03Adopt(railPierRoot, HKProps.buildGroundFlora(railPierRoot, {
-      variant: 'moss', x: 18.70, y: 0.075, z: 13.20, ry: 0.60,
+    adoptGround(HKProps.buildGroundFlora(railPierRoot, {
+      variant: 'moss', x: 18.70, y: 0, z: 13.20, ry: 0.60,
       scale: 0.46, seed: 334, weathering: 0.72, name: '桥墩东侧砖缝青苔',
     }));
-    // 生锈旧铁管严格斜靠在南段东北桥墩 (17.85, 12.20) 东侧面（建筑残件）
-    cylinder(railPierRoot, M.rust, [18.58, 0.075, 12.46], [18.19, 1.38, 12.26], 0.024, 8);
+    // 生锈旧铁管严格斜靠在南段东北桥墩 (17.85, 12.20) 东侧面（建筑残件，底端贴地）
+    cylinder(railPierRoot, M.rust, [18.58, ZONE03_EARTH_Y, 12.46], [18.19, 1.38, 12.26], 0.024, 8);
 
     // 6) 桥墩贴面攀藤（HKProps.buildWallVinesAndIvy，取代低模手写藤蔓叶片）
     for (const v of [
-      { variant: 'wallClimber',   x: 15.60, y: 0.072, z: 12.20, ry: -Math.PI / 2, scale: 1.05, seed: 416, name: '南段西桥墩西面攀藤' },
-      { variant: 'wallClimber',   x: 15.95, y: 0.072, z: 12.58, ry: 0,              scale: 0.92, seed: 417, name: '南段西桥墩南面攀藤' },
-      { variant: 'wallClimber',   x: 17.85, y: 0.072, z: 11.82, ry: Math.PI,        scale: 0.86, seed: 418, name: '南段东桥墩北面攀藤' },
-      { variant: 'hangingCurtain',x: 15.60, y: 2.80,  z: 16.40, ry: -Math.PI / 2, scale: 1.00, seed: 419, name: '南段西桥墩垂藤' },
+      { variant: 'wallClimber',    x: 15.60, y: ZONE03_EARTH_Y, z: 12.20, ry: -Math.PI / 2, scale: 1.05, seed: 416, name: '南段西桥墩西面攀藤', ground: true },
+      { variant: 'wallClimber',    x: 15.95, y: ZONE03_EARTH_Y, z: 12.58, ry: 0,              scale: 0.92, seed: 417, name: '南段西桥墩南面攀藤', ground: true },
+      { variant: 'wallClimber',    x: 17.85, y: ZONE03_EARTH_Y, z: 11.82, ry: Math.PI,        scale: 0.86, seed: 418, name: '南段东桥墩北面攀藤', ground: true },
+      { variant: 'hangingCurtain', x: 15.60, y: 2.80,           z: 16.40, ry: -Math.PI / 2, scale: 1.00, seed: 419, name: '南段西桥墩垂藤',     ground: false },
     ]) {
-      zone03Adopt(railPierRoot, HKProps.buildWallVinesAndIvy(railPierRoot, {
+      const vineObj = HKProps.buildWallVinesAndIvy(railPierRoot, {
         variant: v.variant, x: v.x, y: v.y, z: v.z, ry: v.ry, scale: v.scale,
         seed: v.seed, weathering: 0.74, name: v.name,
-      }));
+      });
+      if (v.ground) adoptGround(vineObj);
+      else zone03Adopt(railPierRoot, vineObj);
     }
 
     // 7) 北段高架桥墩下「废弃铁路工务角落」
-    zone03Adopt(railPierRoot, HKProps.buildRailAndWorkYard(railPierRoot, {
-      variant: 'woodSleeper', x: 16.38, y: 0.075, z: -3.18, ry: 0.05,
+    adoptGround(HKProps.buildRailAndWorkYard(railPierRoot, {
+      variant: 'woodSleeper', x: 16.38, y: 0, z: -3.18, ry: 0.05,
       seed: 324, weathering: 0.82, name: '井字交错旧木枕木垛',
     }));
-    zone03Adopt(railPierRoot, HKProps.buildRailAndWorkYard(railPierRoot, {
-      variant: 'toolBox', x: 17.28, y: 0.075, z: -2.55, ry: -0.42,
+    adoptGround(HKProps.buildRailAndWorkYard(railPierRoot, {
+      variant: 'toolBox', x: 17.28, y: 0, z: -2.55, ry: -0.42,
       seed: 325, weathering: 0.74, name: '工务金属工具箱',
     }));
-    // 斜靠北段西北桥墩的短旧钢轨 + 鱼尾板（铁路结构残件）
-    cylinder(railPierRoot, M.rust, [16.58, 0.075, -5.02], [16.29, 1.24, -5.16], 0.040, 8);
+    // 斜靠北段西北桥墩的短旧钢轨 + 鱼尾板（铁路结构残件，底端贴地）
+    cylinder(railPierRoot, M.rust, [16.58, ZONE03_EARTH_Y, -5.02], [16.29, 1.24, -5.16], 0.040, 8);
     for (const [fx, fz, ry] of [[16.15, -4.55, 0.7], [16.52, -4.35, -0.4]]) {
-      const fpG = group(railPierRoot, fx, 0.078, fz); fpG.rotation.y = ry;
+      const fpG = group(railPierRoot, fx, ZONE03_EARTH_Y, fz); fpG.rotation.y = ry;
       box(fpG, M.rust, 0, 0.012, 0, 0.42, 0.022, 0.095, true);
       box(fpG, M.dark, 0, 0.024, 0, 0.40, 0.006, 0.036);
       for (const hx of [-0.14, -0.05, 0.05, 0.14]) cylinder(fpG, M.dark, [hx, 0.022, 0], [hx, 0.030, 0], 0.011, 6);
     }
-    zone03Adopt(railPierRoot, HKProps.buildRailAndWorkYard(railPierRoot, {
-      variant: 'cableReel', x: 18.88, y: 0.075, z: -4.05, ry: 0.22,
+    adoptGround(HKProps.buildRailAndWorkYard(railPierRoot, {
+      variant: 'cableReel', x: 18.88, y: 0, z: -4.05, ry: 0.22,
       seed: 338, weathering: 0.84, name: '旧电缆木线盘',
     }));
-    zone03Adopt(railPierRoot, HKProps.buildSeating(railPierRoot, {
-      variant: 'foldingChair', x: 17.15, y: 0.075, z: -1.65, ry: -1.15,
+    adoptGround(HKProps.buildSeating(railPierRoot, {
+      variant: 'foldingChair', x: 17.15, y: 0, z: -1.65, ry: -1.15,
       seed: 331, weathering: 0.80, name: '昭和蓝折叠椅',
     }));
-    zone03Adopt(railPierRoot, HKProps.buildHandTruck(railPierRoot, {
-      variant: 'flatCart', x: 15.16, y: 0.075, z: -1.95, ry: Math.PI * 0.5,
+    adoptGround(HKProps.buildHandTruck(railPierRoot, {
+      variant: 'flatCart', x: 15.16, y: 0, z: -1.95, ry: Math.PI * 0.5,
       seed: 332, weathering: 0.84, name: '北段工务平板手推车',
     }));
-    zone03Adopt(railPierRoot, HKProps.buildRailAndWorkYard(railPierRoot, {
-      variant: 'workBarrier', x: 18.96, y: 0.075, z: 1.78, ry: Math.PI * 0.5,
+    adoptGround(HKProps.buildRailAndWorkYard(railPierRoot, {
+      variant: 'workBarrier', x: 18.96, y: 0, z: 1.78, ry: Math.PI * 0.5,
       seed: 339, weathering: 0.86, name: '黄黑虎斑施工围挡',
     }));
-    zone03Adopt(railPierRoot, HKProps.buildUtilityBins(railPierRoot, {
-      variant: 'oilDrum', x: 15.14, y: 0.075, z: -3.98, ry: 0.30,
+    adoptGround(HKProps.buildUtilityBins(railPierRoot, {
+      variant: 'oilDrum', x: 15.14, y: 0, z: -3.98, ry: 0.30,
       seed: 329, weathering: 0.88, name: '200L 旧工业油桶',
     }));
-    zone03Adopt(railPierRoot, HKProps.buildUtilityBins(railPierRoot, {
-      variant: 'hollowBucket', x: 18.62, y: 0.075, z: -1.55, ry: -0.40,
+    adoptGround(HKProps.buildUtilityBins(railPierRoot, {
+      variant: 'hollowBucket', x: 18.62, y: 0, z: -1.55, ry: -0.40,
       seed: 328, weathering: 0.80, name: '旧蓝色塑料水桶',
     }));
-    zone03Adopt(railPierRoot, HKProps.buildUtilityBins(railPierRoot, {
-      variant: 'trafficCone', x: 15.28, y: 0.075, z: -6.30, ry: 0.40,
+    adoptGround(HKProps.buildUtilityBins(railPierRoot, {
+      variant: 'trafficCone', x: 15.28, y: 0, z: -6.30, ry: 0.40,
       seed: 327, weathering: 0.78, name: '施工安全锥',
     }));
     for (const p of [
-      { x: 17.12, y: 0.075, z: -1.22, ry:  0.40, seed: 345 },
-      { x: 16.82, y: 0.075, z: -1.95, ry: -0.80, seed: 346 },
-      { x: 15.55, y: 0.075, z: -4.25, ry:  1.20, seed: 347 },
+      { x: 17.12, z: -1.22, ry:  0.40, seed: 345 },
+      { x: 16.82, z: -1.95, ry: -0.80, seed: 346 },
+      { x: 15.55, z: -4.25, ry:  1.20, seed: 347 },
     ]) {
-      zone03Adopt(railPierRoot, HKProps.buildCleaningAndPaper(railPierRoot, {
-        variant: 'newspaper', x: p.x, y: p.y, z: p.z, ry: p.ry,
+      adoptGround(HKProps.buildCleaningAndPaper(railPierRoot, {
+        variant: 'newspaper', x: p.x, y: 0, z: p.z, ry: p.ry,
         scale: 0.56, seed: p.seed, weathering: 0.84, name: '工务角落旧报纸',
       }));
     }
     // 桥墩废墟裂隙菌菇：荧光菌菇群 + 孢木菌丛（HKProps.bioMushrooms）
-    zone03Adopt(railPierRoot, HKProps.buildBioMushrooms(railPierRoot, {
-      variant: 'cluster', x: 15.20, y: 0.075, z: 8.95, ry: 1.10,
+    adoptGround(HKProps.buildBioMushrooms(railPierRoot, {
+      variant: 'cluster', x: 15.20, y: 0, z: 8.95, ry: 1.10,
       seed: 335, weathering: 0.70, name: '桥墩裂隙荧光菌菇',
     }));
-    zone03Adopt(railPierRoot, HKProps.buildBioMushrooms(railPierRoot, {
-      variant: 'sporeLog', x: 18.66, y: 0.075, z: -6.55, ry: 0.35,
+    adoptGround(HKProps.buildBioMushrooms(railPierRoot, {
+      variant: 'sporeLog', x: 18.66, y: 0, z: -6.55, ry: 0.35,
       seed: 336, weathering: 0.76, name: '北侧裂隙孢木菌丛',
     }));
 
-    // 8) 桥墩底自然生态植被（100% HKProps.buildGroundFlora，取代全部低模草叶/蕨类/灌木/蒲公英）
+    // 8) 桥墩底自然生态植被（100% HKProps.buildGroundFlora，统一自动贴地）
     const floraPlan = [
       // 南段桥墩周围草丛
       { variant: 'grassTuft', x: 15.18, z: 15.42, scale: 0.62, ry: 0.4, seed: 371 },
@@ -735,24 +768,24 @@ if (window.HikarizakaZoneAPI && typeof window.HikarizakaZoneAPI.onPostCoreReady 
       { variant: 'moss', x: 18.42, z: 0.38, scale: 0.42, ry: 2.7, seed: 405 },
     ];
     for (const fl of floraPlan) {
-      zone03Adopt(railPierRoot, HKProps.buildGroundFlora(railPierRoot, {
-        variant: fl.variant, x: fl.x, y: 0.075, z: fl.z, ry: fl.ry,
+      adoptGround(HKProps.buildGroundFlora(railPierRoot, {
+        variant: fl.variant, x: fl.x, y: 0, z: fl.z, ry: fl.ry,
         scale: fl.scale, seed: fl.seed, weathering: 0.72, name: '桥墩废墟植被',
       }));
     }
     // 桥下零星天然砾石（远离桥墩底座的散石，与植被自然交错）
     for (const r of [
-      { variant: 'rubbleStone', x: 16.22, y: 0.074, z: 11.42, ry: 0.4, scale: 0.52, seed: 406 },
-      { variant: 'rubbleStone', x: 18.20, y: 0.074, z: 15.80, ry: 1.2, scale: 0.50, seed: 407 },
-      { variant: 'rubbleStone', x: 15.72, y: 0.074, z: 9.42,  ry: 2.1, scale: 0.46, seed: 408 },
-      { variant: 'rubbleStone', x: 18.56, y: 0.074, z: 2.62,  ry: 0.8, scale: 0.50, seed: 409 },
-      { variant: 'rubbleStone', x: 16.90, y: 0.074, z: -4.82, ry: 1.7, scale: 0.48, seed: 410 },
-      { variant: 'rubbleStone', x: 17.62, y: 0.074, z: 0.42,  ry: 2.6, scale: 0.46, seed: 411 },
-      { variant: 'rubbleStone', x: 15.66, y: 0.074, z: 0.92,  ry: 0.2, scale: 0.48, seed: 412 },
-      { variant: 'mossBoulder', x: 18.34, y: 0.074, z: 9.62,  ry: 0.7, scale: 0.28, seed: 413 },
+      { variant: 'rubbleStone', x: 16.22, z: 11.42, ry: 0.4, scale: 0.52, seed: 406 },
+      { variant: 'rubbleStone', x: 18.20, z: 15.80, ry: 1.2, scale: 0.50, seed: 407 },
+      { variant: 'rubbleStone', x: 15.72, z: 9.42,  ry: 2.1, scale: 0.46, seed: 408 },
+      { variant: 'rubbleStone', x: 18.56, z: 2.62,  ry: 0.8, scale: 0.50, seed: 409 },
+      { variant: 'rubbleStone', x: 16.90, z: -4.82, ry: 1.7, scale: 0.48, seed: 410 },
+      { variant: 'rubbleStone', x: 17.62, z: 0.42,  ry: 2.6, scale: 0.46, seed: 411 },
+      { variant: 'rubbleStone', x: 15.66, z: 0.92,  ry: 0.2, scale: 0.48, seed: 412 },
+      { variant: 'mossBoulder', x: 18.34, z: 9.62,  ry: 0.7, scale: 0.28, seed: 413 },
     ]) {
-      zone03Adopt(railPierRoot, HKProps.buildLandscapeRocks(railPierRoot, {
-        variant: r.variant, x: r.x, y: r.y, z: r.z, ry: r.ry, scale: r.scale,
+      adoptGround(HKProps.buildLandscapeRocks(railPierRoot, {
+        variant: r.variant, x: r.x, y: 0, z: r.z, ry: r.ry, scale: r.scale,
         seed: r.seed, weathering: 0.86, name: '桥下散落砾石',
       }));
     }
