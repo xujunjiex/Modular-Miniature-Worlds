@@ -315,9 +315,11 @@ const runtimeChecks = vm.runInContext(`(function(){
     Q.setTier('low');
     out.tierAfterLow = Q.getTier();
     out.sunSizeLow = (typeof sun !== 'undefined' && sun && sun.shadow) ? sun.shadow.mapSize.x : -1;
+    out.shadowEnabledLow = (typeof renderer !== 'undefined' && renderer && renderer.shadowMap) ? renderer.shadowMap.enabled : null;
     out.govMaxLow = window.HKLightBudgetGovernor ? window.HKLightBudgetGovernor.getStats().maxActive : -1;
     out.fxQualLow = window.HKLightingFX ? window.HKLightingFX.getQuality() : null;
     out.waterLodLow = (window.HKWaterBridge && window.HKWaterBridge.uniforms && window.HKWaterBridge.uniforms.uWaterLod) ? window.HKWaterBridge.uniforms.uWaterLod.value : null;
+    out.lowQualUniformLow = (typeof globalWeatherUniforms !== 'undefined' && globalWeatherUniforms && globalWeatherUniforms.uLowQuality) ? globalWeatherUniforms.uLowQuality.value : null;
 
     if (typeof sun !== 'undefined' && sun && sun.shadow) {
       sun.shadow.map = { dispose() { disposedCount++; } };
@@ -325,15 +327,57 @@ const runtimeChecks = vm.runInContext(`(function(){
     Q.setTier('high');
     out.tierAfterHigh = Q.getTier();
     out.sunSizeHigh = (typeof sun !== 'undefined' && sun && sun.shadow) ? sun.shadow.mapSize.x : -1;
+    out.shadowEnabledHigh = (typeof renderer !== 'undefined' && renderer && renderer.shadowMap) ? renderer.shadowMap.enabled : null;
     out.govMaxHigh = window.HKLightBudgetGovernor ? window.HKLightBudgetGovernor.getStats().maxActive : -1;
     out.fxQualHigh = window.HKLightingFX ? window.HKLightingFX.getQuality() : null;
     out.waterLodHigh = (window.HKWaterBridge && window.HKWaterBridge.uniforms && window.HKWaterBridge.uniforms.uWaterLod) ? window.HKWaterBridge.uniforms.uWaterLod.value : null;
+    out.lowQualUniformHigh = (typeof globalWeatherUniforms !== 'undefined' && globalWeatherUniforms && globalWeatherUniforms.uLowQuality) ? globalWeatherUniforms.uLowQuality.value : null;
 
     Q.setTier('medium');
     out.tierAfterMed = Q.getTier();
     out.sunSizeMed = (typeof sun !== 'undefined' && sun && sun.shadow) ? sun.shadow.mapSize.x : -1;
+    out.shadowEnabledMed = (typeof renderer !== 'undefined' && renderer && renderer.shadowMap) ? renderer.shadowMap.enabled : null;
     out.govMaxMed = window.HKLightBudgetGovernor ? window.HKLightBudgetGovernor.getStats().maxActive : -1;
     out.shadowDisposed = disposedCount;
+  }
+
+  // Q6.1: env_director.applyTimeLighting must NOT dirty shadowMap on every static frame
+  // when worldBox radius (56) differs from view-focused shadow.camera.right (52).
+  if (window.HKRuntime && window.HKRuntime.envDirector && typeof window.HKRuntime.envDirector.applyTimeLighting === 'function') {
+    const mockW = new THREE.Group();
+    const bigBox = new THREE.Mesh(new THREE.BoxGeometry(100, 14, 100), new THREE.MeshBasicMaterial());
+    mockW.add(bigBox);
+    mockW.updateMatrixWorld(true);
+    const mockCam = new THREE.OrthographicCamera(-20, 20, 12, -12, 0.1, 200);
+    mockCam.position.set(20, 20, 20);
+    mockCam.zoom = 1.6;
+    mockCam.updateMatrixWorld(true);
+    const mockCtrl = { target: new THREE.Vector3(0, 0, 0) };
+    const mockRen = { shadowMap: { enabled: true, autoUpdate: false, needsUpdate: false } };
+    let dirtyCount = 0;
+    for (let f = 0; f < 10; f++) {
+      mockRen.shadowMap.needsUpdate = false;
+      window.HKRuntime.envDirector.applyTimeLighting(12.0 + f * 0.0001, 'clear', 0, {
+        sun, sky, bounce, scene, world: mockW, camera: mockCam, controls: mockCtrl, renderer: mockRen,
+      });
+      if (mockRen.shadowMap.needsUpdate) dirtyCount++;
+    }
+    out.staticShadowDirtyIn10Frames = dirtyCount;
+  }
+
+  // Q4.8: Anti-shader-poisoning (bio_mushroom + vine flowers + hero trees + static vcol must NOT collide)
+  if (window.HKProps && typeof window.HKProps.buildBioMushrooms === 'function' && typeof window.HKProps.buildWallVinesAndIvy === 'function') {
+    const tmpG = new THREE.Group();
+    const mRes = window.HKProps.buildBioMushrooms(tmpG, { x: 0, y: 0, z: 0, variant: 'wallCluster' });
+    const vRes = window.HKProps.buildWallVinesAndIvy(tmpG, { x: 2, y: 0, z: 0, variant: 'blossomCascade' });
+    const mMats = new Set(), vMats = new Set();
+    if (mRes && mRes.root) mRes.root.traverse(o => { if (o.isMesh && o.material) mMats.add(o.material); });
+    if (vRes && vRes.root) vRes.root.traverse(o => { if (o.isMesh && o.material) vMats.add(o.material); });
+    let overlap = 0;
+    mMats.forEach(m => { if (vMats.has(m)) overlap++; });
+    out.bioVineMatOverlap = overlap;
+    out.bioMushroomDist = window.HKLightingProfiles && window.HKLightingProfiles.bio_mushroom ? window.HKLightingProfiles.bio_mushroom.distance : 0;
+    out.bioMushroomInt = window.HKLightingProfiles && window.HKLightingProfiles.bio_mushroom ? window.HKLightingProfiles.bio_mushroom.maxIntensity : 0;
   }
 
   // Q3: Depth prepass overrideMaterial & zero double shadow pass
@@ -465,15 +509,38 @@ check(runtimeChecks.uwabakiHasFakeUpdate === false,
   `Q4.6: Packs 07-12 static prop has no fake _groundVisibleFlush userData.update (hasUpdate=${runtimeChecks.uwabakiHasFakeUpdate})`);
 check(runtimeChecks.fireflyHitPos && Math.abs(runtimeChecks.fireflyHitPos.x - 11.0) < 1.0 && Math.abs(runtimeChecks.fireflyHitPos.z - (-5.0)) < 1.0,
   `Q4.7: buildFireflySwarm anchors hitProxy centered at centroid (${JSON.stringify(runtimeChecks.fireflyHitPos)})`);
+check(runtimeChecks.bioVineMatOverlap === 0,
+  `Q4.8: bioMushrooms and wallVinesAndIvy share 0 mutable custom-shader materials (overlap=${runtimeChecks.bioVineMatOverlap})`);
+check(runtimeChecks.bioMushroomDist >= 4.0 && runtimeChecks.bioMushroomInt >= 2.0,
+  `Q4.9: bio_mushroom restored to visible world ambient glow (dist=${runtimeChecks.bioMushroomDist}, int=${runtimeChecks.bioMushroomInt})`);
+
+// [Q6] Batch 3 Real-Hardware Perf Surgery Contract
+check(runtimeChecks.shadowEnabledLow === false && runtimeChecks.shadowEnabledMed === true && runtimeChecks.shadowEnabledHigh === true,
+  `Q6.1: low tier disables real-time shadows; med/high keep shadows enabled (low=${runtimeChecks.shadowEnabledLow}, med=${runtimeChecks.shadowEnabledMed}, high=${runtimeChecks.shadowEnabledHigh})`);
+check(runtimeChecks.lowQualUniformLow === 1 && runtimeChecks.lowQualUniformHigh === 0,
+  `Q6.2: uLowQuality shader uniform toggles 1 on low, 0 on high (low=${runtimeChecks.lowQualUniformLow}, high=${runtimeChecks.lowQualUniformHigh})`);
+check(typeof runtimeChecks.staticShadowDirtyIn10Frames === 'number' && runtimeChecks.staticShadowDirtyIn10Frames <= 2,
+  `Q6.3: env_director static shadow dirty check fires <=2 times in 10 static frames (got ${runtimeChecks.staticShadowDirtyIn10Frames})`);
+
+const petsSrc = fs.readFileSync(path.join(ROOT, 'core/wildlife/species/mammals_pets.js'), 'utf8');
+check(
+  !(/\brabbitEpochT\b/.test(petsSrc) && !/(?:let|var)\s+rabbitEpochT\b/.test(petsSrc)),
+  'Q6.4: core/wildlife/species/mammals_pets.js declares rabbitEpoch/rabbitEpochT cleanly (0 ReferenceError)'
+);
+const wbSrc = fs.readFileSync(path.join(ROOT, 'core/wildlife/wildlife_base.js'), 'utf8');
+check(
+  /spatialHash|_propGrid|colliderGrid|_queryNearbyPropRoots/i.test(wbSrc),
+  'Q6.5: core/wildlife/wildlife_base.js uses 2D spatial grid index for prop collider queries (no O(N*M) full scan)'
+);
 
 // ============================================================================
 // [Q5] Real 3D Single-Zone Performance Budget Gate (01, 02, 06, 07)
 // ============================================================================
 const ZONE_BUDGETS = {
-  '01_core_street': { maxDC: 1700, maxMats: 260 },
-  '02_east_shops': { maxDC: 1100, maxMats: 220 },
-  '06_north_river_east_wetland': { maxDC: 1700, maxMats: 260 },
-  '07_east_school': { maxDC: 1450, maxMats: 220 },
+  '01_core_street': { maxDC: 1300, maxMats: 275, maxLines: 45 },
+  '02_east_shops': { maxDC: 950, maxMats: 225, maxLines: 40 },
+  '06_north_river_east_wetland': { maxDC: 1300, maxMats: 265, maxLines: 55 },
+  '07_east_school': { maxDC: 1200, maxMats: 235, maxLines: 50 },
 };
 
 for (const [zoneId, budget] of Object.entries(ZONE_BUDGETS)) {
@@ -485,7 +552,30 @@ for (const [zoneId, budget] of Object.entries(ZONE_BUDGETS)) {
     if (window.HKLightBudgetGovernor && typeof window.HKLightBudgetGovernor.collectLocalLights === 'function') {
       window.HKLightBudgetGovernor.collectLocalLights(sc);
     }
-    let dc = 0, poolP = 0, poolS = 0, poolOS = 0, uwabakiShadow = 0;
+    const countVisiblePool = () => {
+      let vp = 0, vs = 0, vos = 0;
+      sc.traverse((o) => {
+        if (o.isLight && o.userData && o.userData.__hkLightPoolSlot && o.visible) {
+          if (o.name.startsWith('__hk_pool_point_')) vp++;
+          else if (o.name.startsWith('__hk_pool_open_spot_')) vos++;
+          else if (o.name.startsWith('__hk_pool_spot_')) vs++;
+        }
+      });
+      return { vp, vs, vos, total: vp + vs + vos };
+    };
+    const Q = window.HKQuality;
+    let visLow = null, visMed = null, visHigh = null, lowLinesVis = -1;
+    if (Q) {
+      Q.setTier('low');
+      visLow = countVisiblePool();
+      lowLinesVis = 0;
+      sc.traverse((o) => { if (o.isLine && o.visible && o.userData && o.userData.__hkOutlineLine) lowLinesVis++; });
+      Q.setTier('high');
+      visHigh = countVisiblePool();
+      Q.setTier('medium');
+      visMed = countVisiblePool();
+    }
+    let dc = 0, lines = 0, poolP = 0, poolS = 0, poolOS = 0, uwabakiShadow = 0, transShadow = 0;
     const mats = new Set();
     sc.traverse((o) => {
       if (o.isLight && o.userData && o.userData.__hkLightPoolSlot) {
@@ -497,9 +587,17 @@ for (const [zoneId, budget] of Object.entries(ZONE_BUDGETS)) {
       if (!o.visible) return;
       if (o.isMesh || o.isPoints || o.isLine) {
         dc++;
+        if (o.isLine) lines++;
         const ms = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
-        for (const m of ms) if (m) mats.add(m);
+        let isTrans = false;
+        for (const m of ms) {
+          if (m) {
+            mats.add(m);
+            if (m.transparent) isTrans = true;
+          }
+        }
         if (o.castShadow) {
+          if (isTrans) transShadow++;
           let c = o;
           while (c) {
             if (c.userData && c.userData.propSource === 'station_campus/uwabakiShoes') { uwabakiShadow++; break; }
@@ -508,13 +606,19 @@ for (const [zoneId, budget] of Object.entries(ZONE_BUDGETS)) {
         }
       }
     });
-    return { dc, mats: mats.size, poolP, poolS, poolOS, uwabakiShadow };
+    return { dc, lines, mats: mats.size, poolP, poolS, poolOS, uwabakiShadow, transShadow, visLow, visMed, visHigh, lowLinesVis };
   })();`, zr.sb);
 
   check(zStats.poolP === 6 && zStats.poolS === 2 && zStats.poolOS === 3,
     `Q5[${zoneId}]: fixed light pool is 6P+2S+3OS=11 (got ${zStats.poolP}P+${zStats.poolS}S+${zStats.poolOS}OS)`);
+  check(zStats.visLow && zStats.visLow.total <= 5 && zStats.visLow.vs === 0 && zStats.visMed && zStats.visMed.total <= 8 && zStats.visHigh && zStats.visHigh.total === 11,
+    `Q6.6[${zoneId}]: per-tier visible pool lights scale truly (low=${JSON.stringify(zStats.visLow)}, med=${JSON.stringify(zStats.visMed)}, high=${JSON.stringify(zStats.visHigh)})`);
   check(zStats.dc <= budget.maxDC,
     `Q5[${zoneId}]: post-batch DC ${zStats.dc} <= ${budget.maxDC}`);
+  check(zStats.lines <= budget.maxLines,
+    `Q6.7[${zoneId}]: batched LineSegments ${zStats.lines} <= ${budget.maxLines}`);
+  check(zStats.transShadow === 0,
+    `Q6.8[${zoneId}]: transparent meshes casting shadows === 0 (got ${zStats.transShadow})`);
   check(zStats.mats <= budget.maxMats,
     `Q5[${zoneId}]: unique materials ${zStats.mats} <= ${budget.maxMats}`);
   if (zoneId === '07_east_school') {

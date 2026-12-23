@@ -33,7 +33,7 @@
     };
     P.bio_firefly = Object.freeze(_fireflyFallback.bio_firefly);
     P.bio_mushroom = Object.freeze({
-      color: 0x3ef5dc, distance: 1.80, decay: 2.0, maxIntensity: 0.46, priority: 2,
+      color: 0x3ef5dc, distance: 4.80, decay: 1.65, maxIntensity: 2.60, priority: 2,
       mode: 'breathe', freq: 1.05, minMul: 0.80, drift: 0.0, floorClearance: 0.32,
       rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88,
     });

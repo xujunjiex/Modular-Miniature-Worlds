@@ -269,10 +269,12 @@
 
   let _lastShadowSunPos = null;
   let _lastShadowDir = null;
+  let _lastFittedShadowDir = null;
   let _lastBodyBgCss = '';
   let _cachedWorldBox = null;
   let _cachedWorldChildCount = -1;
   let _lastFrustumRadius = -1;
+  let _lastWorldFitR = -1;
 
   function _resolveViewFocus(cam, ctrl) {
     if (!cam || !cam.isOrthographicCamera || !ctrl || !ctrl.target) return null;
@@ -341,25 +343,45 @@
       const thresh = kernel.SHADOW_MOVE_THRESHOLD || 0.14;
 
       // Class Q 架构不变量：autoUpdate=false 时严禁在未同步触发 shadowMap.needsUpdate 的帧修改 sun.position / 阴影矩阵
+      // [Batch 3] 影子应在以下任一状态真正变化时才重拟合：太阳候选光源位移 / 全城包围球半径 / 太阳方向。
+      // 注意：viewFocus 会把 camera.right 收窄到 fitR（例如 26），不能用全城 worldFitR（56）与它对比，
+      // 否则 |56 - 26| > 0.25 恒成立，shadowMap 每帧被迫重绘并架空 render_loop 的 shadowInterval。
+      let candX = ev.sunPos[0], candY = ev.sunPos[1], candZ = ev.sunPos[2];
+      let candWorldFitR = _lastWorldFitR;
+      let candDir = null;
+      let hasCand = false;
+      if (worldBox && ev.shadowDir && T && T.Vector3) {
+        const c = new T.Vector3();
+        const s = new T.Vector3();
+        worldBox.getCenter(c);
+        worldBox.getSize(s);
+        const rad = Math.hypot(s.x * 0.5, s.y * 0.5, s.z * 0.5);
+        candWorldFitR = Math.max(12.0, Math.min(56.0, rad * 1.12));
+        const dist = Math.max(48.0, candWorldFitR * 1.85);
+        const dl = Math.hypot(ev.shadowDir[0], ev.shadowDir[1], ev.shadowDir[2]) || 1;
+        candDir = [ev.shadowDir[0] / dl, ev.shadowDir[1] / dl, ev.shadowDir[2] / dl];
+        candX = c.x + candDir[0] * dist;
+        candY = c.y + candDir[1] * dist;
+        candZ = c.z + candDir[2] * dist;
+        hasCand = true;
+      }
       let shouldFit = autoUpdateShadow || !Number.isFinite(prevX);
       if (!shouldFit) {
-        let candX = ev.sunPos[0], candY = ev.sunPos[1], candZ = ev.sunPos[2];
-        let candR = _lastFrustumRadius;
-        if (worldBox && ev.shadowDir && T && T.Vector3) {
-          const c = new T.Vector3();
-          const s = new T.Vector3();
-          worldBox.getCenter(c);
-          worldBox.getSize(s);
-          const rad = Math.hypot(s.x * 0.5, s.y * 0.5, s.z * 0.5);
-          candR = Math.max(12.0, Math.min(56.0, rad * 1.12));
-          const dist = Math.max(48.0, candR * 1.85);
-          const dl = Math.hypot(ev.shadowDir[0], ev.shadowDir[1], ev.shadowDir[2]) || 1;
-          candX = c.x + (ev.shadowDir[0] / dl) * dist;
-          candY = c.y + (ev.shadowDir[1] / dl) * dist;
-          candZ = c.z + (ev.shadowDir[2] / dl) * dist;
-        }
         const candMoved = Math.hypot(candX - prevX, candY - prevY, candZ - prevZ);
-        if (candMoved > thresh || Math.abs(candR - _lastFrustumRadius) > 0.25) {
+        let dirChanged = false;
+        if (candDir) {
+          if (!_lastFittedShadowDir) {
+            dirChanged = true;
+          } else {
+            const ddx = candDir[0] - _lastFittedShadowDir[0];
+            const ddy = candDir[1] - _lastFittedShadowDir[1];
+            const ddz = candDir[2] - _lastFittedShadowDir[2];
+            dirChanged = Math.hypot(ddx, ddy, ddz) > 0.004;
+          }
+        }
+        if (candMoved > thresh ||
+            Math.abs(candWorldFitR - _lastWorldFitR) > 0.25 ||
+            dirChanged) {
           shouldFit = true;
         }
       }
@@ -374,19 +396,17 @@
           if (typeof _sun.updateMatrixWorld === 'function') _sun.updateMatrixWorld(true);
         }
 
-        const curX = _sun.position ? _sun.position.x : ev.sunPos[0];
-        const curY = _sun.position ? _sun.position.y : ev.sunPos[1];
-        const curZ = _sun.position ? _sun.position.z : ev.sunPos[2];
         const curR = (_sun.shadow && _sun.shadow.camera && typeof _sun.shadow.camera.right === 'number') ? _sun.shadow.camera.right : -1;
-        const moved = Number.isFinite(prevX)
-          ? Math.hypot(curX - prevX, curY - prevY, curZ - prevZ)
-          : Infinity;
-        if (!autoUpdateShadow || moved > thresh || Math.abs(curR - _lastFrustumRadius) > 0.25) {
-          _lastShadowSunPos = [curX, curY, curZ];
-          _lastFrustumRadius = curR;
-          if (_renderer && _renderer.shadowMap) {
-            _renderer.shadowMap.needsUpdate = true;
-          }
+        _lastFrustumRadius = curR;
+        // Cache the source (pre-fit) light candidate, never the view-focused fitted position:
+        // a view-focus fit intentionally snapshots sun near controls.target instead of world center.
+        _lastShadowSunPos = [candX, candY, candZ, hasCand ? 1 : 0];
+        if (hasCand) {
+          _lastWorldFitR = candWorldFitR;
+          _lastFittedShadowDir = candDir;
+        }
+        if (!autoUpdateShadow && _renderer && _renderer.shadowMap) {
+          _renderer.shadowMap.needsUpdate = true;
         }
       }
     }
@@ -637,11 +657,37 @@
   const POOL_POINTS = 6;
   const POOL_SPOTS = 2;
   const POOL_OPEN_SPOTS = 3;
+  const _poolList = [];
+  // [Batch 3] Per-tier visible pool slots: keep all 11 fixed pool objects in the scene
+  // (zero structural churn / Q5 11-slot assertion) and toggle `.visible` to scale the
+  // number of compiled lights (low 2P+0S+3OS=5, medium 4P+1S+3OS=8, high 6P+2S+3OS=11).
+  let _visiblePoints = Math.max(0, Math.min(POOL_POINTS, Number(_qCfg0 && _qCfg0.visiblePoints != null ? _qCfg0.visiblePoints : POOL_POINTS)));
+  let _visibleShadowSpots = Math.max(0, Math.min(POOL_SPOTS, Number(_qCfg0 && _qCfg0.visibleShadowSpots != null ? _qCfg0.visibleShadowSpots : POOL_SPOTS)));
+  let _visibleOpenSpots = Math.max(0, Math.min(POOL_OPEN_SPOTS, Number(_qCfg0 && _qCfg0.visibleOpenSpots != null ? _qCfg0.visibleOpenSpots : POOL_OPEN_SPOTS)));
   let _records = [];
   let _activeScene = null;
   let _lastCollectAt = -Infinity;
   const _focus = TT ? new TT.Vector3() : { x: 0, y: 0, z: 0 };
   const _tmpTargetPos = TT ? new TT.Vector3() : { x: 0, y: 0, z: 0 };
+
+  function _applyPoolVisibility(pool) {
+    if (!pool) return;
+    if (Array.isArray(pool.points)) {
+      for (let i = 0; i < pool.points.length; i++) pool.points[i].visible = i < _visiblePoints;
+    }
+    if (Array.isArray(pool.spots)) {
+      for (let i = 0; i < pool.spots.length; i++) {
+        pool.spots[i].visible = i < _visibleShadowSpots;
+        if (pool.spots[i].target) pool.spots[i].target.visible = i < _visibleShadowSpots;
+      }
+    }
+    if (Array.isArray(pool.openSpots)) {
+      for (let i = 0; i < pool.openSpots.length; i++) {
+        pool.openSpots[i].visible = i < _visibleOpenSpots;
+        if (pool.openSpots[i].target) pool.openSpots[i].target.visible = i < _visibleOpenSpots;
+      }
+    }
+  }
 
   function _ensureLightPool(sc) {
     if (stats.mode !== 'world' || !sc || !TT || !TT.PointLight || !TT.SpotLight) return null;
@@ -652,7 +698,7 @@
       const pl = new TT.PointLight(0xffffff, 0, 8, 2.0);
       pl.name = `__hk_pool_point_${i}`;
       pl.castShadow = false;
-      pl.visible = true;
+      pl.visible = i < _visiblePoints;
       pl.userData.__hkLightPoolSlot = true;
       sc.add(pl);
       points.push(pl);
@@ -670,9 +716,10 @@
         sl.shadow.normalBias = 0.02;
         sl.shadow.radius = 2;
       }
-      sl.visible = true;
+      sl.visible = i < _visibleShadowSpots;
       sl.userData.__hkLightPoolSlot = true;
       sl.target.userData.__hkLightPoolSlot = true;
+      sl.target.visible = sl.visible;
       sc.add(sl);
       sc.add(sl.target);
       spots.push(sl);
@@ -683,15 +730,17 @@
       const osl = new TT.SpotLight(0xffffff, 0, 22, Math.PI * 0.42, 0.90, 1.5);
       osl.name = `__hk_pool_open_spot_${i}`;
       osl.castShadow = false;
-      osl.visible = true;
+      osl.visible = i < _visibleOpenSpots;
       osl.userData.__hkLightPoolSlot = true;
       osl.target.userData.__hkLightPoolSlot = true;
+      osl.target.visible = osl.visible;
       sc.add(osl);
       sc.add(osl.target);
       openSpots.push(osl);
     }
     pool = { points, spots, openSpots };
     _poolByScene.set(sc, pool);
+    _poolList.push(pool);
     return pool;
   }
 
@@ -1025,6 +1074,10 @@
     const nextMax = Math.max(1, Number(cfg.maxActive) || _maxActive);
     _maxActive = nextMax;
     if (cfg.shadowSpotLimit != null) _shadowSpotLimit = Math.max(0, Number(cfg.shadowSpotLimit) || 0);
+    if (cfg.visiblePoints != null) _visiblePoints = Math.max(0, Math.min(POOL_POINTS, Number(cfg.visiblePoints) || 0));
+    if (cfg.visibleShadowSpots != null) _visibleShadowSpots = Math.max(0, Math.min(POOL_SPOTS, Number(cfg.visibleShadowSpots) || 0));
+    if (cfg.visibleOpenSpots != null) _visibleOpenSpots = Math.max(0, Math.min(POOL_OPEN_SPOTS, Number(cfg.visibleOpenSpots) || 0));
+    for (let i = 0; i < _poolList.length; i++) _applyPoolVisibility(_poolList[i]);
     stats.maxActive = _maxActive;
     stats.maxActiveBudget = _maxActive;
     return getStats();

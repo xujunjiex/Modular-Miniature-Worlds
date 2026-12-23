@@ -523,7 +523,7 @@ function runTimeLightingGate() {
   // =========================================================================
   // Gate 12 (Zone 02 Polish & Anti-Regression):
   //   12a: Gooseneck shade.castShadow=false (no self-shadow) + ambientFlicker dim baseline (>0.15)
-  //   12b: LIGHT_PROFILES.bio_mushroom restrained (maxIntensity <= 0.48, distance <= 1.85)
+  //   12b: LIGHT_PROFILES.bio_mushroom visible world ambient glow (Batch 1 SSOT: maxIntensity >= 2.0, distance >= 4.0)
   //   12c: Zone 02 vines zero floating (wallClimber y<=0.35, north wall y<=0.18, cornerWrap x>=13.60),
   //        no dry 2F mushroom, rubbleStone tile-locked against random dropouts
   // =========================================================================
@@ -536,8 +536,8 @@ function runTimeLightingGate() {
     failures.push('Gate 12a (Signboard Baseline): ambientFlicker 非闪烁期仍为 0.0 全灭，导致招牌 84% 时间黑灯不可读');
   }
   const bioProfMatch = sharedPropsSrc.match(/bio_mushroom\s*:\s*\{[^}]*distance\s*:\s*([\d.]+)[^}]*maxIntensity\s*:\s*([\d.]+)/);
-  if (!bioProfMatch || parseFloat(bioProfMatch[2]) > 0.48 || parseFloat(bioProfMatch[1]) > 1.85) {
-    failures.push('Gate 12b (Mushroom Overbright): LIGHT_PROFILES.bio_mushroom 光强/半径过高（当前 maxI=' + (bioProfMatch ? bioProfMatch[2] : '?') + ', dist=' + (bioProfMatch ? bioProfMatch[1] : '?') + '，应 <=0.48 / <=1.85）');
+  if (!bioProfMatch || parseFloat(bioProfMatch[2]) < 2.0 || parseFloat(bioProfMatch[1]) < 4.0) {
+    failures.push('Gate 12b (Mushroom Glow SSOT): LIGHT_PROFILES.bio_mushroom 光强/半径过低（当前 maxI=' + (bioProfMatch ? bioProfMatch[2] : '?') + ', dist=' + (bioProfMatch ? bioProfMatch[1] : '?') + '，应 >=2.0 / >=4.0，与冻结门禁 Q4.9 同源）');
   }
   if (/variant\s*:\s*'wallClimber'[^}]*y\s*:\s*(?:2\.|3\.|4\.|1\.)/.test(z2Src)) {
     failures.push('Gate 12c (Floating Vine): zones/02_east_shops/layout.js 存在高空悬空的 wallClimber 地生攀藤');

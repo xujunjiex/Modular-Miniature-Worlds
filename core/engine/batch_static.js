@@ -980,6 +980,12 @@ function batchStatic(roots) {
       if (keepSet && keepSet.has(item)) {
         // Logical asset root stays in place (hidden) with geometry retained so detachProp() can restore it.
         item.visible = false;
+        // Never let HKQuality.showOutlines revive a hidden source line whose geometry is
+        // already baked into the visible merged batch above.
+        if (item.userData) {
+          item.userData.__hkBatchHidden = true;
+          if (item.isLineSegments) item.userData.__hkOutlineLine = false;
+        }
         continue;
       }
       if (!useLocalMatrix && item.children.length) {
@@ -1036,10 +1042,157 @@ function batchStatic(roots) {
     lg.setAttribute('position', new T.BufferAttribute(out, 3));
     const ls = new T.LineSegments(lg, lines[0].material);
     ls.name = 'batched_lines';
+    ls.castShadow = false;
+    ls.userData.__hkOutlineLine = true;
     baked.add(ls);
     _mergedMeshesIn += lines.length;
     _mergedBatchesOut++;
   }
+
+  // [Batch 3] Merge remaining decorative outline LineSegments (including outlines on the
+  // static shells of interactive props) into world-space visual-style batches. Transparent
+  // LineBasicMaterial ink lines are intentionally NOT skipped; only animated/moving subtrees
+  // (interactables, physics roots, named pivots/doors/wheels...) are excluded.
+  {
+    const _movingNodes = new Set();
+    const _markMoving = (n) => { if (n && n.isObject3D) _movingNodes.add(n); };
+    const _isPhysicsRoot = (ud) => !!(ud && (ud.__swingPhysics || ud.__vehiclePhysics || ud.__movableRigid ||
+      ud.__tabletopPhysics || ud.__containerPhysics));
+    for (let ri = 0; ri < roots.length; ri++) {
+      const rt = roots[ri];
+      if (!rt || typeof rt.traverse !== 'function') continue;
+      rt.traverse((o) => {
+        if (!o) return;
+        const ud = o.userData || {};
+        if (Array.isArray(ud.interactables)) {
+          for (let i = 0; i < ud.interactables.length; i++) {
+            const it = ud.interactables[i];
+            if (!it) continue;
+            _markMoving(it.node); _markMoving(it.pivot); _markMoving(it.mesh); _markMoving(it.target);
+          }
+        }
+        const elec = ud.electronic || ud.electronicInteract || ud.electronicFX;
+        if (elec && Array.isArray(elec.animatedNodes)) {
+          for (let i = 0; i < elec.animatedNodes.length; i++) _markMoving(elec.animatedNodes[i]);
+        }
+        if (_isPhysicsRoot(ud)) _markMoving(o);
+        if (o.name && _movingPartNameRe.test(o.name)) _markMoving(o);
+      });
+    }
+    const _isMovingOutline = (o) => {
+      let cur = o;
+      while (cur) {
+        if (_movingNodes.has(cur)) return true;
+        const ud = cur.userData;
+        if (ud && _isPhysicsRoot(ud)) return true;
+        if (cur.name && _movingPartNameRe.test(cur.name)) return true;
+        if (cur === baked) break;
+        cur = cur.parent;
+      }
+      return false;
+    };
+    const _lineStyleKey = (o) => {
+      if (!o || !o.isLineSegments || o.isLineLoop || !o.visible) return null;
+      if (o.children && o.children.length) return null;
+      if (Array.isArray(o.material) || !o.material) return null;
+      const m = o.material;
+      if (!m.isLineBasicMaterial || m.map || m.alphaMap) return null;
+      const ud = o.userData;
+      if (ud && (ud.__hkBatchProxy || ud.hkPortable)) return null;
+      const g = o.geometry;
+      if (!g || !g.attributes || !g.attributes.position) return null;
+      if (g.attributes.position.usage === _dynUsage) return null;
+      if (_isMovingOutline(o)) return null;
+      const attrs = Object.keys(g.attributes).sort().join(',');
+      const col = (m.color && typeof m.color.getHex === 'function') ? m.color.getHex() : 0xffffff;
+      const op = Math.round(((m.opacity != null ? m.opacity : 1)) * 1000);
+      return [m.type || 'LineBasicMaterial', col, op, m.transparent ? 1 : 0, m.depthTest ? 1 : 0,
+        m.depthWrite ? 1 : 0, m.blending, m.vertexColors ? 1 : 0, m.toneMapped ? 1 : 0,
+        m.fog ? 1 : 0, attrs, g.index ? 1 : 0, o.renderOrder || 0].join('|');
+    };
+    const _outlineBuckets = new Map();
+    for (let ri = 0; ri < roots.length; ri++) {
+      const rt = roots[ri];
+      if (!rt || typeof rt.traverse !== 'function') continue;
+      rt.traverse((o) => {
+        const key = _lineStyleKey(o);
+        if (!key) return;
+        if (!_outlineBuckets.has(key)) _outlineBuckets.set(key, { material: o.material, items: [] });
+        _outlineBuckets.get(key).items.push(o);
+      });
+    }
+    const _showOutlines = !(typeof window !== 'undefined' && window.HKQuality &&
+      typeof window.HKQuality.getConfig === 'function' && window.HKQuality.getConfig().showOutlines === false);
+    _outlineBuckets.forEach((entry) => {
+      const items = entry.items;
+      if (!items || items.length < 2) return;
+      const cloned = [];
+      let ok = true;
+      for (let i = 0; i < items.length; i++) {
+        try {
+          items[i].updateMatrixWorld(true);
+          const cg = items[i].geometry.clone();
+          cg.applyMatrix4(items[i].matrixWorld);
+          cloned.push(cg);
+        } catch (_e) { ok = false; break; }
+      }
+      if (!ok) { cloned.forEach((g) => { try { g.dispose(); } catch (_e) {} }); return; }
+      let mergedGeo = null;
+      try { if (typeof mergeGeometries === 'function') mergedGeo = mergeGeometries(cloned, false); } catch (_e) { mergedGeo = null; }
+      cloned.forEach((g) => { try { g.dispose(); } catch (_e) {} });
+      if (!mergedGeo) return;
+      for (let i = 0; i < items.length; i++) items[i].removeFromParent();
+      const ls = new T.LineSegments(mergedGeo, entry.material);
+      ls.name = 'batched_outline_lines';
+      ls.castShadow = false;
+      ls.userData.__hkOutlineLine = true;
+      ls.visible = _showOutlines;
+      baked.add(ls);
+      _mergedMeshesIn += items.length;
+      _mergedBatchesOut++;
+    });
+  }
+
+  // [Batch 3] Zero-cost shadow caster policy: transparent overlays, ink lines, wildlife micro
+  // parts and ground flora never cast shadows. Also tag residual LineSegments as outline ink
+  // so HKQuality low tier can hide them.
+  const _applyCasterPolicy = (root) => {
+    if (!root || typeof root.traverse !== 'function') return;
+    root.traverse((o) => {
+      if (!o) return;
+      if (o.isLine || o.isLineSegments) {
+        o.castShadow = false;
+        if (o.isLineSegments && o.visible !== false) {
+          if (!o.userData) o.userData = {};
+          o.userData.__hkOutlineLine = true;
+        }
+        return;
+      }
+      if (o.isSprite || o.isPoints) {
+        o.castShadow = false;
+        return;
+      }
+      if (!o.isMesh) return;
+      const ud = o.userData || {};
+      let ps = ud.propSource || '';
+      if (!ps) {
+        let cur = o.parent;
+        while (cur) {
+          if (cur.userData && cur.userData.propSource) { ps = cur.userData.propSource; break; }
+          cur = cur.parent;
+        }
+      }
+      if (ps === 'foliage_erosion/groundFlora' || ud.__hkWildlifeMicro) {
+        o.castShadow = false;
+        return;
+      }
+      const mats = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
+      for (let i = 0; i < mats.length; i++) {
+        if (mats[i] && mats[i].transparent === true) { o.castShadow = false; break; }
+      }
+    });
+  };
+  for (let i = 0; i < roots.length; i++) _applyCasterPolicy(roots[i]);
 
   const prune = (object) => {
     for (const child of [...object.children]) {

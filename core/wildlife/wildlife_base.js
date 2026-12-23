@@ -1225,6 +1225,109 @@
     built: false,
   };
 
+  // ---------------------------------------------------------------------------
+  // [Batch 3] 2D spatial hash for __HIKARI_PROP_COLLIDER_ROOTS (cell 2.5m).
+  // Wildlife AI used to scan every HKProps root for every collision/probe query
+  // (hundreds of roots x dozens of agents/frame = 38.6ms CPU). The grid is rebuilt
+  // only when the root array identity/count or the cache-invalidation version changes,
+  // and all queries reuse scratch arrays and visit only the 3x3 neighborhood.
+  // ---------------------------------------------------------------------------
+  const PROP_CELL = 2.5;
+  const _propGrid = {
+    rootsRef: null,
+    rootCount: -1,
+    version: NaN,
+    cells: new Map(),
+    queryScratch: [],
+    colliderScratch: [],
+    spanScratch: [],
+    seen: new Set(),
+    probe: { x: 0, z: 0 },
+  };
+
+  function _propRootSpan(pr) {
+    if (!pr) return null;
+    let sp = pr.userData && pr.userData.__hkWorldColSpan;
+    if (!sp && window.HKProps && typeof window.HKProps.getWorldColliders === 'function') {
+      const tmp = _propGrid.spanScratch;
+      tmp.length = 0;
+      window.HKProps.getWorldColliders(pr, tmp);
+      let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+      for (let k = 0; k < tmp.length; k++) {
+        const c = tmp[k];
+        if (c.x0 < x0) x0 = c.x0; if (c.x1 > x1) x1 = c.x1;
+        if (c.z0 < z0) z0 = c.z0; if (c.z1 > z1) z1 = c.z1;
+      }
+      sp = Number.isFinite(x0)
+        ? { x0, x1, z0, z1 }
+        : { x0: pr.position.x, x1: pr.position.x, z0: pr.position.z, z1: pr.position.z };
+      if (pr.userData) pr.userData.__hkWorldColSpan = sp;
+    }
+    return sp;
+  }
+
+  function _rebuildPropGrid(roots) {
+    _propGrid.rootsRef = roots;
+    _propGrid.rootCount = roots.length;
+    _propGrid.version = Number(window.__HK_PROP_COLLIDER_GRID_VER) || 0;
+    _propGrid.cells.clear();
+    for (let i = 0; i < roots.length; i++) {
+      const pr = roots[i];
+      if (!pr || !pr.parent || !pr.visible || (pr.userData && pr.userData.__hkDynamicBody)) continue;
+      const sp = _propRootSpan(pr);
+      if (!sp) continue;
+      const i0 = Math.floor(sp.x0 / PROP_CELL), i1 = Math.floor(sp.x1 / PROP_CELL);
+      const j0 = Math.floor(sp.z0 / PROP_CELL), j1 = Math.floor(sp.z1 / PROP_CELL);
+      // Guard against absurd spans (world-spanning collision boxes): clamp to a sane cell count.
+      if (i1 - i0 > 400 || j1 - j0 > 400) continue;
+      for (let ix = i0; ix <= i1; ix++) {
+        for (let iz = j0; iz <= j1; iz++) {
+          const key = ix + ',' + iz;
+          let arr = _propGrid.cells.get(key);
+          if (!arr) { arr = []; _propGrid.cells.set(key, arr); }
+          arr.push(pr);
+        }
+      }
+    }
+  }
+
+  world._queryNearbyPropRoots = function (x, z, r, out) {
+    out = out || _propGrid.queryScratch;
+    out.length = 0;
+    const roots = (typeof window !== 'undefined' && window.__HIKARI_PROP_COLLIDER_ROOTS) || null;
+    if (!Array.isArray(roots) || roots.length === 0) return out;
+    const ver = (typeof window !== 'undefined' ? Number(window.__HK_PROP_COLLIDER_GRID_VER) || 0 : 0);
+    if (_propGrid.rootsRef !== roots || _propGrid.rootCount !== roots.length || _propGrid.version !== ver) {
+      _rebuildPropGrid(roots);
+    }
+    const ix = Math.floor(x / PROP_CELL), iz = Math.floor(z / PROP_CELL);
+    const seen = _propGrid.seen;
+    seen.clear();
+    const qr = Number.isFinite(r) ? r : PROP_CELL;
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        const arr = _propGrid.cells.get((ix + dx) + ',' + (iz + dz));
+        if (!arr) continue;
+        for (let i = 0; i < arr.length; i++) {
+          const pr = arr[i];
+          if (seen.has(pr)) continue;
+          seen.add(pr);
+          if (!pr || !pr.parent || !pr.visible || (pr.userData && pr.userData.__hkDynamicBody)) continue;
+          const sp = _propRootSpan(pr);
+          if (sp && (x < sp.x0 - qr || x > sp.x1 + qr || z < sp.z0 - qr || z > sp.z1 + qr)) continue;
+          out.push(pr);
+        }
+      }
+    }
+    return out;
+  };
+  world.invalidatePropGrid = function () {
+    _propGrid.rootsRef = null;
+    _propGrid.rootCount = -1;
+    _propGrid.version = NaN;
+    _propGrid.cells.clear();
+  };
+
   const isFlatMat = (m) => !!m && (m.transparent || m.opacity < 0.35);
 
   function wantKind(obj, rootTag) {
@@ -1440,32 +1543,13 @@
       }
       if (!moved) break;
     }
-    // [Class 48] 统一基于 __hkWorldColSpan 世界包围盒的粗筛，避免原点在 (0,0,0) 的石阶/观景台被静默跳过
-    function _hkPropRootNear(pr, qx, qz, pad) {
-      let sp = pr.userData && pr.userData.__hkWorldColSpan;
-      if (!sp && window.HKProps && typeof window.HKProps.getWorldColliders === 'function') {
-        const tmp = [];
-        window.HKProps.getWorldColliders(pr, tmp);
-        let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-        for (let k = 0; k < tmp.length; k++) {
-          const c = tmp[k];
-          if (c.x0 < x0) x0 = c.x0; if (c.x1 > x1) x1 = c.x1;
-          if (c.z0 < z0) z0 = c.z0; if (c.z1 > z1) z1 = c.z1;
-        }
-        sp = Number.isFinite(x0) ? { x0, x1, z0, z1 } : { x0: pr.position.x, x1: pr.position.x, z0: pr.position.z, z1: pr.position.z };
-        if (pr.userData) pr.userData.__hkWorldColSpan = sp;
-      }
-      if (sp) return !(qx < sp.x0 - pad || qx > sp.x1 + pad || qz < sp.z0 - pad || qz > sp.z1 + pad);
-      return Math.abs(pr.position.x - qx) <= pad && Math.abs(pr.position.z - qz) <= pad;
-    }
-    // [v3.2] 同步将 HKProps 公共资产库多原语碰撞体接入野生动物避障（跳过水生鱼类与动态可推刚体）
-    if (!body.aquatic && Array.isArray(window.__HIKARI_PROP_COLLIDER_ROOTS) && window.HKProps && typeof window.HKProps.getWorldColliders === 'function') {
-      const pCols = [];
-      for (let i = 0; i < window.__HIKARI_PROP_COLLIDER_ROOTS.length; i++) {
-        const pr = window.__HIKARI_PROP_COLLIDER_ROOTS[i];
-        if (!pr || !pr.parent || !pr.visible || (pr.userData && pr.userData.__hkDynamicBody)) continue;
-        if (!_hkPropRootNear(pr, out.x, out.z, 4.2)) continue;
-        window.HKProps.getWorldColliders(pr, pCols);
+    // [Batch 3] HKProps collision lookup through the 2D prop grid (3x3 cells + reused scratch).
+    if (!body.aquatic && window.HKProps && typeof window.HKProps.getWorldColliders === 'function') {
+      const pCols = _propGrid.colliderScratch;
+      pCols.length = 0;
+      const nearRoots = world._queryNearbyPropRoots(out.x, out.z, 4.2, _propGrid.queryScratch);
+      for (let i = 0; i < nearRoots.length; i++) {
+        window.HKProps.getWorldColliders(nearRoots[i], pCols);
       }
       if (pCols.length && typeof window.HKProps.resolveCircleAgainstColliders === 'function') {
         const px0 = out.x, pz0 = out.z;
@@ -1494,29 +1578,16 @@
       const depth = d < 1e-6 ? r : Math.max(0, r - d);
       if (depth > 0 && (!worst || depth > worst.depth)) worst = { label: b.label, depth, box: b };
     }
-    if (!body.aquatic && Array.isArray(window.__HIKARI_PROP_COLLIDER_ROOTS) && window.HKProps && typeof window.HKProps.getWorldColliders === 'function') {
-      const pCols = [];
-      for (let i = 0; i < window.__HIKARI_PROP_COLLIDER_ROOTS.length; i++) {
-        const pr = window.__HIKARI_PROP_COLLIDER_ROOTS[i];
-        if (!pr || !pr.parent || !pr.visible || (pr.userData && pr.userData.__hkDynamicBody)) continue;
-        let sp = pr.userData && pr.userData.__hkWorldColSpan;
-        if (!sp) {
-          const tmp = [];
-          window.HKProps.getWorldColliders(pr, tmp);
-          let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-          for (let k = 0; k < tmp.length; k++) {
-            const c = tmp[k];
-            if (c.x0 < x0) x0 = c.x0; if (c.x1 > x1) x1 = c.x1;
-            if (c.z0 < z0) z0 = c.z0; if (c.z1 > z1) z1 = c.z1;
-          }
-          sp = Number.isFinite(x0) ? { x0, x1, z0, z1 } : { x0: pr.position.x, x1: pr.position.x, z0: pr.position.z, z1: pr.position.z };
-          if (pr.userData) pr.userData.__hkWorldColSpan = sp;
-        }
-        if (body.x < sp.x0 - 4.2 || body.x > sp.x1 + 4.2 || body.z < sp.z0 - 4.2 || body.z > sp.z1 + 4.2) continue;
-        window.HKProps.getWorldColliders(pr, pCols);
+    if (!body.aquatic && window.HKProps && typeof window.HKProps.getWorldColliders === 'function') {
+      const pCols = _propGrid.colliderScratch;
+      pCols.length = 0;
+      const nearRoots = world._queryNearbyPropRoots(body.x, body.z, 4.2, _propGrid.queryScratch);
+      for (let i = 0; i < nearRoots.length; i++) {
+        window.HKProps.getWorldColliders(nearRoots[i], pCols);
       }
       if (pCols.length && typeof window.HKProps.resolveCircleAgainstColliders === 'function') {
-        const probe = { x: body.x, z: body.z };
+        const probe = _propGrid.probe;
+        probe.x = body.x; probe.z = body.z;
         const rp = window.HKProps.resolveCircleAgainstColliders(probe, r, y0, y1, pCols);
         if (rp && rp.hit) {
           const depth = Math.hypot(probe.x - body.x, probe.z - body.z) || 0.05;
@@ -1548,14 +1619,12 @@
       if (x < b.x0 || x > b.x1 || z < b.z0 || z > b.z1) continue;
       if (b.y1 <= curY + maxStep && b.y1 > y) y = b.y1;
     }
-    if (Array.isArray(window.__HIKARI_PROP_COLLIDER_ROOTS) && window.HKProps && typeof window.HKProps.queryClimbableTopY === 'function') {
-      const climbCols = [];
-      for (let i = 0; i < window.__HIKARI_PROP_COLLIDER_ROOTS.length; i++) {
-        const pr = window.__HIKARI_PROP_COLLIDER_ROOTS[i];
-        if (!pr || !pr.parent || !pr.visible || (pr.userData && pr.userData.__hkDynamicBody)) continue;
-        const sp = pr.userData && pr.userData.__hkWorldColSpan;
-        if (sp && (x < sp.x0 - 1.5 || x > sp.x1 + 1.5 || z < sp.z0 - 1.5 || z > sp.z1 + 1.5)) continue;
-        window.HKProps.getWorldColliders(pr, climbCols);
+    if (window.HKProps && typeof window.HKProps.queryClimbableTopY === 'function') {
+      const climbCols = _propGrid.colliderScratch;
+      climbCols.length = 0;
+      const nearRoots = world._queryNearbyPropRoots(x, z, 1.5, _propGrid.queryScratch);
+      for (let i = 0; i < nearRoots.length; i++) {
+        window.HKProps.getWorldColliders(nearRoots[i], climbCols);
       }
       if (climbCols.length) {
         const topY = window.HKProps.queryClimbableTopY(x, z, curY, Math.max(maxStep, 0.48), climbCols);
@@ -2902,6 +2971,8 @@
   function outline(m, mat = lineInk, threshold = 30) {
     if (!m || !m.geometry) return null;
     const e = new T.LineSegments(new T.EdgesGeometry(m.geometry, threshold), mat);
+    e.castShadow = false;
+    e.userData.__hkOutlineLine = true;
     m.add(e); return e;
   }
   function ellipsoid(p, mat, x, y, z, rx, ry, rz, geo = sphere) {
@@ -3063,6 +3134,8 @@
     return true;
   }
 
+  const _nearPropRootsScratch = [];
+
   // 检查目标点是否被其他同伴、静态障碍、HK.Collide 墙体或 HKProps 占据（使用真实地形高程！）
   function isPointOccupied(x, z, selfAgent, margin = 0.34) {
     const ar = (selfAgent && selfAgent.r) ? selfAgent.r : 0.25;
@@ -3073,12 +3146,12 @@
     if (HK.Collide && HK.Collide.built) {
       if (HK.Collide.penetration({ x, z, y: gY + 0.08, r: ar + 0.14, h: 0.62 })) return true;
     }
-    const propRoots = window.__HIKARI_PROP_COLLIDER_ROOTS;
-    if (propRoots && propRoots.length && window.HKProps && typeof window.HKProps.getWorldColliders === 'function') {
+    // [Batch 3] 2D prop grid query (3x3 cells, reused scratch) instead of a full O(N*M) root scan.
+    if (HK.Collide && typeof HK.Collide._queryNearbyPropRoots === 'function' && window.HKProps && typeof window.HKProps.getWorldColliders === 'function') {
       const pad = ar + 0.22;
-      for (let i = 0; i < propRoots.length; i++) {
-        const pr = propRoots[i];
-        if (!pr || !pr.parent || !pr.visible || (pr.userData && pr.userData.__hkDynamicBody)) continue;
+      const nearRoots = HK.Collide._queryNearbyPropRoots(x, z, pad + 0.6, _nearPropRootsScratch);
+      for (let i = 0; i < nearRoots.length; i++) {
+        const pr = nearRoots[i];
         const wcs = window.HKProps.getWorldColliders(pr);
         for (let k = 0; k < wcs.length; k++) {
           const c = wcs[k];
@@ -3269,11 +3342,11 @@
         steerZ += (nz * 1.15 + nx * 0.85) * push * 2.2;
       }
     }
-    const _propRoots = window.__HIKARI_PROP_COLLIDER_ROOTS;
-    if (_propRoots && _propRoots.length && window.HKProps && typeof window.HKProps.getWorldColliders === 'function') {
-      for (let i = 0; i < _propRoots.length; i++) {
-        const pr = _propRoots[i];
-        if (!pr || !pr.parent || !pr.visible || (pr.userData && pr.userData.__hkDynamicBody)) continue;
+    if (HK.Collide && typeof HK.Collide._queryNearbyPropRoots === 'function' &&
+        window.HKProps && typeof window.HKProps.getWorldColliders === 'function') {
+      const nearRoots = HK.Collide._queryNearbyPropRoots(prevX, prevZ, 1.4, _nearPropRootsScratch);
+      for (let i = 0; i < nearRoots.length; i++) {
+        const pr = nearRoots[i];
         const wcs = window.HKProps.getWorldColliders(pr);
         for (let k = 0; k < wcs.length; k++) {
           const c = wcs[k];

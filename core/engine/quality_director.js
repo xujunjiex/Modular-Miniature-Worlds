@@ -16,19 +16,25 @@
 
   const TIERS = Object.freeze({
     low: Object.freeze({
-      id: 'low', label: '低', maxActive: 5, shadowSpotLimit: 0, sunShadowRes: 1024,
-      shadowInterval: 6, volumetricDepthPass: false, depthPrepassScale: 0, volumetricSteps: 8,
-      maxDpr: 1.0, pxBudget: 1300000, waterLod: 0,
+      id: 'low', label: '低', shadowsEnabled: false, showOutlines: false, lowQualityShader: true,
+      resolutionScale: 0.75, maxActive: 5, visiblePoints: 2, visibleShadowSpots: 0, visibleOpenSpots: 3,
+      shadowSpotLimit: 0, sunShadowRes: 1024, shadowInterval: 10,
+      volumetricDepthPass: false, depthPrepassScale: 0, volumetricSteps: 8,
+      maxDpr: 1.0, pxBudget: 900000, waterLod: 0, wildlifeTickDiv: 2,
     }),
     medium: Object.freeze({
-      id: 'medium', label: '中', maxActive: 8, shadowSpotLimit: 2, sunShadowRes: 2048,
-      shadowInterval: 3, volumetricDepthPass: true, depthPrepassScale: 0.5, volumetricSteps: 20,
-      maxDpr: 1.5, maxDprIntegrated: 1.35, pxBudget: 2200000, waterLod: 1,
+      id: 'medium', label: '中', shadowsEnabled: true, showOutlines: true, lowQualityShader: false,
+      resolutionScale: 1.0, maxActive: 8, visiblePoints: 4, visibleShadowSpots: 1, visibleOpenSpots: 3,
+      shadowSpotLimit: 1, sunShadowRes: 2048, shadowInterval: 4,
+      volumetricDepthPass: true, depthPrepassScale: 0.5, volumetricSteps: 20,
+      maxDpr: 1.5, maxDprIntegrated: 1.35, pxBudget: 2200000, waterLod: 1, wildlifeTickDiv: 1,
     }),
     high: Object.freeze({
-      id: 'high', label: '高', maxActive: 11, shadowSpotLimit: 2, sunShadowRes: 4096,
-      shadowInterval: 1, volumetricDepthPass: true, depthPrepassScale: 1.0, volumetricSteps: 36,
-      maxDpr: 1.75, maxDprIntegrated: 1.5, pxBudget: 3100000, waterLod: 2,
+      id: 'high', label: '高', shadowsEnabled: true, showOutlines: true, lowQualityShader: false,
+      resolutionScale: 1.0, maxActive: 11, visiblePoints: 6, visibleShadowSpots: 2, visibleOpenSpots: 3,
+      shadowSpotLimit: 2, sunShadowRes: 4096, shadowInterval: 2,
+      volumetricDepthPass: true, depthPrepassScale: 1.0, volumetricSteps: 36,
+      maxDpr: 1.75, maxDprIntegrated: 1.5, pxBudget: 3100000, waterLod: 2, wildlifeTickDiv: 1,
     }),
   });
 
@@ -59,12 +65,39 @@
     try { if (typeof renderer !== 'undefined' && renderer) return renderer; } catch (_e) {}
     return global.renderer || null;
   }
+  function _getScene() {
+    try { if (typeof scene !== 'undefined' && scene && typeof scene.traverse === 'function') return scene; } catch (_e) {}
+    if (global.scene && typeof global.scene.traverse === 'function') return global.scene;
+    if (global.__hkStudio && global.__hkStudio.scene && typeof global.__hkStudio.scene.traverse === 'function') return global.__hkStudio.scene;
+    return null;
+  }
+  function _getWeatherUniforms() {
+    try { if (typeof globalWeatherUniforms !== 'undefined' && globalWeatherUniforms) return globalWeatherUniforms; } catch (_e) {}
+    return global.HKWeatherUniforms || null;
+  }
+  function _applyOutlineVisibility(show) {
+    const sc = _getScene();
+    if (!sc) return;
+    sc.traverse((o) => {
+      if (!o || !o.userData || !o.userData.__hkOutlineLine) return;
+      if (o.userData.__hkBatchHidden) return;
+      o.visible = !!show;
+    });
+  }
 
   function _applyTier(tier, opts) {
     const cfg = TIERS[tier] || TIERS.medium;
     const o = opts || {};
 
-    // 1) Light budget governor
+    // 1) Real-time shadow switch: low tier turns shadow rendering entirely off.
+    const renNow = _getRenderer();
+    if (renNow && renNow.shadowMap) {
+      const shadowsOn = !!cfg.shadowsEnabled;
+      renNow.shadowMap.enabled = shadowsOn;
+      if (shadowsOn) renNow.shadowMap.needsUpdate = true;
+    }
+
+    // 2) Light budget governor + per-tier visible pool slot counts (low 2P/0S/3OS, med 4P/1S/3OS, high 6P/2S/3OS)
     const gov = global.HKLightBudgetGovernor || (HKRuntime && HKRuntime.lightGovernor) || null;
     if (gov) {
       if (typeof gov.applyQualityConfig === 'function') {
@@ -74,7 +107,7 @@
       }
     }
 
-    // 2) Sun shadow map resolution (dispose + recreate, mark shadow map dirty)
+    // 3) Sun shadow map resolution (dispose + recreate, mark shadow map dirty)
     const sunObj = _getSun();
     const ren = _getRenderer();
     if (sunObj && sunObj.shadow && sunObj.shadow.mapSize && typeof sunObj.shadow.mapSize.set === 'function') {
@@ -90,12 +123,21 @@
       }
     }
 
-    // 3) HKLightingFX mode / steps / depth prepass scale
+    // 4) HKLightingFX mode / steps / depth prepass scale
     if (global.HKLightingFX && typeof global.HKLightingFX.setQuality === 'function') {
       try { global.HKLightingFX.setQuality(tier); } catch (_e) {}
     }
 
-    // 4) Render loop DPR / pixel budget via resize()
+    // 5) Low-quality shader uniform (paint_unified_v1 skips 3D paintNoise / snow noise)
+    const wu = _getWeatherUniforms();
+    if (wu && wu.uLowQuality && typeof wu.uLowQuality === 'object') {
+      wu.uLowQuality.value = cfg.lowQualityShader ? 1.0 : 0.0;
+    }
+
+    // 6) Decorative ink/outline lines hidden on low, restored on medium/high.
+    _applyOutlineVisibility(cfg.showOutlines !== false);
+
+    // 7) Render loop DPR / pixel budget / resolutionScale via resize()
     if (!o.skipResize && global.HKRenderLoop && typeof global.HKRenderLoop.resize === 'function') {
       try { global.HKRenderLoop.resize(); } catch (_e) {}
     }
@@ -105,7 +147,7 @@
       try { global.HKRenderLoop.requestRender(); } catch (_e) {}
     }
 
-    // 5) Water shader LOD uniform
+    // 8) Water shader LOD uniform
     const wb = global.HKWaterBridge || (global.HKProps && global.HKProps.Water) || null;
     if (wb && wb.uniforms && wb.uniforms.uWaterLod && typeof wb.uniforms.uWaterLod === 'object') {
       wb.uniforms.uWaterLod.value = cfg.waterLod;

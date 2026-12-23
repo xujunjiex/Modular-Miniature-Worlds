@@ -608,8 +608,9 @@
       let pooled = _TOON_VCOL_POOL.get(pKey);
       if (!pooled) {
         if (typeof toon !== 'function') return;
-        pooled = toon(0xffffff, { paint, wind, vertices: true, side, noSnow });
+        pooled = toon(0xffffff, { paint, wind, vertices: true, side, noSnow, unique: true });
         if (!pooled) return;
+        pooled.userData.__hkSharedMat = true;
         _TOON_VCOL_POOL.set(pKey, pooled);
       }
       const geo = mesh.geometry;
@@ -929,6 +930,29 @@
       try { __hkMergePropStaticSiblings(root); } catch (_e) {}
     }
     tagPropSource(root, propSource);
+    // [Batch 3] Never spend shadow-map draws on transparent overlays (glass/spray/glow),
+    // ink outlines, or tiny scatter props. LineSegments are always decorative ink.
+    root.traverse((o) => {
+      if (!o) return;
+      if (o.isLine || o.isLineSegments) {
+        o.castShadow = false;
+        if (o.isLineSegments) {
+          if (!o.userData) o.userData = {};
+          o.userData.__hkOutlineLine = true;
+        }
+        return;
+      }
+      if (o.isSprite || o.isPoints) {
+        o.castShadow = false;
+        return;
+      }
+      if (o.isMesh) {
+        const mats = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
+        for (let mi = 0; mi < mats.length; mi++) {
+          if (mats[mi] && mats[mi].transparent === true) { o.castShadow = false; break; }
+        }
+      }
+    });
     // Micro props never cast shadows (avoids spending shadow-map draws on tiny scatter items).
     if (propSource === 'station_campus/uwabakiShoes' ||
         propSource === 'station_campus/campusStationery' ||
@@ -1500,6 +1524,14 @@
     root.userData.__hkFrameCols = null;
     root.userData.__hkStaticTrigs = null;
     root.userData.__hkWorldColSpan = null;
+    try {
+      if (typeof window !== 'undefined') {
+        window.__HK_PROP_COLLIDER_GRID_VER = (Number(window.__HK_PROP_COLLIDER_GRID_VER) || 0) + 1;
+        if (window.HK && window.HK.Collide && typeof window.HK.Collide.invalidatePropGrid === 'function') {
+          window.HK.Collide.invalidatePropGrid();
+        }
+      }
+    } catch (_e) {}
   }
 
   // 祖先链动态判定：父复合资产动画移动子资产/悬挂子件时，子碰撞体也必须逐帧跟随（不得被静态缓存冻死）
@@ -2393,7 +2425,7 @@
   const _HKLightingProfilesSSOT = (typeof window !== 'undefined' && window.HKLightingProfiles) ? window.HKLightingProfiles : null;
   const _LPFallback = {
     bio_firefly:    { color: 0xe6ff7a, distance: 3.20, decay: 1.75, maxIntensity: 1.15, priority: 2, mode: 'lead_firefly', freq: 1.75, minMul: 0.45, drift: 0.28, floorClearance: 0.58, rainDim: 0.28, penumbra: 0.90, spotPenumbra: 0.90 },
-    bio_mushroom:   { color: 0x3ef5dc, distance: 1.80, decay: 2.0,  maxIntensity: 0.46, priority: 2, mode: 'breathe', freq: 1.05, minMul: 0.80, drift: 0.0, floorClearance: 0.32, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
+    bio_mushroom:   { color: 0x3ef5dc, distance: 4.80, decay: 1.65, maxIntensity: 2.60, priority: 2, mode: 'breathe', freq: 1.05, minMul: 0.80, drift: 0.0, floorClearance: 0.32, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
     cave_ambient_bio: { color: 0x3ef5dc, distance: 8.50, decay: 1.55, maxIntensity: 5.20, priority: 3, mode: 'breathe', freq: 0.72, minMul: 0.88, drift: 0.0, floorClearance: 0.35, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
     bio_fish:       { color: 0x52fff0, distance: 3.40, decay: 1.60, maxIntensity: 2.20, priority: 1, mode: 'breathe', freq: 1.85, minMul: 0.72, drift: 0.0, floorClearance: 0.0, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
     fixture_warm:   { color: 0xffbe6b, distance: 3.40, decay: 2.0, maxIntensity: 1.45, priority: 2, mode: 'steady', freq: 0.0, minMul: 1.00, drift: 0.0, floorClearance: 0.0, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },

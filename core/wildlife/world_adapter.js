@@ -172,6 +172,9 @@
     ? [caveSalaAnchor.x, caveSalaAnchor.y, caveSalaAnchor.z]
     : (_cfgSala ? [_cfgSala.x, _cfgSala.y, _cfgSala.z] : [0, 0, 0]);
 
+  // [Batch 3] Reused scratch for the 2D prop-grid climbable-top queries (no per-call allocation).
+  const _adapterNearPropRoots = [];
+  const _adapterNearPropRootsOut = [];
   // 主场景真实地形高程查询（v3.6 统一动物与玩家地面物理高程，彻底杜绝室内/人行道陷地！）
   function groundYAt(x, z) {
     if (z <= -15.35) {
@@ -182,14 +185,13 @@
     if (x >= 19.5 && typeof window.__eastFloorY === 'function') return window.__eastFloorY(x, z, 0.5);
     if (x < -7.25 && typeof window.__westTerrainY === 'function') {
       let wy = window.__westTerrainY(x, z);
-      if (Array.isArray(window.__HIKARI_PROP_COLLIDER_ROOTS) && window.HKProps && typeof window.HKProps.queryClimbableTopY === 'function') {
-        const climbCols = [];
-        for (let i = 0; i < window.__HIKARI_PROP_COLLIDER_ROOTS.length; i++) {
-          const pr = window.__HIKARI_PROP_COLLIDER_ROOTS[i];
-          if (!pr || !pr.parent || !pr.visible || (pr.userData && pr.userData.__hkDynamicBody)) continue;
-          const sp = pr.userData && pr.userData.__hkWorldColSpan;
-          if (sp && (x < sp.x0 - 1.5 || x > sp.x1 + 1.5 || z < sp.z0 - 1.5 || z > sp.z1 + 1.5)) continue;
-          window.HKProps.getWorldColliders(pr, climbCols);
+      if (window.HKProps && typeof window.HKProps.queryClimbableTopY === 'function' &&
+          window.HK && window.HK.Collide && typeof window.HK.Collide._queryNearbyPropRoots === 'function') {
+        const climbCols = _adapterNearPropRoots;
+        climbCols.length = 0;
+        const nearRoots = window.HK.Collide._queryNearbyPropRoots(x, z, 1.5, _adapterNearPropRootsOut);
+        for (let i = 0; i < nearRoots.length; i++) {
+          window.HKProps.getWorldColliders(nearRoots[i], climbCols);
         }
         if (climbCols.length) {
           const topY = window.HKProps.queryClimbableTopY(x, z, wy + 0.15, 0.55, climbCols);
@@ -586,8 +588,24 @@
 
   // 接入主场景帧循环（逐动物异常隔离，防止单个物种报错拖垮电线麻雀状态机）
   const _loggedAnimErr = new Set();
+  let _wildTickCounter = 0;
   _MAIN_ANIMATORS.push((t) => {
     syncEnvState();
+    // [Batch 3] Low-tier wildlife throttle: step AI every 2 frames; species compute dt from
+    // their own lastT, so the skipped frame naturally doubles dt on the next AI step.
+    let _wildDiv = 1;
+    try {
+      if (window.HKQuality && typeof window.HKQuality.getConfig === 'function') {
+        const _qc = window.HKQuality.getConfig();
+        _wildDiv = Math.max(1, Math.floor(Number(_qc && _qc.wildlifeTickDiv) || 1));
+      }
+    } catch (_e) {}
+    if (_wildDiv > 1) {
+      _wildTickCounter++;
+      if ((_wildTickCounter % _wildDiv) !== 0) return;
+    } else {
+      _wildTickCounter = 0;
+    }
     for (let i = 0; i < animators.length; i++) {
       try {
         animators[i](t);
@@ -617,6 +635,26 @@
       }
     }
   }
+
+  // [Batch 3] Wildlife ink lines / transparent overlays / sprites never cast AI shadows.
+  try {
+    wildlifeRoot.traverse((o) => {
+      if (!o) return;
+      if (o.isLine || o.isSprite || o.isPoints) {
+        o.castShadow = false;
+        if (o.isLineSegments) {
+          if (!o.userData) o.userData = {};
+          o.userData.__hkOutlineLine = true;
+        }
+        return;
+      }
+      if (!o.isMesh) return;
+      const mats = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
+      for (let i = 0; i < mats.length; i++) {
+        if (mats[i] && mats[i].transparent === true) { o.castShadow = false; break; }
+      }
+    });
+  } catch (_e) {}
 
   window.__HIKARI_WILDLIFE_V3__ = {
     entities, wildlifeRoot, EnvState, water, mainMap, hitMeshes, dynamicAgents, HK, STATIC_OBSTACLES, HKAnimalCtx,

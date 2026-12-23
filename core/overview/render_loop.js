@@ -113,7 +113,7 @@ function _getQualityCfg() {
       if (cfg) return cfg;
     }
   } catch (_e) {}
-  return { maxDpr: 1.5, maxDprIntegrated: 1.35, pxBudget: 2200000, shadowInterval: 3 };
+  return { maxDpr: 1.5, maxDprIntegrated: 1.35, pxBudget: 2200000, shadowInterval: 4, resolutionScale: 1 };
 }
 
 function resize() {
@@ -144,9 +144,13 @@ function resize() {
     ? (Number(qCfg.maxDprIntegrated) || Number(qCfg.maxDpr) || 1.5)
     : (Number(qCfg.maxDpr) || 1.5);
   const pxBudget = Number(qCfg.pxBudget) || 2200000;
-  pixelRatio = Math.min(window.devicePixelRatio || 1, maxDpr, Math.sqrt(pxBudget / (width * height)));
+  // [Batch 3] Per-tier render resolution scale (low 0.75 => 1200x750 at 1600x1000, -44% fill).
+  const resScale = Math.max(0.5, Math.min(1, Number(qCfg.resolutionScale) || 1));
+  const renderW = Math.max(1, Math.round(width * resScale));
+  const renderH = Math.max(1, Math.round(height * resScale));
+  pixelRatio = Math.min(window.devicePixelRatio || 1, maxDpr, Math.sqrt(pxBudget / Math.max(1, renderW * renderH)));
   renderer.setPixelRatio(pixelRatio);
-  renderer.setSize(width, height, false);
+  renderer.setSize(renderW, renderH, false);
   dirty = true;
 }
 if (typeof ResizeObserver !== 'undefined' && typeof viewport !== 'undefined') {
@@ -186,6 +190,18 @@ let _lastShadowSunX = NaN, _lastShadowSunY = NaN, _lastShadowSunZ = NaN;
 let _lastShadowCamX = NaN, _lastShadowCamY = NaN, _lastShadowCamZ = NaN;
 let _lastShadowTargetX = NaN, _lastShadowTargetY = NaN, _lastShadowTargetZ = NaN;
 let _lastShadowZoom = NaN;
+let _fpsMeterEl = null;
+let _fpsFrames = 0;
+let _fpsWindowStart = started;
+let _fpsShadowUpdates = 0;
+let _perfEnvSum = 0, _perfLifeSum = 0, _perfAnimSum = 0, _perfFxSum = 0, _perfGovSum = 0, _perfRenderSum = 0, _perfFrameSum = 0;
+const _hkPerf = {
+  fps: 0, frameMs: 0, cpuMs: 0,
+  envMs: 0, lifecycleMs: 0, animatorsMs: 0, lightingFxMs: 0, governorMs: 0, renderMs: 0,
+  drawCalls: 0, triangles: 0, programs: 0, shadowUpdatesPerSec: 0,
+  pixelRatio: 1, canvasW: 0, canvasH: 0, tier: 'medium',
+};
+window.__HK_PERF = _hkPerf;
 
 function _scheduleFrame() {
   if (_rafScheduled) return false;
@@ -300,6 +316,7 @@ function frame(now) {
       }
     };
 
+    const _tFrame0 = performance.now();
     // ---- world environment (time -> lighting, weather -> state targets) ----
     if (!_isStudioLoop && !_paused) {
       const _TS = (typeof TimeSystem !== 'undefined' && TimeSystem) || window.TimeSystem || (window.Hikarizaka && window.Hikarizaka.TimeSystem);
@@ -313,6 +330,7 @@ function frame(now) {
       }
     }
     _publishEnvironmentSnapshot(elapsed);
+    const _tEnv1 = performance.now();
 
     // ---- prop lifecycle / interactions / colliders / animators ----
     if (!_paused) {
@@ -325,6 +343,9 @@ function frame(now) {
       if (RT && RT.overviewInteract && typeof RT.overviewInteract.tick === 'function') {
         try { RT.overviewInteract.tick(_interactDt); } catch (err) { _recordLoopError('overviewInteract', err); }
       }
+    }
+    const _tLife1 = performance.now();
+    if (!_paused) {
       if (typeof animators !== 'undefined' && Array.isArray(animators)) {
         for (let ai = 0; ai < animators.length; ai++) {
           try { animators[ai](elapsed); } catch (err) { _recordLoopError(`animator[${ai}]`, err); }
@@ -333,10 +354,14 @@ function frame(now) {
       if (RT && RT.buoyancy && typeof RT.buoyancy.tick === 'function') {
         try { RT.buoyancy.tick(elapsed); } catch (err) { _recordLoopError('buoyancy', err); }
       }
+    }
+    const _tAnim1 = performance.now();
+    if (!_paused) {
       if (window.HKLightingFX && typeof window.HKLightingFX.tick === 'function') {
         try { window.HKLightingFX.tick(frameDt, elapsed); } catch (err) { _recordLoopError('HKLightingFX', err); }
       }
     }
+    const _tFx1 = performance.now();
     if (RT && RT.colliderRegistry && typeof RT.colliderRegistry.tick === 'function') {
       try { RT.colliderRegistry.tick(frameDt); } catch (err) { _recordLoopError('colliderRegistry', err); }
     }
@@ -352,49 +377,111 @@ function frame(now) {
       try { RT.envDirector.syncShadowToCamera({ sun, world, camera: _activeRenderCam, controls, renderer }); } catch (err) { _recordLoopError('syncShadowToCamera', err); }
     }
     // Dirty-driven shadow-map throttling: sun angle / camera pan-zoom / dynamic creatures.
+    // [Batch 3] Low tier disables real-time shadows entirely; on medium/high this interval is
+    // the single owner of creature-shadow cadence (med=4, high=2), while env_director only
+    // dirties the map when sun light position/world fit radius/direction actually changes.
     if (renderer && renderer.shadowMap) {
-      _shadowFrameCounter++;
-      let shadowDirty = false;
-      const _sunObj = (typeof sun !== 'undefined' && sun) ? sun : null;
-      if (_sunObj && _sunObj.position) {
-        const sx = _sunObj.position.x, sy = _sunObj.position.y, sz = _sunObj.position.z;
-        if (!Number.isFinite(_lastShadowSunX) ||
-            Math.hypot(sx - _lastShadowSunX, sy - _lastShadowSunY, sz - _lastShadowSunZ) > 0.12) {
-          _lastShadowSunX = sx; _lastShadowSunY = sy; _lastShadowSunZ = sz;
-          shadowDirty = true;
-        }
-      }
-      const _cam = _activeRenderCam || (typeof camera !== 'undefined' ? camera : null);
-      if (_cam && _cam.position) {
-        const cx = _cam.position.x, cy = _cam.position.y, cz = _cam.position.z;
-        const zoom = Number.isFinite(Number(_cam.zoom)) ? Number(_cam.zoom) : 1;
-        let camMoved = !Number.isFinite(_lastShadowCamX) ||
-          Math.hypot(cx - _lastShadowCamX, cy - _lastShadowCamY, cz - _lastShadowCamZ) > 0.05 ||
-          Math.abs(zoom - _lastShadowZoom) > 0.01;
-        if (typeof controls !== 'undefined' && controls && controls.target) {
-          const tx = controls.target.x, ty = controls.target.y, tz = controls.target.z;
-          if (!Number.isFinite(_lastShadowTargetX) ||
-              Math.hypot(tx - _lastShadowTargetX, ty - _lastShadowTargetY, tz - _lastShadowTargetZ) > 0.05) {
-            camMoved = true;
+      if (renderer.shadowMap.enabled === false) {
+        // Drop stale signatures so the next enable re-fits and uploads a fresh shadow map.
+        _lastShadowSunX = _lastShadowSunY = _lastShadowSunZ = NaN;
+        _lastShadowCamX = _lastShadowCamY = _lastShadowCamZ = NaN;
+        _lastShadowTargetX = _lastShadowTargetY = _lastShadowTargetZ = NaN;
+        _lastShadowZoom = NaN;
+      } else {
+        _shadowFrameCounter++;
+        let shadowDirty = false;
+        const _sunObj = (typeof sun !== 'undefined' && sun) ? sun : null;
+        if (_sunObj && _sunObj.position) {
+          const sx = _sunObj.position.x, sy = _sunObj.position.y, sz = _sunObj.position.z;
+          if (!Number.isFinite(_lastShadowSunX) ||
+              Math.hypot(sx - _lastShadowSunX, sy - _lastShadowSunY, sz - _lastShadowSunZ) > 0.12) {
+            _lastShadowSunX = sx; _lastShadowSunY = sy; _lastShadowSunZ = sz;
+            shadowDirty = true;
           }
-          _lastShadowTargetX = tx; _lastShadowTargetY = ty; _lastShadowTargetZ = tz;
         }
-        if (camMoved) {
-          _lastShadowCamX = cx; _lastShadowCamY = cy; _lastShadowCamZ = cz; _lastShadowZoom = zoom;
-          shadowDirty = true;
+        const _cam = _activeRenderCam || (typeof camera !== 'undefined' ? camera : null);
+        if (_cam && _cam.position) {
+          const cx = _cam.position.x, cy = _cam.position.y, cz = _cam.position.z;
+          const zoom = Number.isFinite(Number(_cam.zoom)) ? Number(_cam.zoom) : 1;
+          let camMoved = !Number.isFinite(_lastShadowCamX) ||
+            Math.hypot(cx - _lastShadowCamX, cy - _lastShadowCamY, cz - _lastShadowCamZ) > 0.05 ||
+            Math.abs(zoom - _lastShadowZoom) > 0.01;
+          if (typeof controls !== 'undefined' && controls && controls.target) {
+            const tx = controls.target.x, ty = controls.target.y, tz = controls.target.z;
+            if (!Number.isFinite(_lastShadowTargetX) ||
+                Math.hypot(tx - _lastShadowTargetX, ty - _lastShadowTargetY, tz - _lastShadowTargetZ) > 0.05) {
+              camMoved = true;
+            }
+            _lastShadowTargetX = tx; _lastShadowTargetY = ty; _lastShadowTargetZ = tz;
+          }
+          if (camMoved) {
+            _lastShadowCamX = cx; _lastShadowCamY = cy; _lastShadowCamZ = cz; _lastShadowZoom = zoom;
+            shadowDirty = true;
+          }
         }
+        const _shadowInterval = Math.max(1, Number(_getQualityCfg().shadowInterval) || 4);
+        if (_shadowFrameCounter % _shadowInterval === 0) shadowDirty = true;
+        if (shadowDirty) renderer.shadowMap.needsUpdate = true;
       }
-      const _shadowInterval = Math.max(1, Number(_getQualityCfg().shadowInterval) || 3);
-      if (_shadowFrameCounter % _shadowInterval === 0) shadowDirty = true;
-      if (shadowDirty) renderer.shadowMap.needsUpdate = true;
     }
     if (window.HKLightBudgetGovernor && typeof window.HKLightBudgetGovernor.tick === 'function') {
       try { window.HKLightBudgetGovernor.tick(frameDt, _activeRenderCam); } catch (err) { _recordLoopError('HKLightBudgetGovernor', err); }
     }
+    const _tGov1 = performance.now();
+    const _willShadow = !!(renderer && renderer.shadowMap && (renderer.shadowMap.autoUpdate || renderer.shadowMap.needsUpdate));
+    if (_willShadow) _fpsShadowUpdates++;
     if (window.HKLightingFX && typeof window.HKLightingFX.renderWithDepthTruncation === 'function') {
       window.HKLightingFX.renderWithDepthTruncation(renderer, scene, _activeRenderCam);
     } else {
       renderer.render(scene, _activeRenderCam);
+    }
+    const _tRen1 = performance.now();
+    _perfEnvSum += (_tEnv1 - _tFrame0);
+    _perfLifeSum += (_tLife1 - _tEnv1);
+    _perfAnimSum += (_tAnim1 - _tLife1);
+    _perfFxSum += (_tFx1 - _tAnim1);
+    _perfGovSum += (_tGov1 - _tFx1);
+    _perfRenderSum += (_tRen1 - _tGov1);
+    _perfFrameSum += (_tRen1 - _tFrame0);
+    _fpsFrames++;
+    const _fpsSpan = now - _fpsWindowStart;
+    if (_fpsSpan >= 350) {
+      const n = Math.max(1, _fpsFrames);
+      const fps = Math.round((_fpsFrames * 1000) / _fpsSpan);
+      const frameMs = _fpsSpan / n;
+      _hkPerf.fps = fps;
+      _hkPerf.frameMs = +frameMs.toFixed(1);
+      _hkPerf.cpuMs = +(_perfFrameSum / n).toFixed(2);
+      _hkPerf.envMs = +(_perfEnvSum / n).toFixed(2);
+      _hkPerf.lifecycleMs = +(_perfLifeSum / n).toFixed(2);
+      _hkPerf.animatorsMs = +(_perfAnimSum / n).toFixed(2);
+      _hkPerf.lightingFxMs = +(_perfFxSum / n).toFixed(2);
+      _hkPerf.governorMs = +(_perfGovSum / n).toFixed(2);
+      _hkPerf.renderMs = +(_perfRenderSum / n).toFixed(2);
+      _hkPerf.shadowUpdatesPerSec = +((_fpsShadowUpdates * 1000) / _fpsSpan).toFixed(1);
+      _hkPerf.pixelRatio = +pixelRatio.toFixed(2);
+      if (renderer && renderer.info && renderer.info.render) {
+        _hkPerf.drawCalls = renderer.info.render.calls || 0;
+        _hkPerf.triangles = renderer.info.render.triangles || 0;
+        _hkPerf.programs = Array.isArray(renderer.info.programs) ? renderer.info.programs.length : 0;
+      }
+      if (renderer && renderer.domElement) {
+        _hkPerf.canvasW = renderer.domElement.width || 0;
+        _hkPerf.canvasH = renderer.domElement.height || 0;
+      }
+      const qTier = (window.HKQuality && typeof window.HKQuality.getTier === 'function') ? window.HKQuality.getTier() : 'medium';
+      const qLbl = qTier === 'low' ? '低' : (qTier === 'high' ? '高' : '中');
+      _hkPerf.tier = qTier;
+      if (!_fpsMeterEl && typeof document !== 'undefined') _fpsMeterEl = document.getElementById('fpsMeterPill');
+      if (_fpsMeterEl) {
+        const triK = _hkPerf.triangles >= 1000 ? `${Math.round(_hkPerf.triangles / 1000)}k` : `${_hkPerf.triangles}`;
+        _fpsMeterEl.textContent = `${fps} FPS · ${_hkPerf.frameMs}ms · DC ${_hkPerf.drawCalls} · ${triK}△ · ${qLbl}`;
+        _fpsMeterEl.style.color = fps >= 48 ? '#157347' : (fps >= 24 ? '#b45309' : '#c92a2a');
+      }
+      _fpsFrames = 0;
+      _fpsShadowUpdates = 0;
+      _fpsWindowStart = now;
+      _perfEnvSum = _perfLifeSum = _perfAnimSum = _perfFxSum = _perfGovSum = _perfRenderSum = _perfFrameSum = 0;
     }
     lastRender = now;
     dirty = false;

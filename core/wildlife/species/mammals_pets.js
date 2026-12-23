@@ -40,6 +40,11 @@
     const dynamicAgents = ctx.dynamicAgents;
     const globalNightK = ctx.globalNightK;
 
+    // [Batch 3] Rabbit herd-desync epoch was referenced as a free variable at night
+    // (ReferenceError: rabbitEpochT is not defined). Keep it in the pack closure.
+    let rabbitEpoch = 0;
+    let rabbitEpochT = -1;
+
 /* ========== src/animals/rabbit.js ========== */
 /* ============================================================================
  * shared/animals/rabbit.js —— 兔子工厂（骨骼精模 + 蹲跳/警戒/洗脸/觅食/打盹/逃窜）

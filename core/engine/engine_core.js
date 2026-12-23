@@ -147,6 +147,7 @@ const globalWeatherUniforms = {
   uSnowCover:    snowCoverUniform,
   uStudioSnow:   snowCoverUniform,
   uNightMix:     globalNightK,
+  uLowQuality:   { value: 0.0 },
 };
 window.HKWeatherUniforms = globalWeatherUniforms;
 const HK_SNOW_SOLID_PARAMS   = { value: new T.Vector3(0.24, 0.96, 0.20) };
@@ -272,6 +273,15 @@ float waterLace(vec2 p, float time) {
   float b = sin(p.y * 4.1 + sin(p.x * 1.49 - time * .49) * 2.4);
   return pow(clamp((a + b) * .5, 0.0, 1.0), 11.0);
 }
+// [Batch 3] Low-quality path: skip the expensive 3D value-noise lattice (8 grainHash taps)
+// and fall back to two cheap hashes so UHD iGPU can keep its fill-rate budget.
+float hkPaintNoise(vec3 p) {
+  if (uLowQuality > 0.5) {
+    vec3 q = floor(p);
+    return grainHash(q + 0.5) * 0.55 + grainHash(q * 1.37 + 7.3) * 0.45;
+  }
+  return paintNoise(p);
+}
 `;
 
 // 方向光保留 6 阶 toonRamp 三渲二色阶；局部 PointLight/SpotLight 改用平滑连续漫反射，彻底消除平地同心圆光斑
@@ -324,6 +334,7 @@ function toon(color, options = {}) {
     program.uniforms.uSnowCover = snowCoverUniform;
     program.uniforms.uWetness = wetnessUniform;
     program.uniforms.uNightMix = globalNightK;
+    program.uniforms.uLowQuality = globalWeatherUniforms.uLowQuality;
     program.uniforms.uRainLevel = globalWeatherUniforms.uRainLevel;
     program.uniforms.uPaintMode = { value: paintModeVal };
     program.uniforms.uWindAmp = { value: windAmpVal };
@@ -356,8 +367,8 @@ function toon(color, options = {}) {
     const unifiedTreatment = `
       if (uPaintMode > 0.5 && uPaintMode < 6.5) {
         vec3 pScale = uPaintMode > 5.5 ? vec3(7.5,.65,7.5) : (uPaintMode > 4.5 ? vec3(7.2,2.4,7.2) : vec3(1.7,2.05,1.7));
-        float paintPatch = paintNoise(vSite * pScale);
-        float stain = paintNoise(vSite * vec3(4.25,.87,4.25) + 3.7);
+        float paintPatch = hkPaintNoise(vSite * pScale);
+        float stain = hkPaintNoise(vSite * vec3(4.25,.87,4.25) + 3.7);
         float flecks = grainHash(floor(vSite * 99.0));
         float broad = smoothstep(.50, .72, paintPatch);
         if (uPaintMode < 1.5) {
@@ -367,7 +378,7 @@ function toon(color, options = {}) {
         } else if (uPaintMode < 3.5) {
           diffuseColor.rgb *= (.86 + .21 * paintPatch + .08 * smoothstep(.82,1.0,flecks));
         } else if (uPaintMode < 4.5) {
-          float sediment = .50 + .50 * sin(vSite.y * 22.0 + paintNoise(vSite * 1.8) * 3.5);
+          float sediment = .50 + .50 * sin(vSite.y * 22.0 + hkPaintNoise(vSite * 1.8) * 3.5);
           diffuseColor.rgb *= (.76 + .26 * paintPatch + .14 * sediment);
         } else if (uPaintMode < 5.5) {
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb*vec3(.67,.48,.39), broad*.76 + stain*.10);
@@ -377,7 +388,7 @@ function toon(color, options = {}) {
         diffuseColor.rgb *= .965 + .071 * flecks;
       } else if (uPaintMode > 6.5 && uPaintMode < 7.5) {
         vec3 p = vSite * vec3(7.7, 9.6, 7.7);
-        float leafGroups = paintNoise(p) + .24 * paintNoise(p*2.33);
+        float leafGroups = hkPaintNoise(p) + .24 * hkPaintNoise(p*2.33);
         float stipple = smoothstep(.51,.69,leafGroups);
         diffuseColor.rgb *= mix(vec3(.74,.85,.86), vec3(1.14,1.12,.98), stipple);
       }
@@ -403,7 +414,7 @@ function toon(color, options = {}) {
         float sUnderTree = (1.0 - smoothstep(3.2, 6.8, length((vSite.xz - vec2(-1.45, -0.40)) * vec2(1.0, 0.78))))
                          * (1.0 - smoothstep(4.6, 5.5, vSite.y));
         float sCanopyMul = mix(1.0, 0.36, sUnderTree);
-        float sNoise     = paintNoise(vSite * 1.18);
+        float sNoise     = hkPaintNoise(vSite * 1.18);
         // 放宽山坡/陡坡草皮与塌方泥坡的法线积雪阈值（0.18..0.50），立面直墙(n.y≈0)仍严格无雪，消除陡坡绿/棕缺雪空洞
         float sUp        = uPaintMode > 6.5
           ? smoothstep(0.08, 0.65, vWorldN.y + 0.34 + (sNoise - 0.5) * 0.25) * 0.76
@@ -421,7 +432,7 @@ function toon(color, options = {}) {
         if (daySunK > 0.01 && underTree > 0.001 && vSite.y < 8.0) {
           vec3 projected = vec3(vSite.x + vSite.y*.41, 2.0, vSite.z - vSite.y*.50);
           projected.xz += .08*vec2(sin(uTime*.76 + vSite.z), cos(uTime*.63 + vSite.x));
-          float leafPatch = paintNoise(projected*1.59) + .30*paintNoise(projected*5.7);
+          float leafPatch = hkPaintNoise(projected*1.59) + .30*hkPaintNoise(projected*5.7);
           float dapple = smoothstep(.72,.75,leafPatch) * underTree;
           outgoingLight += diffuseColor.rgb * vec3(.25,.189,.078) * dapple * daySunK * (1.0-smoothstep(6.4,8.0,vSite.y));
         }
@@ -442,13 +453,13 @@ function toon(color, options = {}) {
       // 干净克制湿滑雨夜路面/地砖微反光（纯低频非周期积水掩膜 + 菲涅尔天光漫反射，绝不使用 sin*cos 棋盘格！）
       if (uWetness > 0.02 && uSnowCover < 0.35 && vWorldN.y > 0.65 && (uPaintMode > 1.5 && uPaintMode < 3.5)) {
         float wetF = pow(1.0 - clamp(abs(dot(normalize(vViewPosition), normalize(normal))), 0.0, 1.0), 2.8);
-        float puddleMask = smoothstep(0.36, 0.74, paintNoise(vSite * vec3(0.42, 0.08, 0.42) + 1.9));
+        float puddleMask = smoothstep(0.36, 0.74, hkPaintNoise(vSite * vec3(0.42, 0.08, 0.42) + 1.9));
         vec3 skySheen = mix(vec3(0.28, 0.38, 0.48), vec3(0.14, 0.28, 0.50), uNightMix);
         outgoingLight += skySheen * uWetness * (0.025 + wetF * (0.18 + 0.22 * uNightMix) * (0.35 + 0.65 * puddleMask));
       }
     `;
     program.fragmentShader = program.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldN;\nuniform float uSnowCover;\nuniform float uWetness;\nuniform float uNightMix;\nuniform float uRainLevel;\nuniform float uPaintMode;\nuniform float uNoSnow;\nuniform float uUseWorldShelters;\n' + paintFunctions)
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldN;\nuniform float uSnowCover;\nuniform float uWetness;\nuniform float uNightMix;\nuniform float uLowQuality;\nuniform float uRainLevel;\nuniform float uPaintMode;\nuniform float uNoSnow;\nuniform float uUseWorldShelters;\n' + paintFunctions)
       .replace('#include <lights_toon_pars_fragment>', _RE_DIRECT_LOCAL_SMOOTH_PARS)
       .replace('#include <lights_fragment_begin>', _SMOOTH_LOCAL_LIGHTS_BEGIN)
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + unifiedTreatment + unifiedSnow)
@@ -524,6 +535,8 @@ function mesh(geometry, material, parent = world, cast = true, receive = true) {
 function outline(object, material = lineInk, threshold = 27) {
   const edges = new T.LineSegments(new T.EdgesGeometry(object.geometry, threshold), material);
   edges.raycast = () => {};
+  edges.castShadow = false;
+  edges.userData.__hkOutlineLine = true;
   object.add(edges);
   return edges;
 }

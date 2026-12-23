@@ -11,7 +11,7 @@
   let _sharedLeafMat = null;
   function getLeafMat() {
     if (_sharedLeafMat) return _sharedLeafMat;
-    const mat = HKP.makeToonMat({ vertexColors: true, gradientMap: toonRamp, side: T.DoubleSide });
+    const mat = HKP.makeToonMat({ vertexColors: true, gradientMap: toonRamp, side: T.DoubleSide, unique: true });
     if (typeof toon === 'function') {
       const sample = toon(0xffffff);
       if (sample && sample.onBeforeCompile) {
@@ -656,6 +656,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
       gradientMap: toonRamp,
       side: T.DoubleSide,
       alphaTest: 0.32,
+      unique: true,
     });
     _injectVineWindShader(mat, true, true, true);
     _vineLeafMat = mat;
@@ -697,7 +698,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
 
   function _getVineFlowerMat() {
     if (_vineFlowerMat) return _vineFlowerMat;
-    const mat = HKP.makeToonMat({ vertexColors: true, gradientMap: toonRamp, side: T.DoubleSide });
+    const mat = HKP.makeToonMat({ vertexColors: true, gradientMap: toonRamp, side: T.DoubleSide, unique: true });
     _injectVineWindShader(mat, true, true, false);
     _vineFlowerMat = mat;
     return mat;
@@ -2203,6 +2204,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
       gradientMap: toonRamp,
       side: T.DoubleSide,
       alphaTest: 0.32,
+      unique: true,
     });
     _injectVineWindShader(mat, true, true, true, false);
     _gfLeafMat = mat;
@@ -2230,6 +2232,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
       gradientMap: toonRamp,
       side: T.DoubleSide,
       alphaTest: 0.30,
+      unique: true,
     });
     _injectVineWindShader(mat, true, false, false, false);
     _gfBendLeafMat = mat;
@@ -2255,6 +2258,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
       vertexColors: true,
       gradientMap: toonRamp,
       side: T.DoubleSide,
+      unique: true,
     });
     _injectVineWindShader(mat, true, false, false, false);
     _gfGrassMat = mat;
@@ -2275,6 +2279,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
       vertexColors: true,
       gradientMap: toonRamp,
       side: T.DoubleSide,
+      unique: true,
     });
     _injectVineWindShader(mat, true, true, true, true);
     _gfPappusMat = mat;
@@ -3181,6 +3186,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
       vertexColors: true,
       gradientMap: toonRamp,
       side: T.DoubleSide,
+      unique: true,
     });
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uWindTime = wx.uWindTime;
@@ -3276,6 +3282,7 @@ vAllowSnow = aSway.z;
       vertexColors: true,
       gradientMap: toonRamp,
       side: T.FrontSide,
+      unique: true,
     });
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uWindTime = wx.uWindTime;
@@ -4595,34 +4602,34 @@ float hkCanopyNoise(vec3 p) {
   function _getHeroCoreMat(species) {
     if (species === 'ginkgo') {
       if (!_ginkgoCoreMat) {
-        _ginkgoCoreMat = HKP.makeToonMat({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp });
+        _ginkgoCoreMat = HKP.makeToonMat({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp, unique: true });
         _injectMainSceneCanopyPaint(_ginkgoCoreMat, 'canopy', [0.40, 0.34, 0.08], false, false);
       }
       return _ginkgoCoreMat;
     }
     if (species === 'sakura') {
       if (!_sakuraCoreMat) {
-        _sakuraCoreMat = HKP.makeToonMat({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp });
+        _sakuraCoreMat = HKP.makeToonMat({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp, unique: true });
         _injectMainSceneCanopyPaint(_sakuraCoreMat, 'canopy', [0.46, 0.24, 0.30], false, false);
       }
       return _sakuraCoreMat;
     }
     if (species === 'maple') {
       if (!_mapleCoreMat) {
-        _mapleCoreMat = HKP.makeToonMat({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp });
+        _mapleCoreMat = HKP.makeToonMat({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp, unique: true });
         _injectMainSceneCanopyPaint(_mapleCoreMat, 'canopy', [0.48, 0.16, 0.06], false, false);
       }
       return _mapleCoreMat;
     }
     if (species === 'bush') {
       if (!_bushCoreMat) {
-        _bushCoreMat = HKP.makeToonMat({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp });
+        _bushCoreMat = HKP.makeToonMat({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp, unique: true });
         _injectMainSceneCanopyPaint(_bushCoreMat, 'canopy', [0.30, 0.44, 0.14], false, false);
       }
       return _bushCoreMat;
     }
     if (!_pineCoreMat) {
-      _pineCoreMat = HKP.makeToonMat({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp });
+      _pineCoreMat = HKP.makeToonMat({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp, unique: true });
       _injectMainSceneCanopyPaint(_pineCoreMat, 'canopy', [0.28, 0.42, 0.14], false, false);
     }
     return _pineCoreMat;
@@ -4630,7 +4637,7 @@ float hkCanopyNoise(vec3 p) {
 
   function _getHero3DLeafMats(species) {
     const makePair = (rimRGB) => {
-      const m = HKP.makeToonMat({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp, side: T.DoubleSide });
+      const m = HKP.makeToonMat({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp, side: T.DoubleSide, unique: true });
       _injectMainSceneCanopyPaint(m, 'leaf', rimRGB, true, true);
       const dm = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking, side: T.DoubleSide });
       _injectVineWindShader(dm, false, true, true, false);
@@ -5196,17 +5203,22 @@ float hkCanopyNoise(vec3 p) {
     const canopyG = group(root, 0, 0, 0);
     const detailG = group(root, 0, 0, 0);
 
+    const _barkMatCache = _getHeroCoreMat._barkCache || (_getHeroCoreMat._barkCache = new Map());
     const makeBarkMat = (species, tintHex, darkShift = 0) => {
       const tex = getHeroBarkTex(species);
       const c = new T.Color(tintHex);
       if (darkShift !== 0) c.offsetHSL(0, -weathering * 0.06, darkShift);
+      const bKey = `${species}|${c.getHex()}`;
+      if (_barkMatCache.has(bKey)) return _barkMatCache.get(bKey);
       const mat = HKP.makeToonMat({
         color: c,
         map: tex,
         gradientMap: toonRamp,
+        unique: true,
       });
       // 铁律：树干/主枝/细梢必须与树冠/树叶共享同一套 GPU 风场着色器（aSway 权重一一锁死，绝不允许叶动枝不动！）
       _injectVineWindShader(mat, true, false, false, false);
+      _barkMatCache.set(bKey, mat);
       return mat;
     };
 
@@ -6598,7 +6610,7 @@ float hkCanopyNoise(vec3 p) {
       const _rbCache = _getVineStemWindMat._rbCache || (_getVineStemWindMat._rbCache = new Map());
       const _getRbWindMat = (key, spec) => {
         if (_rbCache.has(key)) return _rbCache.get(key);
-        const m = HKP.makeToonMat(spec);
+        const m = HKP.makeToonMat(Object.assign({}, spec, { unique: true }));
         _injectVineWindShader(m, true, false, false, false);
         _rbCache.set(key, m);
         return m;
@@ -6829,7 +6841,7 @@ float hkCanopyNoise(vec3 p) {
       const _rbCache2 = _getVineStemWindMat._rbCache || (_getVineStemWindMat._rbCache = new Map());
       let stalkMat = _rbCache2.get('susuki_stalk_' + stalkHex);
       if (!stalkMat) {
-        stalkMat = HKP.makeToonMat({ color: stalkHex, gradientMap: toonRamp });
+        stalkMat = HKP.makeToonMat({ color: stalkHex, gradientMap: toonRamp, unique: true });
         _injectVineWindShader(stalkMat, true, false, false, false);
         _rbCache2.set('susuki_stalk_' + stalkHex, stalkMat);
       }
@@ -6947,7 +6959,7 @@ float hkCanopyNoise(vec3 p) {
       const _rbCache3 = _getVineStemWindMat._rbCache || (_getVineStemWindMat._rbCache = new Map());
       let caneMat = _rbCache3.get('rose_cane_' + caneHex);
       if (!caneMat) {
-        caneMat = HKP.makeToonMat({ color: caneHex, gradientMap: toonRamp });
+        caneMat = HKP.makeToonMat({ color: caneHex, gradientMap: toonRamp, unique: true });
         _injectVineWindShader(caneMat, true, false, false, false);
         _rbCache3.set('rose_cane_' + caneHex, caneMat);
       }

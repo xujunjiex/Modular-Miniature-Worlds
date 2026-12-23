@@ -39,9 +39,9 @@
 
   P.bio_mushroom = freezeProf({
     color: 0x3ef5dc,
-    distance: 1.80,
-    decay: 2.0,
-    maxIntensity: 0.46,
+    distance: 4.80,
+    decay: 1.65,
+    maxIntensity: 2.60,
     priority: 2,
     mode: 'breathe',
     freq: 1.05,
