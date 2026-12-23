@@ -5506,10 +5506,685 @@
     return HKP.finalizeProp(root, { body: bodyG, awning: awningG, magazines: magG, foliage: floraG }, 'street_municipal/newsKiosk', seed, weathering);
   }
 
+  // 11) 公路高杆悬臂路灯（原版 standard + 废弃变体 abandoned，支持点击切换 弱光偶闪/常亮/熄灭 + 真实受控聚光灯）
+  function buildHighwayLamp(parent, opts = {}) {
+    const seed = opts.seed != null ? opts.seed : 911;
+    const variant = opts.variant === 'abandoned' ? 'abandoned' : 'standard';
+    const isAbandoned = variant === 'abandoned';
+    const defaultW = isAbandoned ? 0.84 : 0.14;
+    const weathering = HKP.quantizeWeathering(opts.weathering != null ? opts.weathering : defaultW);
+    const rn = HKP.makeRng(seed + 73);
+
+    const poleMat = opts.poleMat || HKP.makeWeatheredMat(isAbandoned ? 0x626b69 : 0x8e989b, { seed, weathering, style: 'metal' });
+    const darkMetalMat = HKP.makeWeatheredMat(0x2d3236, { seed: seed + 5, weathering, style: 'metal', noSnow: true });
+    const rustMat = HKP.makeWeatheredMat(0x7c4128, { seed: seed + 13, weathering: Math.min(1, weathering + 0.18), style: 'metal' });
+    const baseConcreteMat = HKP.makeWeatheredMat(0x888b84, { seed: seed + 17, weathering, style: 'concrete' });
+    const hoodMat = HKP.makeWeatheredMat(isAbandoned ? 0x576160 : 0x9aa4a7, { seed: seed + 23, weathering, style: 'metal' });
+    const innerReflectMat = HKP.makeWeatheredMat(0xf0ece0, { seed: seed + 29, weathering: weathering * 0.35, style: 'paint', side: T.DoubleSide, noSnow: true });
+    const vineMat = HKP.makeWeatheredMat(0x476838, { seed: seed + 37, weathering: 0.45, style: 'foliage', noSnow: true });
+
+    const root = HKP.createPropRoot(parent, opts, opts.name || `公路高杆路灯_${variant}`, 'street_municipal/highwayLamp');
+    const baseG = group(root, 0, 0, 0, 'hl_base');
+    const poleG = group(root, 0, 0.31, 0, 'hl_pole');
+    const armG = group(poleG, 0, 0, 0, 'hl_arm');
+    const headG = group(armG, 0, 0, 0, 'hl_luminaire');
+    const detailG = group(poleG, 0, 0, 0, 'hl_detail');
+    const hlCols = [];
+
+    // 1) 八棱混凝土基座 + 镀锌法兰盘 + 4 块三角形加强肋 + 4 颗六角地脚螺栓（严丝合缝贴地 y=0）
+    const plinth = mesh(new T.CylinderGeometry(0.23, 0.265, 0.28, 8), baseConcreteMat, baseG, true, true);
+    plinth.position.y = 0.14;
+    const flange = mesh(new T.CylinderGeometry(0.175, 0.185, 0.036, 8), isAbandoned ? rustMat : poleMat, baseG, true, true);
+    flange.position.y = 0.298;
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * TAU + Math.PI * 0.25;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      // 锚栓螺杆 + 六角螺母
+      cylinder(baseG, isAbandoned ? rustMat : darkMetalMat, [ca * 0.142, 0.312, sa * 0.142], [ca * 0.142, 0.352, sa * 0.142], 0.011, 6);
+      const nut = mesh(new T.CylinderGeometry(0.018, 0.018, 0.014, 6), darkMetalMat, baseG, true, true);
+      nut.position.set(ca * 0.142, 0.326, sa * 0.142);
+      // 径向加强筋板（与法兰和杆根焊接过渡）
+      const rib = box(baseG, isAbandoned ? rustMat : poleMat, ca * 0.115, 0.365, sa * 0.115, 0.072, 0.115, 0.016, true);
+      rib.rotation.y = -a;
+    }
+    hlCols.push(HKP.colliderCylinder('hl_plinth', [0, 0, 0], [0, 0.32, 0], 0.265));
+
+    // 废弃版种子驱动结构级破损配置（4 套差异化拓扑 + 连续参数扰动，彻底消除相邻路灯克隆重复感！）
+    const dmgProfile = isAbandoned ? (Math.abs(seed * 7 + 3) % 4) : -1;
+    const poleLeanZ = opts.leanZ != null ? Number(opts.leanZ) : (isAbandoned ? (dmgProfile % 2 === 0 ? -1 : 1) * (0.028 + rn() * 0.044) : 0);
+    const poleLeanX = opts.leanX != null ? Number(opts.leanX) : (isAbandoned ? (rn() - 0.5) * 0.072 : 0);
+    const armDroop = isAbandoned ? (0.24 + rn() * 0.22) : 0.48;
+    const armTwistY = isAbandoned ? (rn() - 0.5) * 0.14 : 0;
+    const headTiltZ = isAbandoned ? (-0.06 - rn() * 0.20) : -0.06;
+    const headTiltX = isAbandoned ? (rn() - 0.5) * 0.24 : 0;
+    const hatchOpenY = isAbandoned ? (-0.24 - rn() * 0.88) : 0;
+    const hatchSagZ = isAbandoned ? (-0.03 - rn() * 0.22) : 0;
+    const vineMaxH = isAbandoned ? (1.15 + rn() * 2.25) : 0;
+    const vineDir = isAbandoned ? (dmgProfile % 2 === 0 ? 1 : -1) : 1;
+    const vineTurns = isAbandoned ? (1.8 + rn() * 2.4) : 0;
+
+    // 2) 锥形十棱钢制主杆（废弃版从法兰上方按 seed 差异化倾斜，底座仍 100% 水平贴地）
+    if (isAbandoned) {
+      poleG.rotation.z = poleLeanZ;
+      poleG.rotation.x = poleLeanX;
+    }
+    const lowerH = 2.25;
+    const upperH = 2.68;
+    const shaftBottom = mesh(new T.CylinderGeometry(0.078, 0.098, lowerH, 10), poleMat, poleG, true, true);
+    shaftBottom.position.y = lowerH * 0.5;
+    // 中段套接抱箍（废弃版按 seed 轻微错位/附着锈斑箍）
+    const midCollar = mesh(new T.CylinderGeometry(0.084, 0.086, 0.09, 10), isAbandoned ? rustMat : darkMetalMat, poleG, true, true);
+    midCollar.position.y = lowerH + (isAbandoned ? (rn() - 0.5) * 0.14 : 0);
+    const shaftTop = mesh(new T.CylinderGeometry(0.052, 0.076, upperH, 10), poleMat, poleG, true, true);
+    shaftTop.position.y = lowerH + upperH * 0.5;
+    const poleTopY = lowerH + upperH; // local 4.93 -> world ~5.24
+    // 杆顶防雨帽（profile 2 防雨帽歪斜松脱）
+    const topCap = mesh(new T.SphereGeometry(0.058, 10, 6, 0, TAU, 0, Math.PI * 0.55), isAbandoned ? rustMat : darkMetalMat, poleG, true, true);
+    topCap.position.y = poleTopY - 0.005;
+    if (dmgProfile === 2) { topCap.rotation.z = 0.26; topCap.position.x = 0.015; }
+    hlCols.push(HKP.colliderCapsule('hl_pole_shaft', [0, 0.05, 0], [0, poleTopY, 0], 0.092, { node: poleG }));
+
+    // 检修门框 + 门板（废弃版按 seed 差异化半开/歪斜悬挂 + 不同走向外露铜线）
+    const hatchY = 0.88;
+    box(detailG, darkMetalMat, 0, hatchY, 0.084, 0.092, 0.24, 0.024, true);
+    const hatchDoorPivot = group(detailG, -0.042, hatchY, 0.096, 'hl_hatch_door');
+    box(hatchDoorPivot, isAbandoned ? rustMat : poleMat, 0.042, 0, 0.008, 0.082, 0.22, 0.012, true);
+    cylinder(hatchDoorPivot, darkMetalMat, [0.068, 0.03, 0.012], [0.068, 0.03, 0.022], 0.009, 6);
+    if (isAbandoned) {
+      hatchDoorPivot.rotation.y = hatchOpenY;
+      hatchDoorPivot.rotation.z = hatchSagZ;
+      const wireRed = HKP.makeWeatheredMat(0x9a3028, { seed: seed + 41, weathering: 0.5, style: 'paint', noSnow: true });
+      const wireBlu = HKP.makeWeatheredMat(0x2c567a, { seed: seed + 43, weathering: 0.5, style: 'paint', noSnow: true });
+      const ws = dmgProfile % 2 === 0 ? 1 : -1;
+      curve(detailG, wireRed, [[0, hatchY - 0.03, 0.085], [0.03 * ws, hatchY - 0.06, 0.13 + rn() * 0.04], [0.05 * ws, hatchY - 0.11 - rn() * 0.06, 0.12]], 0.0045, 8, 5);
+      if (dmgProfile !== 0) {
+        curve(detailG, wireBlu, [[0.01 * ws, hatchY + 0.02, 0.085], [0.04 * ws, hatchY - 0.02, 0.14], [0.015 * ws, hatchY - 0.08 - rn() * 0.05, 0.15]], 0.0045, 8, 5);
+      }
+    }
+
+    // 程序化公路编号管理铭牌（128x224 Canvas2D 贴图 + 双抱箍绑带，废弃版轻微歪斜）
+    const plateNum = String(1 + (Math.abs(seed) % 18)).padStart(2, '0');
+    const plateTex = imageTexture(128, 224, (g, w, h) => {
+      g.fillStyle = isAbandoned ? '#cfc7b0' : '#ece7d5';
+      g.fillRect(0, 0, w, h);
+      g.strokeStyle = isAbandoned ? '#5a5042' : '#1f4e5f';
+      g.lineWidth = 8;
+      g.strokeRect(6, 6, w - 12, h - 12);
+      g.fillStyle = isAbandoned ? '#3c5256' : '#1f4e5f';
+      g.fillRect(6, 6, w - 12, 52);
+      g.fillStyle = '#f2ede0';
+      g.font = 'bold 20px sans-serif';
+      g.textAlign = 'center';
+      g.fillText('国道134', w / 2, 39);
+      g.fillStyle = '#24292a';
+      g.font = 'bold 42px monospace';
+      g.fillText('H' + plateNum, w / 2, 126);
+      g.fillStyle = '#4c5452';
+      g.font = 'bold 16px sans-serif';
+      g.fillText('光坂北道路灯', w / 2, 178);
+      if (isAbandoned) {
+        for (let i = 0; i < 16; i++) {
+          const sx = rn() * w, sl = 24 + rn() * 76;
+          const grd = g.createLinearGradient(sx, 0, sx, sl);
+          grd.addColorStop(0, 'rgba(122,64,34,0.42)');
+          grd.addColorStop(1, 'rgba(122,64,34,0)');
+          g.fillStyle = grd;
+          g.fillRect(sx, rn() * h * 0.55, 2 + rn() * 5, sl);
+        }
+      }
+    });
+    const plateMat = HKP.makeToonMat({ map: plateTex, gradientMap: toonRamp, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    const plateY = 1.92 + (isAbandoned ? (rn() - 0.5) * 0.16 : 0);
+    const plateG = group(detailG, 0, plateY, 0, 'hl_plate');
+    if (isAbandoned) plateG.rotation.z = (rn() - 0.5) * 0.16;
+    box(plateG, darkMetalMat, 0, 0, 0.088, 0.102, 0.178, 0.008, true);
+    const plateFace = mesh(new T.PlaneGeometry(0.094, 0.168), plateMat, plateG, false, true);
+    plateFace.position.set(0, 0, 0.094);
+    for (const sy of [-0.068, 0.068]) {
+      cylinder(plateG, isAbandoned ? rustMat : darkMetalMat, [0, sy - 0.008, 0], [0, sy + 0.008, 0], 0.086, 10);
+    }
+
+    // 废弃版专属：seed 差异化攀爬藤蔓（爬升高度、缠绕方向、叶片疏密各不相同）
+    if (isAbandoned && vineMaxH > 0.4) {
+      const vineSegs = Math.max(8, Math.round(vineMaxH * 5.5));
+      const vineStartAng = rn() * TAU;
+      const vinePts = [];
+      for (let i = 0; i <= vineSegs; i++) {
+        const t = i / vineSegs;
+        const ang = vineStartAng + vineDir * t * Math.PI * vineTurns;
+        const rad = 0.104 - t * 0.022;
+        vinePts.push([Math.cos(ang) * rad, 0.04 + t * vineMaxH, Math.sin(ang) * rad]);
+      }
+      curve(detailG, vineMat, vinePts, 0.009 + rn() * 0.004, 24, 6);
+      const leafStep = dmgProfile === 3 ? 2 : 1;
+      for (let i = 2; i <= vineSegs - 1; i += leafStep) {
+        const vp = vinePts[i];
+        const lsc = 0.8 + rn() * 0.45;
+        const lf = ellipsoid(detailG, vineMat, vp[0] * 1.18, vp[1], vp[2] * 1.18, 0.046 * lsc, 0.021 * lsc, 0.035 * lsc, smoothStone);
+        lf.rotation.set((rn() - 0.5) * 0.7, rn() * TAU, (rn() - 0.5) * 0.7);
+      }
+    }
+
+    // 3) 弧形悬臂挑臂 + 双抱箍 + 精准斜撑（CatmullRom 顺滑曲线，废弃版按 seed 差异化下垂与偏转）
+    armG.rotation.y = armTwistY;
+    const armAttachY = poleTopY - 0.22;
+    const armEndY = armAttachY + armDroop;
+    const armPeakY = armAttachY + (isAbandoned ? (armDroop + 0.12 + rn() * 0.08) : 0.58);
+    const armPts = [
+      V(0, armAttachY, 0),
+      V(0.36, armAttachY + (isAbandoned ? 0.28 + rn() * 0.09 : 0.34), 0),
+      V(0.96, armPeakY, 0),
+      V(1.56, armEndY, 0),
+    ];
+    const armCrv = new T.CatmullRomCurve3(armPts);
+    curve(armG, poleMat, armPts.map((p) => [p.x, p.y, p.z]), 0.032, 20, 10);
+    // 杆顶双抱箍 + 加强斜撑（精确采样曲线 t=0.44 零缝隙焊接）
+    cylinder(armG, isAbandoned ? rustMat : darkMetalMat, [0, armAttachY - 0.05, 0], [0, armAttachY + 0.05, 0], 0.064, 10);
+    cylinder(armG, isAbandoned ? rustMat : darkMetalMat, [0, armAttachY - 0.52, 0], [0, armAttachY - 0.42, 0], 0.068, 10);
+    const strutEnd = armCrv.getPoint(0.44);
+    cylinder(armG, poleMat, [0, armAttachY - 0.47, 0], [strutEnd.x, strutEnd.y, strutEnd.z], 0.016, 8);
+    // 挑臂末端夹紧套管
+    const tipPos = armCrv.getPoint(1.0);
+    const tipTan = armCrv.getTangent(1.0).normalize();
+    const slA = tipPos.clone().addScaledVector(tipTan, -0.06);
+    const slB = tipPos.clone().addScaledVector(tipTan, 0.06);
+    cylinder(armG, isAbandoned ? rustMat : darkMetalMat, [slA.x, slA.y, slA.z], [slB.x, slB.y, slB.z], 0.038, 10);
+    _pushCurveCapsules(hlCols, 'hl_arm', armCrv, 0, 1, 0.038, 'solid', 4, armG);
+    hlCols.push(HKP.colliderCapsule('hl_strut', [0, armAttachY - 0.47, 0], [strutEnd.x, strutEnd.y, strutEnd.z], 0.020, { node: armG }));
+
+    // 废弃版 4 套完全不同拓扑的断缆/脱管细节（彻底消除每根灯悬垂同一根线的克隆感！）
+    let wireTopology = 'none';
+    if (isAbandoned) {
+      if (dmgProfile === 0) {
+        // 形态 0：靠近杆臂根部(t=0.34)的短卷断线
+        wireTopology = 'root_short_curl';
+        const p0 = armCrv.getPoint(0.34);
+        curve(armG, darkMetalMat, [
+          [p0.x, p0.y - 0.02, 0.02],
+          [p0.x - 0.08, p0.y - 0.24, 0.08],
+          [p0.x + 0.06, p0.y - 0.48, 0.03],
+          [p0.x - 0.03, p0.y - 0.64, -0.05],
+        ], 0.0065, 14, 5);
+      } else if (dmgProfile === 1) {
+        // 形态 1：靠近灯头颈部(t=0.78)的长垂折断缆
+        wireTopology = 'neck_long_fray';
+        const p1 = armCrv.getPoint(0.78);
+        curve(armG, darkMetalMat, [
+          [p1.x, p1.y - 0.02, -0.02],
+          [p1.x + 0.16, p1.y - 0.44, -0.09],
+          [p1.x + 0.04, p1.y - 0.92, -0.03],
+          [p1.x + 0.14, p1.y - 1.32, 0.04],
+        ], 0.0068, 16, 5);
+      } else if (dmgProfile === 2) {
+        // 形态 2：挑臂中段(t=0.54)双股不对称分叉断线
+        wireTopology = 'mid_twin_split';
+        const p2 = armCrv.getPoint(0.54);
+        curve(armG, darkMetalMat, [
+          [p2.x, p2.y - 0.02, 0.02],
+          [p2.x - 0.10, p2.y - 0.32, 0.07],
+          [p2.x - 0.04, p2.y - 0.74, 0.02],
+        ], 0.006, 12, 5);
+        curve(armG, rustMat, [
+          [p2.x + 0.03, p2.y - 0.02, -0.02],
+          [p2.x + 0.14, p2.y - 0.24, -0.08],
+          [p2.x + 0.10, p2.y - 0.46, -0.04],
+        ], 0.0052, 10, 5);
+      } else {
+        // 形态 3：挑臂无垂线，改为中段抱箍上方外脱弯折护线管 + 锈蚀断卡箍
+        wireTopology = 'mid_pole_conduit';
+        curve(detailG, darkMetalMat, [
+          [0.07, lowerH + 0.35, 0.02],
+          [0.16, lowerH + 0.12, 0.09],
+          [0.12, lowerH - 0.18, 0.06],
+          [0.08, lowerH - 0.46, 0.01],
+        ], 0.012, 14, 6);
+        box(detailG, rustMat, 0.085, lowerH + 0.34, 0.02, 0.036, 0.024, 0.036, true).rotation.z = 0.35;
+      }
+    }
+
+    // 4) 压铸流线型公路钠灯灯头（蛇头壳体 + 5 道散热鳍片 + 光控传感帽 + 内反光碗 + 棱镜配光玻璃罩）
+    headG.position.set(tipPos.x + 0.22, tipPos.y - 0.02, 0);
+    headG.rotation.z = headTiltZ;
+    headG.rotation.x = headTiltX;
+
+    // 后颈锁紧喉管（衔接挑臂末端）
+    cylinder(headG, darkMetalMat, [-0.30, 0.01, 0], [-0.14, 0.01, 0], 0.042, 10);
+    // 流线型上盖压铸壳
+    const upperShell = mesh(new T.SphereGeometry(0.32, 16, 10, 0, TAU, 0, Math.PI * 0.52), hoodMat, headG, true, true);
+    upperShell.scale.set(1.18, 0.34, 0.52);
+    upperShell.position.set(0.05, 0.008, 0);
+    // 5 条压铸散热鳍片（废弃版按 profile 偶发缺损/偏斜）
+    for (let fi = -2; fi <= 2; fi++) {
+      if (isAbandoned && dmgProfile === 1 && fi === 2) continue;
+      const fz = fi * 0.030;
+      const fLen = 0.34 - Math.abs(fi) * 0.045;
+      const fin = box(headG, isAbandoned ? rustMat : darkMetalMat, -0.03, 0.088 - Math.abs(fi) * 0.008, fz, fLen, 0.022, 0.008, true);
+      if (isAbandoned && dmgProfile === 2 && fi === -1) fin.rotation.z = 0.14;
+    }
+    // 顶部黄昏光控感应器小圆帽
+    cylinder(headG, darkMetalMat, [-0.15, 0.072, 0], [-0.15, 0.118, 0], 0.026, 10);
+    // 下缘金属密封压框 + 搭扣（profile 0/3 一侧搭扣松脱微垂）
+    const bezel = torus(headG, darkMetalMat, 0.06, 0.004, 0, 0.24, 0.015, 18);
+    bezel.rotation.x = Math.PI * 0.5;
+    bezel.scale.set(1.42, 0.64, 1.0);
+    for (const lz of [-0.155, 0.155]) {
+      const latch = box(headG, isAbandoned ? rustMat : darkMetalMat, 0.06, -0.004, lz, 0.042, 0.020, 0.014, true);
+      if (isAbandoned && (dmgProfile === 0 || dmgProfile === 3) && lz > 0) {
+        latch.position.y = -0.028;
+        latch.rotation.x = 0.65;
+      }
+    }
+    // 内反光碗（不合批以支持实时发光联动）
+    const innerBowlMat = HKP.cloneToonMaterial(innerReflectMat);
+    const innerBowl = mesh(new T.SphereGeometry(0.28, 14, 8, 0, TAU, 0, Math.PI * 0.5), innerBowlMat, headG, false, true);
+    innerBowl.scale.set(1.14, 0.24, 0.46);
+    innerBowl.position.set(0.06, 0.005, 0);
+    innerBowl.userData.noBatch = true;
+    innerBowl.userData.noMerge = true;
+
+    // 棱镜配光玻璃罩（暖橙高压钠灯质感）
+    const diffuserMat = new T.MeshStandardMaterial({
+      color: isAbandoned ? 0xdac8a4 : 0xf2e8cf,
+      emissive: new T.Color(isAbandoned ? 0xff9a2e : 0xffb246),
+      emissiveIntensity: 0,
+      roughness: isAbandoned ? 0.48 : 0.24,
+      metalness: 0.05,
+      transparent: true,
+      opacity: 0.92,
+      toneMapped: false,
+    });
+    const diffuser = mesh(new T.SphereGeometry(0.26, 14, 8, 0, TAU, Math.PI * 0.5, Math.PI * 0.5), diffuserMat, headG, false, true);
+    diffuser.scale.set(1.22, 0.30, 0.50);
+    diffuser.position.set(0.07, 0.004, 0);
+    diffuser.userData.noBatch = true;
+    diffuser.userData.noMerge = true;
+
+    // 内部高压钠灯管芯
+    const bulbMat = new T.MeshBasicMaterial({ color: 0xffc864, toneMapped: false });
+    const arcTube = cylinder(headG, bulbMat, [-0.04, -0.018, 0], [0.16, -0.018, 0], 0.018, 8);
+    arcTube.userData.noBatch = true;
+    arcTube.userData.noMerge = true;
+
+    // 空气柔光晕精灵（复古暖橙高压钠灯灯晕，不计入碰撞体）
+    let haloMat = null;
+    if (typeof document !== 'undefined') {
+      if (!window.__hkHighwayLampHaloTex) {
+        const hc = document.createElement('canvas'); hc.width = 128; hc.height = 128;
+        const hctx = hc.getContext('2d');
+        const hg = hctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+        hg.addColorStop(0.0, 'rgba(255, 224, 152, 0.95)');
+        hg.addColorStop(0.32, 'rgba(255, 170, 68, 0.46)');
+        hg.addColorStop(0.72, 'rgba(255, 136, 38, 0.12)');
+        hg.addColorStop(1.0, 'rgba(255, 128, 32, 0.0)');
+        hctx.fillStyle = hg; hctx.fillRect(0, 0, 128, 128);
+        const ht = new T.CanvasTexture(hc); ht.colorSpace = T.SRGBColorSpace;
+        window.__hkHighwayLampHaloTex = ht;
+      }
+      haloMat = new T.SpriteMaterial({
+        map: window.__hkHighwayLampHaloTex,
+        color: isAbandoned ? 0xffa63e : 0xffbc58,
+        transparent: true,
+        opacity: 0,
+        blending: T.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+      });
+      const haloSp = new T.Sprite(haloMat);
+      haloSp.position.set(0.08, -0.10, 0);
+      haloSp.scale.set(2.15, 1.55, 1);
+      haloSp.renderOrder = 7;
+      haloSp.userData.noCollider = true;
+      haloSp.userData.ignoreBounds = true;
+      haloSp.userData.noBatch = true;
+      haloSp.userData.noMerge = true;
+      headG.add(haloSp);
+    }
+
+    // 真实受控向下公路暖橙钠灯聚光灯（标记 noShadowPool=true 路由至无阴影开阔户外池，彻底消除路面矩形硬切阴影！）
+    const hlSpot = opts.noLocalLight ? null : HKProps.createManagedSpotLight(
+      isAbandoned ? 0xff9d36 : 0xffb24c,
+      0,
+      opts.lightDistance != null ? Number(opts.lightDistance) : 22.0,
+      Math.PI * 0.44,
+      0.92,
+      1.50
+    );
+    if (hlSpot) {
+      hlSpot.castShadow = false;
+      hlSpot.position.set(0.08, -0.18, 0);
+      hlSpot.userData.noShadowPool = true;
+      hlSpot.userData.lightPriority = opts.lightPriority != null ? Number(opts.lightPriority) : 9;
+      const hlTarget = new T.Object3D();
+      hlTarget.position.set(0.18, -5.8, 0);
+      headG.add(hlTarget);
+      hlSpot.target = hlTarget;
+      headG.add(hlSpot);
+    }
+
+    const hlSpark = isAbandoned ? HKP.createSparkFx(headG, -0.12, -0.02, 0) : null;
+
+    // 电子交互：废弃版默认「暖光偶闪」(flicker)，点击在 暖光偶闪 -> 强常亮 -> 熄灭 间循环
+    const initMode = opts.initialMode || (isAbandoned ? 'flicker' : 'auto');
+    let hlPh = (seed * 1.13) % TAU;
+    let hlCur = 0;
+    let nextDip = 1.8 + rn() * 2.4;
+    let dipRem = 0;
+    let dipKind = 0;
+
+    HKP.attachElectronicFX(root, {
+      id: 'highwayLampPower',
+      label: isAbandoned ? '废弃公路钠灯（暖光偶闪/常亮/熄灭）' : '公路高杆路灯开关',
+      onTrigger(api) {
+        if (isAbandoned) {
+          if (api.state === 'idle' || api.state === 'flicker') {
+            api.state = 'on';
+            api.statusText = '废弃公路钠灯强启常亮（暖橙高压钠光照亮公路）';
+            api.audioHint = 'streetlamp_hum_on';
+          } else if (api.state === 'on') {
+            api.state = 'off';
+            api.statusText = '关闭废弃公路钠灯';
+            api.audioHint = 'lamp_switch_off';
+          } else {
+            api.state = 'flicker';
+            dipRem = 0;
+            nextDip = 0.65;
+            api.statusText = '恢复废弃公路钠灯默认态：暖光偶闪（偶发电压不稳眨眼）';
+            api.audioHint = 'streetlamp_flicker';
+          }
+        } else {
+          if (api.state === 'off') {
+            api.state = 'on';
+            api.statusText = '公路高杆路灯已点亮';
+            api.audioHint = 'streetlamp_hum_on';
+          } else {
+            api.state = 'off';
+            api.statusText = '公路高杆路灯已关闭';
+            api.audioHint = 'lamp_switch_off';
+          }
+        }
+      },
+      onReset(api) {
+        if (api) api.state = 'idle';
+        hlCur = 0;
+        diffuserMat.emissiveIntensity = 0;
+        innerBowlMat.emissiveIntensity = 0;
+        if (haloMat) haloMat.opacity = 0;
+        if (hlSpot) hlSpot.intensity = 0;
+      },
+      onUpdate(dt, api) {
+        const stepDt = Math.min(0.05, Math.max(0.001, dt || 0.016));
+        hlPh += stepDt;
+        if (hlSpark) hlSpark.update(stepDt);
+
+        const wx = (typeof window !== 'undefined') ? window.HKWeatherUniforms : null;
+        const uNight = (wx && wx.uNightMix) ? (Number(wx.uNightMix.value) || 0) : 0;
+        const isStudio = (typeof window !== 'undefined') && !!(window.__HK_STUDIO_MODE || window.__hkStudio);
+        const nightGain = isStudio ? 0.94 : Math.max(0, Math.min(1, (uNight - 0.12) / 0.45));
+
+        const mode = api.state === 'idle' ? initMode : api.state;
+        let target = 0;
+        if (mode === 'off') {
+          target = 0;
+        } else if (mode === 'on') {
+          target = (isAbandoned ? 1.04 : 1.10) * (0.97 + 0.03 * Math.sin(hlPh * 2.1));
+        } else if (mode === 'flicker') {
+          // 暖光偶闪：夜晚维持饱满暖橙主照明（约 0.80），每隔 2.6~5.2 秒偶发短促电压跌落眨眼
+          if (nightGain > 0.02) {
+            nextDip -= stepDt;
+            if (nextDip <= 0) {
+              dipRem = 0.22 + (Math.sin(hlPh * 5.3) * 0.5 + 0.5) * 0.26;
+              dipKind = (Math.sin(hlPh * 11.7) > 0.25) ? 1 : 0;
+              nextDip = 2.6 + (Math.sin(hlPh * 2.9 + seed) * 0.5 + 0.5) * 2.6;
+              if (hlSpark && dipKind === 1 && nightGain > 0.35) hlSpark.burst(0.55);
+            }
+            if (dipRem > 0) {
+              dipRem -= stepDt;
+              const blink = dipKind === 1
+                ? ((dipRem > 0.28 || (dipRem > 0.10 && dipRem < 0.18)) ? 0.18 : 0.82)
+                : ((dipRem > 0.09 && dipRem < 0.19) ? 0.24 : 0.76);
+              target = nightGain * blink;
+            } else {
+              target = nightGain * (0.80 + Math.sin(hlPh * 3.6) * 0.035);
+            }
+          }
+        } else {
+          // standard auto
+          target = nightGain * (1.02 + Math.sin(hlPh * 2.2) * 0.02);
+        }
+
+        hlCur += (target - hlCur) * Math.min(1, stepDt * 18);
+        diffuserMat.emissiveIntensity = hlCur * 2.85;
+        innerBowlMat.emissive.setHex(0xffa43c);
+        innerBowlMat.emissiveIntensity = hlCur * 0.88;
+        bulbMat.color.setHex(hlCur > 0.08 ? 0xffd982 : 0x5c574d);
+        if (haloMat) haloMat.opacity = Math.min(0.86, hlCur * 0.72);
+        if (hlSpot) hlSpot.intensity = hlCur * (isAbandoned ? 28.0 : 34.0);
+      },
+    });
+
+    root.userData.damageSignature = {
+      variant,
+      dmgProfile,
+      wireTopology,
+      poleLeanZ: Number(poleLeanZ.toFixed(4)),
+      poleLeanX: Number(poleLeanX.toFixed(4)),
+      armDroop: Number(armDroop.toFixed(3)),
+      armTwistY: Number(armTwistY.toFixed(4)),
+      headTiltZ: Number(headTiltZ.toFixed(4)),
+      headTiltX: Number(headTiltX.toFixed(4)),
+      hatchOpenY: Number(hatchOpenY.toFixed(3)),
+      vineMaxH: Number(vineMaxH.toFixed(3)),
+      vineDir,
+    };
+    root.userData.lightingSpec = {
+      spotMaxIntensity: isAbandoned ? 28.0 : 34.0,
+      spotDistance: hlSpot ? hlSpot.distance : 0,
+      noShadowPool: !!(hlSpot && hlSpot.userData.noShadowPool),
+    };
+    hlCols.push({ id: 'hl_luminaire', kind: 'solid', shape: 'obb', box: [-0.30, 0.42, -0.10, 0.14, -0.18, 0.18], node: headG });
+    root.userData.colliders = hlCols;
+    HKP.snapToGround(root, 0);
+    return HKP.finalizeProp(root, { base: baseG, pole: poleG, arm: armG, luminaire: headG, detail: detailG }, 'street_municipal/highwayLamp', seed, weathering);
+  }
+
+  // 12) 铁桥 / 桥墩慢闪暗红警示航标灯（railTruss 桁架抱箍款 / pierWarning 桥墩L型支架款）
+  function buildBridgeBeacon(parent, opts = {}) {
+    const seed = opts.seed != null ? opts.seed : 922;
+    const variant = opts.variant === 'pierWarning' ? 'pierWarning' : 'railTruss';
+    const weathering = HKP.quantizeWeathering(opts.weathering != null ? opts.weathering : 0.76);
+
+    const ironMat = HKP.makeWeatheredMat(0x464f4d, { seed, weathering, style: 'metal', noSnow: true });
+    const rustMat = HKP.makeWeatheredMat(0x7c4128, { seed: seed + 11, weathering: Math.min(1, weathering + 0.16), style: 'metal', noSnow: true });
+    const darkMat = HKP.makeWeatheredMat(0x26292c, { seed: seed + 17, weathering, style: 'metal', noSnow: true });
+
+    const root = HKP.createPropRoot(parent, opts, opts.name || `铁桥警示红灯_${variant}`, 'street_municipal/bridgeBeacon');
+    const mountG = group(root, 0, 0, 0, 'bb_mount');
+    const cageG = group(root, 0, 0, 0, 'bb_cage');
+    const lensG = group(root, 0, 0, 0, 'bb_lens');
+
+    // 1) 安装支架与接线盒
+    let lampBaseY = 0.24;
+    if (variant === 'pierWarning') {
+      box(mountG, rustMat, 0, 0.08, -0.14, 0.16, 0.20, 0.024, true);
+      for (const bx of [-0.055, 0.055]) for (const by of [0.02, 0.14]) {
+        cylinder(mountG, darkMat, [bx, by, -0.16], [bx, by, -0.12], 0.008, 6);
+      }
+      box(mountG, ironMat, 0, 0.10, -0.04, 0.042, 0.042, 0.22, true);
+      cylinder(mountG, ironMat, [0, 0.02, -0.12], [0, 0.10, 0.04], 0.014, 6);
+      lampBaseY = 0.14;
+    } else {
+      // 桁架顶梁夹持底座 + 双 U 型抱箍 + 防水接线盒
+      box(mountG, rustMat, 0, 0.018, 0, 0.18, 0.036, 0.18, true);
+      for (const bx of [-0.068, 0.068]) for (const bz of [-0.068, 0.068]) {
+        cylinder(mountG, darkMat, [bx, -0.015, bz], [bx, 0.048, bz], 0.009, 6);
+      }
+      cylinder(mountG, ironMat, [0, 0.036, 0], [0, 0.22, 0], 0.032, 10);
+      box(mountG, rustMat, 0.062, 0.12, 0, 0.072, 0.095, 0.068, true);
+      lampBaseY = 0.22;
+    }
+    // 铸铁螺纹灯座
+    cylinder(mountG, darkMat, [0, lampBaseY, 0], [0, lampBaseY + 0.065, 0], 0.068, 12);
+    cylinder(mountG, rustMat, [0, lampBaseY + 0.065, 0], [0, lampBaseY + 0.088, 0], 0.078, 12);
+
+    // 2) 菲涅尔棱纹红玻璃罩（LatheGeometry 光学棱环）
+    const domePts = [
+      new T.Vector2(0.062, 0.00),
+      new T.Vector2(0.068, 0.03),
+      new T.Vector2(0.062, 0.06),
+      new T.Vector2(0.068, 0.09),
+      new T.Vector2(0.062, 0.12),
+      new T.Vector2(0.066, 0.15),
+      new T.Vector2(0.056, 0.19),
+      new T.Vector2(0.034, 0.215),
+      new T.Vector2(0.002, 0.225),
+    ];
+    const domeGeo = new T.LatheGeometry(domePts, 16);
+    const domeMat = new T.MeshStandardMaterial({
+      color: 0x8e1814,
+      emissive: new T.Color(0xff261b),
+      emissiveIntensity: 0,
+      roughness: 0.22,
+      metalness: 0.05,
+      transparent: true,
+      opacity: 0.88,
+      toneMapped: false,
+    });
+    const domeMesh = new T.Mesh(domeGeo, domeMat);
+    domeMesh.position.y = lampBaseY + 0.086;
+    domeMesh.userData.noBatch = true;
+    domeMesh.userData.noMerge = true;
+    lensG.add(domeMesh);
+
+    const coreMat = new T.MeshBasicMaterial({ color: 0xff4c38, toneMapped: false });
+    const coreBulb = mesh(new T.SphereGeometry(0.030, 10, 8), coreMat, lensG, false, false);
+    coreBulb.position.y = lampBaseY + 0.17;
+    coreBulb.userData.noBatch = true;
+    coreBulb.userData.noMerge = true;
+
+    // 3) 铸铁防护网笼 + 顶部防雨帽
+    const cageY0 = lampBaseY + 0.086;
+    const cageTopY = cageY0 + 0.24;
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * TAU + Math.PI * 0.25;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      curve(cageG, ironMat, [
+        [ca * 0.078, cageY0, sa * 0.078],
+        [ca * 0.084, cageY0 + 0.13, sa * 0.084],
+        [ca * 0.048, cageTopY, sa * 0.048],
+      ], 0.007, 10, 5);
+    }
+    const ringMid = torus(cageG, rustMat, 0, cageY0 + 0.125, 0, 0.083, 0.0065, 16);
+    ringMid.rotation.x = Math.PI * 0.5;
+    const rainHat = mesh(new T.ConeGeometry(0.072, 0.032, 12), rustMat, cageG, true, true);
+    rainHat.position.y = cageTopY + 0.014;
+
+    // 4) 红光眩光精灵 + 轻量受控点光
+    let flareMat = null;
+    if (typeof document !== 'undefined') {
+      if (!window.__hkBeaconRedHaloTex) {
+        const hc = document.createElement('canvas'); hc.width = 96; hc.height = 96;
+        const hctx = hc.getContext('2d');
+        const hg = hctx.createRadialGradient(48, 48, 2, 48, 48, 46);
+        hg.addColorStop(0.0, 'rgba(255, 160, 140, 0.98)');
+        hg.addColorStop(0.28, 'rgba(255, 48, 32, 0.55)');
+        hg.addColorStop(0.68, 'rgba(220, 24, 16, 0.14)');
+        hg.addColorStop(1.0, 'rgba(200, 16, 12, 0.0)');
+        hctx.fillStyle = hg; hctx.fillRect(0, 0, 96, 96);
+        const ht = new T.CanvasTexture(hc); ht.colorSpace = T.SRGBColorSpace;
+        window.__hkBeaconRedHaloTex = ht;
+      }
+      flareMat = new T.SpriteMaterial({
+        map: window.__hkBeaconRedHaloTex,
+        color: 0xff3b28,
+        transparent: true,
+        opacity: 0,
+        blending: T.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+      });
+      const flareSp = new T.Sprite(flareMat);
+      flareSp.position.set(0, lampBaseY + 0.19, 0);
+      flareSp.scale.set(1.15, 1.15, 1);
+      flareSp.renderOrder = 8;
+      flareSp.userData.noCollider = true;
+      flareSp.userData.ignoreBounds = true;
+      flareSp.userData.noBatch = true;
+      flareSp.userData.noMerge = true;
+      lensG.add(flareSp);
+    }
+
+    const beaconLight = opts.noLocalLight ? null : HKProps.createManagedPointLight(0xff2c1e, 0, 5.4, 1.75);
+    if (beaconLight) {
+      beaconLight.position.set(0, lampBaseY + 0.22, 0);
+      beaconLight.userData.lightPriority = opts.lightPriority != null ? Number(opts.lightPriority) : 5;
+      lensG.add(beaconLight);
+    }
+
+    let bbPh = (seed * 0.77) % TAU;
+    let bbCur = 0;
+    HKP.attachElectronicFX(root, {
+      id: 'bridgeBeaconPulse',
+      label: '铁桥警示红灯（慢闪/常亮/熄灭）',
+      onTrigger(api) {
+        if (api.state === 'idle' || api.state === 'pulse') {
+          api.state = 'on';
+          api.statusText = '铁桥警示灯切换为常亮红光';
+          api.audioHint = 'lamp_switch_on';
+        } else if (api.state === 'on') {
+          api.state = 'off';
+          api.statusText = '关闭铁桥警示红灯';
+          api.audioHint = 'lamp_switch_off';
+        } else {
+          api.state = 'pulse';
+          api.statusText = '恢复铁桥警示灯低频慢闪';
+          api.audioHint = 'lamp_switch_on';
+        }
+      },
+      onReset(api) {
+        if (api) api.state = 'idle';
+        bbCur = 0;
+        domeMat.emissiveIntensity = 0;
+        if (flareMat) flareMat.opacity = 0;
+        if (beaconLight) beaconLight.intensity = 0;
+      },
+      onUpdate(dt, api) {
+        const stepDt = Math.min(0.05, Math.max(0.001, dt || 0.016));
+        bbPh += stepDt;
+        const wx = (typeof window !== 'undefined') ? window.HKWeatherUniforms : null;
+        const uNight = (wx && wx.uNightMix) ? (Number(wx.uNightMix.value) || 0) : 0;
+        const isStudio = (typeof window !== 'undefined') && !!(window.__HK_STUDIO_MODE || window.__hkStudio);
+        const nightGain = isStudio ? 0.95 : Math.max(0.18, Math.min(1, (uNight - 0.05) / 0.45));
+
+        const mode = api.state === 'idle' ? 'pulse' : api.state;
+        let target = 0;
+        if (mode === 'off') {
+          target = 0;
+        } else if (mode === 'on') {
+          target = 1.0;
+        } else {
+          // 低频铁路/航标红灯慢闪（约 2.3s 一周期，柔和暗红余晖 + 清晰峰值闪亮）
+          const s = 0.5 + 0.5 * Math.sin(bbPh * 2.7);
+          target = nightGain * (0.14 + 0.86 * Math.pow(s, 3.2));
+        }
+        bbCur += (target - bbCur) * Math.min(1, stepDt * 14);
+        domeMat.emissiveIntensity = bbCur * 3.1;
+        coreMat.color.setHex(bbCur > 0.25 ? 0xff705a : 0x5c1814);
+        if (flareMat) flareMat.opacity = Math.min(0.92, bbCur * 0.85);
+        if (beaconLight) beaconLight.intensity = bbCur * 3.2;
+      },
+    });
+
+    root.userData.hkGroundExempt = { reason: 'elevated_bridge_mount', note: '铁桥顶梁/桥墩高空挂载警示灯' };
+    root.userData.colliders = [
+      HKP.colliderCylinder('bb_body', [0, 0, 0], [0, cageTopY + 0.03, 0], 0.11, { kind: 'solid' }),
+    ];
+    return HKP.finalizeProp(root, { mount: mountG, cage: cageG, lens: lensG }, 'street_municipal/bridgeBeacon', seed, weathering);
+  }
+
   HKP.registerPack({
     id: 'street_municipal',
     label: '市政街具包',
-    description: '室外道路高频标配：管状护栏、木钢长椅、铁丝网围栏、断电路灯/站牌/警示牌',
+    description: '室外道路高频标配：管状护栏、公路高杆路灯、铁桥警示红灯、木钢长椅、铁丝网围栏、断电路灯/站牌/警示牌',
     defaultEnabled: true,
     items: [
       {
@@ -5517,6 +6192,18 @@
         variants: ['standard', 'linkedSpan', 'linkedEnd', 'linkedRun', 'curvedEnd', 'waveBeam', 'waveBeamRun'], approxSize: [1.45, 0.78, 0.20],
         parts: ['leftPost', 'rightPost', 'rails', 'concreteFoot'], mountType: 'ground',
         usageNote: '支持市政单跨(standard)/续接跨(linkedSpan)/连续排(linkedRun)/圆弧端(curvedEnd)，以及公路波纹板单跨(waveBeam)与共享立柱可连接公路连续排(waveBeamRun，含防阻块、搭接螺栓、袖ビーム圆弧端头与撞毁形态)。',
+      },
+      {
+        id: 'highwayLamp', fnName: 'buildHighwayLamp', label: '公路高杆悬臂路灯（原版 / 废弃偶闪）',
+        variants: ['standard', 'abandoned'], approxSize: [1.85, 5.55, 0.56],
+        parts: ['base', 'pole', 'arm', 'luminaire', 'detail'], wearLevel: 'L2', mountType: 'ground',
+        usageNote: '锥形十棱钢杆 + 4肋法兰基座 + 检修口 + 国道编号牌 + 弧形悬臂 + 压铸蛇头钠灯（散热鳍片+棱镜配光罩）；abandoned 废弃变体含倾杆、翘门露线、断缆攀藤与默认弱光偶闪，点击可切换 弱光偶闪/常亮/熄灭。',
+      },
+      {
+        id: 'bridgeBeacon', fnName: 'buildBridgeBeacon', label: '铁桥慢闪暗红警示航标灯',
+        variants: ['railTruss', 'pierWarning'], approxSize: [0.24, 0.58, 0.26],
+        parts: ['mount', 'cage', 'lens'], wearLevel: 'L2', mountType: 'ground',
+        usageNote: '铸铁防护网笼 + 菲涅尔棱纹红玻璃罩 + 接线盒支架，低频航标慢闪并支持点击切换 慢闪/常亮/熄灭。',
       },
       {
         id: 'parkBench', fnName: 'buildParkBench', label: '昭和木钢长椅',
@@ -5581,7 +6268,7 @@
         usageNote: '真中空开放营业窗 + 室内 3 层货架与印刷报刊 + 折叠条纹布篷 + 波纹屋顶檐沟落水管 + 4 态随机破损演替（T2 遮阳篷歪垂/报刊散落，T3 坍塌残篷 + 顶棚青苔与高精粉花垂藤）。',
       },
     ],
-  }, { buildGuardrail, buildParkBench, buildChainFence, buildStreetPost, buildVendingMachine, buildStreetLandmarks, buildPhoneBooth, buildRoadSurfaceProps, buildTrafficSignal, buildRetroSignboard: (p, o) => (window.HKProps && window.HKProps.buildRetroSignboardHero ? window.HKProps.buildRetroSignboardHero(p, o) : buildRetroSignboard(p, o)), buildNewsKiosk });
+  }, { buildGuardrail, buildHighwayLamp, buildBridgeBeacon, buildParkBench, buildChainFence, buildStreetPost, buildVendingMachine, buildStreetLandmarks, buildPhoneBooth, buildRoadSurfaceProps, buildTrafficSignal, buildRetroSignboard: (p, o) => (window.HKProps && window.HKProps.buildRetroSignboardHero ? window.HKProps.buildRetroSignboardHero(p, o) : buildRetroSignboard(p, o)), buildNewsKiosk });
 })();
 
 // ============================================================================

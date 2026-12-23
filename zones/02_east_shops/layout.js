@@ -846,43 +846,440 @@ basementCulvertGlow.position.set(11.40, -2.45, -6.25);
 basementCulvertGlow.userData = Object.assign(basementCulvertGlow.userData || {}, { lightPriority: 2, lightProfile: 'bio_mushroom' });
 window.HKRuntime.zoneAssembly.registerZoneLight(baseG, basementCulvertGlow, { zoneId: '02_east_shops' });
 
-// 7B) 地下室独立水位淹没体（兼容单区预览；完整世界若由六区接管 __hkBasementWaterOwner 则自动隐藏防双层闪烁）
+// 7B) 地下室独立水位淹没体 + 3D 体积多水柱涵洞瀑布（完全归属 02_east_shops，三态水位驱动：干涸/倾泻/淹没）
 (function buildZone02BasementFloodWater() {
-  const culFloorY = -2.95;
+  const culX = 11.40, culR = 0.625, culFloorY = -2.95, culCenterY = culFloorY + culR, culTopY = culFloorY + culR * 2;
+  const _clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const _mix = (a, b, t) => a + (b - a) * t;
   const z2FloodU = {
     uTime: typeof clockUniform !== 'undefined' ? clockUniform : { value: 0 },
     uNightK: typeof globalNightK !== 'undefined' ? globalNightK : { value: 0 },
+    uFlowStr: { value: 0.0 },
+    uImpactXZ: { value: new T.Vector2(culX, -6.42) },
   };
+
+  // 地下室积水面：纯三渲二焦散 + 落水区柔和漫射水光（移除廉价同心圆贴图环）
   const z2WaterMat = new T.ShaderMaterial({
     transparent: true, depthWrite: false, side: T.DoubleSide,
     uniforms: z2FloodU,
     vertexShader: `varying vec3 vW; void main(){ vec4 wp = modelMatrix * vec4(position, 1.0); vW = wp.xyz; gl_Position = projectionMatrix * viewMatrix * wp; }`,
     fragmentShader: `
-      uniform float uTime, uNightK;
+      uniform float uTime, uNightK, uFlowStr;
+      uniform vec2 uImpactXZ;
       varying vec3 vW;
       void main() {
         vec2 p = vW.xz;
-        float caustic = smoothstep(0.64, 0.88, sin(p.x * 2.5 + uTime * 1.1) * cos(p.y * 2.2 - uTime * 0.9) * 0.5 + 0.5);
-        vec3 baseCol = mix(vec3(0.20, 0.52, 0.58), vec3(0.08, 0.28, 0.34), uNightK);
-        vec3 glintCol = mix(vec3(0.76, 0.96, 0.94), vec3(0.30, 0.68, 0.76), uNightK);
-        vec3 col = mix(baseCol, glintCol, caustic * 0.26);
-        gl_FragColor = vec4(col, 0.62);
+        float d = length(p - uImpactXZ);
+        float c1 = sin(p.x * 2.5 + uTime * 1.15) * cos(p.y * 2.2 - uTime * 0.95);
+        float c2 = sin((p.x + p.y) * 3.1 - uTime * 1.45) * 0.5 + 0.5;
+        float caustic = smoothstep(0.58, 0.88, (c1 * 0.5 + 0.5) * 0.65 + c2 * 0.35);
+        float churn = exp(-d * 1.45) * (0.55 + 0.45 * sin(uTime * 6.5 - d * 5.0 + p.x * 4.0)) * uFlowStr;
+        vec3 baseCol = mix(vec3(0.18, 0.49, 0.56), vec3(0.07, 0.25, 0.33), uNightK);
+        vec3 glintCol = mix(vec3(0.78, 0.96, 0.95), vec3(0.28, 0.64, 0.74), uNightK);
+        vec3 col = mix(baseCol, glintCol, clamp(caustic * 0.24 + churn * 0.36, 0.0, 0.68));
+        gl_FragColor = vec4(col, clamp(0.64 + churn * 0.18, 0.60, 0.86));
       }
     `,
   });
   const z2BasementWater = mesh(new T.PlaneGeometry(5.52, 8.20), z2WaterMat, baseG, false, false);
   z2BasementWater.name = 'zone02_basement_water';
+  z2BasementWater.userData.noBatch = true;
+  z2BasementWater.userData.noMerge = true;
   z2BasementWater.rotation.x = -Math.PI / 2;
   z2BasementWater.position.set(10.75, -4.21, -3.15);
   z2BasementWater.visible = false;
-  if (!window.__hkBasementWaterOwner) window.__hkBasementWaterOwner = '02_east_shops';
+  window.__hkBasementWaterOwner = '02_east_shops';
+
+  // [方案 A] 真实 3D 体积多水柱涵洞瀑布（5 股封闭椭圆截面 3D 弯曲水柱 + 三层 3D InstancedMesh 泡沫与飞溅）
+  const wfGroup = group(baseG, 0, 0, 0, 'zone02_volumetric_waterfall');
+  wfGroup.userData.noBatch = true;
+  wfGroup.userData.noMerge = true;
+  wfGroup.userData.isVolumetric3D = true;
+
+  const z2VolWaterfallMat = new T.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: T.FrontSide,
+    uniforms: z2FloodU,
+    vertexShader: `
+      uniform float uTime;
+      varying vec3 vN;
+      varying vec3 vW;
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        float pulse = sin(uv.y * 14.0 - uTime * 9.5 + uv.x * 6.28318) * 0.011 * smoothstep(0.05, 0.35, uv.y);
+        vec3 displaced = position + normal * pulse;
+        vec4 wp = modelMatrix * vec4(displaced, 1.0);
+        vW = wp.xyz;
+        vN = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime, uNightK;
+      varying vec3 vN;
+      varying vec3 vW;
+      varying vec2 vUv;
+      void main() {
+        vec3 N = normalize(vN);
+        vec3 V = normalize(cameraPosition - vW);
+        vec3 L = normalize(vec3(0.38, 0.82, 0.42));
+        float ndl = dot(N, L) * 0.5 + 0.5;
+        float celBand = smoothstep(0.36, 0.62, ndl);
+        float fresnel = pow(1.0 - clamp(abs(dot(N, V)), 0.0, 1.0), 2.1);
+        float flowT = vUv.y * 12.0 - uTime * 8.6;
+        float streak1 = sin(vUv.x * 18.8495 + sin(flowT * 0.85) * 1.4) * 0.5 + 0.5;
+        float streak2 = sin(flowT * 2.1 + vUv.x * 12.5663) * 0.5 + 0.5;
+        float foamStreak = smoothstep(0.62, 0.90, streak1 * 0.55 + streak2 * 0.55);
+        float baseAeration = smoothstep(0.66, 1.0, vUv.y);
+        vec3 deepC = mix(vec3(0.20, 0.56, 0.66), vec3(0.08, 0.24, 0.34), uNightK);
+        vec3 litC  = mix(vec3(0.46, 0.82, 0.88), vec3(0.16, 0.42, 0.54), uNightK);
+        vec3 foamC = mix(vec3(0.92, 0.99, 1.00), vec3(0.38, 0.66, 0.76), uNightK);
+        vec3 col = mix(deepC, litC, celBand);
+        col = mix(col, foamC, clamp(fresnel * 0.52 + foamStreak * 0.38 + baseAeration * 0.44, 0.0, 0.86));
+        float alpha = clamp(0.78 + fresnel * 0.14 + baseAeration * 0.08, 0.72, 0.95);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+
+  // 5 股错落 3D 体积水柱配置（中心厚主水舌 + 4 股侧向错落分流，每根均为闭合椭圆截面管体）
+  const wfSegLen = 18;
+  const wfSegRad = 10;
+  const streamDefs = [
+    { name: 'wf_stream_main',    uOff:  0.00, rxBase: 0.23, ryBase: 0.125, spdMul: 1.00, spreadX:  0.00, phase: 0.0 },
+    { name: 'wf_stream_left_in', uOff: -0.36, rxBase: 0.13, ryBase: 0.088, spdMul: 0.94, spreadX: -0.07, phase: 1.4 },
+    { name: 'wf_stream_right_in',uOff:  0.36, rxBase: 0.13, ryBase: 0.088, spdMul: 0.96, spreadX:  0.07, phase: 2.8 },
+    { name: 'wf_stream_left_out',uOff: -0.70, rxBase: 0.08, ryBase: 0.062, spdMul: 0.84, spreadX: -0.14, phase: 4.1 },
+    { name: 'wf_stream_right_out',uOff: 0.70, rxBase: 0.08, ryBase: 0.062, spdMul: 0.86, spreadX:  0.14, phase: 5.5 },
+  ];
+
+  const streamMeshes = [];
+  const streamTrajs = [];
+  for (const sd of streamDefs) {
+    const vertCount = (wfSegLen + 1) * (wfSegRad + 1);
+    const posArr = new Float32Array(vertCount * 3);
+    const normArr = new Float32Array(vertCount * 3);
+    const uvArr = new Float32Array(vertCount * 2);
+    const idx = [];
+    for (let iv = 0; iv <= wfSegLen; iv++) {
+      for (let ir = 0; ir <= wfSegRad; ir++) {
+        const k = iv * (wfSegRad + 1) + ir;
+        uvArr[k * 2] = ir / wfSegRad;
+        uvArr[k * 2 + 1] = iv / wfSegLen;
+      }
+    }
+    for (let iv = 0; iv < wfSegLen; iv++) {
+      for (let ir = 0; ir < wfSegRad; ir++) {
+        const a = iv * (wfSegRad + 1) + ir;
+        const b = a + (wfSegRad + 1);
+        idx.push(a, b, a + 1, a + 1, b, b + 1);
+      }
+    }
+    const geo = new T.BufferGeometry();
+    geo.setAttribute('position', new T.BufferAttribute(posArr, 3));
+    geo.setAttribute('normal', new T.BufferAttribute(normArr, 3));
+    geo.setAttribute('uv', new T.BufferAttribute(uvArr, 2));
+    geo.setIndex(idx);
+    const sm = mesh(geo, z2VolWaterfallMat, wfGroup, false, false);
+    sm.name = sd.name;
+    sm.userData.noBatch = true;
+    sm.userData.noMerge = true;
+    sm.userData.isVolumetric3D = true;
+    sm.userData.streamDef = sd;
+    sm.renderOrder = 3;
+    streamMeshes.push({ mesh: sm, geo, posArr, normArr, def: sd });
+    streamTrajs.push({ startX: culX, lipY: culFloorY + 0.15, throwDist: 0.65, dropH: 0.5, botY: -3.0 });
+  }
+
+  // 三层 3D InstancedMesh 体积泡沫与飞溅粒子（零平面贴图）
+  const foamMat = new T.MeshStandardMaterial({
+    color: 0xe6f9fb, roughness: 0.42, metalness: 0.0,
+    emissive: 0x3b7a8c, emissiveIntensity: 0.22,
+    transparent: true, opacity: 0.88,
+  });
+  const splashMat = new T.MeshStandardMaterial({
+    color: 0xbef2f7, roughness: 0.24, metalness: 0.05,
+    emissive: 0x2a697c, emissiveIntensity: 0.18,
+    transparent: true, opacity: 0.82,
+  });
+
+  // 层 1：沿 3D 水柱表面滚落的 48 颗立体白色浪花团
+  const SURF_COUNT = 48;
+  const wfSurfaceFoamInst = new T.InstancedMesh(new T.IcosahedronGeometry(0.044, 1), foamMat, SURF_COUNT);
+  wfSurfaceFoamInst.name = 'zone02_wf_surface_foam_3d';
+  wfSurfaceFoamInst.userData.noBatch = true;
+  wfSurfaceFoamInst.userData.noMerge = true;
+  wfSurfaceFoamInst.renderOrder = 4;
+  wfGroup.add(wfSurfaceFoamInst);
+  const surfSeeds = [];
+  for (let i = 0; i < SURF_COUNT; i++) {
+    surfSeeds.push({
+      streamIdx: i % streamDefs.length,
+      ph: (i * 0.6180339) % 1.0,
+      ang: (i * 2.39996) % (Math.PI * 2),
+      spd: 0.92 + ((i * 17) % 10) * 0.045,
+      radMul: 0.72 + ((i * 13) % 7) * 0.09,
+    });
+  }
+
+  // 层 2：落水冲击处 32 团立体翻涌 3D 体积泡沫云（取代平面圆环贴图）
+  const BILLOW_COUNT = 32;
+  const wfImpactBillowsInst = new T.InstancedMesh(new T.IcosahedronGeometry(0.095, 1), foamMat, BILLOW_COUNT);
+  wfImpactBillowsInst.name = 'zone02_wf_impact_billows_3d';
+  wfImpactBillowsInst.userData.noBatch = true;
+  wfImpactBillowsInst.userData.noMerge = true;
+  wfImpactBillowsInst.renderOrder = 4;
+  wfGroup.add(wfImpactBillowsInst);
+  const billowSeeds = [];
+  for (let i = 0; i < BILLOW_COUNT; i++) {
+    const ringK = i < 12 ? 0.22 : (i < 24 ? 0.48 : 0.76);
+    billowSeeds.push({
+      ang: (i / BILLOW_COUNT) * Math.PI * 2 + (i % 3) * 0.35,
+      dist: ringK * (0.78 + ((i * 11) % 5) * 0.12),
+      ph: (i * 0.37) % 1.0,
+      scaleBase: (i < 12 ? 1.15 : 0.78) + ((i * 7) % 5) * 0.11,
+      rotSpd: (i % 2 === 0 ? 1 : -1) * (1.2 + (i % 5) * 0.4),
+    });
+  }
+
+  // 层 3：36 颗 3D 抛物线弹跳飞溅水珠（淹没态自动转为涵洞口上涌 3D 气泡）
+  const SPLASH_COUNT = 36;
+  const wfSplashDropsInst = new T.InstancedMesh(new T.IcosahedronGeometry(0.028, 1), splashMat, SPLASH_COUNT);
+  wfSplashDropsInst.name = 'zone02_wf_splash_drops_3d';
+  wfSplashDropsInst.userData.noBatch = true;
+  wfSplashDropsInst.userData.noMerge = true;
+  wfSplashDropsInst.renderOrder = 4;
+  wfGroup.add(wfSplashDropsInst);
+  const splashSeeds = [];
+  for (let i = 0; i < SPLASH_COUNT; i++) {
+    const a = -Math.PI * 0.42 + ((i * 0.754877) % 1.0) * Math.PI * 0.84;
+    const spd = 0.28 + ((i * 19) % 11) * 0.045;
+    splashSeeds.push({
+      ph: (i * 0.29) % 1.0,
+      vx: Math.sin(a) * spd,
+      vz: Math.cos(a) * spd * 0.85 + 0.14,
+      hPeak: 0.18 + ((i * 13) % 9) * 0.035,
+      sc: 0.68 + ((i * 7) % 6) * 0.14,
+      subX: culX + Math.sin(i * 2.4) * 0.38,
+      subZ: -7.12 + ((i * 17) % 10) * 0.065,
+    });
+  }
+
+  const _dummy = new T.Object3D();
+  const _ptC = new T.Vector3();
+  const _ptN = new T.Vector3();
+  const _ptP = new T.Vector3();
+  const _tan = new T.Vector3();
+  const _radX = new T.Vector3();
+  const _radN = new T.Vector3();
+  const _upRef = new T.Vector3(1, 0, 0);
+
   let _curZ2WaterY = -999;
-  const syncZ2BasementWater = () => {
-    if (window.__hkBasementWaterOwner && window.__hkBasementWaterOwner !== '02_east_shops') {
-      z2BasementWater.visible = false;
-      _curZ2WaterY = (typeof window.__hkBasementWaterY === 'number') ? window.__hkBasementWaterY : -999;
+  let _curRiverY = -2.15;
+  let _curImpactZ = -6.42;
+  let _curFlowK = 0.0;
+  let _curDropH = 0.0;
+  let _curState = 'dry'; // 'dry' | 'pouring' | 'submerged'
+  let _lastGeoKey = '';
+
+  function rebuildVolumetricStreams(topY, botY, flowK) {
+    const dropH = Math.max(0.14, topY - botY);
+    const dy = _clamp(topY - culCenterY, -culR + 0.04, culR - 0.04);
+    const maxAng = Math.acos(_clamp(-dy / culR, -0.95, 0.95));
+    const speedZ = 0.48 + _clamp((topY - culFloorY) * 0.46, 0.12, 0.72);
+    const flowScale = _clamp(0.45 + flowK * 0.75, 0.42, 1.22);
+    _curDropH = dropH;
+    _curImpactZ = -7.24 + 0.34 + speedZ * Math.sqrt(dropH * 0.95);
+    z2FloodU.uImpactXZ.value.set(culX, _curImpactZ);
+
+    for (let si = 0; si < streamMeshes.length; si++) {
+      const sm = streamMeshes[si];
+      const sd = sm.def;
+      const ang = sd.uOff * maxAng * 0.86;
+      const startX = culX + Math.sin(ang) * (culR - 0.07);
+      const arcFloorY = culCenterY - Math.cos(ang) * (culR - 0.05);
+      const depthBias = sd.uOff === 0 ? 0.68 : (Math.abs(sd.uOff) < 0.5 ? 0.58 : 0.74);
+      const lipY = Math.max(arcFloorY + 0.05, _mix(arcFloorY + 0.06, topY - 0.04, depthBias));
+      const localDrop = Math.max(0.16, lipY - botY);
+      const throwDist = (0.34 + speedZ * Math.sqrt(dropH * 0.95)) * sd.spdMul;
+      streamTrajs[si].startX = startX;
+      streamTrajs[si].lipY = lipY;
+      streamTrajs[si].throwDist = throwDist;
+      streamTrajs[si].dropH = localDrop;
+      streamTrajs[si].botY = botY;
+
+      const evalCenter = (fv, out) => {
+        const cx = startX + sd.spreadX * fv * (0.6 + 0.4 * fv);
+        const cy = Math.max(botY - 0.08, lipY - fv * fv * localDrop);
+        const cz = -7.24 + fv * throwDist;
+        out.set(cx, cy, cz);
+      };
+
+      const posArr = sm.posArr;
+      const normArr = sm.normArr;
+      for (let iv = 0; iv <= wfSegLen; iv++) {
+        const fv = iv / wfSegLen;
+        evalCenter(fv, _ptC);
+        evalCenter(Math.max(0, fv - 0.025), _ptP);
+        evalCenter(Math.min(1, fv + 0.025), _ptN);
+        _tan.subVectors(_ptN, _ptP).normalize();
+        // 构造垂直于切线的截面正交基 (_radX 横向宽度, _radN 厚度方向)
+        _radN.crossVectors(_tan, _upRef);
+        if (_radN.lengthSq() < 1e-5) _radN.set(0, 0, 1);
+        _radN.normalize();
+        _radX.crossVectors(_radN, _tan).normalize();
+
+        const waveR = 1.0 + 0.08 * Math.sin(fv * 9.0 + sd.phase);
+        const rx = sd.rxBase * flowScale * (1.0 - 0.12 * fv + 0.18 * fv * fv) * waveR;
+        const ry = sd.ryBase * flowScale * (1.0 - 0.24 * fv) * waveR;
+
+        for (let ir = 0; ir <= wfSegRad; ir++) {
+          const a = (ir / wfSegRad) * Math.PI * 2;
+          const ca = Math.cos(a), sa = Math.sin(a);
+          const ox = _radX.x * ca * rx + _radN.x * sa * ry;
+          const oy = _radX.y * ca * rx + _radN.y * sa * ry;
+          const oz = _radX.z * ca * rx + _radN.z * sa * ry;
+          const nx = _radX.x * (ca / Math.max(0.01, rx)) + _radN.x * (sa / Math.max(0.01, ry));
+          const ny = _radX.y * (ca / Math.max(0.01, rx)) + _radN.y * (sa / Math.max(0.01, ry));
+          const nz = _radX.z * (ca / Math.max(0.01, rx)) + _radN.z * (sa / Math.max(0.01, ry));
+          const nLen = Math.hypot(nx, ny, nz) || 1;
+          const k = (iv * (wfSegRad + 1) + ir) * 3;
+          posArr[k]     = _ptC.x + ox;
+          posArr[k + 1] = _ptC.y + oy;
+          posArr[k + 2] = _ptC.z + oz;
+          normArr[k]     = nx / nLen;
+          normArr[k + 1] = ny / nLen;
+          normArr[k + 2] = nz / nLen;
+        }
+      }
+      sm.geo.attributes.position.needsUpdate = true;
+      sm.geo.attributes.normal.needsUpdate = true;
+      sm.geo.computeBoundingSphere();
+      sm.geo.computeBoundingBox();
+    }
+  }
+
+  function animateVolumetricParticles(t) {
+    const nightK = z2FloodU.uNightK ? z2FloodU.uNightK.value : 0;
+    foamMat.emissiveIntensity = _mix(0.24, 0.08, nightK);
+    splashMat.emissiveIntensity = _mix(0.20, 0.06, nightK);
+
+    if (_curState === 'dry') {
+      wfGroup.visible = false;
       return;
     }
+    wfGroup.visible = true;
+
+    const isPouring = _curState === 'pouring';
+    for (const sm of streamMeshes) sm.mesh.visible = isPouring;
+    wfSurfaceFoamInst.visible = isPouring;
+    wfImpactBillowsInst.visible = true;
+    wfSplashDropsInst.visible = true;
+
+    if (isPouring) {
+      const flowScale = _clamp(0.45 + _curFlowK * 0.75, 0.42, 1.22);
+      // 层 1：沿 3D 水柱表面高速滚落的浪花团
+      for (let i = 0; i < SURF_COUNT; i++) {
+        const s = surfSeeds[i];
+        const tr = streamTrajs[s.streamIdx];
+        const sd = streamDefs[s.streamIdx];
+        const fv = (t * (1.25 * s.spd) + s.ph) % 1.0;
+        const cx = tr.startX + sd.spreadX * fv * (0.6 + 0.4 * fv);
+        const cy = Math.max(tr.botY - 0.02, tr.lipY - fv * fv * tr.dropH);
+        const cz = -7.24 + fv * tr.throwDist;
+        const rx = sd.rxBase * flowScale * (1.0 - 0.10 * fv);
+        const ry = sd.ryBase * flowScale * (1.0 - 0.22 * fv);
+        _dummy.position.set(
+          cx + Math.cos(s.ang + t * 2.5) * rx * 0.88,
+          cy + Math.sin(s.ang + t * 2.5) * ry * 0.82,
+          cz + Math.abs(Math.sin(s.ang)) * 0.04
+        );
+        _dummy.rotation.set(t * 3.2 + i, t * 2.1 + s.ph * 6.0, 0);
+        const sc = s.radMul * (0.55 + 0.55 * fv) * _clamp(_curFlowK + 0.25, 0.45, 1.15);
+        _dummy.scale.set(sc * 0.9, sc * (1.1 + fv * 0.5), sc * 0.9);
+        _dummy.updateMatrix();
+        wfSurfaceFoamInst.setMatrixAt(i, _dummy.matrix);
+      }
+      wfSurfaceFoamInst.instanceMatrix.needsUpdate = true;
+
+      // 层 2：落水点 3D 翻涌立体泡沫团
+      const spreadR = 0.58 * _clamp(0.55 + _curFlowK * 0.65, 0.5, 1.25);
+      for (let i = 0; i < BILLOW_COUNT; i++) {
+        const b = billowSeeds[i];
+        const cyc = (t * 1.45 + b.ph) % 1.0;
+        const r = b.dist * spreadR * (0.65 + cyc * 0.55);
+        const ang = b.ang + t * 0.35 * (i % 2 === 0 ? 1 : -1);
+        const env = Math.sin(cyc * Math.PI);
+        _dummy.position.set(
+          culX + Math.cos(ang) * r * 1.25,
+          _curZ2WaterY + 0.02 + env * 0.11 * _clamp(_curFlowK + 0.2, 0.4, 1.1),
+          _curImpactZ + Math.sin(ang) * r * 0.78
+        );
+        _dummy.rotation.set(t * b.rotSpd, ang, t * 0.8);
+        const sc = b.scaleBase * (0.42 + env * 0.82) * _clamp(0.5 + _curFlowK * 0.65, 0.45, 1.2);
+        _dummy.scale.set(sc * 1.15, sc * 0.72, sc * 1.05);
+        _dummy.updateMatrix();
+        wfImpactBillowsInst.setMatrixAt(i, _dummy.matrix);
+      }
+      wfImpactBillowsInst.instanceMatrix.needsUpdate = true;
+
+      // 层 3：落水点 3D 抛物线弹跳飞溅水珠
+      for (let i = 0; i < SPLASH_COUNT; i++) {
+        const sp = splashSeeds[i];
+        const u = (t * 1.95 + sp.ph) % 1.0;
+        const hopY = Math.sin(u * Math.PI) * sp.hPeak * _clamp(0.6 + _curFlowK * 0.7, 0.5, 1.35);
+        _dummy.position.set(
+          culX + sp.vx * u * 1.35,
+          _curZ2WaterY + 0.03 + hopY,
+          _curImpactZ + sp.vz * u * 1.45
+        );
+        _dummy.rotation.set(u * 4.0, i, 0);
+        const sc = sp.sc * (1.0 - u * 0.52) * _clamp(0.55 + _curFlowK * 0.6, 0.5, 1.2);
+        _dummy.scale.setScalar(sc);
+        _dummy.updateMatrix();
+        wfSplashDropsInst.setMatrixAt(i, _dummy.matrix);
+      }
+      wfSplashDropsInst.instanceMatrix.needsUpdate = true;
+    } else {
+      // 淹没态（submerged）：隐藏瀑布水柱，转为涵洞口水下涌流翻滚气泡（零水下悬浮瀑布！）
+      for (let i = 0; i < BILLOW_COUNT; i++) {
+        const b = billowSeeds[i];
+        const cyc = (t * 0.75 + b.ph) % 1.0;
+        const env = Math.sin(cyc * Math.PI);
+        _dummy.position.set(
+          culX + Math.cos(b.ang) * b.dist * 0.55,
+          _curZ2WaterY + 0.01 + env * 0.035,
+          -6.95 + Math.abs(Math.sin(b.ang)) * 0.55
+        );
+        _dummy.rotation.set(t * 0.8, b.ang, 0);
+        const sc = b.scaleBase * env * 0.48;
+        _dummy.scale.set(sc * 1.1, sc * 0.45, sc * 1.1);
+        _dummy.updateMatrix();
+        wfImpactBillowsInst.setMatrixAt(i, _dummy.matrix);
+      }
+      wfImpactBillowsInst.instanceMatrix.needsUpdate = true;
+
+      for (let i = 0; i < SPLASH_COUNT; i++) {
+        const sp = splashSeeds[i];
+        const u = (t * 0.85 + sp.ph) % 1.0;
+        _dummy.position.set(
+          sp.subX + Math.sin(t * 2.2 + i) * 0.04,
+          _curZ2WaterY - 0.24 + u * 0.26,
+          sp.subZ + u * 0.22
+        );
+        _dummy.rotation.set(0, 0, 0);
+        const sc = sp.sc * Math.sin(u * Math.PI) * 0.85;
+        _dummy.scale.setScalar(Math.max(0.001, sc));
+        _dummy.updateMatrix();
+        wfSplashDropsInst.setMatrixAt(i, _dummy.matrix);
+      }
+      wfSplashDropsInst.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  const syncZ2BasementWater = (tArg) => {
     let riverY = -2.15;
     if (window.WorldState && typeof window.WorldState.waterY === 'number' && Number.isFinite(window.WorldState.waterY)) {
       riverY = window.WorldState.waterY;
@@ -892,15 +1289,59 @@ window.HKRuntime.zoneAssembly.registerZoneLight(baseG, basementCulvertGlow, { zo
       const sl = document.getElementById('waterLevelSlider');
       if (sl && Number.isFinite(parseFloat(sl.value))) riverY = parseFloat(sl.value);
     }
-    const u = Math.max(0, Math.min(1, (riverY - culFloorY) / (-1.70 - culFloorY)));
+    _curRiverY = riverY;
+    const u = _clamp((riverY - culFloorY) / (-1.70 - culFloorY), 0, 1);
     const floodK = u * u * (3 - 2 * u);
-    const baseWaterY = -4.21 + (Math.min(riverY, -1.80) - (-4.21)) * floodK;
+    const baseWaterY = _mix(-4.21, Math.min(riverY, -1.80), floodK);
     z2BasementWater.position.y = baseWaterY;
     z2BasementWater.visible = floodK > 0.01;
     _curZ2WaterY = floodK > 0.01 ? baseWaterY : -999;
     window.__hkBasementWaterY = _curZ2WaterY;
+
+    const overCulvert = riverY > culFloorY + 0.04;
+    const topY = Math.min(riverY, culTopY - 0.08);
+    const dropH = topY - baseWaterY;
+    if (!overCulvert) {
+      _curState = 'dry';
+      _curFlowK = 0.0;
+    } else if (dropH > 0.14) {
+      _curState = 'pouring';
+      _curFlowK = _clamp((riverY - culFloorY) * 1.15, 0.25, 1.0);
+      const geoKey = `${topY.toFixed(3)}_${baseWaterY.toFixed(3)}`;
+      if (geoKey !== _lastGeoKey) {
+        _lastGeoKey = geoKey;
+        rebuildVolumetricStreams(topY, baseWaterY, _curFlowK);
+      }
+    } else {
+      _curState = 'submerged';
+      _curFlowK = 0.22;
+      _curImpactZ = -6.92;
+      z2FloodU.uImpactXZ.value.set(culX, _curImpactZ);
+    }
+    z2FloodU.uFlowStr.value = _curFlowK;
+    const tVal = typeof tArg === 'number' ? tArg : (z2FloodU.uTime ? z2FloodU.uTime.value : 0);
+    animateVolumetricParticles(tVal);
   };
-  syncZ2BasementWater();
+
+  window.__hkSyncZone02BasementWater = () => syncZ2BasementWater();
+  window.__hkZone02WaterfallDebug = () => ({
+    owner: window.__hkBasementWaterOwner,
+    state: _curState,
+    riverY: _curRiverY,
+    baseWaterY: _curZ2WaterY,
+    impactZ: _curImpactZ,
+    flowK: _curFlowK,
+    dropH: _curDropH,
+    groupVisible: wfGroup.visible,
+    streamCount: streamMeshes.length,
+    streamsVisible: streamMeshes.filter((s) => s.mesh.visible).length,
+    surfaceFoamVisible: wfSurfaceFoamInst.visible,
+    billowsVisible: wfImpactBillowsInst.visible,
+    splashVisible: wfSplashDropsInst.visible,
+    basementWaterVisible: z2BasementWater.visible,
+  });
+
+  syncZ2BasementWater(0);
   const _z2WaterQuery = (wx, wz) => {
     if (wx < 7.95 || wx > 13.55 || wz < -7.25 || wz > 1.10) return null;
     const wy = (typeof window.__hkBasementWaterY === 'number') ? window.__hkBasementWaterY : _curZ2WaterY;
@@ -917,7 +1358,19 @@ window.HKRuntime.zoneAssembly.registerZoneLight(baseG, basementCulvertGlow, { zo
     window.HKRuntime.buoyancy.registerWaterVolume('zone02_basement', _z2WaterQuery);
   }
   if (typeof animators !== 'undefined' && Array.isArray(animators)) {
-    animators.push(syncZ2BasementWater);
+    animators.push((t) => syncZ2BasementWater(t));
+  }
+
+  // [从 06 区归位] 书店地下室散落旧书堆与旧木箱（严格位于 02 区地下室空旷地面，避开工作台与咖啡豆麻袋零穿模）
+  for (const [bkx, bkz, bsry, bsd] of [[10.85, -2.85, 0.45, 625], [10.62, -3.55, 1.05, 626], [9.45, -2.95, -0.35, 627]]) {
+    zone02Adopt(baseG, HKProps.buildDebrisScatter(baseG, {
+      variant: 'bookStack', x: bkx, y: -4.20, z: bkz, ry: bsry, seed: bsd, weathering: 0.86, name: '地下室散落旧书堆',
+    }));
+  }
+  for (const [bcx, bcz, bcry, bcsd] of [[8.85, -2.35, 0.32, 628], [12.55, -2.45, -0.24, 629]]) {
+    zone02Adopt(baseG, HKProps.buildCratesAndBoxes(baseG, {
+      variant: 'woodCrate', x: bcx, y: -4.20, z: bcz, ry: bcry, seed: bcsd, weathering: 0.82, name: '地下室旧木箱',
+    }));
   }
 })();
 

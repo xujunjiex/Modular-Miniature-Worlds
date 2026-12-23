@@ -7701,12 +7701,12 @@ float hkCanopyNoise(vec3 p) {
     bladeGeo.computeVertexNormals();
     const bladeMat = new T.MeshStandardMaterial({
       vertexColors: true,
-      emissive: new T.Color(0x32f5e8),
-      emissiveIntensity: 0.12,
+      emissive: new T.Color(0x22d6cc),
+      emissiveIntensity: 0.08,
       roughness: 0.52,
       metalness: 0.04,
       side: T.DoubleSide,
-      toneMapped: false,
+      toneMapped: true,
     });
     const bladeMesh = new T.Mesh(bladeGeo, bladeMat);
     bladeMesh.castShadow = false;
@@ -7715,8 +7715,8 @@ float hkCanopyNoise(vec3 p) {
     bladeMesh.userData.noMerge = true;
     frondsG.add(bladeMesh);
 
-    // 3) 水下发光微泡/孢子珠 + 柔和向上冷青水底光晕（全实例 100% 一致发光，零分槽割裂）
-    const bubbleMat = new T.MeshBasicMaterial({ color: 0x7afff6, transparent: true, opacity: 0.78, toneMapped: false });
+    // 3) 水下微光孢子泡 + 单层克制水底浅青光斑（移除强叠加竖向 billboard，中远景保留柔和呼吸浅青微光、绝不刺眼过曝）
+    const bubbleMat = new T.MeshBasicMaterial({ color: 0x62ece4, transparent: true, opacity: 0.42, toneMapped: true });
     const bubbles = [];
     const bGeo = new T.SphereGeometry(0.015 * sc, 6, 5);
     for (let bi = 0; bi < 8; bi++) {
@@ -7733,7 +7733,6 @@ float hkCanopyNoise(vec3 p) {
       bubbles.push({ m: bm, bx, bz, ph: rn() * TAU, spd: 0.16 + rn() * 0.14, hMax: maxH * 1.15 });
     }
 
-    let haloMat = null;
     let bedGlowMat = null;
     if (typeof document !== 'undefined') {
       if (!window.__hkBioHaloTex) {
@@ -7747,39 +7746,20 @@ float hkCanopyNoise(vec3 p) {
         const ht = new T.CanvasTexture(hc); ht.colorSpace = T.SRGBColorSpace;
         window.__hkBioHaloTex = ht;
       }
-      haloMat = new T.SpriteMaterial({
-        map: window.__hkBioHaloTex,
-        color: 0x42fff2,
-        transparent: true,
-        opacity: 0.45,
-        blending: T.AdditiveBlending,
-        depthWrite: false,
-        toneMapped: false,
-      });
-      const haloSp = new T.Sprite(haloMat);
-      haloSp.position.set(0, maxH * 0.55, 0);
-      haloSp.scale.set(1.55 * sc, 1.05 * sc, 1);
-      haloSp.renderOrder = 6;
-      haloSp.userData.noCollider = true;
-      haloSp.userData.ignoreBounds = true;
-      haloSp.userData.noBatch = true;
-      haloSp.userData.noMerge = true;
-      sporesG.add(haloSp);
-
       bedGlowMat = new T.MeshBasicMaterial({
         map: window.__hkBioHaloTex,
-        color: 0x38f6e8,
+        color: 0x26d8ce,
         transparent: true,
-        opacity: 0.36,
+        opacity: 0.22,
         blending: T.AdditiveBlending,
         depthWrite: false,
         side: T.DoubleSide,
-        toneMapped: false,
+        toneMapped: true,
         polygonOffset: true,
         polygonOffsetFactor: -1,
         polygonOffsetUnits: -1,
       });
-      const bedDisc = new T.Mesh(new T.CircleGeometry(1.18 * sc, 20), bedGlowMat);
+      const bedDisc = new T.Mesh(new T.CircleGeometry(0.82 * sc, 20), bedGlowMat);
       bedDisc.rotation.x = -Math.PI * 0.5;
       bedDisc.position.set(0, 0.045, 0);
       bedDisc.renderOrder = 5;
@@ -7790,7 +7770,7 @@ float hkCanopyNoise(vec3 p) {
       sporesG.add(bedDisc);
     }
 
-    // 水流摇曳 + 昼夜荧光呼吸动画
+    // 水流摇曳 + 柔和呼吸浅青微光动画（中远景可辨柔和浅青光斑，严格弱于公路路灯主光）
     let bwPh = (seed * 0.91) % TAU;
     root.userData.update = (dt) => {
       const stepDt = Math.min(0.05, Math.max(0.001, dt || 0.016));
@@ -7804,10 +7784,9 @@ float hkCanopyNoise(vec3 p) {
       const nMix = isStudio ? 0.90 : Math.max(0, Math.min(1, (uNight - 0.10) / 0.45));
       const pulse = 0.84 + 0.16 * Math.sin(bwPh * 1.1);
 
-      bladeMat.emissiveIntensity = (0.04 + 1.55 * nMix) * pulse;
-      bubbleMat.opacity = (0.12 + 0.78 * nMix) * pulse;
-      if (haloMat) haloMat.opacity = (0.03 + 0.62 * nMix) * pulse;
-      if (bedGlowMat) bedGlowMat.opacity = (0.02 + 0.48 * nMix) * pulse;
+      bladeMat.emissiveIntensity = (0.04 + 0.56 * nMix) * pulse;
+      bubbleMat.opacity = (0.08 + 0.42 * nMix) * pulse;
+      if (bedGlowMat) bedGlowMat.opacity = (0.01 + 0.24 * nMix) * pulse;
 
       for (let i = 0; i < bubbles.length; i++) {
         const b = bubbles[i];
@@ -7817,6 +7796,12 @@ float hkCanopyNoise(vec3 p) {
       }
     };
 
+    root.userData.glowBudget = {
+      maxBladeEmissive: 0.60,
+      maxHaloOpacity: 0.25,
+      hasVerticalBillboard: false,
+      toneMapped: true,
+    };
     root.userData.hkGroundExempt = { reason: 'underwater_riverbed', note: '水下荧光水草丛' };
     root.userData.colliders = [
       HKP.colliderCylinder('waterweed_trigger', [0, 0, 0], [0, maxH * 0.75, 0], 0.34 * sc, { kind: 'trigger' }),
@@ -7880,13 +7865,13 @@ float hkCanopyNoise(vec3 p) {
 
     const petalMat = new T.MeshStandardMaterial({
       color: isAmber ? 0xf7e6c4 : 0xdbf8f6,
-      emissive: new T.Color(isAmber ? 0xffc660 : 0x54fff2),
-      emissiveIntensity: 0.15,
+      emissive: new T.Color(isAmber ? 0xffbc58 : 0x3ae2d8),
+      emissiveIntensity: 0.12,
       roughness: 0.36,
       side: T.DoubleSide,
-      toneMapped: false,
+      toneMapped: true,
     });
-    const stamenMat = new T.MeshBasicMaterial({ color: isAmber ? 0xffe484 : 0x98fff8, toneMapped: false });
+    const stamenMat = new T.MeshBasicMaterial({ color: isAmber ? 0xffdc7a : 0x7ef2ea, toneMapped: true });
 
     const addGlowingLotus = (cx, cy, cz, fRad) => {
       const pPos = [], pIdx = [];
@@ -7959,23 +7944,23 @@ float hkCanopyNoise(vec3 p) {
     }
     _buildTubeAccMesh(stemAcc, stemMat, stemsG, false);
 
-    // 水面发光柔光环（AdditiveBlending，零分槽割裂）
+    // 水面柔和呼吸光环（克制浅青/暖琥珀微光，绝不 HDR 过曝压过路灯）
     let waterGlowMat = null;
     if (typeof document !== 'undefined' && window.__hkBioHaloTex) {
       waterGlowMat = new T.MeshBasicMaterial({
         map: window.__hkBioHaloTex,
-        color: isAmber ? 0xffcf6e : 0x52fff4,
+        color: isAmber ? 0xffc464 : 0x3adcd4,
         transparent: true,
-        opacity: 0.42,
+        opacity: 0.20,
         blending: T.AdditiveBlending,
         depthWrite: false,
         side: T.DoubleSide,
-        toneMapped: false,
+        toneMapped: true,
         polygonOffset: true,
         polygonOffsetFactor: -1,
         polygonOffsetUnits: -1,
       });
-      const disc = new T.Mesh(new T.CircleGeometry(baseR * 2.55, 20), waterGlowMat);
+      const disc = new T.Mesh(new T.CircleGeometry(baseR * 1.65, 20), waterGlowMat);
       disc.rotation.x = -Math.PI * 0.5;
       disc.position.set(0, 0.016, 0);
       disc.renderOrder = 6;
@@ -7994,8 +7979,8 @@ float hkCanopyNoise(vec3 p) {
       const isStudio = (typeof window !== 'undefined') && !!(window.__HK_STUDIO_MODE || window.__hkStudio);
       const nMix = isStudio ? 0.90 : Math.max(0, Math.min(1, (uNight - 0.12) / 0.45));
       const pulse = 0.86 + 0.14 * Math.sin(wlPh);
-      petalMat.emissiveIntensity = (0.04 + 1.45 * nMix) * pulse;
-      if (waterGlowMat) waterGlowMat.opacity = (0.02 + 0.52 * nMix) * pulse;
+      petalMat.emissiveIntensity = (0.04 + 0.54 * nMix) * pulse;
+      if (waterGlowMat) waterGlowMat.opacity = (0.01 + 0.22 * nMix) * pulse;
     };
 
     root.userData.hkGroundExempt = { reason: 'water_surface_mounted', note: '浮水夜光睡莲簇' };

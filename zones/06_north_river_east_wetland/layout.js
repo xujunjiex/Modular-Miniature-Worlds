@@ -341,8 +341,8 @@
     const fbm2 = (x, z) => noise2(x, z) * 0.56 + noise2(x * 2.13 + 7.3, z * 2.13 - 4.1) * 0.30 + noise2(x * 4.7 - 2.9, z * 4.7 + 9.2) * 0.14;
 
     const mats = {
-      roadSculpt: new T.MeshToonMaterial({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp }),
-      craterBed:  new T.MeshToonMaterial({ color: 0xffffff, vertexColors: true, gradientMap: toonRamp, flatShading: true }),
+      roadSculpt: toon(0xffffff, { vertices: true, paint: 'road', unique: true }),
+      craterBed:  toon(0xffffff, { vertices: true, paint: 'soil', unique: true }),
       asphaltLip: toon(0x616c69, { paint: 'rough' }),
       binderStep: toon(0x3c4140, { paint: 'rough' }),
       asphaltDk:  toon(0x4b5352, { paint: 'rough' }),
@@ -1265,10 +1265,11 @@
     x: 8.35, y: 0.11, z: -14.85, ry: -Math.PI * 0.5,
     variant: 'streetLamp', damageMode: 'bentNeck', seed: 609, weathering: 0.88, name: '沿河东路灯_bentNeck',
   }));
-  const northStreetLight1 = HKProps.createManagedPointLight(0xffcb78, 0.0, 14, 1.6);
-  northStreetLight1.position.set(-5.8, 4.3, -13.5); northDynamic.add(northStreetLight1);
-  const northStreetLight2 = HKProps.createManagedPointLight(0xffc970, 0.0, 15, 1.6);
-  northStreetLight2.position.set(8.35, 4.3, -13.8); northDynamic.add(northStreetLight2);
+  // [HKProps] 北岸铁桥西侧废弃公路高杆路灯（置于南侧人行道 y=0.11 悬臂向北跨路，零遮挡零与护栏重叠；已移除旧孤立 northStreetLight1/2）
+  zone06Adopt(northScene, HKProps.buildHighwayLamp(northScene, {
+    variant: 'abandoned', x: 12.60, y: 0.11, z: -7.88, ry: Math.PI * 0.5,
+    seed: 901, weathering: 0.84, name: '北岸铁桥口废弃公路路灯',
+  }));
 
   // ---------- 2. C区：破败风化双层堤岸 + 紧凑圆形排水涵管 + 圆形破损防水门 + 三渲二自定义水体Shader ----------
   function makeWeatheredWallTex() {
@@ -1358,7 +1359,8 @@
   pipeMesh.position.set(culX, culCenterY, culCZ);
   torus(northScene, M.concrete, culX, culCenterY, -17.42, culR + 0.04, 0.075, 24);
   torus(northScene, WP.stoneMoss, culX, culCenterY - 0.02, -17.45, culR + 0.05, 0.04, 24);
-  torus(northScene, M.concrete, culX, culCenterY, -7.25, culR + 0.04, 0.075, 24);
+  // 严格内收至 06 区南界 z <= -7.25 内侧（管环半径 0.075，圆心置于 -7.325 保证南缘齐平 -7.25 零越界）
+  torus(northScene, M.concrete, culX, culCenterY, -7.325, culR + 0.04, 0.075, 24);
   for (let rz = -16.2; rz <= -8.4; rz += 1.95) {
     torus(northScene, M.mortar, culX, culCenterY, rz, culR - 0.015, 0.025, 20);
   }
@@ -1629,6 +1631,7 @@
   const boatG = boatProp.root;
   torus(boatG, WP.rustMetal, -1.42, 0.36, 0.18, 0.055, 0.014, 8);
 
+  const bollardTop = new T.Vector3(-6.05, -1.53, -18.85);
   const ROPE_SEGS = 14;
   const ropeSegGeo = new T.CylinderGeometry(0.023, 0.023, 1, 5);
   const ropeSegs = [];
@@ -1664,6 +1667,8 @@
       seg.quaternion.setFromUnitVectors(_rpUp, _rpDir.normalize());
     }
   }
+  boatG.updateMatrixWorld(true);
+  updateSoftMooringRope(0);
 
   // [半浮在水面上的雾蓝旧自行车] 使用全局公共资产工厂 HKProps.buildBicycle，归属 #6 且单区独立不缺失
   // 浮具以默认水位 (-2.15 - 0.16 = -2.31) 作为初始静浮高度；下一行按实时 curWaterY 校正，不改变原有漂浮逻辑。
@@ -1909,12 +1914,10 @@
   const wEast  = mesh(new T.PlaneGeometry(17.40, 1), riverSideMat, northDynamic, false, false); wEast.rotation.y = Math.PI / 2;
   const wWest  = mesh(new T.PlaneGeometry(11.40, 1), riverSideMat, northDynamic, false, false); wWest.rotation.y = -Math.PI / 2;
 
-  // [真实物理倾泻水幕 + 动态波动暗渠水体 + 书店地下室扩散涟漪水体 Shader！]
+  // [严格限定在 06 区北界至南界 z <= -7.25 内的动态波动暗渠水体；书店地下室积水、3D体积瀑布与地下室旧书/木箱已全部归位至 02_east_shops]
   const floodUniforms = {
-    uTime:     riverUniforms.uTime,
-    uNightK:   riverUniforms.uNightK,
-    uFlowStr:  { value: 0.6 },
-    uImpactXZ: { value: new T.Vector2(culX, -6.42) },
+    uTime:   riverUniforms.uTime,
+    uNightK: riverUniforms.uNightK,
   };
   const culvertWaterMat = new T.ShaderMaterial({
     transparent: true, depthWrite: false, side: T.DoubleSide,
@@ -1933,135 +1936,10 @@
       }
     `
   });
-  const basementWaterMat = new T.ShaderMaterial({
-    transparent: true, depthWrite: false, side: T.DoubleSide,
-    uniforms: floodUniforms,
-    vertexShader: `varying vec3 vW; void main(){ vec4 wp = modelMatrix * vec4(position, 1.0); vW = wp.xyz; gl_Position = projectionMatrix * viewMatrix * wp; }`,
-    fragmentShader: `
-      uniform float uTime, uNightK, uFlowStr;
-      uniform vec2 uImpactXZ;
-      varying vec3 vW;
-      void main() {
-        vec2 p = vW.xz;
-        float d = length(p - uImpactXZ);
-        float wave = sin(d * 8.5 - uTime * 5.5) * 0.5 + 0.5;
-        float ring = smoothstep(0.72, 0.96, wave) * exp(-d * 0.55) * uFlowStr;
-        float splashCore = smoothstep(0.72, 0.12, d) * (0.55 + 0.45 * sin(uTime * 11.0 + d * 12.0)) * uFlowStr;
-        float caustic = smoothstep(0.66, 0.88, sin(p.x * 2.4 + uTime * 1.1) * cos(p.y * 2.1 - uTime * 0.9) * 0.5 + 0.5);
-        vec3 col = mix(vec3(0.22, 0.54, 0.58), vec3(0.09, 0.24, 0.30), uNightK);
-        vec3 foamTint = mix(vec3(0.86, 0.97, 0.96), vec3(0.26, 0.48, 0.56), clamp(uNightK * 0.85, 0.0, 0.88));
-        col = mix(col, foamTint, clamp(ring * 0.36 + splashCore * 0.42 + caustic * 0.14, 0.0, 0.68));
-        gl_FragColor = vec4(col, clamp(0.62 + splashCore * 0.16, 0.58, 0.86));
-      }
-    `
-  });
-  const waterfallMat = new T.ShaderMaterial({
-    transparent: true, depthWrite: false, side: T.DoubleSide,
-    uniforms: floodUniforms,
-    vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-    fragmentShader: `
-      uniform float uTime, uNightK;
-      varying vec2 vUv;
-      void main() {
-        // vUv.y: 0=管口顶部出发, 1=坠落到底部水花冲击处
-        float tFlow = vUv.y * 10.0 - uTime * 7.5;
-        float rib1 = sin(vUv.x * 22.0 + sin(tFlow * 0.9) * 1.6) * 0.5 + 0.5;
-        float rib2 = sin(tFlow * 2.2 + vUv.x * 11.0) * 0.5 + 0.5;
-        float foam = smoothstep(0.55, 0.90, rib1 * 0.6 + rib2 * 0.55);
-        float bottomSplash = smoothstep(0.72, 1.0, vUv.y);
-        float sideFade = smoothstep(0.0, 0.14, vUv.x) * smoothstep(1.0, 0.86, vUv.x);
-        vec3 baseC = mix(vec3(0.36, 0.74, 0.78), vec3(0.14, 0.34, 0.42), uNightK);
-        vec3 wfFoam = mix(vec3(0.88, 0.98, 0.98), vec3(0.28, 0.52, 0.60), clamp(uNightK * 0.85, 0.0, 0.88));
-        float topSmooth = smoothstep(0.0, 0.10, vUv.y);
-        vec3 col = mix(baseC, wfFoam, clamp(foam * 0.45 + bottomSplash * 0.42, 0.0, 0.72));
-        float alpha = sideFade * (0.64 + foam * 0.18 + bottomSplash * 0.14) * (0.72 + 0.28 * topSmooth);
-        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.88));
-      }
-    `
-  });
 
   const culvertWater = mesh(new T.PlaneGeometry(culR * 1.85, culLen), culvertWaterMat, northDynamic, false, false);
+  culvertWater.name = 'zone06_culvert_water';
   culvertWater.rotation.x = -Math.PI / 2;
-  const basementWater = mesh(new T.PlaneGeometry(5.52, 8.20), basementWaterMat, northDynamic, false, false);
-  basementWater.rotation.x = -Math.PI / 2;
-  basementWater.position.set(10.75, -4.21, -3.15);
-  window.__hkBasementWaterOwner = '06_north_river_east_wetland';
-
-  // 真实重力抛物线水流网格（贴合圆形管底弧度自然倾泻而下，随水位实时重算抛物线落点！）
-  const wfSegU = 14, wfSegV = 14;
-  const wfGeo = new T.BufferGeometry();
-  const wfPosArr = new Float32Array((wfSegU + 1) * (wfSegV + 1) * 3);
-  const wfUvArr  = new Float32Array((wfSegU + 1) * (wfSegV + 1) * 2);
-  const wfIdx = [];
-  for (let iv = 0; iv <= wfSegV; iv++) {
-    for (let iu = 0; iu <= wfSegU; iu++) {
-      const k = iv * (wfSegU + 1) + iu;
-      wfUvArr[k * 2] = iu / wfSegU;
-      wfUvArr[k * 2 + 1] = iv / wfSegV;
-    }
-  }
-  for (let iv = 0; iv < wfSegV; iv++) {
-    for (let iu = 0; iu < wfSegU; iu++) {
-      const a = iv * (wfSegU + 1) + iu;
-      wfIdx.push(a, a + wfSegU + 1, a + 1, a + 1, a + wfSegU + 1, a + wfSegU + 2);
-    }
-  }
-  wfGeo.setAttribute('position', new T.BufferAttribute(wfPosArr, 3));
-  wfGeo.setAttribute('uv', new T.BufferAttribute(wfUvArr, 2));
-  wfGeo.setIndex(wfIdx);
-  const waterfallMesh = mesh(wfGeo, waterfallMat, northDynamic, false, false);
-
-  // 瀑布砸落处动态飞溅水珠（14 颗实时抛物线弹跳水滴）
-  const splashDrops = [];
-  const dropGeo = new T.SphereGeometry(0.015, 6, 5);
-  const dropMat = new T.MeshBasicMaterial({ color: 0x9edce0, transparent: true, opacity: 0.52 });
-  for (let i = 0; i < 14; i++) {
-    const dm = new T.Mesh(dropGeo, dropMat);
-    northDynamic.add(dm);
-    splashDrops.push({ m: dm, ph: i / 14, vx: (Math.sin(i * 3.7) * 0.42), vz: 0.15 + ((i * 7) % 5) * 0.08 });
-  }
-  let curBaseWaterY = -3.45, curImpactZ = -6.42, curWaterfallOn = false;
-
-  function rebuildWaterfallGeo(topY, botY) {
-    const dropH = Math.max(0.12, topY - botY);
-    const dy = clamp(topY - culCenterY, -culR + 0.04, culR - 0.04);
-    const maxAng = Math.acos(clamp(-dy / culR, -0.95, 0.95));
-    const speedZ = 0.55 + clamp((topY - culFloorY) * 0.48, 0.12, 0.75);
-    curImpactZ = -7.14 + speedZ * Math.sqrt(dropH * 0.95);
-    floodUniforms.uImpactXZ.value.set(culX, curImpactZ);
-    for (let iv = 0; iv <= wfSegV; iv++) {
-      const fv = iv / wfSegV;
-      // 真实重力抛物线：y 随 fv^2 加速下坠，z 随 fv 向前抛出！
-      const yDrop = fv * fv * dropH;
-      // 从涵管内部 z=-7.32 顺滑探出管口圆唇，彻底消除管口断层与底部透空！
-      const zOut = -7.32 + fv * (0.22 + speedZ * Math.sqrt(dropH * 0.95));
-      for (let iu = 0; iu <= wfSegU; iu++) {
-        const fu = (iu / wfSegU) * 2 - 1; // -1 .. +1
-        const ang = fu * maxAng * 0.92;
-        const arcX = culX + Math.sin(ang) * (culR - 0.03) * (1.0 + fv * 0.18);
-        const arcLipY = Math.min(topY, culCenterY - Math.cos(ang) * (culR - 0.03));
-        const px = arcX;
-        const py = Math.max(botY - 0.04, mix(topY, arcLipY, 0.35) - yDrop);
-        const pz = zOut + (1 - Math.abs(fu)) * 0.06 * fv;
-        const k = (iv * (wfSegU + 1) + iu) * 3;
-        wfPosArr[k] = px; wfPosArr[k + 1] = py; wfPosArr[k + 2] = pz;
-      }
-    }
-    wfGeo.attributes.position.needsUpdate = true;
-    wfGeo.computeVertexNormals();
-  }
-
-  // 书店地下室散落旧书堆与旧木箱（统一改用 HKProps 静态多原语资产，ZERO dynamic rigid bodies）
-  for (const [bkx, bkz, bsry, bsd] of [[10.25, -4.65, 0.45, 625], [10.62, -4.22, 1.05, 626], [9.35, -3.45, -0.35, 627]]) {
-    zone06Adopt(northScene, zone06Adopt(northScene, HKProps.buildDebrisScatter(northScene, {
-      variant: 'bookStack', x: bkx, y: -4.20, z: bkz, ry: bsry, seed: bsd, weathering: 0.86, name: '地下室散落旧书堆',
-    })));
-  }
-  for (const [bcx, bcz, bcry, bcsd] of [[9.15, -4.85, 0.32, 628], [12.35, -5.15, -0.24, 629]]) {
-    zone06Adopt(northScene, zone06Adopt(northScene, HKProps.buildCratesAndBoxes(northScene, {
-      variant: 'woodCrate', x: bcx, y: -4.20, z: bcz, ry: bcry, seed: bcsd, weathering: 0.82, name: '地下室旧木箱',
-    })));
-  }
 
   function applyWaterLevel(newY, markDirty = false) {
     curWaterY = clamp(newY, -3.55, -1.65);
@@ -2083,21 +1961,12 @@
       culvertWater.scale.x = chordW / (culR * 1.85);
       culvertWater.position.set(culX, cy, culCZ);
     }
-    const floodK = smoothstep(culFloorY, -1.70, curWaterY);
-    curBaseWaterY = mix(-4.21, Math.min(curWaterY, -1.80), floodK);
-    basementWater.position.y = curBaseWaterY;
-    basementWater.visible = floodK > 0.01;
+    // 仅广播河道水位，由 02_east_shops 独立负责地下室积水与 3D 体积瀑布联动
     window.__hkRiverWaterY = curWaterY;
     if (window.WorldState) window.WorldState.waterY = curWaterY;
-    window.__hkBasementWaterY = floodK > 0.01 ? curBaseWaterY : -999;
-
-    curWaterfallOn = overCulvert && (curWaterY > curBaseWaterY + 0.14);
-    waterfallMesh.visible = curWaterfallOn;
-    floodUniforms.uFlowStr.value = curWaterfallOn ? clamp((curWaterY - culFloorY) * 1.2, 0.25, 1.0) : 0.0;
-    if (curWaterfallOn) {
-      rebuildWaterfallGeo(Math.min(curWaterY, culTopY - 0.08), curBaseWaterY);
+    if (typeof window.__hkSyncZone02BasementWater === 'function') {
+      window.__hkSyncZone02BasementWater();
     }
-    for (const d of splashDrops) d.m.visible = curWaterfallOn;
 
     const lbl = document.getElementById('waterLevelLabel');
     if (lbl) {
@@ -2269,6 +2138,15 @@
       cylinder(northScene, WB.truss, [railX + 1.66, trussYTop, za], [railX - 1.66, trussYTop, zb], 0.055, 5);
     }
   }
+  // [HKProps] 跨河钢桁架桥顶梁慢闪暗红警示航标灯（立起夜景铁桥剪影）
+  zone06Adopt(northDynamic, HKProps.buildBridgeBeacon(northDynamic, {
+    variant: 'railTruss', x: railX - 1.66, y: trussYTop + 0.08, z: -24.30,
+    seed: 921, weathering: 0.78, name: '铁桥断口西顶警示红灯',
+  }));
+  zone06Adopt(northDynamic, HKProps.buildBridgeBeacon(northDynamic, {
+    variant: 'railTruss', x: railX + 1.66, y: trussYTop + 0.08, z: -16.85,
+    seed: 922, weathering: 0.76, noLocalLight: true, name: '铁桥南端东顶警示红灯',
+  }));
   box(northScene, M.dust, railX, 5.32, -16.425, 2.45, 0.08, 18.35);
   for (let tz = -7.50; tz >= -25.45; tz -= 0.48) box(northScene, M.rootDark, railX, 5.36, tz, 1.74, 0.07, 0.16);
   for (const ox of [-0.58, 0.58]) box(northScene, M.rust, railX + ox, 5.42, -16.425, 0.08, 0.11, 18.35, true);
@@ -3250,6 +3128,7 @@
       boatG.rotation.x = mix(boatG.rotation.x, Math.cos(t * 0.95) * 0.020 + boatState.rock * 0.08, Math.min(1, dt * 8));
     }
     boatG.updateMatrixWorld(true);
+    updateSoftMooringRope(t);
 
     // 2) v51 统一水面浮体物理（雾蓝旧自行车：平滑冲量碰撞、限速推离零瞬移、入池与动物/玩家双向交互！）
     if (bikePos.bobBoost > 0) bikePos.bobBoost = Math.max(0, bikePos.bobBoost - dt * 1.4);
@@ -3384,24 +3263,11 @@
 
     // [v3] 旧手写河道鱼群/白鹭/翠鸟动画已彻底移除（均由 wildlife_engine v3 统一驱动）
 
-    // 5.5) 瀑布底部飞溅水珠实时抛物线弹跳动画
-    if (curWaterfallOn) {
-      for (const sd of splashDrops) {
-        const u = (t * 1.85 + sd.ph) % 1.0;
-        sd.m.position.set(
-          culX + sd.vx * u * 1.15,
-          curBaseWaterY + Math.sin(u * Math.PI) * 0.34,
-          curImpactZ + sd.vz * u * 1.35
-        );
-        sd.m.scale.setScalar(1.0 - u * 0.55);
-      }
-    }
+    // 5.5) 书店地下室 3D 体积瀑布与飞溅水花已完全归位至 02_east_shops 驱动
 
-    // 6) 昼夜灯光与水体夜色联动
+    // 6) 昼夜灯光与水体夜色联动（旧孤立 northStreetLight1/2 已移除，由资产库 highwayLamp / streetPost 统一自持受管灯光）
     const nightK = clamp((1.95 - sun.intensity) / 1.35, 0, 1);
 
-    northStreetLight1.intensity = nightK * 2.6;
-    northStreetLight2.intensity = nightK * 2.6;
     WB.lampBulb.color.setHex(nightK > 0.25 ? 0xffe49c : 0xdad5c6);
     WB.busBoxGlow.color.setHex(nightK > 0.25 ? 0xfff3cc : 0xd5d2c8);
     WB.lanternGlow.color.setHex(nightK > 0.2 ? 0xffd072 : 0xcbc2ab);
@@ -4942,6 +4808,92 @@ staticRoots.push(eastScene);
     variant: 'hollowBucket', x: dockX + 0.54, y: -0.10, z: -17.32,
     ry: 0.55, seed: 619, weathering: 0.78, name: '东湿地栈道旧水桶',
   }));
+
+  // [HKProps] 东延段公路废弃高杆路灯（2 盏，默认弱光偶闪 + 点击切换 弱光偶闪/常亮/熄灭，照亮 3 号车、波形护栏与东延公路）
+  zone06Adopt(eastScene, HKProps.buildHighwayLamp(eastScene, {
+    variant: 'abandoned', x: 26.20, y: 0.166, z: -14.88, ry: -Math.PI * 0.5,
+    seed: 902, weathering: 0.86, name: '东延段3号车旁废弃公路路灯',
+  }));
+  zone06Adopt(eastScene, HKProps.buildHighwayLamp(eastScene, {
+    variant: 'abandoned', x: 33.40, y: 0.166, z: -14.88, ry: -Math.PI * 0.5,
+    seed: 903, weathering: 0.82, name: '东延段东端废弃公路路灯',
+  }));
+
+  // [HKProps] 河底冷青蓝荧光水草丛（6 簇：破木栈桥木桩、铁桥桥墩与落水桁架、半浮自行车与系船桩水底）
+  for (const [wi, [wx, wz, wv, wsc, wry]] of [
+    [27.55, -21.90, 'kelpRibbon',      1.15,  0.40],
+    [30.05, -23.40, 'driftingCurtain', 1.20, -0.35],
+    [14.35, -25.60, 'fanFrond',        1.25,  1.10],
+    [13.80, -28.90, 'driftingCurtain', 1.18,  0.75],
+    [ 3.10, -20.10, 'kelpRibbon',      1.10, -0.80],
+    [ 8.35, -19.20, 'fanFrond',        1.12,  1.65],
+  ].entries()) {
+    const bedElev = wx >= 19.5 ? Math.min(-3.45, eastBankY(wx, wz)) : -3.58;
+    zone06Adopt(eastDynamic, HKProps.buildBioWaterweed(eastDynamic, {
+      variant: wv, x: wx, y: bedElev, z: wz, ry: wry, scale: wsc,
+      seed: 940 + wi * 7, weathering: 0.40, name: `河底荧光水草_${wi + 1}`,
+    }));
+  }
+
+  // [HKProps] 水面夜光睡莲簇（3 簇：随实时水位起伏漂浮）
+  const _bioLilies = [];
+  const _initWY = sharedZone06.riverShared ? sharedZone06.riverShared.getWaterY() : -2.15;
+  for (const [li, [lx, lz, lv, lsc]] of [
+    [26.75, -22.40, 'moonLotus', 1.05],
+    [30.95, -21.60, 'amberDew',  1.00],
+    [ 1.45, -24.40, 'moonLotus', 1.08],
+  ].entries()) {
+    const builtLily = zone06Adopt(eastDynamic, HKProps.buildBioWaterLily(eastDynamic, {
+      variant: lv, x: lx, y: _initWY, z: lz, ry: li * 1.9, scale: lsc,
+      seed: 960 + li * 11, weathering: 0.25, name: `水面夜光睡莲_${li + 1}`,
+    }));
+    if (builtLily && builtLily.root) _bioLilies.push({ root: builtLily.root, ph: li * 2.1 });
+  }
+
+  // [HKProps] 浅水发光鱼复用（复用资产库既有 bioFish caveGhost，与荧光水草动静呼应）
+  const _shallowBioFish = [];
+  for (const [fi, [cx, cz, rx, rz, spd, sc]] of [
+    [28.20, -22.70, 1.35, 0.95, 0.52, 1.05],
+    [29.10, -23.60, 1.15, 0.85, -0.46, 0.95],
+    [ 2.25, -22.50, 1.45, 1.05, 0.44, 1.00],
+  ].entries()) {
+    const builtFish = zone06Adopt(eastDynamic, HKProps.buildBioFish(eastDynamic, {
+      variant: 'caveGhost', x: cx, y: _initWY - 0.42, z: cz, scale: sc,
+      noLocalLight: true, seed: 970 + fi * 13, name: `浅水荧光鱼_${fi + 1}`,
+    }));
+    if (builtFish && builtFish.root) {
+      _shallowBioFish.push({ root: builtFish.root, cx, cz, rx, rz, spd, ph: fi * 2.2 });
+    }
+  }
+  animators.push((t) => {
+    const wy = sharedZone06.riverShared ? sharedZone06.riverShared.getWaterY() : -2.15;
+    for (let i = 0; i < _bioLilies.length; i++) {
+      const l = _bioLilies[i];
+      l.root.position.y = wy + Math.sin(t * 1.4 + l.ph) * 0.015;
+    }
+    for (let i = 0; i < _shallowBioFish.length; i++) {
+      const f = _shallowBioFish[i];
+      const a = t * f.spd + f.ph;
+      const nx = f.cx + Math.cos(a) * f.rx;
+      const nz = f.cz + Math.sin(a) * f.rz;
+      const vx = -Math.sin(a) * f.rx * f.spd;
+      const vz = Math.cos(a) * f.rz * f.spd;
+      f.root.position.set(nx, Math.max(-3.35, wy - 0.40 + Math.sin(t * 1.8 + f.ph) * 0.06), nz);
+      f.root.rotation.y = Math.atan2(-vz, vx);
+    }
+  });
+
+  // [HKProps] 河岸与栈桥夏夜萤火虫群（3 组，统一接入 HKOverviewInteract 点击惊散与缓聚）
+  for (const [si, [fx, fy, fz, fv, cnt, lbl]] of [
+    [31.60, -1.55, -18.80, 'meadow',     22, '东岸芦苇萤火虫群'],
+    [28.60, -1.25, -21.40, 'ruinCorner', 18, '破木栈桥萤火虫群'],
+    [ 0.20, -1.85, -25.20, 'meadow',     20, '河心沙洲萤火虫群'],
+  ].entries()) {
+    zone06Adopt(eastDynamic, HKProps.buildFireflySwarm(eastDynamic, {
+      variant: fv, x: fx, y: fy, z: fz, count: cnt, interactive: true, label: lbl,
+      seed: 980 + si * 17, name: lbl,
+    }));
+  }
 
   // [已归位] v68 高架桥墩废墟与南侧公园过渡荒地道具已分别迁回 zones/03_viaduct_rail 与 zones/04_south_park_subway
 

@@ -656,12 +656,12 @@
       points.push(pl);
     }
     const spots = [];
-    for (let i = 0; i < POOL_SPOTS; i++) {
+    for (let i = 0; i < 4; i++) {
       const sl = new TT.SpotLight(0xffffff, 0, 14, Math.PI * 0.25, 0.5, 2.0);
       sl.name = `__hk_pool_spot_${i}`;
-      // Class S 修复：前 4 槽池化 SpotLight 保留真实阴影投射，杜绝招牌/壁灯穿透背面实墙
-      sl.castShadow = i < 4;
-      if (sl.castShadow && sl.shadow) {
+      // Class S 修复：4 槽带阴影池化 SpotLight 专供室内/贴墙灯具，杜绝招牌/壁灯穿透背面实墙
+      sl.castShadow = true;
+      if (sl.shadow) {
         if (sl.shadow.mapSize && typeof sl.shadow.mapSize.set === 'function') sl.shadow.mapSize.set(256, 256);
         if (sl.shadow.camera) { sl.shadow.camera.near = 0.08; sl.shadow.camera.far = 6.0; }
         sl.shadow.bias = -0.003;
@@ -675,7 +675,20 @@
       sc.add(sl.target);
       spots.push(sl);
     }
-    pool = { points, spots };
+    // 4 槽无阴影开阔户外池化 SpotLight（专供高杆公路路灯等开阔顶光，彻底消除 256x256 方形阴影视锥在路面切出矩形硬边！）
+    const openSpots = [];
+    for (let i = 0; i < 4; i++) {
+      const osl = new TT.SpotLight(0xffffff, 0, 22, Math.PI * 0.42, 0.90, 1.5);
+      osl.name = `__hk_pool_open_spot_${i}`;
+      osl.castShadow = false;
+      osl.visible = true;
+      osl.userData.__hkLightPoolSlot = true;
+      osl.target.userData.__hkLightPoolSlot = true;
+      sc.add(osl);
+      sc.add(osl.target);
+      openSpots.push(osl);
+    }
+    pool = { points, spots, openSpots };
     _poolByScene.set(sc, pool);
     return pool;
   }
@@ -935,6 +948,8 @@
         });
         let pIdx = 0;
         let sIdx = 0;
+        let osIdx = 0;
+        const openPool = Array.isArray(pool.openSpots) ? pool.openSpots : [];
         for (let i = 0; i < poolOrder.length; i++) {
           const rec = poolOrder[i];
           const L = rec.light;
@@ -945,31 +960,44 @@
             slot.intensity = rec.lastApplied;
             slot.distance = L.distance;
             slot.decay = L.decay;
-          } else if (L.isSpotLight && sIdx < pool.spots.length) {
-            const slot = pool.spots[sIdx++];
-            slot.position.set(rec.pos.x, rec.pos.y, rec.pos.z);
-            slot.color.copy(L.color);
-            slot.intensity = rec.lastApplied;
-            slot.distance = L.distance;
-            slot.angle = L.angle;
-            slot.penumbra = L.penumbra;
-            slot.decay = L.decay;
-            if (slot.castShadow && slot.shadow && slot.shadow.camera) {
-              const wantFar = Math.max(1.5, (L.distance || 4.0) + 0.5);
-              if (Math.abs(slot.shadow.camera.far - wantFar) > 0.2) {
-                slot.shadow.camera.far = wantFar;
-                if (typeof slot.shadow.camera.updateProjectionMatrix === 'function') slot.shadow.camera.updateProjectionMatrix();
-              }
+          } else if (L.isSpotLight) {
+            const preferOpen = !!(L.userData && L.userData.noShadowPool);
+            let slot = null;
+            if (preferOpen && osIdx < openPool.length) {
+              slot = openPool[osIdx++];
+            } else if (!preferOpen && sIdx < pool.spots.length) {
+              slot = pool.spots[sIdx++];
+            } else if (osIdx < openPool.length) {
+              slot = openPool[osIdx++];
+            } else if (sIdx < pool.spots.length) {
+              slot = pool.spots[sIdx++];
             }
-            if (L.target && typeof L.target.getWorldPosition === 'function') {
-              L.target.getWorldPosition(_tmpTargetPos);
-              slot.target.position.copy(_tmpTargetPos);
-              slot.target.updateMatrixWorld();
+            if (slot) {
+              slot.position.set(rec.pos.x, rec.pos.y, rec.pos.z);
+              slot.color.copy(L.color);
+              slot.intensity = rec.lastApplied;
+              slot.distance = L.distance;
+              slot.angle = L.angle;
+              slot.penumbra = L.penumbra;
+              slot.decay = L.decay;
+              if (slot.castShadow && slot.shadow && slot.shadow.camera) {
+                const wantFar = Math.max(1.5, (L.distance || 4.0) + 0.5);
+                if (Math.abs(slot.shadow.camera.far - wantFar) > 0.2) {
+                  slot.shadow.camera.far = wantFar;
+                  if (typeof slot.shadow.camera.updateProjectionMatrix === 'function') slot.shadow.camera.updateProjectionMatrix();
+                }
+              }
+              if (L.target && typeof L.target.getWorldPosition === 'function') {
+                L.target.getWorldPosition(_tmpTargetPos);
+                slot.target.position.copy(_tmpTargetPos);
+                slot.target.updateMatrixWorld();
+              }
             }
           }
         }
         while (pIdx < pool.points.length) pool.points[pIdx++].intensity = 0;
         while (sIdx < pool.spots.length) pool.spots[sIdx++].intensity = 0;
+        while (osIdx < openPool.length) openPool[osIdx++].intensity = 0;
       }
     }
     stats.activeCount = activeCount;

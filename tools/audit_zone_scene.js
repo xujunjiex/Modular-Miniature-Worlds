@@ -397,7 +397,8 @@ for (const entry of propEntries) {
   const fullDx = box.max.x - box.min.x;
   const fullDz = box.max.z - box.min.z;
   const fullDiag = Math.hypot(fullDx, fullDz);
-  if (cat === 'solid' && Math.max(fullDx, fullDz) >= 0.45 && Math.abs(gap) <= 0.055) {
+  const isAnchoredCantileverPole = /highwayLamp|trafficSignal|streetPost/i.test(String(prop.userData.propSource || ''));
+  if (cat === 'solid' && !isAnchoredCantileverPole && Math.max(fullDx, fullDz) >= 0.45 && Math.abs(gap) <= 0.055) {
     let cMinX = Infinity, cMaxX = -Infinity, cMinZ = Infinity, cMaxZ = -Infinity;
     let contactVerts = 0;
     const vTmp = new T.Vector3();

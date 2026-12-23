@@ -315,6 +315,55 @@
           ]
         },
         {
+          "id": "bioWaterweed",
+          "fnName": "buildBioWaterweed",
+          "fn": "HKProps.buildBioWaterweed(parent, opts)",
+          "mountType": "ground",
+          "label": "水下冷青蓝荧光水草丛",
+          "variants": [
+            "kelpRibbon",
+            "fanFrond",
+            "driftingCurtain"
+          ],
+          "parts": [
+            "holdfast",
+            "fronds",
+            "spores"
+          ]
+        },
+        {
+          "id": "bioWaterLily",
+          "fnName": "buildBioWaterLily",
+          "fn": "HKProps.buildBioWaterLily(parent, opts)",
+          "mountType": "water",
+          "label": "水面夜光睡莲簇",
+          "variants": [
+            "moonLotus",
+            "amberDew"
+          ],
+          "parts": [
+            "pads",
+            "blossom",
+            "stems"
+          ]
+        },
+        {
+          "id": "fireflySwarm",
+          "fnName": "buildFireflySwarm",
+          "fn": "HKProps.buildFireflySwarm(parent, opts)",
+          "mountType": "ground",
+          "label": "夏夜萤火虫群（含配套微光与点击惊散交互）",
+          "variants": [
+            "meadow",
+            "canopy",
+            "ruinCorner",
+            "caveSpores"
+          ],
+          "parts": [
+            "particles"
+          ]
+        },
+        {
           "id": "heroTrees",
           "fnName": "buildHeroTrees",
           "fn": "HKProps.buildHeroTrees(parent, opts)",
@@ -403,6 +452,40 @@
             "rightPost",
             "rails",
             "concreteFoot"
+          ]
+        },
+        {
+          "id": "highwayLamp",
+          "fnName": "buildHighwayLamp",
+          "fn": "HKProps.buildHighwayLamp(parent, opts)",
+          "mountType": "ground",
+          "label": "公路高杆悬臂路灯（原版 / 废弃偶闪）",
+          "variants": [
+            "standard",
+            "abandoned"
+          ],
+          "parts": [
+            "base",
+            "pole",
+            "arm",
+            "luminaire",
+            "detail"
+          ]
+        },
+        {
+          "id": "bridgeBeacon",
+          "fnName": "buildBridgeBeacon",
+          "fn": "HKProps.buildBridgeBeacon(parent, opts)",
+          "mountType": "ground",
+          "label": "铁桥慢闪暗红警示航标灯",
+          "variants": [
+            "railTruss",
+            "pierWarning"
+          ],
+          "parts": [
+            "mount",
+            "cage",
+            "lens"
           ]
         },
         {
