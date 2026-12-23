@@ -198,23 +198,28 @@ for (const [x,y,z,angle] of [
 
 const floorShadow = mesh(new T.PlaneGeometry(27,27), new T.ShaderMaterial({
   transparent: true, depthWrite: false,
+  uniforms: {
+    uNightMix: globalWeatherUniforms.uNightMix,
+  },
   vertexShader: `
     varying vec2 vUv;
     void main() { vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }
   `,
   fragmentShader: `
     varying vec2 vUv;
+    uniform float uNightMix;
     void main() {
       vec2 p=(vUv-.5)*2.;
-      vec2 q=max(abs(p-vec2(.039,-.035))-vec2(.432,.441),vec2(0.));
-      float nearShadow=exp(-length(q)*24.)*.50;
-      float falloff=exp(-dot(p+vec2(-.078,.034),p+vec2(-.078,.034))*5.7)*.17;
-      gl_FragColor=vec4(.17,.26,.23,(nearShadow+falloff)*(1.-smoothstep(.77,1.,length(p))));
+      vec2 q=max(abs(p-vec2(.02,-.02))-vec2(.48,.48),vec2(0.));
+      float nearShadow=exp(-length(q)*14.)*.34;
+      float falloff=exp(-dot(p,p)*4.2)*.14;
+      float alpha=(nearShadow+falloff)*(1.-smoothstep(.72,.98,length(p)))*(1.-uNightMix*.72);
+      gl_FragColor=vec4(.022,.036,.054,alpha);
     }
   `,
 }), world, false, false);
 floorShadow.position.set(0.125, -4.77, -0.625);
-floorShadow.scale.set(2.62, 2.68, 1);
+floorShadow.scale.set(0.92, 0.94, 1);
 floorShadow.rotation.x=-Math.PI/2;
 floorShadow.renderOrder=-8;
 

@@ -48,19 +48,19 @@
       rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88,
     });
     P.fixture_warm = Object.freeze({
-      color: 0xffbe6b, distance: 3.40, decay: 2.0, maxIntensity: 1.45, priority: 2,
+      color: 0xffbe6b, distance: 5.20, decay: 1.65, maxIntensity: 2.20, priority: 2,
       mode: 'steady', freq: 0.0, minMul: 1.00, drift: 0.0, floorClearance: 0.0,
-      rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88,
+      rainDim: 1.0, penumbra: 0.90, spotPenumbra: 0.90,
     });
     P.fixture_point = Object.freeze({
-      color: 0xffd7a8, distance: 4.0, decay: 2.0, maxIntensity: 1.60, priority: 2,
+      color: 0xffd7a8, distance: 5.50, decay: 1.65, maxIntensity: 2.30, priority: 2,
       mode: 'steady', freq: 0.0, minMul: 1.0, drift: 0.0, floorClearance: 0.0,
-      rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88,
+      rainDim: 1.0, penumbra: 0.90, spotPenumbra: 0.90,
     });
     P.fixture_spot = Object.freeze({
-      color: 0xffd28a, distance: 7.50, decay: 1.80, maxIntensity: 2.10, priority: 2,
+      color: 0xffd28a, distance: 9.00, decay: 1.60, maxIntensity: 3.20, priority: 2,
       mode: 'steady', freq: 0.0, minMul: 1.0, drift: 0.0, floorClearance: 0.0,
-      rainDim: 1.0, spotAngle: Math.PI * 0.42, penumbra: 0.88, spotPenumbra: 0.88,
+      rainDim: 1.0, spotAngle: Math.PI * 0.42, penumbra: 0.90, spotPenumbra: 0.90,
     });
     P.ambient_warm = Object.freeze({
       color: 0xffcf88, distance: 5.0, decay: 2.0, maxIntensity: 1.55, priority: 2,
@@ -275,6 +275,60 @@
     return { minD, inwardDir };
   }
 
+  // [Batch 4] Shared soft radial halo texture — created ONCE via HKResourcePool
+  // (never one canvas per emitter) and reused by every air halo + ground light pool.
+  let _softHaloTex = null;
+  let _softHaloResolved = false;
+  function _getSoftHaloTexture(THREE_REF) {
+    if (_softHaloResolved) return _softHaloTex;
+    _softHaloResolved = true;
+    const doc = global.document;
+    const factory = () => {
+      if (!doc || typeof doc.createElement !== 'function' || !THREE_REF || !THREE_REF.CanvasTexture) return null;
+      const cv = doc.createElement('canvas');
+      if (!cv) return null;
+      cv.width = 128;
+      cv.height = 128;
+      const ctx = cv.getContext && cv.getContext('2d');
+      if (!ctx) return null;
+      try {
+        const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+        g.addColorStop(0, 'rgba(255,255,255,0.92)');
+        g.addColorStop(0.20, 'rgba(255,255,255,0.40)');
+        g.addColorStop(0.46, 'rgba(255,255,255,0.10)');
+        g.addColorStop(0.76, 'rgba(255,255,255,0.02)');
+        g.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 128, 128);
+      } catch (_e) { return null; }
+      const tex = new THREE_REF.CanvasTexture(cv);
+      tex.name = 'hk_fx_soft_halo_v1';
+      if (THREE_REF.SRGBColorSpace && 'colorSpace' in tex) tex.colorSpace = THREE_REF.SRGBColorSpace;
+      tex.needsUpdate = true;
+      return tex;
+    };
+    const pool = global.HKResourcePool;
+    try {
+      if (pool && typeof pool.acquireTexture === 'function') _softHaloTex = pool.acquireTexture('hk_fx_soft_halo_v1', factory);
+      else _softHaloTex = factory();
+    } catch (_e) { _softHaloTex = null; }
+    return _softHaloTex;
+  }
+
+  function _disposeEmitterDecor(rec) {
+    if (!rec) return;
+    for (const key of ['halo', 'groundPool']) {
+      const obj = rec[key];
+      if (!obj) continue;
+      try { if (obj.parent) obj.parent.remove(obj); } catch (_e) {}
+      try { if (obj.material && typeof obj.material.dispose === 'function') obj.material.dispose(); } catch (_e) {}
+      if (key === 'groundPool') {
+        try { if (obj.geometry && typeof obj.geometry.dispose === 'function') obj.geometry.dispose(); } catch (_e) {}
+      }
+      rec[key] = null;
+    }
+  }
+
   function registerEmitter(parent, profileId, opts) {
     let o = opts || {};
     if (profileId && typeof profileId === 'object') {
@@ -286,7 +340,7 @@
     if (!THREE_REF || !THREE_REF.PointLight) return null;
 
     const color = o.color != null ? o.color : prof.color;
-    let distance = Math.min(Math.max(0.50, Number(o.distance) || prof.distance), 8.5);
+    let distance = Math.min(Math.max(0.50, Number(o.distance) || prof.distance), 10.0);
     const rawDecay = (o.decay != null && Number.isFinite(Number(o.decay))) ? Number(o.decay) : Number(prof.decay);
     const decay = Math.max(1.5, Number.isFinite(rawDecay) ? rawDecay : 2.0);
     const rawPenumbra = (o.spotPenumbra != null && Number.isFinite(Number(o.spotPenumbra)))
@@ -305,7 +359,8 @@
 
     const pos = Array.isArray(o.leadAnchor)
       ? o.leadAnchor
-      : (Array.isArray(o.pos) ? o.pos : [0, Math.max(0.25, prof.floorClearance || 0.25), 0]);
+      : (Array.isArray(o.localPos) ? o.localPos
+        : (Array.isArray(o.pos) ? o.pos : [0, Math.max(0.25, prof.floorClearance || 0.25), 0]));
     const baseX = Number(pos[0]) || 0;
     const baseY = Number(pos[1]) || 0;
     const baseZ = Number(pos[2]) || 0;
@@ -409,7 +464,94 @@
       alwaysOn: !!o.alwaysOn,
       phase: leadSeed[0],
       wallSafeMode,
+      halo: null,
+      groundPool: null,
     };
+
+    // [Batch 4] Dual-layer glow decor (tight jewel-like air halo + subtle grounded light pool).
+    // Runs regardless of whether the real light wins a GPU light-pool slot, while keeping
+    // bio-glow & fireflies delicate (no oversized neon beach balls or floating void leaks).
+    const haloTexture = _getSoftHaloTexture(THREE_REF);
+    let haloOpacityMul = 0.30;
+    let haloScale = Math.max(0.35, Math.min(0.90, distance * 0.15));
+    if (key === 'bio_firefly') {
+      haloScale = 0.24;
+      haloOpacityMul = 0.16;
+    } else if (key === 'bio_mushroom') {
+      haloScale = Math.max(0.26, Math.min(0.56, distance * 0.12));
+      haloOpacityMul = 0.28;
+    } else if (key === 'bio_fish') {
+      haloScale = 0.28;
+      haloOpacityMul = 0.20;
+    } else if (key === 'fixture_spot') {
+      haloScale = Math.max(0.48, Math.min(1.05, distance * 0.13));
+      haloOpacityMul = 0.36;
+    } else if (key === 'spark_arc') {
+      haloScale = 0.36;
+      haloOpacityMul = 0.32;
+    }
+    rec.haloOpacityMul = haloOpacityMul;
+    if (haloTexture && THREE_REF.Sprite && THREE_REF.SpriteMaterial && parent && typeof parent.add === 'function') {
+      const haloMat = new THREE_REF.SpriteMaterial({
+        map: haloTexture,
+        color,
+        transparent: true,
+        opacity: 0,
+        depthTest: true,
+        depthWrite: false,
+        blending: THREE_REF.AdditiveBlending,
+        toneMapped: true,
+      });
+      const halo = new THREE_REF.Sprite(haloMat);
+      halo.name = `${rec.id}_airHalo`;
+      halo.userData = halo.userData || {};
+      halo.userData.__hkAirHalo = true;
+      halo.scale.set(haloScale, haloScale, 1);
+      halo.position.set(light.position.x, light.position.y, light.position.z);
+      halo.renderOrder = 5;
+      parent.add(halo);
+      rec.halo = halo;
+    }
+
+    // Grounded pools are strictly for elevated lamp/pole fixtures (never bio_mushroom which
+    // already sits on the floor with a real light, never fireflies, and never underground/wall-safe
+    // emitters that could bleed outside the diorama edge).
+    const groundedProfiles = { fixture_spot: true, fixture_warm: true, fixture_point: true, ambient_warm: true };
+    const skipGroundPool = (key === 'bio_firefly' || key === 'bio_mushroom' || key === 'bio_fish' || key === 'spark_arc' || o.groundPool === false);
+    const hasExplicitGround = (o.groundPool === true || Number.isFinite(o.groundY) || Number.isFinite(o.floorY));
+    const safeAutoGround = !!groundedProfiles[key] && !wallSafeMode && baseY >= 0.40;
+    const wantGroundPool = !skipGroundPool && (hasExplicitGround ? (o.groundPool === true || !!groundedProfiles[key]) : safeAutoGround);
+    if (wantGroundPool && haloTexture && THREE_REF.Mesh && THREE_REF.PlaneGeometry && THREE_REF.MeshBasicMaterial && parent && typeof parent.add === 'function') {
+      const poolY = Number.isFinite(o.groundY) ? Number(o.groundY) : (Number.isFinite(o.floorY) ? Number(o.floorY) : 0.0);
+      const poolMat = new THREE_REF.MeshBasicMaterial({
+        map: haloTexture,
+        color,
+        transparent: true,
+        opacity: 0,
+        depthTest: true,
+        depthWrite: false,
+        blending: THREE_REF.AdditiveBlending,
+        toneMapped: true,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+        side: THREE_REF.DoubleSide,
+      });
+      const poolMesh = new THREE_REF.Mesh(new THREE_REF.PlaneGeometry(1, 1), poolMat);
+      poolMesh.name = `${rec.id}_groundPool`;
+      poolMesh.userData = poolMesh.userData || {};
+      poolMesh.userData.__hkGroundPool = true;
+      poolMesh.rotation.x = -Math.PI / 2;
+      poolMesh.position.set(baseX, poolY + 0.015, baseZ);
+      const poolSize = Math.max(0.85, Math.min(3.40, distance * 0.40));
+      poolMesh.scale.set(poolSize, poolSize, 1);
+      poolMesh.castShadow = false;
+      poolMesh.receiveShadow = false;
+      poolMesh.renderOrder = 4;
+      parent.add(poolMesh);
+      rec.groundPool = poolMesh;
+    }
+
     _emitters.push(rec);
 
     return {
@@ -424,6 +566,7 @@
         if (idx >= 0) _emitters.splice(idx, 1);
         if (light.parent) light.parent.remove(light);
         if (targetObj && targetObj.parent) targetObj.parent.remove(targetObj);
+        _disposeEmitterDecor(rec);
       },
     };
   }
@@ -434,6 +577,8 @@
 
     if (rec.profile === 'bio_firefly' && !_fireflyLightEnabled) {
       light.intensity = 0;
+      if (rec.halo && rec.halo.material) rec.halo.material.opacity = 0;
+      if (rec.groundPool && rec.groundPool.material) rec.groundPool.material.opacity = 0;
       return;
     }
 
@@ -445,7 +590,7 @@
       weatherK = (env.wMode === 'storm') ? Math.min(prof.rainDim, 0.15) : (env.wMode === 'rain' ? prof.rainDim : 1.0);
     }
 
-    let nightRamp = rec.alwaysOn ? 1.0 : (env.nMix > 0.18 ? Math.min(1.0, (env.nMix - 0.18) / 0.48) : 0.0);
+    let nightRamp = rec.alwaysOn ? 1.0 : (env.nMix > 0.12 ? Math.min(1.0, (env.nMix - 0.12) / 0.50) : 0.0);
     if (env.isStudio && (rec.profile === 'bio_firefly' || rec.profile === 'bio_mushroom') && nightRamp < 0.70) {
       nightRamp = 0.70;
     }
@@ -470,6 +615,20 @@
     }
 
     light.intensity = rec.maxIntensity * nightRamp * wave * weatherK;
+
+    // [Batch 4] Dual-layer glow: air halo (always) + ground light pool (grounded fixtures).
+    // Driven by the same night ramp / breathe / flicker wave as the emitter, independent of
+    // whether the light holds a real GPU pool slot.
+    const glowK = Math.max(0, Math.min(1, nightRamp * weatherK * (0.45 + 0.55 * wave)));
+    if (rec.halo) {
+      if (rec.profile === 'bio_firefly') rec.halo.position.copy(light.position);
+      const hm = rec.halo.material;
+      const hMul = Number.isFinite(rec.haloOpacityMul) ? rec.haloOpacityMul : 0.30;
+      if (hm) hm.opacity = Math.max(0, Math.min(0.42, glowK * hMul));
+    }
+    if (rec.groundPool && rec.groundPool.material) {
+      rec.groundPool.material.opacity = Math.max(0, Math.min(0.22, glowK * 0.19));
+    }
   }
 
   // ===========================================================================
@@ -1751,6 +1910,8 @@
   function renderWithDepthTruncation(renderer, scene, cam) {
     if (!renderer || !scene || !cam) return;
     const THREE_REF = _getTHREE();
+    // [Batch 4] Preserve the caller's render target (HKPostBloom renders into its HDR sceneRT).
+    const _prevRenderTarget = (typeof renderer.getRenderTarget === 'function') ? renderer.getRenderTarget() : null;
     let hasActiveVol = false;
     for (let i = 0; i < _volumetricZones.length; i++) {
       if (_volumetricZones[i].mesh && _volumetricZones[i].mesh.visible) {
@@ -1870,7 +2031,7 @@
         }
         if (colorBuf && typeof colorBuf.setMask === 'function') colorBuf.setMask(true);
         else if (gl && typeof gl.colorMask === 'function') gl.colorMask(true, true, true, true);
-        if (typeof renderer.setRenderTarget === 'function') renderer.setRenderTarget(null);
+        if (typeof renderer.setRenderTarget === 'function') renderer.setRenderTarget(_prevRenderTarget);
         for (let i = 0; i < _volumetricZones.length; i++) _volumetricZones[i].mesh.visible = prevVis[i];
         for (let i = 0; i < _canopyShaftSystems.length; i++) _canopyShaftSystems[i].root.visible = prevCanopyVis[i];
       }
@@ -1899,6 +2060,7 @@
         _emitters.splice(i, 1);
         try { if (rec.light && rec.light.parent) rec.light.parent.remove(rec.light); } catch (_e) {}
         try { if (rec.targetObj && rec.targetObj.parent) rec.targetObj.parent.remove(rec.targetObj); } catch (_e) {}
+        _disposeEmitterDecor(rec);
         removed++;
       }
     }

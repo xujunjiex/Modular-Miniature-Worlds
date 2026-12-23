@@ -92,6 +92,10 @@ if (typeof batchStatic === 'function') {
 if (!_isStudioBoot && window.HKLightBudgetGovernor && typeof window.HKLightBudgetGovernor.collectLocalLights === 'function' && typeof scene !== 'undefined') {
   try { window.HKLightBudgetGovernor.collectLocalLights(scene); } catch (_e) {}
 }
+// [Batch 4] Pre-bake day/dusk/night PMREM sky IBL once BEFORE the very first render.
+if (window.HKSkyIBL && typeof window.HKSkyIBL.init === 'function' && typeof renderer !== 'undefined' && typeof scene !== 'undefined') {
+  try { window.HKSkyIBL.init(renderer, scene); } catch (err) { console.error('[HKRenderLoop] sky IBL init error:', err); }
+}
 
 let dirty = true;
 let pixelRatio = 1;
@@ -430,10 +434,23 @@ function frame(now) {
     const _tGov1 = performance.now();
     const _willShadow = !!(renderer && renderer.shadowMap && (renderer.shadowMap.autoUpdate || renderer.shadowMap.needsUpdate));
     if (_willShadow) _fpsShadowUpdates++;
-    if (window.HKLightingFX && typeof window.HKLightingFX.renderWithDepthTruncation === 'function') {
-      window.HKLightingFX.renderWithDepthTruncation(renderer, scene, _activeRenderCam);
+    const _renderSceneMain = () => {
+      if (window.HKLightingFX && typeof window.HKLightingFX.renderWithDepthTruncation === 'function') {
+        window.HKLightingFX.renderWithDepthTruncation(renderer, scene, _activeRenderCam);
+      } else {
+        renderer.render(scene, _activeRenderCam);
+      }
+    };
+    if (window.HKPostBloom && typeof window.HKPostBloom.render === 'function') {
+      try {
+        window.HKPostBloom.render(renderer, scene, _activeRenderCam, _renderSceneMain);
+      } catch (err) {
+        _recordLoopError('HKPostBloom', err);
+        try { if (renderer && typeof renderer.setRenderTarget === 'function') renderer.setRenderTarget(null); } catch (_e) {}
+        _renderSceneMain();
+      }
     } else {
-      renderer.render(scene, _activeRenderCam);
+      _renderSceneMain();
     }
     const _tRen1 = performance.now();
     _perfEnvSum += (_tEnv1 - _tFrame0);

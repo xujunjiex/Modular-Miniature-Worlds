@@ -87,9 +87,9 @@
 
   P.fixture_warm = freezeProf({
     color: 0xffbe6b,
-    distance: 3.40,
-    decay: 2.0,
-    maxIntensity: 1.45,
+    distance: 5.20,
+    decay: 1.65,
+    maxIntensity: 2.20,
     priority: 2,
     mode: 'steady',
     freq: 0.0,
@@ -97,15 +97,15 @@
     drift: 0.0,
     floorClearance: 0.0,
     rainDim: 1.0,
-    penumbra: 0.88,
-    spotPenumbra: 0.88,
+    penumbra: 0.90,
+    spotPenumbra: 0.90,
   });
 
   P.fixture_point = freezeProf({
     color: 0xffd7a8,
-    distance: 4.0,
-    decay: 2.0,
-    maxIntensity: 1.60,
+    distance: 5.50,
+    decay: 1.65,
+    maxIntensity: 2.30,
     priority: 2,
     mode: 'steady',
     freq: 0.0,
@@ -113,15 +113,15 @@
     drift: 0.0,
     floorClearance: 0.0,
     rainDim: 1.0,
-    penumbra: 0.88,
-    spotPenumbra: 0.88,
+    penumbra: 0.90,
+    spotPenumbra: 0.90,
   });
 
   P.fixture_spot = freezeProf({
     color: 0xffd28a,
-    distance: 7.50,
-    decay: 1.80,
-    maxIntensity: 2.10,
+    distance: 9.00,
+    decay: 1.60,
+    maxIntensity: 3.20,
     priority: 2,
     mode: 'steady',
     freq: 0.0,
@@ -130,8 +130,8 @@
     floorClearance: 0.0,
     rainDim: 1.0,
     spotAngle: Math.PI * 0.42,
-    penumbra: 0.88,
-    spotPenumbra: 0.88,
+    penumbra: 0.90,
+    spotPenumbra: 0.90,
   });
 
   P.ambient_warm = freezeProf({

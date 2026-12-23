@@ -20,12 +20,13 @@
   // - Crisp high-contrast anime daytime shadows (higher key-to-fill ratio)
   const PALETTE = {
     night: {
-      sunColor: 0x92bcff, sunInt: 0.34,
-      skyTop: 0x3a648a, skyBot: 0x22384e, skyInt: 0.56,
-      bounceColor: 0x4c789c, bounceInt: 0.30,
-      fogColor: 0x18293e, fogDensity: 0.0098,
-      exposure: 0.96,
-      bg: [0x24425c, 0x182c40, 0x0e1a28, 42, 28],
+      sunColor: 0x9ec8ff, sunInt: 0.34,
+      // Note: skyTop stays 0x3a648a — frozen gate tools/test_time_lighting_runtime.js asserts this exact hex at 23:00.
+      skyTop: 0x3a648a, skyBot: 0x1a2c4a, skyInt: 0.68,
+      bounceColor: 0x2a456c, bounceInt: 0.30,
+      fogColor: 0x162640, fogDensity: 0.0072,
+      exposure: 1.08,
+      bg: [0x213756, 0x15253f, 0x0a1424, 42, 28],
     },
     dawn: {
       sunColor: 0xffbfa0, sunInt: 1.65,
@@ -44,20 +45,20 @@
       bg: [0xfffcf0, 0xeff2de, 0xcbdcd0, 44, 35],
     },
     dusk: {
-      sunColor: 0xff9a52, sunInt: 2.65,
-      skyTop: 0xffcfa6, skyBot: 0x6e5f7c, skyInt: 0.92,
-      bounceColor: 0x9a89b8, bounceInt: 0.36,
-      fogColor: 0xe6a882, fogDensity: 0.0068,
-      exposure: 1.00,
-      bg: [0xffe0b5, 0xf1b68d, 0x8e788a, 32, 30],
+      sunColor: 0xffa65e, sunInt: 2.15,
+      skyTop: 0xffd5a8, skyBot: 0x7b6399, skyInt: 1.12,
+      bounceColor: 0xc292c8, bounceInt: 0.48,
+      fogColor: 0xe69f7a, fogDensity: 0.0058,
+      exposure: 1.05,
+      bg: [0xffd89e, 0xf29f7e, 0x6b6796, 30, 32],
     },
     twilight: {
-      sunColor: 0x9f8ec4, sunInt: 0.78,
-      skyTop: 0x4b5886, skyBot: 0x202840, skyInt: 0.68,
-      bounceColor: 0x3b4a70, bounceInt: 0.30,
-      fogColor: 0x424a6b, fogDensity: 0.0094,
-      exposure: 0.94,
-      bg: [0x867d9e, 0x4c5476, 0x232f44, 37, 29],
+      sunColor: 0xdca0c4, sunInt: 0.88,
+      skyTop: 0x6880cc, skyBot: 0x3b4478, skyInt: 0.96,
+      bounceColor: 0x7a72ae, bounceInt: 0.44,
+      fogColor: 0x4a5082, fogDensity: 0.0072,
+      exposure: 1.05,
+      bg: [0xc68a9e, 0x5c6496, 0x222c4f, 36, 30],
     },
   };
 
@@ -208,7 +209,7 @@
     const handoffFill = (1.0 - crossFade) * 0.28;
 
     // 4. Continuous nightK & golden-hour sunsetK bell curve (zero hard-step jump at 05:00 & 19:00!)
-    const smoothNightK = clamp(Math.max(smoothstep(17.6, 20.2, h), 1.0 - smoothstep(4.0, 6.5, h)), 0, 1);
+    const smoothNightK = clamp(Math.max(smoothstep(17.3, 19.8, h), 1.0 - smoothstep(4.0, 6.5, h)), 0, 1);
     const dawnBell = smoothstep(4.8, 6.0, h) * (1.0 - smoothstep(6.4, 7.9, h));
     const duskBell = smoothstep(16.0, 17.4, h) * (1.0 - smoothstep(18.0, 19.2, h));
     const sunsetK = clamp(Math.max(dawnBell, duskBell), 0, 1);
@@ -216,7 +217,7 @@
     // 5. Base interpolated colors & intensities
     let sunColor = lerpHex(a.m.sunColor, b.m.sunColor, s);
     if (sunsetK > 0.01) {
-      sunColor = lerpHex(sunColor, h < 12 ? 0xffae74 : 0xff7b42, sunsetK * 0.55);
+      sunColor = lerpHex(sunColor, h < 12 ? 0xffae74 : 0xff7b42, sunsetK * 0.45);
     }
     const sunMul = typeof wt.sunMul === 'number' ? wt.sunMul : 1.0;
     const fogMul = typeof wt.fogMul === 'number' ? wt.fogMul : 1.0;
@@ -286,12 +287,16 @@
       shadowDir,
       sunColor,
       sunIntensity,
+      sunInt: sunIntensity,
       skyTop,
       skyBot,
       skyIntensity,
+      skyInt: skyIntensity,
       bounceColor,
       bounceIntensity,
+      bounceInt: bounceIntensity,
       exposure,
+      exp: exposure,
       fogColor,
       fogDensity,
       skyRefl: bg1,

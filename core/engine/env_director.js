@@ -119,6 +119,31 @@
     else if (typeof target.copy === 'function' && input && typeof input === 'object' && typeof input.r === 'number') target.copy(input);
   }
 
+  // [Batch 4] 24h global shadow / rim palette uniforms (day -> dusk -> night smooth blend).
+  const MOOD_UNIFORMS = {
+    shadowDay: 0x6f96c4, shadowDusk: 0x7a5c9e, shadowNight: 0x2c4e82,
+    rimDay: 0xfff4dc, rimDusk: 0xffb366, rimNight: 0x7ab4ff,
+    rimStrengthDay: 0.035, rimStrengthDusk: 0.14, rimStrengthNight: 0.10,
+  };
+
+  function _applyMoodUniforms(nightK, sunsetK, kernel) {
+    const wu = (typeof globalWeatherUniforms !== 'undefined' && globalWeatherUniforms)
+      ? globalWeatherUniforms
+      : (global.HKWeatherUniforms || null);
+    if (!wu) return;
+    const nk = Math.max(0, Math.min(1, Number(nightK) || 0));
+    const sk = Math.max(0, Math.min(1, Number(sunsetK) || 0));
+    const lh = (kernel && typeof kernel.lerpHex === 'function') ? kernel.lerpHex : ((a) => a);
+    const shadowHex = lh(lh(MOOD_UNIFORMS.shadowDay, MOOD_UNIFORMS.shadowDusk, sk), MOOD_UNIFORMS.shadowNight, nk);
+    const rimHex = lh(lh(MOOD_UNIFORMS.rimDay, MOOD_UNIFORMS.rimDusk, sk), MOOD_UNIFORMS.rimNight, nk);
+    const dayToDusk = MOOD_UNIFORMS.rimStrengthDay + (MOOD_UNIFORMS.rimStrengthDusk - MOOD_UNIFORMS.rimStrengthDay) * sk;
+    const rimStrength = dayToDusk + (MOOD_UNIFORMS.rimStrengthNight - dayToDusk) * nk;
+    if (wu.uShadowTint && wu.uShadowTint.value) _setColor(wu.uShadowTint.value, shadowHex);
+    if (wu.uRimColor && wu.uRimColor.value) _setColor(wu.uRimColor.value, rimHex);
+    if (wu.uRimStrength && typeof wu.uRimStrength === 'object') wu.uRimStrength.value = rimStrength;
+    if (wu.uSunsetK && typeof wu.uSunsetK === 'object') wu.uSunsetK.value = sk;
+  }
+
   /**
    * Spec 05 §3.2: never toggle sun.castShadow; coordinate moon direction-light shadow
    * softness & clamp nocturnal intensity (<= 0.36) via nightK only.
@@ -202,6 +227,7 @@
     if (typeof globalWeatherUniforms !== 'undefined' && globalWeatherUniforms && globalWeatherUniforms.uNightMix) {
       globalWeatherUniforms.uNightMix.value = p.nightK;
     }
+    _applyMoodUniforms(p.nightK, p.sunsetK, HKRuntime.timeLightingKernel || global.HKTimeLightingKernel);
     if (typeof globalSunCol !== 'undefined' && globalSunCol && globalSunCol.value) _setColor(globalSunCol.value, p.sunColor);
     if (typeof globalSkyRefl !== 'undefined' && globalSkyRefl && globalSkyRefl.value) _setColor(globalSkyRefl.value, p.fogColor);
 
@@ -462,6 +488,7 @@
     if (typeof globalWeatherUniforms !== 'undefined' && globalWeatherUniforms && globalWeatherUniforms.uNightMix) {
       globalWeatherUniforms.uNightMix.value = ev.nightK;
     }
+    _applyMoodUniforms(ev.nightK, ev.sunsetK, kernel);
     // Night Unlit-Ink SSOT coupling: attenuate unlit LineBasicMaterial (glass cracks, road cracks, ink outlines)
     // continuously with nightK & sunsetK so zero white/cyan neon lines float in dark cinematic night.
     const _inks = global.HKInkMaterials || {
@@ -555,6 +582,17 @@
           if (typeof sh.cone.updateMatrixWorld === 'function') sh.cone.updateMatrixWorld();
         }
       }
+    }
+
+    // [Batch 4] Lightweight PMREM sky IBL: switch day/dusk/night pre-baked env + PBR wetness boost.
+    const _ibl = global.HKSkyIBL || (HKRuntime && HKRuntime.skyIBL);
+    if (_ibl && typeof _ibl.sync === 'function' && _scene) {
+      try {
+        const _wet = (typeof globalWeatherUniforms !== 'undefined' && globalWeatherUniforms && globalWeatherUniforms.uWetness)
+          ? (Number(globalWeatherUniforms.uWetness.value) || 0)
+          : (Number(_state.wetness) || 0);
+        _ibl.sync(_scene, { nightK: ev.nightK, sunsetK: ev.sunsetK, wetness: _wet });
+      } catch (_e) {}
     }
 
     // Environment snapshot publication is owned by render_loop._publishEnvironmentSnapshot()

@@ -374,6 +374,9 @@
         <button class="hud-btn active" data-quality="medium" title="中画质：均衡（半分辨率深度预通道）">中</button>
         <button class="hud-btn" data-quality="high" title="高画质：全分辨率体积光与高清阴影">高</button>
       </div>
+      <div class="hud-panel" id="bloomButtons">
+        <button class="hud-btn" id="bloomToggleBtn" title="HDR Selective Bloom：仅让真正自发光的路灯/招牌/霓虹/菌菇泛出柔和辉光（高挡默认开启，手动开关会记住）">✨ 泛光 Bloom: 关</button>
+      </div>
       <div class="hud-sec-title">⏱️ 时间 &amp; 天气</div>
       <div class="hud-panel time-panel" id="timeClockPanel">
         <div class="time-row">
@@ -500,7 +503,31 @@
         if (window.HKQuality && typeof window.HKQuality.getTier === 'function') {
           syncQualityBtns(window.HKQuality.getTier());
         }
+        syncBloomBtn();
       };
+      // ✨ HDR Selective Bloom independent HUD toggle (persisted via HKPostBloom manual flag)
+      const bloomBtn = document.getElementById('bloomToggleBtn');
+      function syncBloomBtn() {
+        if (!bloomBtn) return;
+        const pb = window.HKPostBloom;
+        if (!pb || typeof pb.isEnabled !== 'function') return;
+        const on = !!pb.isEnabled();
+        bloomBtn.classList.toggle('active', on);
+        bloomBtn.textContent = `✨ 泛光 Bloom: ${on ? '开' : '关'}`;
+      }
+      if (bloomBtn) {
+        bloomBtn.addEventListener('click', () => {
+          const pb = window.HKPostBloom;
+          if (!pb || typeof pb.setEnabled !== 'function') return;
+          const next = !pb.isEnabled();
+          pb.setEnabled(next, true);
+          syncBloomBtn();
+          showQualityToast(`✨ 泛光 Bloom 已${next ? '开启' : '关闭'}`);
+        });
+      }
+      if (window.HKQuality && typeof window.HKQuality.onChange === 'function') {
+        window.HKQuality.onChange(syncBloomBtn);
+      }
       initQualityBtns();
       window.addEventListener('DOMContentLoaded', initQualityBtns);
       window.addEventListener('load', initQualityBtns);

@@ -2428,9 +2428,9 @@
     bio_mushroom:   { color: 0x3ef5dc, distance: 4.80, decay: 1.65, maxIntensity: 2.60, priority: 2, mode: 'breathe', freq: 1.05, minMul: 0.80, drift: 0.0, floorClearance: 0.32, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
     cave_ambient_bio: { color: 0x3ef5dc, distance: 8.50, decay: 1.55, maxIntensity: 5.20, priority: 3, mode: 'breathe', freq: 0.72, minMul: 0.88, drift: 0.0, floorClearance: 0.35, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
     bio_fish:       { color: 0x52fff0, distance: 3.40, decay: 1.60, maxIntensity: 2.20, priority: 1, mode: 'breathe', freq: 1.85, minMul: 0.72, drift: 0.0, floorClearance: 0.0, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
-    fixture_warm:   { color: 0xffbe6b, distance: 3.40, decay: 2.0, maxIntensity: 1.45, priority: 2, mode: 'steady', freq: 0.0, minMul: 1.00, drift: 0.0, floorClearance: 0.0, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
-    fixture_point:  { color: 0xffd7a8, distance: 4.00, decay: 2.0, maxIntensity: 1.60, priority: 2, mode: 'steady', freq: 0.0, minMul: 1.00, drift: 0.0, floorClearance: 0.0, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
-    fixture_spot:   { color: 0xffd28a, distance: 7.50, decay: 1.80, maxIntensity: 2.10, priority: 2, mode: 'steady', freq: 0.0, minMul: 1.00, drift: 0.0, floorClearance: 0.0, rainDim: 1.0, spotAngle: Math.PI * 0.42, penumbra: 0.88, spotPenumbra: 0.88 },
+    fixture_warm:   { color: 0xffbe6b, distance: 5.20, decay: 1.65, maxIntensity: 2.20, priority: 2, mode: 'steady', freq: 0.0, minMul: 1.00, drift: 0.0, floorClearance: 0.0, rainDim: 1.0, penumbra: 0.90, spotPenumbra: 0.90 },
+    fixture_point:  { color: 0xffd7a8, distance: 5.50, decay: 1.65, maxIntensity: 2.30, priority: 2, mode: 'steady', freq: 0.0, minMul: 1.00, drift: 0.0, floorClearance: 0.0, rainDim: 1.0, penumbra: 0.90, spotPenumbra: 0.90 },
+    fixture_spot:   { color: 0xffd28a, distance: 9.00, decay: 1.60, maxIntensity: 3.20, priority: 2, mode: 'steady', freq: 0.0, minMul: 1.00, drift: 0.0, floorClearance: 0.0, rainDim: 1.0, spotAngle: Math.PI * 0.42, penumbra: 0.90, spotPenumbra: 0.90 },
     ambient_warm:   { color: 0xffcf88, distance: 5.00, decay: 2.0, maxIntensity: 1.55, priority: 2, mode: 'steady', freq: 0.0, minMul: 1.00, drift: 0.0, floorClearance: 0.0, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
     spark_arc:      { color: 0x8ce2ff, distance: 2.20, decay: 2.0, maxIntensity: 2.10, priority: 2, mode: 'spark', freq: 46.0, minMul: 0.25, drift: 0.0, floorClearance: 0.0, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
   };

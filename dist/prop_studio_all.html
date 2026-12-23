@@ -4551,7 +4551,7 @@ renderer.outputColorSpace = T.SRGBColorSpace;
 renderer.toneMapping = T.NeutralToneMapping;
 renderer.toneMappingExposure = 1.04;
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = T.PCFShadowMap;
+renderer.shadowMap.type = T.PCFSoftShadowMap;
 // Class Q: on-demand shadow updates (dirty-driven from render_loop / envDirector / quality tiers)
 renderer.shadowMap.autoUpdate = false;
 renderer.domElement.setAttribute('aria-label', viewport.getAttribute('aria-label'));
@@ -4601,6 +4601,11 @@ const globalWeatherUniforms = {
   uStudioSnow:   snowCoverUniform,
   uNightMix:     globalNightK,
   uLowQuality:   { value: 0.0 },
+  // [Batch 4] 全局 24h 通透阴影/边缘光色板（由 EnvDirector.applyTimeLighting 平滑驱动）
+  uShadowTint:   { value: new T.Color(0x7fa8cc) },
+  uRimColor:     { value: new T.Color(0xfff4dc) },
+  uRimStrength:  { value: 0.06 },
+  uSunsetK:      globalSunsetK,
 };
 window.HKWeatherUniforms = globalWeatherUniforms;
 const HK_SNOW_SOLID_PARAMS   = { value: new T.Vector3(0.24, 0.96, 0.20) };
@@ -4674,7 +4679,7 @@ const _shadowMapRes = Math.max(256, Math.min(Number(_initialQualityCfg.sunShadow
 sun.shadow.mapSize.set(_shadowMapRes, _shadowMapRes);
 sun.shadow.normalBias = 0.014;
 sun.shadow.bias = -0.00012;
-sun.shadow.radius = 1.0;
+sun.shadow.radius = 2.4;
 sun.castShadow = true;
 renderer.shadowMap.needsUpdate = true;
 const sky = new T.HemisphereLight(0xeffdff, 0x89aba3, 1.05);
@@ -4701,8 +4706,29 @@ if (_isStudioStage && typeof window.WorldState === 'undefined') {
   };
 }
 
-const toonRamp = new T.DataTexture(new Uint8Array([44, 78, 128, 180, 222, 255]), 6, 1, T.RedFormat);
-toonRamp.minFilter = toonRamp.magFilter = T.NearestFilter;
+// [Batch 4] 32 纹素平滑肩部 toonRamp：保留清晰明暗块面分层，阶跃以约 2-3 纹素 LinearFilter 过渡，根除锯齿硬切
+const toonRampData = new Uint8Array(32);
+(() => {
+  const levels = [0.16, 0.32, 0.52, 0.74, 1.0];
+  const stops = [0.16, 0.38, 0.60, 0.80];
+  const half = 0.045;
+  const sstep = (a, b, x) => {
+    const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+  for (let i = 0; i < 32; i++) {
+    const u = i / 31;
+    let v = levels[0];
+    for (let k = 0; k < stops.length; k++) {
+      v += (levels[k + 1] - levels[k]) * sstep(stops[k] - half, stops[k] + half, u);
+    }
+    toonRampData[i] = Math.round(Math.min(1, Math.max(0, v)) * 255);
+  }
+})();
+const toonRamp = new T.DataTexture(toonRampData, 32, 1, T.RedFormat);
+toonRamp.minFilter = toonRamp.magFilter = T.LinearFilter;
+toonRamp.wrapS = toonRamp.wrapT = T.ClampToEdgeWrapping;
+toonRamp.generateMipmaps = false;
 toonRamp.needsUpdate = true;
 
 const paintFunctions = `
@@ -4795,6 +4821,10 @@ function toon(color, options = {}) {
     program.uniforms.uWindStrength = globalWeatherUniforms.uWindStrength;
     program.uniforms.uNoSnow = { value: noSnowVal };
     program.uniforms.uUseWorldShelters = { value: USE_WORLD_SHELTERS };
+    program.uniforms.uShadowTint = globalWeatherUniforms.uShadowTint;
+    program.uniforms.uRimColor = globalWeatherUniforms.uRimColor;
+    program.uniforms.uRimStrength = globalWeatherUniforms.uRimStrength;
+    program.uniforms.uSunsetK = globalWeatherUniforms.uSunsetK;
     program.vertexShader = program.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vSite;\nvarying vec3 vWorldN;\nuniform float uTime;\nuniform float uWindAmp;\nuniform vec2 uWindDir;\nuniform float uWindStrength;')
       .replace('#include <begin_vertex>', `
@@ -4879,16 +4909,6 @@ function toon(color, options = {}) {
     `;
     const unifiedFinish = `
       if (uUseWorldShelters > 0.5 && ((uPaintMode > 0.5 && uPaintMode < 3.5) || (uPaintMode > 5.5 && uPaintMode < 6.5))) {
-        // 白昼阳光树影斑驳：仅在白天晴朗时显现，深夜与雨天严格衰减归零，彻底杜绝夜间建筑黄绿迷彩块！
-        float daySunK = clamp(1.0 - uNightMix * 1.15, 0.0, 1.0) * clamp(1.0 - uRainLevel * 0.75, 0.0, 1.0);
-        float underTree = 1.0 - smoothstep(3.6, 7.5, length((vSite.xz - vec2(-1.45, -.4)) * vec2(1.0, .77)));
-        if (daySunK > 0.01 && underTree > 0.001 && vSite.y < 8.0) {
-          vec3 projected = vec3(vSite.x + vSite.y*.41, 2.0, vSite.z - vSite.y*.50);
-          projected.xz += .08*vec2(sin(uTime*.76 + vSite.z), cos(uTime*.63 + vSite.x));
-          float leafPatch = hkPaintNoise(projected*1.59) + .30*hkPaintNoise(projected*5.7);
-          float dapple = smoothstep(.72,.75,leafPatch) * underTree;
-          outgoingLight += diffuseColor.rgb * vec3(.25,.189,.078) * dapple * daySunK * (1.0-smoothstep(6.4,8.0,vSite.y));
-        }
         vec2 hkBncD = vSite.xz - vec2(-.8, -.92);
         float hkBncD2 = dot(hkBncD, hkBncD);
         if (hkBncD2 < 10.0 && vSite.y > 0.34 && vSite.y < 2.78) {
@@ -4910,9 +4930,27 @@ function toon(color, options = {}) {
         vec3 skySheen = mix(vec3(0.28, 0.38, 0.48), vec3(0.14, 0.28, 0.50), uNightMix);
         outgoingLight += skySheen * uWetness * (0.025 + wetF * (0.18 + 0.22 * uNightMix) * (0.35 + 0.65 * puddleMask));
       }
+      // [Batch 4] 全局通透冷调阴影着色：按像素亮度向 24h 驱动环境色（uShadowTint）平滑收拢暗部，杜绝死灰泥糊
+      float hkLum = dot(outgoingLight, vec3(0.299, 0.587, 0.114));
+      float hkShadowK = (1.0 - smoothstep(0.05, 0.50, hkLum)) * 0.45;
+      vec3 hkShadowTinted = uShadowTint * (hkLum * 1.12 + 0.012);
+      outgoingLight = mix(outgoingLight, hkShadowTinted, hkShadowK);
+      // [Batch 4] 程序化接地接触暗角（hkContactAO）：0..0.28m 世界高度带 + 立面/折角法线，柔和 15-20% 压暗，不压平地与平顶
+      float hkGroundBand = (1.0 - smoothstep(0.0, 0.28, vSite.y)) * smoothstep(-0.30, -0.02, vSite.y);
+      float hkFoldK = 1.0 - smoothstep(0.55, 0.98, vWorldN.y);
+      float hkContactAO = hkGroundBand * hkFoldK * 0.20;
+      hkContactAO *= mix(1.0, 0.6, step(0.5, uLowQuality));
+      outgoingLight *= 1.0 - hkContactAO;
+      // [Batch 4] 克制菲涅尔边缘光（hkRim）：仅勾勒向上/侧向法线轮廓，黄昏与夜景自然通透，不发塑料白边
+      vec3 hkRimN = normalize(normal);
+      float hkFresnel = pow(1.0 - clamp(abs(dot(normalize(vViewPosition), hkRimN)), 0.0, 1.0), 3.0);
+      float hkRimW = 0.35 + 0.65 * clamp(vWorldN.y + 0.35, 0.0, 1.0);
+      float hkRimK = hkFresnel * uRimStrength * hkRimW * mix(1.0, 0.5, step(0.5, uLowQuality));
+      vec3 hkRimCol = mix(uRimColor, uRimColor * vec3(1.06, 0.99, 0.90), uSunsetK);
+      outgoingLight += hkRimCol * hkRimK;
     `;
     program.fragmentShader = program.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldN;\nuniform float uSnowCover;\nuniform float uWetness;\nuniform float uNightMix;\nuniform float uLowQuality;\nuniform float uRainLevel;\nuniform float uPaintMode;\nuniform float uNoSnow;\nuniform float uUseWorldShelters;\n' + paintFunctions)
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldN;\nuniform float uSnowCover;\nuniform float uWetness;\nuniform float uNightMix;\nuniform float uLowQuality;\nuniform float uRainLevel;\nuniform float uPaintMode;\nuniform float uNoSnow;\nuniform float uUseWorldShelters;\nuniform vec3 uShadowTint;\nuniform vec3 uRimColor;\nuniform float uRimStrength;\nuniform float uSunsetK;\n' + paintFunctions)
       .replace('#include <lights_toon_pars_fragment>', _RE_DIRECT_LOCAL_SMOOTH_PARS)
       .replace('#include <lights_fragment_begin>', _SMOOTH_LOCAL_LIGHTS_BEGIN)
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + unifiedTreatment + unifiedSnow)
@@ -5662,9 +5700,9 @@ window.HikarizakaZoneAPI = (() => {
 
   P.fixture_warm = freezeProf({
     color: 0xffbe6b,
-    distance: 3.40,
-    decay: 2.0,
-    maxIntensity: 1.45,
+    distance: 5.20,
+    decay: 1.65,
+    maxIntensity: 2.20,
     priority: 2,
     mode: 'steady',
     freq: 0.0,
@@ -5672,15 +5710,15 @@ window.HikarizakaZoneAPI = (() => {
     drift: 0.0,
     floorClearance: 0.0,
     rainDim: 1.0,
-    penumbra: 0.88,
-    spotPenumbra: 0.88,
+    penumbra: 0.90,
+    spotPenumbra: 0.90,
   });
 
   P.fixture_point = freezeProf({
     color: 0xffd7a8,
-    distance: 4.0,
-    decay: 2.0,
-    maxIntensity: 1.60,
+    distance: 5.50,
+    decay: 1.65,
+    maxIntensity: 2.30,
     priority: 2,
     mode: 'steady',
     freq: 0.0,
@@ -5688,15 +5726,15 @@ window.HikarizakaZoneAPI = (() => {
     drift: 0.0,
     floorClearance: 0.0,
     rainDim: 1.0,
-    penumbra: 0.88,
-    spotPenumbra: 0.88,
+    penumbra: 0.90,
+    spotPenumbra: 0.90,
   });
 
   P.fixture_spot = freezeProf({
     color: 0xffd28a,
-    distance: 7.50,
-    decay: 1.80,
-    maxIntensity: 2.10,
+    distance: 9.00,
+    decay: 1.60,
+    maxIntensity: 3.20,
     priority: 2,
     mode: 'steady',
     freq: 0.0,
@@ -5705,8 +5743,8 @@ window.HikarizakaZoneAPI = (() => {
     floorClearance: 0.0,
     rainDim: 1.0,
     spotAngle: Math.PI * 0.42,
-    penumbra: 0.88,
-    spotPenumbra: 0.88,
+    penumbra: 0.90,
+    spotPenumbra: 0.90,
   });
 
   P.ambient_warm = freezeProf({
@@ -5880,6 +5918,11 @@ window.HikarizakaZoneAPI = (() => {
     // 4) HKLightingFX mode / steps / depth prepass scale
     if (global.HKLightingFX && typeof global.HKLightingFX.setQuality === 'function') {
       try { global.HKLightingFX.setQuality(tier); } catch (_e) {}
+    }
+
+    // 4b) HKPostBloom tier policy: high ON by default, medium/low OFF; manual HUD override persisted.
+    if (global.HKPostBloom && typeof global.HKPostBloom.syncQualityTier === 'function') {
+      try { global.HKPostBloom.syncQualityTier(tier); } catch (_e) {}
     }
 
     // 5) Low-quality shader uniform (paint_unified_v1 skips 3D paintNoise / snow noise)
@@ -7104,12 +7147,13 @@ const glowStemMat = toon(0xd8efe6);
   // - Crisp high-contrast anime daytime shadows (higher key-to-fill ratio)
   const PALETTE = {
     night: {
-      sunColor: 0x92bcff, sunInt: 0.34,
-      skyTop: 0x3a648a, skyBot: 0x22384e, skyInt: 0.56,
-      bounceColor: 0x4c789c, bounceInt: 0.30,
-      fogColor: 0x18293e, fogDensity: 0.0098,
-      exposure: 0.96,
-      bg: [0x24425c, 0x182c40, 0x0e1a28, 42, 28],
+      sunColor: 0x9ec8ff, sunInt: 0.34,
+      // Note: skyTop stays 0x3a648a — frozen gate tools/test_time_lighting_runtime.js asserts this exact hex at 23:00.
+      skyTop: 0x3a648a, skyBot: 0x1d3250, skyInt: 0.72,
+      bounceColor: 0x2e4a6d, bounceInt: 0.32,
+      fogColor: 0x1f344d, fogDensity: 0.0098,
+      exposure: 1.04,
+      bg: [0x243b56, 0x1a2c44, 0x0e1b2b, 42, 28],
     },
     dawn: {
       sunColor: 0xffbfa0, sunInt: 1.65,
@@ -7128,17 +7172,17 @@ const glowStemMat = toon(0xd8efe6);
       bg: [0xfffcf0, 0xeff2de, 0xcbdcd0, 44, 35],
     },
     dusk: {
-      sunColor: 0xff9a52, sunInt: 2.65,
-      skyTop: 0xffcfa6, skyBot: 0x6e5f7c, skyInt: 0.92,
-      bounceColor: 0x9a89b8, bounceInt: 0.36,
+      sunColor: 0xffa868, sunInt: 2.05,
+      skyTop: 0xffd6b0, skyBot: 0x6f688d, skyInt: 1.06,
+      bounceColor: 0xb69ac8, bounceInt: 0.44,
       fogColor: 0xe6a882, fogDensity: 0.0068,
       exposure: 1.00,
       bg: [0xffe0b5, 0xf1b68d, 0x8e788a, 32, 30],
     },
     twilight: {
-      sunColor: 0x9f8ec4, sunInt: 0.78,
-      skyTop: 0x4b5886, skyBot: 0x202840, skyInt: 0.68,
-      bounceColor: 0x3b4a70, bounceInt: 0.30,
+      sunColor: 0xaab6e6, sunInt: 0.58,
+      skyTop: 0x5c74ad, skyBot: 0x2d3e66, skyInt: 0.86,
+      bounceColor: 0x4c6294, bounceInt: 0.38,
       fogColor: 0x424a6b, fogDensity: 0.0094,
       exposure: 0.94,
       bg: [0x867d9e, 0x4c5476, 0x232f44, 37, 29],
@@ -7300,7 +7344,7 @@ const glowStemMat = toon(0xd8efe6);
     // 5. Base interpolated colors & intensities
     let sunColor = lerpHex(a.m.sunColor, b.m.sunColor, s);
     if (sunsetK > 0.01) {
-      sunColor = lerpHex(sunColor, h < 12 ? 0xffae74 : 0xff7b42, sunsetK * 0.55);
+      sunColor = lerpHex(sunColor, h < 12 ? 0xffae74 : 0xff7b42, sunsetK * 0.45);
     }
     const sunMul = typeof wt.sunMul === 'number' ? wt.sunMul : 1.0;
     const fogMul = typeof wt.fogMul === 'number' ? wt.fogMul : 1.0;
@@ -7370,12 +7414,16 @@ const glowStemMat = toon(0xd8efe6);
       shadowDir,
       sunColor,
       sunIntensity,
+      sunInt: sunIntensity,
       skyTop,
       skyBot,
       skyIntensity,
+      skyInt: skyIntensity,
       bounceColor,
       bounceIntensity,
+      bounceInt: bounceIntensity,
       exposure,
+      exp: exposure,
       fogColor,
       fogDensity,
       skyRefl: bg1,
@@ -7493,6 +7541,197 @@ const glowStemMat = toon(0xd8efe6);
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = api;
   }
+})(typeof window !== 'undefined' ? window : globalThis);
+
+// === [CORE:core/engine/sky_ibl.js] ===
+/**
+ * core/engine/sky_ibl.js — Lightweight Procedural Sky IBL (HKSkyIBL)
+ * =============================================================================
+ * One-shot PMREM pre-bake of three tiny procedural gradient sky spheres
+ * (day / dusk / night). Zero per-frame baking: the generator and temp sky
+ * meshes are disposed immediately after init(). sync() only switches
+ * scene.environment and modulates PBR (MeshStandard/Physical) envMapIntensity
+ * for metal, glass, car windows and water — never MeshToonMaterial.
+ */
+(function installHKSkyIBL(global) {
+  'use strict';
+
+  const HKRuntime = (global.HKRuntime = global.HKRuntime || {});
+  if (global.HKSkyIBL && global.HKSkyIBL.__hkSkyIBL) {
+    HKRuntime.skyIBL = global.HKSkyIBL;
+    return;
+  }
+
+  function _getTHREE() {
+    return global.THREE || (global.DioramaThree && global.DioramaThree.THREE) || null;
+  }
+
+  // Very low-cost gradient palettes (top / mid / bottom).
+  const MOODS = {
+    day:   { top: 0x9dc8ee, mid: 0xe9f4ff, bottom: 0x7e9078 },
+    dusk:  { top: 0x7f74b8, mid: 0xffb47a, bottom: 0x5e4c66 },
+    night: { top: 0x1a2f55, mid: 0x3a5c8c, bottom: 0x0d1a2b },
+  };
+
+  let _initialized = false;
+  let _renderer = null;
+  let _env = null; // { day, dusk, night }
+  let _activeKey = null;
+  let _currentEnv = null;
+  const _matCache = new WeakMap();
+
+  function _buildSkyScene(T, mood) {
+    const skyScene = new T.Scene();
+    const geo = new T.SphereGeometry(50, 24, 16);
+    const colTop = new T.Color(mood.top);
+    const colMid = new T.Color(mood.mid);
+    const colBot = new T.Color(mood.bottom);
+    const pos = geo.attributes && geo.attributes.position;
+    const colors = new Float32Array(pos ? pos.count * 3 : 0);
+    const c = new T.Color();
+    for (let i = 0; i < (pos ? pos.count : 0); i++) {
+      const y = pos.getY(i) / 50; // -1..1
+      const t = y * 0.5 + 0.5;
+      if (t >= 0.5) c.copy(colMid).lerp(colTop, (t - 0.5) * 2.0);
+      else c.copy(colBot).lerp(colMid, t * 2.0);
+      colors[i * 3] = c.r;
+      colors[i * 3 + 1] = c.g;
+      colors[i * 3 + 2] = c.b;
+    }
+    geo.setAttribute('color', new T.BufferAttribute(colors, 3));
+    const mat = new T.MeshBasicMaterial({
+      side: T.BackSide,
+      vertexColors: true,
+      depthWrite: false,
+      fog: false,
+      toneMapped: false,
+    });
+    const mesh = new T.Mesh(geo, mat);
+    mesh.frustumCulled = false;
+    skyScene.add(mesh);
+    return { scene: skyScene, geo, mat };
+  }
+
+  function init(renderer, scene) {
+    const T = _getTHREE();
+    if (!T || !renderer || typeof T.PMREMGenerator !== 'function') {
+      _initialized = false;
+      return false;
+    }
+    if (_initialized && _env) {
+      _renderer = renderer;
+      return true;
+    }
+    _renderer = renderer;
+    const pmrem = new T.PMREMGenerator(renderer);
+    try {
+      const env = {};
+      for (const key of ['day', 'dusk', 'night']) {
+        const built = _buildSkyScene(T, MOODS[key]);
+        try {
+          const rt = pmrem.fromScene(built.scene, 0, 0.1, 100);
+          env[key] = rt && rt.texture ? rt.texture : null;
+        } catch (_e) {
+          env[key] = null;
+        } finally {
+          try { if (built.geo && typeof built.geo.dispose === 'function') built.geo.dispose(); } catch (_e2) {}
+          try { if (built.mat && typeof built.mat.dispose === 'function') built.mat.dispose(); } catch (_e3) {}
+          try { built.scene.clear(); } catch (_e4) {}
+        }
+      }
+      _env = env;
+    } finally {
+      try { if (pmrem && typeof pmrem.dispose === 'function') pmrem.dispose(); } catch (_e) {}
+    }
+    _initialized = !!(_env && (_env.day || _env.dusk || _env.night));
+    _activeKey = null;
+    _currentEnv = null;
+    return _initialized;
+  }
+
+  function _collectPbrMaterials(scene) {
+    let list = _matCache.get(scene);
+    if (list) return list;
+    list = [];
+    scene.traverse((o) => {
+      if (!o || !o.material) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (let i = 0; i < mats.length; i++) {
+        const m = mats[i];
+        if (!m) continue;
+        // Strictly PBR only: MeshToonMaterial is never touched.
+        if (m.isMeshStandardMaterial || m.isMeshPhysicalMaterial) {
+          if (list.indexOf(m) < 0) list.push(m);
+        }
+      }
+    });
+    _matCache.set(scene, list);
+    return list;
+  }
+
+  function sync(scene, opts) {
+    if (!_initialized || !_env || !scene) return false;
+    const o = opts || {};
+    const nightK = Number.isFinite(Number(o.nightK)) ? Math.max(0, Math.min(1, Number(o.nightK))) : 0;
+    const sunsetK = Number.isFinite(Number(o.sunsetK)) ? Math.max(0, Math.min(1, Number(o.sunsetK))) : 0;
+    const wetness = Number.isFinite(Number(o.wetness)) ? Math.max(0, Math.min(1, Number(o.wetness))) : 0;
+
+    let key = 'day';
+    if (nightK >= 0.65) key = 'night';
+    else if (sunsetK >= 0.30) key = 'dusk';
+    const envTex = _env[key] || _env.day || _env.dusk || _env.night || null;
+    if (!envTex) return false;
+
+    const envChanged = envTex !== _currentEnv;
+    if (scene.environment !== envTex) {
+      scene.environment = envTex;
+      _activeKey = key;
+    }
+    _currentEnv = envTex;
+
+    const base = key === 'night' ? 0.55 : (key === 'dusk' ? 0.52 : 0.50);
+    const intensity = base + wetness * 0.40;
+    const mats = _collectPbrMaterials(scene);
+    for (let i = 0; i < mats.length; i++) {
+      const m = mats[i];
+      if (!m) continue;
+      m.envMapIntensity = intensity;
+      if (envChanged) m.needsUpdate = true;
+    }
+    return true;
+  }
+
+  function getState() {
+    return {
+      initialized: _initialized,
+      active: _activeKey,
+      moods: _env ? Object.keys(_env).filter((k) => !!_env[k]) : [],
+    };
+  }
+
+  function dispose() {
+    if (_env) {
+      for (const key of Object.keys(_env)) {
+        const tex = _env[key];
+        try { if (tex && typeof tex.dispose === 'function') tex.dispose(); } catch (_e) {}
+      }
+    }
+    _env = null;
+    _initialized = false;
+    _activeKey = null;
+    _currentEnv = null;
+  }
+
+  const api = {
+    __hkSkyIBL: true,
+    init,
+    sync,
+    getState,
+    dispose,
+  };
+
+  global.HKSkyIBL = api;
+  HKRuntime.skyIBL = api;
 })(typeof window !== 'undefined' ? window : globalThis);
 
 // === [CORE:core/engine/env_director.js] ===
@@ -7617,6 +7856,31 @@ const glowStemMat = toon(0xd8efe6);
     else if (typeof target.copy === 'function' && input && typeof input === 'object' && typeof input.r === 'number') target.copy(input);
   }
 
+  // [Batch 4] 24h global shadow / rim palette uniforms (day -> dusk -> night smooth blend).
+  const MOOD_UNIFORMS = {
+    shadowDay: 0x7fa8cc, shadowDusk: 0x7868a2, shadowNight: 0x3c6496,
+    rimDay: 0xfff4dc, rimDusk: 0xffbe73, rimNight: 0x7eb8ff,
+    rimStrengthDay: 0.06, rimStrengthDusk: 0.24, rimStrengthNight: 0.26,
+  };
+
+  function _applyMoodUniforms(nightK, sunsetK, kernel) {
+    const wu = (typeof globalWeatherUniforms !== 'undefined' && globalWeatherUniforms)
+      ? globalWeatherUniforms
+      : (global.HKWeatherUniforms || null);
+    if (!wu) return;
+    const nk = Math.max(0, Math.min(1, Number(nightK) || 0));
+    const sk = Math.max(0, Math.min(1, Number(sunsetK) || 0));
+    const lh = (kernel && typeof kernel.lerpHex === 'function') ? kernel.lerpHex : ((a) => a);
+    const shadowHex = lh(lh(MOOD_UNIFORMS.shadowDay, MOOD_UNIFORMS.shadowDusk, sk), MOOD_UNIFORMS.shadowNight, nk);
+    const rimHex = lh(lh(MOOD_UNIFORMS.rimDay, MOOD_UNIFORMS.rimDusk, sk), MOOD_UNIFORMS.rimNight, nk);
+    const dayToDusk = MOOD_UNIFORMS.rimStrengthDay + (MOOD_UNIFORMS.rimStrengthDusk - MOOD_UNIFORMS.rimStrengthDay) * sk;
+    const rimStrength = dayToDusk + (MOOD_UNIFORMS.rimStrengthNight - dayToDusk) * nk;
+    if (wu.uShadowTint && wu.uShadowTint.value) _setColor(wu.uShadowTint.value, shadowHex);
+    if (wu.uRimColor && wu.uRimColor.value) _setColor(wu.uRimColor.value, rimHex);
+    if (wu.uRimStrength && typeof wu.uRimStrength === 'object') wu.uRimStrength.value = rimStrength;
+    if (wu.uSunsetK && typeof wu.uSunsetK === 'object') wu.uSunsetK.value = sk;
+  }
+
   /**
    * Spec 05 §3.2: never toggle sun.castShadow; coordinate moon direction-light shadow
    * softness & clamp nocturnal intensity (<= 0.36) via nightK only.
@@ -7700,6 +7964,7 @@ const glowStemMat = toon(0xd8efe6);
     if (typeof globalWeatherUniforms !== 'undefined' && globalWeatherUniforms && globalWeatherUniforms.uNightMix) {
       globalWeatherUniforms.uNightMix.value = p.nightK;
     }
+    _applyMoodUniforms(p.nightK, p.sunsetK, HKRuntime.timeLightingKernel || global.HKTimeLightingKernel);
     if (typeof globalSunCol !== 'undefined' && globalSunCol && globalSunCol.value) _setColor(globalSunCol.value, p.sunColor);
     if (typeof globalSkyRefl !== 'undefined' && globalSkyRefl && globalSkyRefl.value) _setColor(globalSkyRefl.value, p.fogColor);
 
@@ -7960,6 +8225,7 @@ const glowStemMat = toon(0xd8efe6);
     if (typeof globalWeatherUniforms !== 'undefined' && globalWeatherUniforms && globalWeatherUniforms.uNightMix) {
       globalWeatherUniforms.uNightMix.value = ev.nightK;
     }
+    _applyMoodUniforms(ev.nightK, ev.sunsetK, kernel);
     // Night Unlit-Ink SSOT coupling: attenuate unlit LineBasicMaterial (glass cracks, road cracks, ink outlines)
     // continuously with nightK & sunsetK so zero white/cyan neon lines float in dark cinematic night.
     const _inks = global.HKInkMaterials || {
@@ -8053,6 +8319,17 @@ const glowStemMat = toon(0xd8efe6);
           if (typeof sh.cone.updateMatrixWorld === 'function') sh.cone.updateMatrixWorld();
         }
       }
+    }
+
+    // [Batch 4] Lightweight PMREM sky IBL: switch day/dusk/night pre-baked env + PBR wetness boost.
+    const _ibl = global.HKSkyIBL || (HKRuntime && HKRuntime.skyIBL);
+    if (_ibl && typeof _ibl.sync === 'function' && _scene) {
+      try {
+        const _wet = (typeof globalWeatherUniforms !== 'undefined' && globalWeatherUniforms && globalWeatherUniforms.uWetness)
+          ? (Number(globalWeatherUniforms.uWetness.value) || 0)
+          : (Number(_state.wetness) || 0);
+        _ibl.sync(_scene, { nightK: ev.nightK, sunsetK: ev.sunsetK, wetness: _wet });
+      } catch (_e) {}
     }
 
     // Environment snapshot publication is owned by render_loop._publishEnvironmentSnapshot()
@@ -9063,19 +9340,19 @@ const glowStemMat = toon(0xd8efe6);
       rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88,
     });
     P.fixture_warm = Object.freeze({
-      color: 0xffbe6b, distance: 3.40, decay: 2.0, maxIntensity: 1.45, priority: 2,
+      color: 0xffbe6b, distance: 5.20, decay: 1.65, maxIntensity: 2.20, priority: 2,
       mode: 'steady', freq: 0.0, minMul: 1.00, drift: 0.0, floorClearance: 0.0,
-      rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88,
+      rainDim: 1.0, penumbra: 0.90, spotPenumbra: 0.90,
     });
     P.fixture_point = Object.freeze({
-      color: 0xffd7a8, distance: 4.0, decay: 2.0, maxIntensity: 1.60, priority: 2,
+      color: 0xffd7a8, distance: 5.50, decay: 1.65, maxIntensity: 2.30, priority: 2,
       mode: 'steady', freq: 0.0, minMul: 1.0, drift: 0.0, floorClearance: 0.0,
-      rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88,
+      rainDim: 1.0, penumbra: 0.90, spotPenumbra: 0.90,
     });
     P.fixture_spot = Object.freeze({
-      color: 0xffd28a, distance: 7.50, decay: 1.80, maxIntensity: 2.10, priority: 2,
+      color: 0xffd28a, distance: 9.00, decay: 1.60, maxIntensity: 3.20, priority: 2,
       mode: 'steady', freq: 0.0, minMul: 1.0, drift: 0.0, floorClearance: 0.0,
-      rainDim: 1.0, spotAngle: Math.PI * 0.42, penumbra: 0.88, spotPenumbra: 0.88,
+      rainDim: 1.0, spotAngle: Math.PI * 0.42, penumbra: 0.90, spotPenumbra: 0.90,
     });
     P.ambient_warm = Object.freeze({
       color: 0xffcf88, distance: 5.0, decay: 2.0, maxIntensity: 1.55, priority: 2,
@@ -9290,6 +9567,59 @@ const glowStemMat = toon(0xd8efe6);
     return { minD, inwardDir };
   }
 
+  // [Batch 4] Shared soft radial halo texture — created ONCE via HKResourcePool
+  // (never one canvas per emitter) and reused by every air halo + ground light pool.
+  let _softHaloTex = null;
+  let _softHaloResolved = false;
+  function _getSoftHaloTexture(THREE_REF) {
+    if (_softHaloResolved) return _softHaloTex;
+    _softHaloResolved = true;
+    const doc = global.document;
+    const factory = () => {
+      if (!doc || typeof doc.createElement !== 'function' || !THREE_REF || !THREE_REF.CanvasTexture) return null;
+      const cv = doc.createElement('canvas');
+      if (!cv) return null;
+      cv.width = 128;
+      cv.height = 128;
+      const ctx = cv.getContext && cv.getContext('2d');
+      if (!ctx) return null;
+      try {
+        const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+        g.addColorStop(0, 'rgba(255,255,255,1)');
+        g.addColorStop(0.32, 'rgba(255,255,255,0.62)');
+        g.addColorStop(0.66, 'rgba(255,255,255,0.16)');
+        g.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 128, 128);
+      } catch (_e) { return null; }
+      const tex = new THREE_REF.CanvasTexture(cv);
+      tex.name = 'hk_fx_soft_halo_v1';
+      if (THREE_REF.SRGBColorSpace && 'colorSpace' in tex) tex.colorSpace = THREE_REF.SRGBColorSpace;
+      tex.needsUpdate = true;
+      return tex;
+    };
+    const pool = global.HKResourcePool;
+    try {
+      if (pool && typeof pool.acquireTexture === 'function') _softHaloTex = pool.acquireTexture('hk_fx_soft_halo_v1', factory);
+      else _softHaloTex = factory();
+    } catch (_e) { _softHaloTex = null; }
+    return _softHaloTex;
+  }
+
+  function _disposeEmitterDecor(rec) {
+    if (!rec) return;
+    for (const key of ['halo', 'groundPool']) {
+      const obj = rec[key];
+      if (!obj) continue;
+      try { if (obj.parent) obj.parent.remove(obj); } catch (_e) {}
+      try { if (obj.material && typeof obj.material.dispose === 'function') obj.material.dispose(); } catch (_e) {}
+      if (key === 'groundPool') {
+        try { if (obj.geometry && typeof obj.geometry.dispose === 'function') obj.geometry.dispose(); } catch (_e) {}
+      }
+      rec[key] = null;
+    }
+  }
+
   function registerEmitter(parent, profileId, opts) {
     let o = opts || {};
     if (profileId && typeof profileId === 'object') {
@@ -9301,7 +9631,7 @@ const glowStemMat = toon(0xd8efe6);
     if (!THREE_REF || !THREE_REF.PointLight) return null;
 
     const color = o.color != null ? o.color : prof.color;
-    let distance = Math.min(Math.max(0.50, Number(o.distance) || prof.distance), 8.5);
+    let distance = Math.min(Math.max(0.50, Number(o.distance) || prof.distance), 10.0);
     const rawDecay = (o.decay != null && Number.isFinite(Number(o.decay))) ? Number(o.decay) : Number(prof.decay);
     const decay = Math.max(1.5, Number.isFinite(rawDecay) ? rawDecay : 2.0);
     const rawPenumbra = (o.spotPenumbra != null && Number.isFinite(Number(o.spotPenumbra)))
@@ -9320,7 +9650,8 @@ const glowStemMat = toon(0xd8efe6);
 
     const pos = Array.isArray(o.leadAnchor)
       ? o.leadAnchor
-      : (Array.isArray(o.pos) ? o.pos : [0, Math.max(0.25, prof.floorClearance || 0.25), 0]);
+      : (Array.isArray(o.localPos) ? o.localPos
+        : (Array.isArray(o.pos) ? o.pos : [0, Math.max(0.25, prof.floorClearance || 0.25), 0]));
     const baseX = Number(pos[0]) || 0;
     const baseY = Number(pos[1]) || 0;
     const baseZ = Number(pos[2]) || 0;
@@ -9424,7 +9755,70 @@ const glowStemMat = toon(0xd8efe6);
       alwaysOn: !!o.alwaysOn,
       phase: leadSeed[0],
       wallSafeMode,
+      halo: null,
+      groundPool: null,
     };
+
+    // [Batch 4] Dual-layer glow decor (air halo sprite + zero-Z-fighting ground light pool).
+    // Runs regardless of whether the real light wins a GPU light-pool slot.
+    const haloTexture = _getSoftHaloTexture(THREE_REF);
+    if (haloTexture && THREE_REF.Sprite && THREE_REF.SpriteMaterial && parent && typeof parent.add === 'function') {
+      const haloMat = new THREE_REF.SpriteMaterial({
+        map: haloTexture,
+        color,
+        transparent: true,
+        opacity: 0,
+        depthTest: true,
+        depthWrite: false,
+        blending: THREE_REF.AdditiveBlending,
+        toneMapped: false,
+      });
+      const halo = new THREE_REF.Sprite(haloMat);
+      halo.name = `${rec.id}_airHalo`;
+      halo.userData = halo.userData || {};
+      halo.userData.__hkAirHalo = true;
+      const haloScale = Math.max(0.45, Math.min(6.0, distance * 0.55));
+      halo.scale.set(haloScale, haloScale, 1);
+      halo.position.set(light.position.x, light.position.y, light.position.z);
+      halo.renderOrder = 5;
+      parent.add(halo);
+      rec.halo = halo;
+    }
+
+    const groundedProfiles = { fixture_spot: true, fixture_warm: true, fixture_point: true, bio_mushroom: true, ambient_warm: true };
+    const skipGroundPool = (key === 'bio_firefly' || key === 'spark_arc' || o.groundPool === false);
+    const wantGroundPool = !skipGroundPool && (o.groundPool === true || !!groundedProfiles[key]);
+    if (wantGroundPool && haloTexture && THREE_REF.Mesh && THREE_REF.PlaneGeometry && THREE_REF.MeshBasicMaterial && parent && typeof parent.add === 'function') {
+      const poolY = Number.isFinite(o.groundY) ? Number(o.groundY) : (Number.isFinite(o.floorY) ? Number(o.floorY) : 0.0);
+      const poolMat = new THREE_REF.MeshBasicMaterial({
+        map: haloTexture,
+        color,
+        transparent: true,
+        opacity: 0,
+        depthTest: true,
+        depthWrite: false,
+        blending: THREE_REF.AdditiveBlending,
+        toneMapped: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+        side: THREE_REF.DoubleSide,
+      });
+      const poolMesh = new THREE_REF.Mesh(new THREE_REF.PlaneGeometry(1, 1), poolMat);
+      poolMesh.name = `${rec.id}_groundPool`;
+      poolMesh.userData = poolMesh.userData || {};
+      poolMesh.userData.__hkGroundPool = true;
+      poolMesh.rotation.x = -Math.PI / 2;
+      poolMesh.position.set(baseX, poolY + 0.015, baseZ);
+      const poolSize = Math.max(0.80, Math.min(9.0, distance * 0.85));
+      poolMesh.scale.set(poolSize, poolSize, 1);
+      poolMesh.castShadow = false;
+      poolMesh.receiveShadow = false;
+      poolMesh.renderOrder = 4;
+      parent.add(poolMesh);
+      rec.groundPool = poolMesh;
+    }
+
     _emitters.push(rec);
 
     return {
@@ -9439,6 +9833,7 @@ const glowStemMat = toon(0xd8efe6);
         if (idx >= 0) _emitters.splice(idx, 1);
         if (light.parent) light.parent.remove(light);
         if (targetObj && targetObj.parent) targetObj.parent.remove(targetObj);
+        _disposeEmitterDecor(rec);
       },
     };
   }
@@ -9449,6 +9844,8 @@ const glowStemMat = toon(0xd8efe6);
 
     if (rec.profile === 'bio_firefly' && !_fireflyLightEnabled) {
       light.intensity = 0;
+      if (rec.halo && rec.halo.material) rec.halo.material.opacity = 0;
+      if (rec.groundPool && rec.groundPool.material) rec.groundPool.material.opacity = 0;
       return;
     }
 
@@ -9485,6 +9882,19 @@ const glowStemMat = toon(0xd8efe6);
     }
 
     light.intensity = rec.maxIntensity * nightRamp * wave * weatherK;
+
+    // [Batch 4] Dual-layer glow: air halo (always) + ground light pool (grounded fixtures).
+    // Driven by the same night ramp / breathe / flicker wave as the emitter, independent of
+    // whether the light holds a real GPU pool slot.
+    const glowK = Math.max(0, Math.min(1, nightRamp * weatherK * (0.45 + 0.55 * wave)));
+    if (rec.halo) {
+      if (rec.profile === 'bio_firefly') rec.halo.position.copy(light.position);
+      const hm = rec.halo.material;
+      if (hm) hm.opacity = Math.max(0, Math.min(0.85, glowK * 0.78));
+    }
+    if (rec.groundPool && rec.groundPool.material) {
+      rec.groundPool.material.opacity = Math.max(0, Math.min(0.70, glowK * 0.58));
+    }
   }
 
   // ===========================================================================
@@ -10766,6 +11176,8 @@ const glowStemMat = toon(0xd8efe6);
   function renderWithDepthTruncation(renderer, scene, cam) {
     if (!renderer || !scene || !cam) return;
     const THREE_REF = _getTHREE();
+    // [Batch 4] Preserve the caller's render target (HKPostBloom renders into its HDR sceneRT).
+    const _prevRenderTarget = (typeof renderer.getRenderTarget === 'function') ? renderer.getRenderTarget() : null;
     let hasActiveVol = false;
     for (let i = 0; i < _volumetricZones.length; i++) {
       if (_volumetricZones[i].mesh && _volumetricZones[i].mesh.visible) {
@@ -10885,7 +11297,7 @@ const glowStemMat = toon(0xd8efe6);
         }
         if (colorBuf && typeof colorBuf.setMask === 'function') colorBuf.setMask(true);
         else if (gl && typeof gl.colorMask === 'function') gl.colorMask(true, true, true, true);
-        if (typeof renderer.setRenderTarget === 'function') renderer.setRenderTarget(null);
+        if (typeof renderer.setRenderTarget === 'function') renderer.setRenderTarget(_prevRenderTarget);
         for (let i = 0; i < _volumetricZones.length; i++) _volumetricZones[i].mesh.visible = prevVis[i];
         for (let i = 0; i < _canopyShaftSystems.length; i++) _canopyShaftSystems[i].root.visible = prevCanopyVis[i];
       }
@@ -10914,6 +11326,7 @@ const glowStemMat = toon(0xd8efe6);
         _emitters.splice(i, 1);
         try { if (rec.light && rec.light.parent) rec.light.parent.remove(rec.light); } catch (_e) {}
         try { if (rec.targetObj && rec.targetObj.parent) rec.targetObj.parent.remove(rec.targetObj); } catch (_e) {}
+        _disposeEmitterDecor(rec);
         removed++;
       }
     }
@@ -10965,6 +11378,353 @@ const glowStemMat = toon(0xd8efe6);
 
   global.HKLightingFX = api;
   HKRuntime.lightingFX = api;
+})(typeof window !== 'undefined' ? window : globalThis);
+
+// === [CORE:core/engine/post_bloom.js] ===
+/**
+ * core/engine/post_bloom.js — Native Zero-Dependency HDR Selective Bloom (HKPostBloom)
+ * =============================================================================
+ * One-frame HDR pipeline using built-in THREE only:
+ *   scene -> HalfFloat WebGLRenderTarget (MSAA 4x on WebGL2)
+ *         -> half-res bright extraction (threshold > 1.0, HDR linear, no tone map)
+ *         -> 2-pass separable 9-tap gaussian blur
+ *         -> full-screen additive composite (+ tone mapping / sRGB output)
+ *
+ * Tier policy: high = ON by default, medium/low = OFF. A manual HUD toggle is
+ * persisted to localStorage('hk_bloom_enabled') and respected across tier changes.
+ * Disabled path = zero FBO allocation / zero extra pass (direct render only).
+ */
+(function installHKPostBloom(global) {
+  'use strict';
+
+  const HKRuntime = (global.HKRuntime = global.HKRuntime || {});
+  if (global.HKPostBloom && global.HKPostBloom.__hkPostBloom) {
+    HKRuntime.postBloom = global.HKPostBloom;
+    return;
+  }
+
+  const STORAGE_KEY = 'hk_bloom_enabled';
+  const CFG = Object.freeze({
+    threshold: 1.05,
+    strength: 0.42,
+    radius: 1.0,
+    sceneSamples: 4,
+    blurPasses: 2,
+    blurTaps: 9,
+  });
+
+  function _getTHREE() {
+    return global.THREE || (global.DioramaThree && global.DioramaThree.THREE) || null;
+  }
+  function _currentTier() {
+    try {
+      if (global.HKQuality && typeof global.HKQuality.getTier === 'function') return global.HKQuality.getTier();
+    } catch (_e) {}
+    return 'medium';
+  }
+  function _readStoredToggle() {
+    try {
+      if (global.localStorage && typeof global.localStorage.getItem === 'function') {
+        const v = global.localStorage.getItem(STORAGE_KEY);
+        if (v === '1' || v === 'true') return true;
+        if (v === '0' || v === 'false') return false;
+      }
+    } catch (_e) {}
+    return null;
+  }
+  function _writeStoredToggle(v) {
+    try {
+      if (global.localStorage && typeof global.localStorage.setItem === 'function') {
+        global.localStorage.setItem(STORAGE_KEY, v ? '1' : '0');
+      }
+    } catch (_e) {}
+  }
+
+  const _stored = _readStoredToggle();
+  let _manual = _stored !== null;
+  let _tier = _currentTier();
+  let _enabled = _stored !== null ? _stored : (_tier === 'high');
+
+  // GPU pipeline state (lazily allocated only when enabled for the first time).
+  let _T = null;
+  let _sceneRT = null;
+  let _brightRT = null;
+  let _blurRT_A = null;
+  let _blurRT_B = null;
+  let _quadScene = null;
+  let _quadCam = null;
+  let _quadMesh = null;
+  let _extractMat = null;
+  let _blurMat = null;
+  let _compositeMat = null;
+  let _sizeW = 0;
+  let _sizeH = 0;
+  let _renderer = null;
+
+  const VERT = 'varying vec2 vUv;\nvoid main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
+
+  const EXTRACT_FRAG = [
+    'varying vec2 vUv;',
+    'uniform sampler2D tScene;',
+    'uniform float uThreshold;',
+    'void main(){',
+    '  vec3 c = texture2D(tScene, vUv).rgb;',
+    '  float br = max(c.r, max(c.g, c.b));',
+    '  float soft = smoothstep(uThreshold, uThreshold * 1.35, br);',
+    '  gl_FragColor = vec4(max(c - vec3(uThreshold), vec3(0.0)) * soft, 1.0);',
+    '}',
+  ].join('\n');
+
+  const BLUR_FRAG = [
+    'varying vec2 vUv;',
+    'uniform sampler2D tDiffuse;',
+    'uniform vec2 uDir;',
+    'void main(){',
+    '  vec3 sum = texture2D(tDiffuse, vUv).rgb * 0.2270270270;',
+    '  sum += (texture2D(tDiffuse, vUv + uDir * 1.0).rgb + texture2D(tDiffuse, vUv - uDir * 1.0).rgb) * 0.1945945946;',
+    '  sum += (texture2D(tDiffuse, vUv + uDir * 2.0).rgb + texture2D(tDiffuse, vUv - uDir * 2.0).rgb) * 0.1216216216;',
+    '  sum += (texture2D(tDiffuse, vUv + uDir * 3.0).rgb + texture2D(tDiffuse, vUv - uDir * 3.0).rgb) * 0.0540540541;',
+    '  sum += (texture2D(tDiffuse, vUv + uDir * 4.0).rgb + texture2D(tDiffuse, vUv - uDir * 4.0).rgb) * 0.0162162162;',
+    '  gl_FragColor = vec4(sum, 1.0);',
+    '}',
+  ].join('\n');
+
+  const COMPOSITE_FRAG = [
+    'varying vec2 vUv;',
+    'uniform sampler2D tScene;',
+    'uniform sampler2D tBloom;',
+    'uniform float uStrength;',
+    'void main(){',
+    '  vec4 scene4 = texture2D(tScene, vUv);',
+    '  vec3 bloom = texture2D(tBloom, vUv).rgb;',
+    '  vec3 col = scene4.rgb + bloom * uStrength;',
+    '  float bmax = max(bloom.r, max(bloom.g, bloom.b));',
+    '  float outA = clamp(max(scene4.a, bmax * uStrength), 0.0, 1.0);',
+    '  gl_FragColor = vec4(col, outA);',
+    '  #include <tonemapping_fragment>',
+    '  #include <colorspace_fragment>',
+    '}',
+  ].join('\n');
+
+  function _disposeTargets() {
+    for (const rt of [_sceneRT, _brightRT, _blurRT_A, _blurRT_B]) {
+      try { if (rt && typeof rt.dispose === 'function') rt.dispose(); } catch (_e) {}
+    }
+    _sceneRT = _brightRT = _blurRT_A = _blurRT_B = null;
+    _sizeW = 0;
+    _sizeH = 0;
+  }
+
+  function _ensurePipeline(renderer, w, h) {
+    const T = _getTHREE();
+    if (!T || !renderer) return false;
+    if (_renderer && _renderer !== renderer) {
+      _disposeTargets();
+    }
+    _renderer = renderer;
+    if (!_T) _T = T;
+    if (!_quadScene) {
+      _quadScene = new T.Scene();
+      _quadCam = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+      _quadMesh = new T.Mesh(new T.PlaneGeometry(2, 2), null);
+      _quadMesh.frustumCulled = false;
+      _quadScene.add(_quadMesh);
+      _extractMat = new T.ShaderMaterial({
+        uniforms: { tScene: { value: null }, uThreshold: { value: CFG.threshold } },
+        vertexShader: VERT,
+        fragmentShader: EXTRACT_FRAG,
+        depthTest: false,
+        depthWrite: false,
+        toneMapped: false,
+      });
+      _blurMat = new T.ShaderMaterial({
+        uniforms: { tDiffuse: { value: null }, uDir: { value: new T.Vector2(0, 0) } },
+        vertexShader: VERT,
+        fragmentShader: BLUR_FRAG,
+        depthTest: false,
+        depthWrite: false,
+        toneMapped: false,
+      });
+      _compositeMat = new T.ShaderMaterial({
+        uniforms: { tScene: { value: null }, tBloom: { value: null }, uStrength: { value: CFG.strength } },
+        vertexShader: VERT,
+        fragmentShader: COMPOSITE_FRAG,
+        depthTest: false,
+        depthWrite: false,
+        toneMapped: true,
+      });
+    }
+    if (w <= 0 || h <= 0) return false;
+    if (_sceneRT && w === _sizeW && h === _sizeH) return true;
+    _disposeTargets();
+    const isWebGL2 = !!(renderer.capabilities && renderer.capabilities.isWebGL2);
+    // WebGL2: use 4x MSAA on the HalfFloat scene RT when the driver exposes RGBA16F
+    // multisampling; otherwise fall back to 0 (some Intel/D3D11 ANGLE builds report
+    // MAX_SAMPLES = 0 for RGBA16F and stall if a multisampled FBO is forced).
+    let samples = 0;
+    if (isWebGL2) {
+      try {
+        const gl = renderer.getContext && renderer.getContext();
+        let maxSupported = 0;
+        if (gl && gl.RGBA16F != null && typeof gl.getInternalformatParameter === 'function') {
+          const list = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA16F, gl.SAMPLES);
+          for (let i = 0; list && i < list.length; i++) {
+            const s = Number(list[i]);
+            if (s > maxSupported) maxSupported = s;
+          }
+        }
+        if (maxSupported >= 4) samples = 4;
+        else if (maxSupported >= 2) samples = 2;
+      } catch (_e) { samples = 0; }
+    }
+    const mk = (tw, th, withDepth, msaa) => new T.WebGLRenderTarget(tw, th, {
+      minFilter: T.LinearFilter,
+      magFilter: T.LinearFilter,
+      format: T.RGBAFormat,
+      type: T.HalfFloatType,
+      depthBuffer: !!withDepth,
+      stencilBuffer: false,
+      samples: msaa ? samples : 0,
+    });
+    _sceneRT = mk(w, h, true, true);
+    const bw = Math.max(1, Math.floor(w / 2));
+    const bh = Math.max(1, Math.floor(h / 2));
+    _brightRT = mk(bw, bh, false, false);
+    _blurRT_A = mk(bw, bh, false, false);
+    _blurRT_B = mk(bw, bh, false, false);
+    _sizeW = w;
+    _sizeH = h;
+    return true;
+  }
+
+  function _getBufferSize(renderer) {
+    const T = _getTHREE();
+    let w = 0, h = 0;
+    try {
+      if (renderer && typeof renderer.getDrawingBufferSize === 'function' && T && T.Vector2) {
+        const v = new T.Vector2();
+        renderer.getDrawingBufferSize(v);
+        w = Math.floor(v.x); h = Math.floor(v.y);
+      }
+    } catch (_e) {}
+    if ((!w || !h) && renderer && renderer.domElement) {
+      w = renderer.domElement.width || 0;
+      h = renderer.domElement.height || 0;
+    }
+    return { w: Math.max(1, w || 1), h: Math.max(1, h || 1) };
+  }
+
+  function _drawQuad(renderer, material, target) {
+    if (!_quadScene || !_quadMesh || !_quadCam) return;
+    _quadMesh.material = material;
+    renderer.setRenderTarget(target);
+    renderer.render(_quadScene, _quadCam);
+  }
+
+  function isEnabled() { return !!_enabled; }
+
+  function setEnabled(bool, isManual) {
+    _enabled = !!bool;
+    if (isManual) {
+      _manual = true;
+      _writeStoredToggle(_enabled);
+    }
+    return _enabled;
+  }
+
+  function syncQualityTier(tier) {
+    if (tier === 'low' || tier === 'medium' || tier === 'high') _tier = tier;
+    if (!_manual) _enabled = (_tier === 'high');
+    return _enabled;
+  }
+
+  function getConfig() {
+    return Object.assign({}, CFG, { enabled: !!_enabled, tier: _tier, manual: _manual });
+  }
+
+  function render(renderer, scene, cam, renderSceneFn) {
+    const runScene = () => {
+      if (typeof renderSceneFn === 'function') return renderSceneFn();
+      if (renderer && scene && cam) return renderer.render(scene, cam);
+      return undefined;
+    };
+    // Disabled path: zero FBO allocation, zero extra pass.
+    if (!_enabled) return runScene();
+    const T = _getTHREE();
+    if (!T || !renderer || typeof renderer.setRenderTarget !== 'function' ||
+        typeof T.WebGLRenderTarget !== 'function' || typeof T.HalfFloatType === 'undefined') {
+      return runScene();
+    }
+    const size = _getBufferSize(renderer);
+    if (!_ensurePipeline(renderer, size.w, size.h)) return runScene();
+
+    const prevTarget = (typeof renderer.getRenderTarget === 'function') ? renderer.getRenderTarget() : null;
+    const prevAutoClear = renderer.autoClear;
+
+    // 1) Scene -> HDR linear render target (MSAA on WebGL2). Scene background/alpha is preserved.
+    renderer.autoClear = true;
+    renderer.setRenderTarget(_sceneRT);
+    if (typeof renderer.clear === 'function') renderer.clear(true, true, true);
+    runScene();
+    // Guard: some render paths may reset the target internally; re-render into sceneRT if so.
+    if (typeof renderer.getRenderTarget === 'function' && renderer.getRenderTarget() !== _sceneRT) {
+      renderer.setRenderTarget(_sceneRT);
+      runScene();
+    }
+
+    // 2) Bright extraction at half resolution.
+    _extractMat.uniforms.tScene.value = _sceneRT.texture;
+    _extractMat.uniforms.uThreshold.value = CFG.threshold;
+    _drawQuad(renderer, _extractMat, _brightRT);
+
+    // 3) Separable 9-tap gaussian blur (H then V) with pixel-accurate half-res texel step.
+    const bw = _brightRT.width || Math.max(1, Math.floor(size.w / 2));
+    const bh = _brightRT.height || Math.max(1, Math.floor(size.h / 2));
+    const rad = CFG.radius;
+    _blurMat.uniforms.tDiffuse.value = _brightRT.texture;
+    _blurMat.uniforms.uDir.value.set(rad / bw, 0);
+    _drawQuad(renderer, _blurMat, _blurRT_A);
+    _blurMat.uniforms.tDiffuse.value = _blurRT_A.texture;
+    _blurMat.uniforms.uDir.value.set(0, rad / bh);
+    _drawQuad(renderer, _blurMat, _blurRT_B);
+
+    // 4) Full-screen additive composite + tone mapping / sRGB output (to the previous target).
+    _compositeMat.uniforms.tScene.value = _sceneRT.texture;
+    _compositeMat.uniforms.tBloom.value = _blurRT_B.texture;
+    _compositeMat.uniforms.uStrength.value = CFG.strength;
+    renderer.setRenderTarget(prevTarget);
+    _quadMesh.material = _compositeMat;
+    renderer.render(_quadScene, _quadCam);
+    renderer.setRenderTarget(prevTarget);
+    renderer.autoClear = prevAutoClear;
+    return undefined;
+  }
+
+  function dispose() {
+    _disposeTargets();
+    for (const m of [_extractMat, _blurMat, _compositeMat]) {
+      try { if (m && typeof m.dispose === 'function') m.dispose(); } catch (_e) {}
+    }
+    if (_quadMesh && _quadMesh.geometry) {
+      try { if (typeof _quadMesh.geometry.dispose === 'function') _quadMesh.geometry.dispose(); } catch (_e) {}
+    }
+    _quadScene = null; _quadCam = null; _quadMesh = null;
+    _extractMat = _blurMat = _compositeMat = null;
+    _renderer = null;
+  }
+
+  const api = {
+    __hkPostBloom: true,
+    isEnabled,
+    setEnabled,
+    syncQualityTier,
+    getConfig,
+    render,
+    dispose,
+  };
+
+  global.HKPostBloom = api;
+  HKRuntime.postBloom = api;
 })(typeof window !== 'undefined' ? window : globalThis);
 
 // === [CORE:core/engine/audio_engine.js] ===
@@ -18321,9 +19081,9 @@ function batchStatic(roots) {
     bio_mushroom:   { color: 0x3ef5dc, distance: 4.80, decay: 1.65, maxIntensity: 2.60, priority: 2, mode: 'breathe', freq: 1.05, minMul: 0.80, drift: 0.0, floorClearance: 0.32, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
     cave_ambient_bio: { color: 0x3ef5dc, distance: 8.50, decay: 1.55, maxIntensity: 5.20, priority: 3, mode: 'breathe', freq: 0.72, minMul: 0.88, drift: 0.0, floorClearance: 0.35, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
     bio_fish:       { color: 0x52fff0, distance: 3.40, decay: 1.60, maxIntensity: 2.20, priority: 1, mode: 'breathe', freq: 1.85, minMul: 0.72, drift: 0.0, floorClearance: 0.0, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
-    fixture_warm:   { color: 0xffbe6b, distance: 3.40, decay: 2.0, maxIntensity: 1.45, priority: 2, mode: 'steady', freq: 0.0, minMul: 1.00, drift: 0.0, floorClearance: 0.0, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
-    fixture_point:  { color: 0xffd7a8, distance: 4.00, decay: 2.0, maxIntensity: 1.60, priority: 2, mode: 'steady', freq: 0.0, minMul: 1.00, drift: 0.0, floorClearance: 0.0, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
-    fixture_spot:   { color: 0xffd28a, distance: 7.50, decay: 1.80, maxIntensity: 2.10, priority: 2, mode: 'steady', freq: 0.0, minMul: 1.00, drift: 0.0, floorClearance: 0.0, rainDim: 1.0, spotAngle: Math.PI * 0.42, penumbra: 0.88, spotPenumbra: 0.88 },
+    fixture_warm:   { color: 0xffbe6b, distance: 5.20, decay: 1.65, maxIntensity: 2.20, priority: 2, mode: 'steady', freq: 0.0, minMul: 1.00, drift: 0.0, floorClearance: 0.0, rainDim: 1.0, penumbra: 0.90, spotPenumbra: 0.90 },
+    fixture_point:  { color: 0xffd7a8, distance: 5.50, decay: 1.65, maxIntensity: 2.30, priority: 2, mode: 'steady', freq: 0.0, minMul: 1.00, drift: 0.0, floorClearance: 0.0, rainDim: 1.0, penumbra: 0.90, spotPenumbra: 0.90 },
+    fixture_spot:   { color: 0xffd28a, distance: 9.00, decay: 1.60, maxIntensity: 3.20, priority: 2, mode: 'steady', freq: 0.0, minMul: 1.00, drift: 0.0, floorClearance: 0.0, rainDim: 1.0, spotAngle: Math.PI * 0.42, penumbra: 0.90, spotPenumbra: 0.90 },
     ambient_warm:   { color: 0xffcf88, distance: 5.00, decay: 2.0, maxIntensity: 1.55, priority: 2, mode: 'steady', freq: 0.0, minMul: 1.00, drift: 0.0, floorClearance: 0.0, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
     spark_arc:      { color: 0x8ce2ff, distance: 2.20, decay: 2.0, maxIntensity: 2.10, priority: 2, mode: 'spark', freq: 46.0, minMul: 0.25, drift: 0.0, floorClearance: 0.0, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
   };
@@ -19988,9 +20748,9 @@ function batchStatic(roots) {
 
   P.fixture_warm = freezeProf({
     color: 0xffbe6b,
-    distance: 3.40,
-    decay: 2.0,
-    maxIntensity: 1.45,
+    distance: 5.20,
+    decay: 1.65,
+    maxIntensity: 2.20,
     priority: 2,
     mode: 'steady',
     freq: 0.0,
@@ -19998,15 +20758,15 @@ function batchStatic(roots) {
     drift: 0.0,
     floorClearance: 0.0,
     rainDim: 1.0,
-    penumbra: 0.88,
-    spotPenumbra: 0.88,
+    penumbra: 0.90,
+    spotPenumbra: 0.90,
   });
 
   P.fixture_point = freezeProf({
     color: 0xffd7a8,
-    distance: 4.0,
-    decay: 2.0,
-    maxIntensity: 1.60,
+    distance: 5.50,
+    decay: 1.65,
+    maxIntensity: 2.30,
     priority: 2,
     mode: 'steady',
     freq: 0.0,
@@ -20014,15 +20774,15 @@ function batchStatic(roots) {
     drift: 0.0,
     floorClearance: 0.0,
     rainDim: 1.0,
-    penumbra: 0.88,
-    spotPenumbra: 0.88,
+    penumbra: 0.90,
+    spotPenumbra: 0.90,
   });
 
   P.fixture_spot = freezeProf({
     color: 0xffd28a,
-    distance: 7.50,
-    decay: 1.80,
-    maxIntensity: 2.10,
+    distance: 9.00,
+    decay: 1.60,
+    maxIntensity: 3.20,
     priority: 2,
     mode: 'steady',
     freq: 0.0,
@@ -20031,8 +20791,8 @@ function batchStatic(roots) {
     floorClearance: 0.0,
     rainDim: 1.0,
     spotAngle: Math.PI * 0.42,
-    penumbra: 0.88,
-    spotPenumbra: 0.88,
+    penumbra: 0.90,
+    spotPenumbra: 0.90,
   });
 
   P.ambient_warm = freezeProf({
@@ -67860,6 +68620,10 @@ if (typeof batchStatic === 'function') {
 if (!_isStudioBoot && window.HKLightBudgetGovernor && typeof window.HKLightBudgetGovernor.collectLocalLights === 'function' && typeof scene !== 'undefined') {
   try { window.HKLightBudgetGovernor.collectLocalLights(scene); } catch (_e) {}
 }
+// [Batch 4] Pre-bake day/dusk/night PMREM sky IBL once BEFORE the very first render.
+if (window.HKSkyIBL && typeof window.HKSkyIBL.init === 'function' && typeof renderer !== 'undefined' && typeof scene !== 'undefined') {
+  try { window.HKSkyIBL.init(renderer, scene); } catch (err) { console.error('[HKRenderLoop] sky IBL init error:', err); }
+}
 
 let dirty = true;
 let pixelRatio = 1;
@@ -68198,10 +68962,23 @@ function frame(now) {
     const _tGov1 = performance.now();
     const _willShadow = !!(renderer && renderer.shadowMap && (renderer.shadowMap.autoUpdate || renderer.shadowMap.needsUpdate));
     if (_willShadow) _fpsShadowUpdates++;
-    if (window.HKLightingFX && typeof window.HKLightingFX.renderWithDepthTruncation === 'function') {
-      window.HKLightingFX.renderWithDepthTruncation(renderer, scene, _activeRenderCam);
+    const _renderSceneMain = () => {
+      if (window.HKLightingFX && typeof window.HKLightingFX.renderWithDepthTruncation === 'function') {
+        window.HKLightingFX.renderWithDepthTruncation(renderer, scene, _activeRenderCam);
+      } else {
+        renderer.render(scene, _activeRenderCam);
+      }
+    };
+    if (window.HKPostBloom && typeof window.HKPostBloom.render === 'function') {
+      try {
+        window.HKPostBloom.render(renderer, scene, _activeRenderCam, _renderSceneMain);
+      } catch (err) {
+        _recordLoopError('HKPostBloom', err);
+        try { if (renderer && typeof renderer.setRenderTarget === 'function') renderer.setRenderTarget(null); } catch (_e) {}
+        _renderSceneMain();
+      }
     } else {
-      renderer.render(scene, _activeRenderCam);
+      _renderSceneMain();
     }
     const _tRen1 = performance.now();
     _perfEnvSum += (_tEnv1 - _tFrame0);
@@ -68260,6 +69037,6 @@ function frame(now) {
 // Auto-start (all bundles: studio / world / split / sandbox). HKRenderLoop.start() remains idempotent.
 window.HKRenderLoop.start();
 </script>
-<!-- HIKARI_PROP_STUDIO_SHA256: 989f2e14d3f6540519dd427f8a3c1ec751bf069553ac39158de8a7882fdb73ea -->
+<!-- HIKARI_PROP_STUDIO_SHA256: 27896f3212c9d2d0918b3bcf09a6aa292673ea8a5999979e85991bad82a211d4 -->
 </body>
 </html>

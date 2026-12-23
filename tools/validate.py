@@ -40,6 +40,7 @@ REQUIRED_NODE_GATES = [
     ("tools/audit_z06_manhole_guardrail.js", "Zone 06 Manhole & Guardrail Audit"),
     ("tools/audit_zone02_basement.js", "Zone 02 Basement Audit"),
     ("tools/test_zone07_wildlife_collision.js", "Zone 07 Wildlife Collision Test"),
+    ("tools/test_global_lookdev_batch4.js", "Batch 4 Global Lighting & Lookdev"),
 ]
 
 DIST_CORE_MARKERS = ("HKLightingProfiles", "HKQuality", "HKResourcePool")

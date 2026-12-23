@@ -98,7 +98,7 @@ renderer.outputColorSpace = T.SRGBColorSpace;
 renderer.toneMapping = T.NeutralToneMapping;
 renderer.toneMappingExposure = 1.04;
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = T.PCFShadowMap;
+renderer.shadowMap.type = T.PCFSoftShadowMap;
 // Class Q: on-demand shadow updates (dirty-driven from render_loop / envDirector / quality tiers)
 renderer.shadowMap.autoUpdate = false;
 renderer.domElement.setAttribute('aria-label', viewport.getAttribute('aria-label'));
@@ -148,6 +148,11 @@ const globalWeatherUniforms = {
   uStudioSnow:   snowCoverUniform,
   uNightMix:     globalNightK,
   uLowQuality:   { value: 0.0 },
+  // [Batch 4] 全局 24h 通透阴影/边缘光色板（由 EnvDirector.applyTimeLighting 平滑驱动）
+  uShadowTint:   { value: new T.Color(0x7fa8cc) },
+  uRimColor:     { value: new T.Color(0xfff4dc) },
+  uRimStrength:  { value: 0.06 },
+  uSunsetK:      globalSunsetK,
 };
 window.HKWeatherUniforms = globalWeatherUniforms;
 const HK_SNOW_SOLID_PARAMS   = { value: new T.Vector3(0.24, 0.96, 0.20) };
@@ -221,7 +226,7 @@ const _shadowMapRes = Math.max(256, Math.min(Number(_initialQualityCfg.sunShadow
 sun.shadow.mapSize.set(_shadowMapRes, _shadowMapRes);
 sun.shadow.normalBias = 0.014;
 sun.shadow.bias = -0.00012;
-sun.shadow.radius = 1.0;
+sun.shadow.radius = 2.4;
 sun.castShadow = true;
 renderer.shadowMap.needsUpdate = true;
 const sky = new T.HemisphereLight(0xeffdff, 0x89aba3, 1.05);
@@ -248,8 +253,29 @@ if (_isStudioStage && typeof window.WorldState === 'undefined') {
   };
 }
 
-const toonRamp = new T.DataTexture(new Uint8Array([44, 78, 128, 180, 222, 255]), 6, 1, T.RedFormat);
-toonRamp.minFilter = toonRamp.magFilter = T.NearestFilter;
+// [Batch 4] 32 纹素平滑肩部 toonRamp：保留清晰明暗块面分层，阶跃以约 2-3 纹素 LinearFilter 过渡，根除锯齿硬切
+const toonRampData = new Uint8Array(32);
+(() => {
+  const levels = [0.16, 0.32, 0.52, 0.74, 1.0];
+  const stops = [0.16, 0.38, 0.60, 0.80];
+  const half = 0.045;
+  const sstep = (a, b, x) => {
+    const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+  for (let i = 0; i < 32; i++) {
+    const u = i / 31;
+    let v = levels[0];
+    for (let k = 0; k < stops.length; k++) {
+      v += (levels[k + 1] - levels[k]) * sstep(stops[k] - half, stops[k] + half, u);
+    }
+    toonRampData[i] = Math.round(Math.min(1, Math.max(0, v)) * 255);
+  }
+})();
+const toonRamp = new T.DataTexture(toonRampData, 32, 1, T.RedFormat);
+toonRamp.minFilter = toonRamp.magFilter = T.LinearFilter;
+toonRamp.wrapS = toonRamp.wrapT = T.ClampToEdgeWrapping;
+toonRamp.generateMipmaps = false;
 toonRamp.needsUpdate = true;
 
 const paintFunctions = `
@@ -342,6 +368,10 @@ function toon(color, options = {}) {
     program.uniforms.uWindStrength = globalWeatherUniforms.uWindStrength;
     program.uniforms.uNoSnow = { value: noSnowVal };
     program.uniforms.uUseWorldShelters = { value: USE_WORLD_SHELTERS };
+    program.uniforms.uShadowTint = globalWeatherUniforms.uShadowTint;
+    program.uniforms.uRimColor = globalWeatherUniforms.uRimColor;
+    program.uniforms.uRimStrength = globalWeatherUniforms.uRimStrength;
+    program.uniforms.uSunsetK = globalWeatherUniforms.uSunsetK;
     program.vertexShader = program.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vSite;\nvarying vec3 vWorldN;\nuniform float uTime;\nuniform float uWindAmp;\nuniform vec2 uWindDir;\nuniform float uWindStrength;')
       .replace('#include <begin_vertex>', `
@@ -426,16 +456,6 @@ function toon(color, options = {}) {
     `;
     const unifiedFinish = `
       if (uUseWorldShelters > 0.5 && ((uPaintMode > 0.5 && uPaintMode < 3.5) || (uPaintMode > 5.5 && uPaintMode < 6.5))) {
-        // 白昼阳光树影斑驳：仅在白天晴朗时显现，深夜与雨天严格衰减归零，彻底杜绝夜间建筑黄绿迷彩块！
-        float daySunK = clamp(1.0 - uNightMix * 1.15, 0.0, 1.0) * clamp(1.0 - uRainLevel * 0.75, 0.0, 1.0);
-        float underTree = 1.0 - smoothstep(3.6, 7.5, length((vSite.xz - vec2(-1.45, -.4)) * vec2(1.0, .77)));
-        if (daySunK > 0.01 && underTree > 0.001 && vSite.y < 8.0) {
-          vec3 projected = vec3(vSite.x + vSite.y*.41, 2.0, vSite.z - vSite.y*.50);
-          projected.xz += .08*vec2(sin(uTime*.76 + vSite.z), cos(uTime*.63 + vSite.x));
-          float leafPatch = hkPaintNoise(projected*1.59) + .30*hkPaintNoise(projected*5.7);
-          float dapple = smoothstep(.72,.75,leafPatch) * underTree;
-          outgoingLight += diffuseColor.rgb * vec3(.25,.189,.078) * dapple * daySunK * (1.0-smoothstep(6.4,8.0,vSite.y));
-        }
         vec2 hkBncD = vSite.xz - vec2(-.8, -.92);
         float hkBncD2 = dot(hkBncD, hkBncD);
         if (hkBncD2 < 10.0 && vSite.y > 0.34 && vSite.y < 2.78) {
@@ -444,10 +464,10 @@ function toon(color, options = {}) {
           outgoingLight += vec3(.29,.54,.39) * bounceArea * (.052 + lace*.47) * mix(1.0, 0.22, uNightMix);
         }
       } else if (uPaintMode > 6.5) {
-        float rim = pow(1.0-abs(dot(normalize(vViewPosition), normal)), 2.35);
+        float rim = pow(1.0-abs(dot(normalize(vViewPosition), normal)), 2.8);
         float translucent = (.65 + .35 * sin(vSite.x*2.4 + vSite.z*2.0));
-        vec3 dayLeafRim = diffuseColor.rgb * vec3(.38,.47,.15) * (.10 + rim*.35) * translucent;
-        vec3 nightLeafRim = vec3(.07,.14,.26) * (0.04 + rim * 0.42) * translucent;
+        vec3 dayLeafRim = diffuseColor.rgb * vec3(.38,.47,.15) * (.08 + rim*.30) * translucent;
+        vec3 nightLeafRim = (diffuseColor.rgb * 0.55 + vec3(.03,.08,.16)) * (0.02 + rim * 0.16) * translucent;
         outgoingLight += mix(dayLeafRim, nightLeafRim, uNightMix);
       }
       // 干净克制湿滑雨夜路面/地砖微反光（纯低频非周期积水掩膜 + 菲涅尔天光漫反射，绝不使用 sin*cos 棋盘格！）
@@ -457,9 +477,30 @@ function toon(color, options = {}) {
         vec3 skySheen = mix(vec3(0.28, 0.38, 0.48), vec3(0.14, 0.28, 0.50), uNightMix);
         outgoingLight += skySheen * uWetness * (0.025 + wetF * (0.18 + 0.22 * uNightMix) * (0.35 + 0.65 * puddleMask));
       }
+      // [Batch 4] 全局通透冷调阴影着色：保留材质本色饱和度，向 24h 环境色（uShadowTint）做乘性冷/紫调偏移，杜绝灰白发粉
+      float hkLum = dot(outgoingLight, vec3(0.299, 0.587, 0.114));
+      float hkShadowK = (1.0 - smoothstep(0.02, 0.34, hkLum)) * 0.28;
+      vec3 hkShadowMul = mix(vec3(1.0), clamp(uShadowTint * 1.42, vec3(0.55), vec3(1.32)), hkShadowK);
+      outgoingLight = outgoingLight * hkShadowMul + uShadowTint * (hkShadowK * 0.0045 * (0.30 + 0.70 * diffuseColor.rgb));
+      // [Batch 4] 程序化接地接触暗角（hkContactAO）：0..0.32m 世界高度带 + 立面/折角法线，柔和 18-22% 压暗，不压平地与平顶
+      float hkGroundBand = (1.0 - smoothstep(0.0, 0.32, vSite.y)) * smoothstep(-0.30, -0.02, vSite.y);
+      float hkFoldK = 1.0 - smoothstep(0.55, 0.96, vWorldN.y);
+      float hkContactAO = hkGroundBand * hkFoldK * 0.22;
+      hkContactAO *= mix(1.0, 0.6, step(0.5, uLowQuality));
+      outgoingLight *= 1.0 - hkContactAO;
+      // [Batch 4] 克制菲涅尔轮廓边缘光（hkRim）：锐利高次衰减 + 压制水平顶面与树冠，杜绝发白结霜感
+      vec3 hkRimN = normalize(normal);
+      float hkFresnel = pow(1.0 - clamp(abs(dot(normalize(vViewPosition), hkRimN)), 0.0, 1.0), 4.0);
+      float hkSideMask = 1.0 - smoothstep(0.72, 0.96, abs(vWorldN.y));
+      float hkFoliageDamp = (uPaintMode > 6.5) ? 0.18 : 1.0;
+      float hkRimW = (0.28 + 0.72 * clamp(vWorldN.y + 0.40, 0.0, 1.0)) * (0.25 + 0.75 * hkSideMask) * hkFoliageDamp;
+      float hkRimK = hkFresnel * uRimStrength * hkRimW * mix(1.0, 0.5, step(0.5, uLowQuality));
+      vec3 hkRimTint = mix(vec3(0.32), diffuseColor.rgb + vec3(0.16), 0.55);
+      vec3 hkRimCol = mix(uRimColor, uRimColor * vec3(1.08, 0.97, 0.86), uSunsetK) * hkRimTint;
+      outgoingLight += hkRimCol * hkRimK;
     `;
     program.fragmentShader = program.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldN;\nuniform float uSnowCover;\nuniform float uWetness;\nuniform float uNightMix;\nuniform float uLowQuality;\nuniform float uRainLevel;\nuniform float uPaintMode;\nuniform float uNoSnow;\nuniform float uUseWorldShelters;\n' + paintFunctions)
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldN;\nuniform float uSnowCover;\nuniform float uWetness;\nuniform float uNightMix;\nuniform float uLowQuality;\nuniform float uRainLevel;\nuniform float uPaintMode;\nuniform float uNoSnow;\nuniform float uUseWorldShelters;\nuniform vec3 uShadowTint;\nuniform vec3 uRimColor;\nuniform float uRimStrength;\nuniform float uSunsetK;\n' + paintFunctions)
       .replace('#include <lights_toon_pars_fragment>', _RE_DIRECT_LOCAL_SMOOTH_PARS)
       .replace('#include <lights_fragment_begin>', _SMOOTH_LOCAL_LIGHTS_BEGIN)
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + unifiedTreatment + unifiedSnow)

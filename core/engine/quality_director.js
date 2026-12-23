@@ -128,6 +128,11 @@
       try { global.HKLightingFX.setQuality(tier); } catch (_e) {}
     }
 
+    // 4b) HKPostBloom tier policy: high ON by default, medium/low OFF; manual HUD override persisted.
+    if (global.HKPostBloom && typeof global.HKPostBloom.syncQualityTier === 'function') {
+      try { global.HKPostBloom.syncQualityTier(tier); } catch (_e) {}
+    }
+
     // 5) Low-quality shader uniform (paint_unified_v1 skips 3D paintNoise / snow noise)
     const wu = _getWeatherUniforms();
     if (wu && wu.uLowQuality && typeof wu.uLowQuality === 'object') {
