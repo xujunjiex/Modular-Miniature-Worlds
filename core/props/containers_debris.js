@@ -1217,7 +1217,7 @@
         g.beginPath(); g.moveTo(22, 128); g.lineTo(68, 58); g.lineTo(116, 114); g.stroke();
         if (isDirty) { g.fillStyle = 'rgba(104,84,56,0.22)'; g.fillRect(0, 0, w, h); }
       }, { noSnow: true, side: T.DoubleSide });
-      linedPaperMat.flatShading = true;
+      // Note: MeshToonMaterial does not expose a flatShading property in this Three.js build.
 
       const makeCrumpledBall = (rad, phase, sx, sy, sz) => {
         const geo = new T.IcosahedronGeometry(rad, 2);

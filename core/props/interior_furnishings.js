@@ -7,6 +7,13 @@
   'use strict';
   const HKP = window.HKProps;
   if (!HKP) return;
+  const _memoTex = (window._HKPackHelpers && window._HKPackHelpers._memoTex) || null;
+  if (typeof _memoTex === 'function') {
+    _ifWoodTex = _memoTex('ifWood', _ifWoodTex);
+    _ifVelvetTex = _memoTex('ifVelvet', _ifVelvetTex);
+    _ifMetalTex = _memoTex('ifMetal', _ifMetalTex);
+    _ifScoreTex = _memoTex('ifScore', _ifScoreTex);
+  }
 
   // ==================== 1. 桌案与柜台（tablesAndDesks · 5款 · L2 四级） ====================
   function buildTablesAndDesks(parent, opts = {}) {

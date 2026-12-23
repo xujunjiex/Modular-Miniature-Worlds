@@ -14,6 +14,8 @@
   const PACK_ORDER = [];         // [packId, ...]
   const BUILDERS = new Map();    // `${packId}/${propId}` -> { packId, meta, fn }
   const TEX_CACHE = new Map();   // key -> { mat, tex }
+  const _WTEX_CACHE = new Map(); // weathered neutral pattern textures (shared across base colors)
+  const _WEATHERED_POOL = new Map(); // finalize-time pooled vertex-tinted weathered materials
   const MAX_CACHE = 4096;
   let _activeBuildSeed = null;
   let _cachedToonHookSnow = null;
@@ -81,16 +83,42 @@
     // cities share GPU textures & materials (~99% cache hit, 4x less VRAM & faster boot,
     // maximal static batching) while paint_unified_v1 world-space noise supplies per-world-pos variation.
     const seed = 1;
-    const weathering = Math.max(0, Math.min(1, opts.weathering == null ? 0.35 : Number(opts.weathering)));
+    let weathering = Math.max(0, Math.min(1, opts.weathering == null ? 0.35 : Number(opts.weathering)));
     const style = opts.style || 'paint'; // paint | metal | wood | concrete | plastic | cardboard | paper | mesh
     const noSnow = !!opts.noSnow;
     const side = opts.side != null ? opts.side : T.FrontSide;
     const wQuant = quantizeWeathering(weathering);
-    const key = `${baseHex}|${seed}|${wQuant}|${style}|${noSnow ? 1 : 0}|${side}|${opts.transparent ? 1 : 0}`;
-    if (TEX_CACHE.has(key)) return TEX_CACHE.get(key).mat;
+    const weatheringTier = getWearTier(weathering);
+    const texTier = weatheringTier <= 1 ? 1 : 2; // 2 pooled wear buckets (fresh-mid / heavy)
+    const transparent = style === 'mesh' || !!opts.transparent;
+    const alphaTest = transparent ? (opts.alphaTest != null ? opts.alphaTest : (style === 'mesh' ? 0.25 : 0)) : undefined;
+    const opacity = transparent && opts.opacity != null ? opts.opacity : undefined;
+    const texKey = `${seed}|${texTier}|${style}|${noSnow ? 1 : 0}|${side}|${transparent ? 1 : 0}|${opts.alphaTest != null ? opts.alphaTest : ''}`;
+    const buildWeatheredMat = (tx) => {
+      const mat = makeToonMat({
+        map: tx,
+        color: baseHex,
+        gradientMap: toonRamp,
+        side,
+        transparent,
+        alphaTest,
+        opacity,
+        noSnow,
+      });
+      if (noSnow) mat.userData.noSnow = true;
+      if (baseHex !== 0xffffff) mat.userData.__hkWeatheredTint = baseHex;
+      mat.userData.__hkWeatheredTexKey = texKey;
+      return mat;
+    };
+    const cachedTex = _WTEX_CACHE.get(texKey);
+    if (cachedTex) return buildWeatheredMat(cachedTex);
+    weathering = texTier === 1 ? 0.22 : 0.82;
 
-    const rn = makeRng(seed * 97 + style.length * 31 + (typeof baseHex === 'number' ? baseHex : 17));
-    const [br, bg, bb] = hexToRgb(baseHex);
+    // Neutral white/gray pattern texture shared by every baseHex of this
+    // style/tier; per-prop base color is multiplied via material color and then
+    // baked into vertex colors in finalizeProp so materials can be pooled.
+    const rn = makeRng(seed * 97 + style.length * 31 + wQuant * 131 + weatheringTier * 17);
+    const [br, bg, bb] = hexToRgb(0xffffff);
     // 128x128 程序化材质贴图叠加 paint_unified_v1 世界空间噪点，视觉细腻且显存与启动耗时降为 1/4
     const sz = 128;
     const cv = document.createElement('canvas');
@@ -540,36 +568,152 @@
     tex.colorSpace = T.SRGBColorSpace;
     tex.wrapS = T.RepeatWrapping;
     tex.wrapT = T.RepeatWrapping;
-    const matOpts = {
-      map: tex,
-      gradientMap: toonRamp,
-      side,
-    };
-    if (style === 'mesh' || opts.transparent) {
-      matOpts.transparent = true;
-      matOpts.alphaTest = opts.alphaTest != null ? opts.alphaTest : (style === 'mesh' ? 0.25 : 0);
-      if (opts.opacity != null) matOpts.opacity = opts.opacity;
+    if (_WTEX_CACHE.size >= MAX_CACHE) {
+      const firstKey = _WTEX_CACHE.keys().next().value;
+      _WTEX_CACHE.delete(firstKey);
     }
-    const mat = makeToonMat({
-      map: tex,
-      color: 0xffffff,
-      gradientMap: toonRamp,
-      side,
-      transparent: matOpts.transparent,
-      alphaTest: matOpts.alphaTest,
-      opacity: matOpts.opacity,
-      noSnow,
-    });
-    if (noSnow) mat.userData.noSnow = true;
+    _WTEX_CACHE.set(texKey, tex);
+    return buildWeatheredMat(tex);
+  }
 
-    if (TEX_CACHE.size >= MAX_CACHE) {
-      // Never dispose textures/materials still referenced by live scene meshes;
-      // simply evict oldest cache key without corrupting GPU state.
-      const firstKey = TEX_CACHE.keys().next().value;
-      TEX_CACHE.delete(firstKey);
-    }
-    TEX_CACHE.set(key, { mat, tex });
-    return mat;
+  /**
+   * Pool untextured opaque toon materials across every prop (including animated
+   * ones — meshes/nodes stay untouched) by baking material.color into per-mesh
+   * vertex colors and swapping to the shared vertex-color toon material.
+   */
+  const _TOON_VCOL_POOL = new Map();
+  function _consolidateToonVertexColors(root) {
+    if (!root || typeof root.traverse !== 'function') return 0;
+    const tmp = new T.Color();
+    let swapped = 0;
+    root.traverse((mesh) => {
+      if (!mesh || !mesh.isMesh || !mesh.geometry || Array.isArray(mesh.material)) return;
+      const mat = mesh.material;
+      if (!mat || !mat.isMeshToonMaterial) return;
+      if (mat.map || mat.emissiveMap || mat.alphaMap || mat.aoMap || mat.lightMap) return;
+      if (mat.transparent || mat.alphaTest) return;
+      if (mat.userData && (mat.userData.__hkWeatheredTint != null || mat.userData.noColorBake)) return;
+      if (mat.emissive && mat.emissive.getHex() !== 0) return;
+      const pk = (typeof mat.customProgramCacheKey === 'function') ? mat.customProgramCacheKey() : '';
+      if (pk !== 'paint_unified_v1') return;
+      const o = mat.userData && mat.userData.__toonOpts;
+      if (!o) return;
+      const side = o.side != null ? o.side : mat.side;
+      const noSnow = !!o.noSnow;
+      const paint = o.paint || 'plain';
+      const wind = Number(o.wind) || 0;
+      const pKey = `${paint}|${wind}|${side}|${noSnow ? 1 : 0}`;
+      let pooled = _TOON_VCOL_POOL.get(pKey);
+      if (!pooled) {
+        if (typeof toon !== 'function') return;
+        pooled = toon(0xffffff, { paint, wind, vertices: true, side, noSnow });
+        if (!pooled) return;
+        _TOON_VCOL_POOL.set(pKey, pooled);
+      }
+      const geo = mesh.geometry;
+      if (!geo.attributes || !geo.attributes.position) return;
+      const col = mat.color || null;
+      const hex = col && typeof col.getHex === 'function' ? col.getHex() : 0xffffff;
+      if (mat.vertexColors && hex === 0xffffff && geo.attributes.color) {
+        if (mesh.material !== pooled) { mesh.material = pooled; swapped++; }
+        return;
+      }
+      const ng = geo.clone();
+      const pos = ng.attributes.position;
+      const n = pos.count;
+      const oldCol = ng.attributes.color;
+      const arr = new Float32Array(n * 3);
+      if (col && typeof col.r === 'number') tmp.copy(col); else tmp.setHex(0xffffff);
+      const tr = tmp.r, tg = tmp.g, tb = tmp.b;
+      if (oldCol && oldCol.itemSize >= 3) {
+        for (let i = 0; i < n; i++) {
+          arr[i * 3] = oldCol.getX(i) * tr;
+          arr[i * 3 + 1] = oldCol.getY(i) * tg;
+          arr[i * 3 + 2] = oldCol.getZ(i) * tb;
+        }
+      } else {
+        for (let i = 0; i < n; i++) {
+          arr[i * 3] = tr;
+          arr[i * 3 + 1] = tg;
+          arr[i * 3 + 2] = tb;
+        }
+      }
+      ng.setAttribute('color', new T.BufferAttribute(arr, 3));
+      mesh.geometry = ng;
+      mesh.material = pooled;
+      swapped++;
+    });
+    return swapped;
+  }
+
+  /**
+   * finalizeProp-time consolidation: makeWeatheredMat materials carry a base
+   * tint + shared neutral pattern texture. Bake the tint into per-mesh vertex
+   * colors and swap to a single pooled vertex-colored material per pattern so
+   * unique material / draw-call counts collapse without losing authored colors.
+   */
+  function _consolidateWeatheredMaterials(root) {
+    if (!root || typeof root.traverse !== 'function') return 0;
+    let swapped = 0;
+    const tintColor = new T.Color();
+    root.traverse((mesh) => {
+      if (!mesh || !mesh.isMesh || !mesh.geometry || Array.isArray(mesh.material)) return;
+      const mat = mesh.material;
+      if (!mat || !mat.userData || mat.userData.__hkWeatheredTint == null) return;
+      if (mat.userData.noColorBake) return;
+      if (mat.emissiveMap || (mat.emissive && mat.emissive.getHex() !== 0)) return;
+      if (mat.customDepthMaterial || mesh.customDepthMaterial) return;
+      const tintHex = mat.userData.__hkWeatheredTint;
+      const pooledKey = `W|${mat.map ? mat.map.uuid : ''}|${mat.side}|${mat.transparent ? 1 : 0}|${mat.alphaTest || 0}|${mat.opacity != null ? mat.opacity : 1}|${mat.userData.noSnow ? 1 : 0}`;
+      let pooled = _WEATHERED_POOL.get(pooledKey);
+      if (!pooled) {
+        pooled = makeToonMat({
+          map: mat.map || undefined,
+          color: 0xffffff,
+          vertexColors: true,
+          gradientMap: toonRamp,
+          side: mat.side,
+          transparent: !!mat.transparent,
+          alphaTest: mat.alphaTest || undefined,
+          opacity: mat.opacity != null ? mat.opacity : undefined,
+          noSnow: !!mat.userData.noSnow,
+        });
+        if (mat.userData.noSnow) pooled.userData.noSnow = true;
+        pooled.userData.__hkWeatheredPooled = true;
+        if (_WEATHERED_POOL.size < 2048) _WEATHERED_POOL.set(pooledKey, pooled);
+      }
+      const geo = mesh.geometry;
+      if (!geo.attributes || !geo.attributes.position) {
+        mesh.material = pooled;
+        swapped++;
+        return;
+      }
+      const ng = geo.clone();
+      const pos = ng.attributes.position;
+      const n = pos.count;
+      const oldCol = ng.attributes.color;
+      const arr = new Float32Array(n * 3);
+      tintColor.setHex(tintHex);
+      const tr = tintColor.r, tg = tintColor.g, tb = tintColor.b;
+      if (oldCol && oldCol.itemSize >= 3) {
+        for (let i = 0; i < n; i++) {
+          arr[i * 3] = oldCol.getX(i) * tr;
+          arr[i * 3 + 1] = oldCol.getY(i) * tg;
+          arr[i * 3 + 2] = oldCol.getZ(i) * tb;
+        }
+      } else {
+        for (let i = 0; i < n; i++) {
+          arr[i * 3] = tr;
+          arr[i * 3 + 1] = tg;
+          arr[i * 3 + 2] = tb;
+        }
+      }
+      ng.setAttribute('color', new T.BufferAttribute(arr, 3));
+      mesh.geometry = ng;
+      mesh.material = pooled;
+      swapped++;
+    });
+    return swapped;
   }
 
   /**
@@ -578,6 +722,11 @@
    * map / emissive / depthWrite / polygonOffset / alphaTest / vertexColors 等选项。
    * 支持 makeToonMat(color, opts) 与 makeToonMat(MeshToonMaterialSpecObject) 两种调用形态。
    */
+  const _EXTRA_MAT_CACHE = new Map(); // stable map/extra material pool (≤4096)
+  const _EXTRA_SAFE_KEYS = {
+    color: 1, paint: 1, wind: 1, unique: 1, noSnow: 1, vertices: 1,
+    side: 1, transparent: 1, opacity: 1, gradientMap: 1,
+  };
   function makeToonMat(colorOrOpts, opts = {}) {
     let spec;
     let baseColor;
@@ -597,13 +746,49 @@
     const paint = spec.paint || 'plain';
     let wind = (spec.wind !== undefined && spec.wind !== null && Number.isFinite(Number(spec.wind))) ? Number(spec.wind) : 0;
     const vertices = !!(spec.vertices || spec.vertexColors);
+    // Default to the shared engine_core _toonMatCache. Materials with explicit
+    // unique:true or independent emissive/animatable state stay private; static
+    // texture/extra specs are pooled by stable extra key (same map => same mat).
+    let _needUnique = Boolean(spec && spec.unique);
+    let _hasExtra = false;
+    if (spec && !_needUnique) {
+      for (const k of Object.keys(spec)) {
+        if (spec[k] === undefined) continue;
+        if (k === 'emissive' || k === 'emissiveMap' || k === 'emissiveIntensity') { _needUnique = true; break; }
+        if (!_EXTRA_SAFE_KEYS[k]) _hasExtra = true;
+      }
+    } else if (spec) {
+      for (const k of Object.keys(spec)) {
+        if (spec[k] === undefined) continue;
+        if (!_EXTRA_SAFE_KEYS[k]) { _hasExtra = true; break; }
+      }
+    }
+    let _extraKey = '';
+    if (!_needUnique && _hasExtra) {
+      const parts = [String(baseColor), paint, wind, vertices ? 1 : 0, side, noSnow ? 1 : 0, transparent ? 1 : 0, opacity];
+      const keys = Object.keys(spec).sort();
+      for (let i = 0; i < keys.length; i++) {
+        const k = keys[i];
+        if (_EXTRA_SAFE_KEYS[k]) continue;
+        const v = spec[k];
+        if (v === undefined) continue;
+        if (v && typeof v === 'object') {
+          if (v.isTexture) parts.push(`${k}=tex:${v.uuid || ''}`);
+          else if (v.isColor && typeof v.getHex === 'function') parts.push(`${k}=c:${v.getHex()}`);
+          else parts.push(`${k}=obj`);
+        } else parts.push(`${k}=${String(v)}`);
+      }
+      _extraKey = parts.join('|');
+      if (_EXTRA_MAT_CACHE.has(_extraKey)) return _EXTRA_MAT_CACHE.get(_extraKey);
+    }
     const toonOpts = {
       paint,
       wind,
       vertices,
       side,
       noSnow,
-      unique: true,
+      // Pooled extra-keyed materials bypass _toonMatCache to avoid cross-map clobbering.
+      unique: _needUnique || _hasExtra,
       transparent,
       opacity,
     };
@@ -624,7 +809,8 @@
     }
     const extra = {};
     for (const k of Object.keys(spec)) {
-      if (k === 'color' || k === 'paint' || k === 'wind' || k === 'unique' || k === 'noSnow' || k === 'vertices') continue;
+      if (k === 'color' || k === 'paint' || k === 'wind' || k === 'unique' || k === 'noSnow' || k === 'vertices' ||
+          k === 'side' || k === 'transparent' || k === 'opacity' || k === 'gradientMap') continue;
       if (spec[k] === undefined) continue;
       extra[k] = spec[k];
     }
@@ -638,6 +824,13 @@
     }
     if (!mat.userData) mat.userData = {};
     if (noSnow) mat.userData.noSnow = true;
+    if (_extraKey && !_EXTRA_MAT_CACHE.has(_extraKey)) {
+      if (_EXTRA_MAT_CACHE.size >= 4096) {
+        const first = _EXTRA_MAT_CACHE.keys().next().value;
+        _EXTRA_MAT_CACHE.delete(first);
+      }
+      _EXTRA_MAT_CACHE.set(_extraKey, mat);
+    }
     return mat;
   }
 
@@ -648,6 +841,12 @@
     const c = src.clone();
     if (typeof src.onBeforeCompile === 'function') c.onBeforeCompile = src.onBeforeCompile;
     if (typeof src.customProgramCacheKey === 'function') c.customProgramCacheKey = src.customProgramCacheKey;
+    // Clones are explicit independent dynamic materials: never pool/tint-bake them.
+    if (c.userData) {
+      delete c.userData.__hkWeatheredTint;
+      delete c.userData.__hkWeatheredTexKey;
+      c.userData.noColorBake = true;
+    }
     return c;
   }
 
@@ -662,6 +861,9 @@
     node.traverse((ch) => {
       if (!ch.userData) ch.userData = {};
       if (propSource && !ch.userData.propSource) ch.userData.propSource = propSource;
+      // Canonical per-node propType enables zone-level foliage/performance pooling
+      // (e.g. zones/01_core_street Zone Vegetation Batcher) without re-deriving ancestry.
+      if (propSource && !ch.userData.propType) ch.userData.propType = propSource;
       if (zid && !ch.userData.__hikariZoneId) ch.userData.__hikariZoneId = zid;
     });
   }
@@ -713,7 +915,25 @@
       if (m.scale !== 1) root.scale.setScalar(m.scale);
       if (m.parent) m.parent.add(root);
     }
+    // Pool weathered materials: shared neutral pattern texture + per-mesh baked
+    // vertex-color tint (keeps authored base colors while collapsing material count).
+    try { _consolidateWeatheredMaterials(root); } catch (_e) {}
+    try { _consolidateToonVertexColors(root); } catch (_e) {}
+    // Safe intra-prop sibling merge (same-material leaf meshes only) before tagging:
+    // preserves all group/interactable/collider hierarchy and cuts duplicate DC.
+    if (typeof __hkMergePropStaticSiblings === 'function') {
+      try { __hkMergePropStaticSiblings(root); } catch (_e) {}
+    }
     tagPropSource(root, propSource);
+    // Micro props never cast shadows (avoids spending shadow-map draws on tiny scatter items).
+    if (propSource === 'station_campus/uwabakiShoes' ||
+        propSource === 'station_campus/campusStationery' ||
+        propSource === 'containers_debris/debrisScatter' ||
+        propSource === 'foliage_erosion/groundFlora') {
+      root.traverse((o) => {
+        if (o && (o.isMesh || o.isSprite || o.isPoints)) o.castShadow = false;
+      });
+    }
     // 严禁 batchStatic 抽离/合批 v3.0 公共资产内部网格：
     // 否则不透明门框/灯罩/机壳会被焊死到静态批次，而半透明玻璃/灯泡/聚光灯单独随交互旋转造成撕裂！
     root.userData.noMerge = true;
@@ -2141,12 +2361,24 @@
 
   // ==================== Class T 统一分层局部实光工厂（杜绝“只自发光不照亮周围”） ====================
   // 不同类型夜晚发光体拥有各自鲜明的色温、物理衰减半径与呼吸/闪烁波形，全部纳入 HKLightBudgetGovernor 管理。
-  const LIGHT_PROFILES = Object.freeze({
-    bio_mushroom:   { color: 0x3ef5dc, distance: 1.80, decay: 2.0,  maxIntensity: 0.46, priority: 2, mode: 'breathe', freq: 1.05, minMul: 0.80, rainDim: 1.0 },
-    firefly_swarm:  { color: 0xe6ff7a, distance: 3.20, decay: 1.75, maxIntensity: 1.15, priority: 2, mode: 'twinkle', freq: 1.75, minMul: 0.45, drift: 0.28, rainDim: 0.28 },
-    warm_window:    { color: 0xffbe6b, distance: 3.40, decay: 2.0, maxIntensity: 1.45, priority: 2, mode: 'steady',  freq: 0.0,  minMul: 1.00, rainDim: 1.0 },
-    electric_spark: { color: 0x8ce2ff, distance: 2.20, decay: 2.0, maxIntensity: 2.10, priority: 2, mode: 'spark',   freq: 46.0, minMul: 0.25, rainDim: 1.0 },
-  });
+  // Single source of truth: prefer core/engine/lighting_profiles.js (window.HKLightingProfiles).
+  // Fallback mirrors the SSOT numerically 100% for standalone/offline prop bundles.
+  const _HKLightingProfilesSSOT = (typeof window !== 'undefined' && window.HKLightingProfiles) ? window.HKLightingProfiles : null;
+  const _LPFallback = {
+    bio_firefly:    { color: 0xe6ff7a, distance: 3.20, decay: 1.75, maxIntensity: 1.15, priority: 2, mode: 'lead_firefly', freq: 1.75, minMul: 0.45, drift: 0.28, floorClearance: 0.58, rainDim: 0.28, penumbra: 0.90, spotPenumbra: 0.90 },
+    bio_mushroom:   { color: 0x3ef5dc, distance: 1.80, decay: 2.0,  maxIntensity: 0.46, priority: 2, mode: 'breathe', freq: 1.05, minMul: 0.80, drift: 0.0, floorClearance: 0.32, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
+    cave_ambient_bio: { color: 0x3ef5dc, distance: 8.50, decay: 1.55, maxIntensity: 5.20, priority: 3, mode: 'breathe', freq: 0.72, minMul: 0.88, drift: 0.0, floorClearance: 0.35, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
+    bio_fish:       { color: 0x52fff0, distance: 3.40, decay: 1.60, maxIntensity: 2.20, priority: 1, mode: 'breathe', freq: 1.85, minMul: 0.72, drift: 0.0, floorClearance: 0.0, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
+    fixture_warm:   { color: 0xffbe6b, distance: 3.40, decay: 2.0, maxIntensity: 1.45, priority: 2, mode: 'steady', freq: 0.0, minMul: 1.00, drift: 0.0, floorClearance: 0.0, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
+    fixture_point:  { color: 0xffd7a8, distance: 4.00, decay: 2.0, maxIntensity: 1.60, priority: 2, mode: 'steady', freq: 0.0, minMul: 1.00, drift: 0.0, floorClearance: 0.0, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
+    fixture_spot:   { color: 0xffd28a, distance: 7.50, decay: 1.80, maxIntensity: 2.10, priority: 2, mode: 'steady', freq: 0.0, minMul: 1.00, drift: 0.0, floorClearance: 0.0, rainDim: 1.0, spotAngle: Math.PI * 0.42, penumbra: 0.88, spotPenumbra: 0.88 },
+    ambient_warm:   { color: 0xffcf88, distance: 5.00, decay: 2.0, maxIntensity: 1.55, priority: 2, mode: 'steady', freq: 0.0, minMul: 1.00, drift: 0.0, floorClearance: 0.0, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
+    spark_arc:      { color: 0x8ce2ff, distance: 2.20, decay: 2.0, maxIntensity: 2.10, priority: 2, mode: 'spark', freq: 46.0, minMul: 0.25, drift: 0.0, floorClearance: 0.0, rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88 },
+  };
+  _LPFallback.firefly_swarm = _LPFallback.bio_firefly;
+  _LPFallback.warm_window = _LPFallback.fixture_warm;
+  _LPFallback.electric_spark = _LPFallback.spark_arc;
+  const LIGHT_PROFILES = _HKLightingProfilesSSOT || Object.freeze(_LPFallback);
 
   function attachTypedLocalLight(parent, profileType, opts = {}) {
     if (typeof window !== 'undefined' && window.HKLightingFX && typeof window.HKLightingFX.registerEmitter === 'function') {
@@ -2160,8 +2392,9 @@
     const pos = Array.isArray(opts.pos) ? opts.pos : [0, 0.22, 0];
     const seed = Number(opts.seed) || 1;
     const phase = (seed * 1.6180339) % (Math.PI * 2);
+    const safeDecay = Math.max(1.5, Number.isFinite(Number(prof.decay)) ? Number(prof.decay) : 2.0);
 
-    const light = new T.PointLight(color, 0, distance, prof.decay);
+    const light = new T.PointLight(color, 0, distance, safeDecay);
     light.position.set(pos[0], pos[1], pos[2]);
     light.castShadow = false;
     light.name = opts.name || `typedLight_${profileType}`;

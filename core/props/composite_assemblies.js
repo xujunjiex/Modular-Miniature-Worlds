@@ -8,9 +8,15 @@
     _psRng, _psMetalTex, _psSteelSlideTex, _psWoodTex, _psStoneTex, _psLeafyVine, _psTag,
     _slRng, _slMetalTex, _slWoodTex, _slLacquerTex, _slStoneTex, _slLeafyVine, _slGlowSprite, _slTag,
     _iwRng, _iwPlankTex, _iwMetalTex, _iwTag,
-    _aRng, _toonMat, buildMilkBottle,
+    _aRng, _toonMat, buildMilkBottle, _memoTex,
     _createBarrelMeshRig, buildCellarOakBarrel, _COFFEE_ORIGINS, _createSculptedBurlapSack, buildCoffeeBurlapSack,
   } = window._HKPackHelpers || {};
+  if (typeof _memoTex === 'function') {
+    _makeWashbasinTileTex = _memoTex('caWashTile', _makeWashbasinTileTex);
+    _makeTinRoofTex = _memoTex('caTinRoof', _makeTinRoofTex);
+    _makeTimberTex = _memoTex('caTimber', _makeTimberTex);
+    _makeWashNoticeTex = _memoTex('caWashNotice', _makeWashNoticeTex);
+  }
   function buildCellarBarrelStack(parent, opts = {}) {
     const seed = opts.seed ?? 101;
     const weathering = opts.weathering ?? 0.35;

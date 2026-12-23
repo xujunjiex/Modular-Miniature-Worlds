@@ -106,6 +106,16 @@ const _isIntegratedGPU = (() => {
   } catch (_e) { return false; }
 })();
 
+function _getQualityCfg() {
+  try {
+    if (window.HKQuality && typeof window.HKQuality.getConfig === 'function') {
+      const cfg = window.HKQuality.getConfig();
+      if (cfg) return cfg;
+    }
+  } catch (_e) {}
+  return { maxDpr: 1.5, maxDprIntegrated: 1.35, pxBudget: 2200000, shadowInterval: 3 };
+}
+
 function resize() {
   if (_isStudioLoop && typeof window.__hkStudioResize === 'function') {
     try { window.__hkStudioResize(); } catch (_e) {}
@@ -128,9 +138,12 @@ function resize() {
     camera.bottom = -visible * .5;
   }
   camera.updateProjectionMatrix();
-  // Rule 101: Studio 与主场景统一像素比与像素预算，杜绝主场景画质降级
-  const maxDpr = _isIntegratedGPU ? 1.35 : 1.75;
-  const pxBudget = _isIntegratedGPU ? 2200000 : 3100000;
+  // Quality-tier driven DPR / pixel budget (single SSOT in HKQuality)
+  const qCfg = _getQualityCfg();
+  const maxDpr = _isIntegratedGPU
+    ? (Number(qCfg.maxDprIntegrated) || Number(qCfg.maxDpr) || 1.5)
+    : (Number(qCfg.maxDpr) || 1.5);
+  const pxBudget = Number(qCfg.pxBudget) || 2200000;
   pixelRatio = Math.min(window.devicePixelRatio || 1, maxDpr, Math.sqrt(pxBudget / (width * height)));
   renderer.setPixelRatio(pixelRatio);
   renderer.setSize(width, height, false);
@@ -168,6 +181,11 @@ let _rafStarted = false;
 let _rafScheduled = false;
 let _rafLastNow = -1;
 let _lastElapsed = 0;
+let _shadowFrameCounter = 0;
+let _lastShadowSunX = NaN, _lastShadowSunY = NaN, _lastShadowSunZ = NaN;
+let _lastShadowCamX = NaN, _lastShadowCamY = NaN, _lastShadowCamZ = NaN;
+let _lastShadowTargetX = NaN, _lastShadowTargetY = NaN, _lastShadowTargetZ = NaN;
+let _lastShadowZoom = NaN;
 
 function _scheduleFrame() {
   if (_rafScheduled) return false;
@@ -184,6 +202,7 @@ window.HKRenderLoop = {
   isRunning() { return _rafStarted; },
   getFrameCount() { return window.__HIKARI_FRAME_ID || 0; },
   requestRender() { dirty = true; },
+  resize() { resize(); },
 };
 
 function _publishEnvironmentSnapshot(elapsed) {
@@ -285,11 +304,12 @@ function frame(now) {
     if (!_isStudioLoop && !_paused) {
       const _TS = (typeof TimeSystem !== 'undefined' && TimeSystem) || window.TimeSystem || (window.Hikarizaka && window.Hikarizaka.TimeSystem);
       const _WS = (typeof WeatherSystem !== 'undefined' && WeatherSystem) || window.WeatherSystem || (window.Hikarizaka && window.Hikarizaka.WeatherSystem);
-      if (_TS && typeof _TS.tick === 'function') {
-        try { _TS.tick(frameDt); } catch (err) { _recordLoopError('TimeSystem', err); }
-      }
+      // Weather first, then Time -> lighting is evaluated exactly once per frame.
       if (_WS && typeof _WS.tick === 'function') {
         try { _WS.tick(frameDt, elapsed); } catch (err) { _recordLoopError('WeatherSystem', err); }
+      }
+      if (_TS && typeof _TS.tick === 'function') {
+        try { _TS.tick(frameDt); } catch (err) { _recordLoopError('TimeSystem', err); }
       }
     }
     _publishEnvironmentSnapshot(elapsed);
@@ -321,7 +341,7 @@ function frame(now) {
       try { RT.colliderRegistry.tick(frameDt); } catch (err) { _recordLoopError('colliderRegistry', err); }
     }
     if (window.HKModularEdit && typeof window.HKModularEdit.tick === 'function') {
-      try { window.HKModularEdit.tick(now * 0.001); } catch (_e) {}
+      try { window.HKModularEdit.tick(now * 0.001); } catch (err) { _recordLoopError('HKModularEdit', err); }
     }
     if (typeof viewScale !== 'undefined' && viewScale && viewScale.value != null) {
       const vh = (typeof viewport !== 'undefined' && viewport) ? viewport.clientHeight : 400;
@@ -329,10 +349,47 @@ function frame(now) {
     }
     const _activeRenderCam = _binoActive ? window.__hkBinoCamera : camera;
     if (!_isStudioLoop && (moved || dirty) && RT && RT.envDirector && typeof RT.envDirector.syncShadowToCamera === 'function') {
-      try { RT.envDirector.syncShadowToCamera({ sun, world, camera: _activeRenderCam, controls, renderer }); } catch (_e) {}
+      try { RT.envDirector.syncShadowToCamera({ sun, world, camera: _activeRenderCam, controls, renderer }); } catch (err) { _recordLoopError('syncShadowToCamera', err); }
+    }
+    // Dirty-driven shadow-map throttling: sun angle / camera pan-zoom / dynamic creatures.
+    if (renderer && renderer.shadowMap) {
+      _shadowFrameCounter++;
+      let shadowDirty = false;
+      const _sunObj = (typeof sun !== 'undefined' && sun) ? sun : null;
+      if (_sunObj && _sunObj.position) {
+        const sx = _sunObj.position.x, sy = _sunObj.position.y, sz = _sunObj.position.z;
+        if (!Number.isFinite(_lastShadowSunX) ||
+            Math.hypot(sx - _lastShadowSunX, sy - _lastShadowSunY, sz - _lastShadowSunZ) > 0.12) {
+          _lastShadowSunX = sx; _lastShadowSunY = sy; _lastShadowSunZ = sz;
+          shadowDirty = true;
+        }
+      }
+      const _cam = _activeRenderCam || (typeof camera !== 'undefined' ? camera : null);
+      if (_cam && _cam.position) {
+        const cx = _cam.position.x, cy = _cam.position.y, cz = _cam.position.z;
+        const zoom = Number.isFinite(Number(_cam.zoom)) ? Number(_cam.zoom) : 1;
+        let camMoved = !Number.isFinite(_lastShadowCamX) ||
+          Math.hypot(cx - _lastShadowCamX, cy - _lastShadowCamY, cz - _lastShadowCamZ) > 0.05 ||
+          Math.abs(zoom - _lastShadowZoom) > 0.01;
+        if (typeof controls !== 'undefined' && controls && controls.target) {
+          const tx = controls.target.x, ty = controls.target.y, tz = controls.target.z;
+          if (!Number.isFinite(_lastShadowTargetX) ||
+              Math.hypot(tx - _lastShadowTargetX, ty - _lastShadowTargetY, tz - _lastShadowTargetZ) > 0.05) {
+            camMoved = true;
+          }
+          _lastShadowTargetX = tx; _lastShadowTargetY = ty; _lastShadowTargetZ = tz;
+        }
+        if (camMoved) {
+          _lastShadowCamX = cx; _lastShadowCamY = cy; _lastShadowCamZ = cz; _lastShadowZoom = zoom;
+          shadowDirty = true;
+        }
+      }
+      const _shadowInterval = Math.max(1, Number(_getQualityCfg().shadowInterval) || 3);
+      if (_shadowFrameCounter % _shadowInterval === 0) shadowDirty = true;
+      if (shadowDirty) renderer.shadowMap.needsUpdate = true;
     }
     if (window.HKLightBudgetGovernor && typeof window.HKLightBudgetGovernor.tick === 'function') {
-      try { window.HKLightBudgetGovernor.tick(frameDt, _activeRenderCam); } catch (_e) {}
+      try { window.HKLightBudgetGovernor.tick(frameDt, _activeRenderCam); } catch (err) { _recordLoopError('HKLightBudgetGovernor', err); }
     }
     if (window.HKLightingFX && typeof window.HKLightingFX.renderWithDepthTruncation === 'function') {
       window.HKLightingFX.renderWithDepthTruncation(renderer, scene, _activeRenderCam);

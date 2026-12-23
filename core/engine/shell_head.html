@@ -367,6 +367,12 @@
       })();
     </script>
     <div class="hud-drawer" id="hudDrawerBody">
+      <div class="hud-sec-title">✨ 画质与光照挡位</div>
+      <div class="hud-panel" id="qualityButtons">
+        <button class="hud-btn" data-quality="low" title="低画质：省电优先（关闭体积光深度预通道 / 低阴影分辨率）">低</button>
+        <button class="hud-btn active" data-quality="medium" title="中画质：均衡（半分辨率深度预通道）">中</button>
+        <button class="hud-btn" data-quality="high" title="高画质：全分辨率体积光与高清阴影">高</button>
+      </div>
       <div class="hud-sec-title">⏱️ 时间 &amp; 天气</div>
       <div class="hud-panel time-panel" id="timeClockPanel">
         <div class="time-row">
@@ -456,6 +462,47 @@
       const toggleHide = () => { if (aside) aside.classList.toggle('hud-hidden'); };
       if (hideBtn) hideBtn.addEventListener('click', toggleHide);
       if (restoreBtn) restoreBtn.addEventListener('click', toggleHide);
+      // ✨ Quality / Lighting tier buttons (Low / Medium / High) — live sync via HKQuality
+      const qBtns = Array.prototype.slice.call(document.querySelectorAll('[data-quality]'));
+      const syncQualityBtns = (tier) => {
+        qBtns.forEach((b) => {
+          b.classList.toggle('active', !!(b.dataset && b.dataset.quality === tier));
+        });
+      };
+      const showQualityToast = (msg) => {
+        if (window.HKOverviewInteract && typeof window.HKOverviewInteract.showToast === 'function') {
+          window.HKOverviewInteract.showToast(msg, 2200);
+        } else if (typeof window.showToast === 'function') {
+          window.showToast(msg, 2200);
+        } else {
+          const t = document.getElementById('hkToast');
+          if (t) {
+            t.textContent = msg;
+            t.classList.add('show');
+            if (window.__hkToastTimer) clearTimeout(window.__hkToastTimer);
+            window.__hkToastTimer = setTimeout(() => t.classList.remove('show'), 2200);
+          }
+        }
+      };
+      qBtns.forEach((b) => {
+        b.addEventListener('click', () => {
+          const tier = b.dataset && b.dataset.quality;
+          if (!tier || !window.HKQuality || typeof window.HKQuality.setTier !== 'function') return;
+          window.HKQuality.setTier(tier);
+          const cur = window.HKQuality.getTier();
+          syncQualityBtns(cur);
+          const cfg = window.HKQuality.getConfig ? window.HKQuality.getConfig(cur) : null;
+          showQualityToast(`✨ 画质已切换至「${(cfg && cfg.label) || cur}」挡`);
+        });
+      });
+      const initQualityBtns = () => {
+        if (window.HKQuality && typeof window.HKQuality.getTier === 'function') {
+          syncQualityBtns(window.HKQuality.getTier());
+        }
+      };
+      initQualityBtns();
+      window.addEventListener('DOMContentLoaded', initQualityBtns);
+      window.addEventListener('load', initQualityBtns);
       window.addEventListener('keydown', (e) => {
         if (e.key === 'h' || e.key === 'H') {
           if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;

@@ -965,14 +965,18 @@ function runAudit(opts = {}) {
   const envSrc = fs.readFileSync(path.join(ROOT, 'core/engine/env_director.js'), 'utf8');
   const mP = envSrc.match(/POOL_POINTS\s*=\s*(\d+)/);
   const mS = envSrc.match(/POOL_SPOTS\s*=\s*(\d+)/);
+  const mOS = envSrc.match(/POOL_OPEN_SPOTS\s*=\s*(\d+)/);
   const pp = mP ? Number(mP[1]) : 0;
   const ps = mS ? Number(mS[1]) : 0;
-  if (pp < 6 || ps < 4) {
+  const pos = mOS ? Number(mOS[1]) : 0;
+  // Batch 1 fixed pool contract: 6 point + 2 shadowed spot + 3 shadowless open spot = 11 slots.
+  if (pp < 6 || ps < 2 || pos < 3) {
     report.violations.nightLightingViolations.push({
       kind: 'gpu_light_pool_starvation',
       poolPoints: pp,
       poolSpots: ps,
-      reason: `env_director GPU pool (${pp}P/${ps}S) < 6P/4S starves car headlights, vending machine & traffic signal at night`,
+      poolOpenSpots: pos,
+      reason: `env_director GPU pool (${pp}P/${ps}S/${pos}OS) < 6P/2S/3OS starves car headlights, vending machine & traffic signal at night`,
     });
   }
 

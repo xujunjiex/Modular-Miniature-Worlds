@@ -6,6 +6,30 @@
   'use strict';
   const HKP = window.HKProps;
   if (!HKP) return;
+  const _memoTex = (window._HKPackHelpers && window._HKPackHelpers._memoTex) || null;
+  if (typeof _memoTex === 'function') {
+    _makeSignalPoleTex = _memoTex('smSigPole', _makeSignalPoleTex);
+    _makeSignalBodyTex = _memoTex('smSigBody', _makeSignalBodyTex);
+    _makeCtrlBoxTex = _memoTex('smCtrlBox', _makeCtrlBoxTex);
+    const _fresnelMemo = new Map();
+    const _origFresnelLensTex = _makeFresnelLensTex;
+    _makeFresnelLensTex = function (baseHex, ringHex, seed, tier, cracked) {
+      const k = `${baseHex}|${ringHex}|${(Math.abs(Number(seed) || 0) | 0) % 2}|${tier}|${cracked ? 1 : 0}`;
+      if (_fresnelMemo.has(k)) return _fresnelMemo.get(k);
+      const t = _origFresnelLensTex(baseHex, ringHex, seed, tier, cracked);
+      if (_fresnelMemo.size < 512) _fresnelMemo.set(k, t);
+      return t;
+    };
+    const _pedMemo = new Map();
+    const _origPedIconTex = _makePedIconTex;
+    _makePedIconTex = function (isWalk, seed, tier) {
+      const k = `${isWalk ? 1 : 0}|${(Math.abs(Number(seed) || 0) | 0) % 2}|${tier}`;
+      if (_pedMemo.has(k)) return _pedMemo.get(k);
+      const t = _origPedIconTex(isWalk, seed, tier);
+      if (_pedMemo.size < 512) _pedMemo.set(k, t);
+      return t;
+    };
+  }
 
   // ==================== 显式精雕碰撞辅助（v3.2 多图元 3D 碰撞契约：OBB / 胶囊 / 圆柱 / 球体） ====================
   // 沿真实样条生成连接 3D 胶囊体链（圆管/护栏/弯臂零阶梯膨胀！）

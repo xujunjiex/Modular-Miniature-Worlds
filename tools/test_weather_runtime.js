@@ -100,7 +100,9 @@ function checkWeatherRuntime() {
       for (let i = 0; i < frames; i++) {
         t += 0.033;
         try {
+          // Render-loop order: weather first, then the single lighting apply.
           WS.tick(0.033, t);
+          TS.applyContinuousLighting();
         } catch (e) {
           failures.push('WeatherSystem.tick(' + modeName + ') threw at frame ' + i + ': ' + (e && e.message ? e.message : String(e)));
           return null;

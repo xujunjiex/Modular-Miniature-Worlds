@@ -1,5 +1,288 @@
 // Bake static meshes (including static non-interactive HKProps) into zero-clone indexed
 // merged TypedArrays by material to keep boot fast (<150ms) and orbiting 60fps on the full model.
+// Safe construction-time sibling merge for a single prop root:
+// merges only leaf meshes that share the SAME material object under the same
+// parent group. Every group/interactable/collider node is preserved, so
+// hkPortable / interactive / buoyant props keep their authored hierarchy while
+// cutting dozens of duplicate draw calls. Static props still get full global
+// batching in batchStatic() afterwards.
+function __hkMergePropStaticSiblings(root) {
+  if (!root || !root.isObject3D || typeof T === 'undefined' || !T.Mesh || !T.BufferGeometry) return 0;
+  const ud = root.userData || {};
+  root.updateMatrixWorld(true);
+  // Physics-driven hierarchies stay fully authored. Animated/electronic roots
+  // only get conservative same-parent opaque merging (no cross-group flatten) so
+  // closure-animated child nodes are never moved or removed.
+  if (ud.__swingPhysics || ud.__vehiclePhysics || ud.__movableRigid || ud.__tabletopPhysics || ud.__containerPhysics) return 0;
+  const animatedRoot = (typeof ud.update === 'function' || typeof ud.__streetTick === 'function' ||
+    typeof ud.__tabletopExtraTick === 'function' || !!ud.electronic || !!ud.electronicInteract);
+
+  const guardMeshes = new Set();
+  const guardRoots = new Set();
+  const addGuardRoot = (n) => { if (n && n.isObject3D && n !== root) guardRoots.add(n); };
+  if (Array.isArray(ud.interactables)) {
+    for (let i = 0; i < ud.interactables.length; i++) {
+      const it = ud.interactables[i];
+      if (!it) continue;
+      addGuardRoot(it.node); addGuardRoot(it.pivot); addGuardRoot(it.mesh); addGuardRoot(it.target);
+    }
+  }
+  if (Array.isArray(ud.colliders)) {
+    for (let i = 0; i < ud.colliders.length; i++) {
+      const c = ud.colliders[i];
+      if (!c) continue;
+      addGuardRoot(c.node); addGuardRoot(c.bindTo);
+    }
+  }
+  if (guardRoots.size) {
+    guardRoots.forEach((gr) => {
+      gr.traverse((o) => { if (o && o.isMesh) guardMeshes.add(o); });
+    });
+  }
+
+  const _onlyOutlineChildren = (mesh) => {
+    if (!mesh.children.length) return true;
+    for (let i = 0; i < mesh.children.length; i++) {
+      const c = mesh.children[i];
+      if (!c || !c.isLine || c.children.length) return false;
+    }
+    return true;
+  };
+  const _mergeKey = (mesh) => {
+    const g = mesh.geometry;
+    if (!g || !g.attributes || !g.attributes.position) return null;
+    if (g.morphAttributes && Object.keys(g.morphAttributes).length) return null;
+    if (mesh.isSkinnedMesh || mesh.isInstancedMesh || !_onlyOutlineChildren(mesh)) return null;
+    if (Array.isArray(mesh.material) || !mesh.material || !mesh.material.isMaterial) return null;
+    // Mirrored (negative determinant) meshes must keep their authored transform
+    // so triangle winding / face culling is never inverted by geometry baking.
+    if (mesh.matrixWorld && mesh.matrixWorld.determinant() <= 0) return null;
+    const attrs = Object.keys(g.attributes).sort().join(',');
+    return `${mesh.material.uuid}|${attrs}|${g.index ? 1 : 0}|${mesh.castShadow ? 1 : 0}|${mesh.receiveShadow ? 1 : 0}|${mesh.renderOrder || 0}`;
+  };
+  const canBake = (mesh) => {
+    if (!mesh.isMesh || !mesh.visible) return false;
+    if (guardMeshes.has(mesh)) return false;
+    return true;
+  };
+
+  let removed = 0;
+  const relRoot = root.userData && root.userData.propSource ? String(root.userData.propSource) : '';
+  const keepHierarchy = /^(vehicles_mobility\/(bicycle|handTruck)|street_municipal\/streetLandmarks|industrial_infra\/wallUtilities)/.test(relRoot);
+
+  // Fast flatten for fully static roots: merge every safe leaf mesh across the
+  // root's static groups into same-material root batches. All groups and guarded
+  // interactable/collider subtrees stay in place; only draw calls collapse.
+  if (!animatedRoot && !keepHierarchy && !guardRoots.size) {
+    root.updateMatrixWorld(true);
+    const invRoot = new T.Matrix4().copy(root.matrixWorld).invert();
+    const meshBuckets = new Map();
+    const meshesToMerge = [];
+    root.traverse((m) => {
+      if (!m || !m.isMesh || m === root) return;
+      if (!canBake(m) || !m.visible) return;
+      if (m.material && (m.material.transparent || m.material.blending === T.AdditiveBlending || m.material.depthWrite === false)) return;
+      const key = _mergeKey(m);
+      if (!key) return;
+      meshesToMerge.push(m);
+      if (!meshBuckets.has(key)) meshBuckets.set(key, []);
+      meshBuckets.get(key).push(m);
+    });
+    if (meshesToMerge.length >= 2) {
+      // Detach outline lines with root-relative transforms before removing base meshes.
+      for (let i = 0; i < meshesToMerge.length; i++) {
+        const m = meshesToMerge[i];
+        if (m.children.length) {
+          const kids = m.children.slice();
+          for (let k = 0; k < kids.length; k++) {
+            const ln = kids[k];
+            ln.updateMatrixWorld(true);
+            const lm = new T.Matrix4().multiplyMatrices(invRoot, ln.matrixWorld);
+            lm.decompose(ln.position, ln.quaternion, ln.scale);
+            root.add(ln);
+          }
+        }
+      }
+      meshBuckets.forEach((items) => {
+        if (items.length < 2) return;
+        const first = items[0];
+        const cloned = [];
+        for (let i = 0; i < items.length; i++) {
+          try {
+            items[i].updateMatrixWorld(true);
+            const rel = new T.Matrix4().multiplyMatrices(invRoot, items[i].matrixWorld);
+            const cg = items[i].geometry.clone();
+            cg.applyMatrix4(rel);
+            cloned.push(cg);
+          } catch (_e) { cloned.length = 0; break; }
+        }
+        if (cloned.length !== items.length) { cloned.forEach((g) => g.dispose()); return; }
+        let mergedGeo = null;
+        try { if (typeof mergeGeometries === 'function') mergedGeo = mergeGeometries(cloned, false); } catch (_e) { mergedGeo = null; }
+        cloned.forEach((g) => g.dispose());
+        if (!mergedGeo) return;
+        const mergedMesh = new T.Mesh(mergedGeo, first.material);
+        mergedMesh.castShadow = first.castShadow;
+        mergedMesh.receiveShadow = first.receiveShadow;
+        mergedMesh.renderOrder = first.renderOrder || 0;
+        mergedMesh.userData = Object.assign({}, first.userData || {});
+        root.add(mergedMesh);
+        for (let i = 0; i < items.length; i++) {
+          if (items[i].parent) items[i].parent.remove(items[i]);
+          removed++;
+        }
+      });
+      // Merge root-level/detached line leaves by material as well.
+      root.updateMatrixWorld(true);
+      const lineBuckets = new Map();
+      const linesToMerge = [];
+      root.traverse((ln) => {
+        if (!ln || !ln.isLine || ln.isLineLoop || ln === root) return;
+        if (!ln.visible || ln.children.length || Array.isArray(ln.material) || !ln.material) return;
+        if (!ln.geometry || !ln.geometry.attributes || !ln.geometry.attributes.position) return;
+        linesToMerge.push(ln);
+        const g = ln.geometry;
+        const key = `${ln.material.uuid}|${g.index ? 1 : 0}|${Object.keys(g.attributes).sort().join(',')}`;
+        if (!lineBuckets.has(key)) lineBuckets.set(key, []);
+        lineBuckets.get(key).push(ln);
+      });
+      if (linesToMerge.length >= 2) {
+        lineBuckets.forEach((items) => {
+          if (items.length < 2) return;
+          const first = items[0];
+          const cloned = [];
+          for (let i = 0; i < items.length; i++) {
+            try {
+              items[i].updateMatrixWorld(true);
+              const rel = new T.Matrix4().multiplyMatrices(invRoot, items[i].matrixWorld);
+              const cg = items[i].geometry.clone();
+              cg.applyMatrix4(rel);
+              cloned.push(cg);
+            } catch (_e) { cloned.length = 0; break; }
+          }
+          if (cloned.length !== items.length) { cloned.forEach((g) => g.dispose()); return; }
+          let mergedGeo = null;
+          try { if (typeof mergeGeometries === 'function') mergedGeo = mergeGeometries(cloned, false); } catch (_e) { mergedGeo = null; }
+          cloned.forEach((g) => g.dispose());
+          if (!mergedGeo) return;
+          const mergedLine = first.isLineSegments ? new T.LineSegments(mergedGeo, first.material) : new T.Line(mergedGeo, first.material);
+          mergedLine.userData = Object.assign({}, first.userData || {});
+          root.add(mergedLine);
+          for (let i = 0; i < items.length; i++) {
+            if (items[i].parent) items[i].parent.remove(items[i]);
+            removed++;
+          }
+        });
+      }
+    }
+    return removed;
+  }
+
+  const parents = [];
+  root.traverse((o) => { if (o && o.children && o.children.length > 1) parents.push(o); });
+  for (let pi = 0; pi < parents.length; pi++) {
+    const parent = parents[pi];
+    if (guardRoots.has(parent)) continue;
+    const buckets = new Map();
+    for (let i = 0; i < parent.children.length; i++) {
+      const ch = parent.children[i];
+      if (!canBake(ch)) continue;
+      if (!ch.visible) continue;
+      // skip translucent / additive / special materials (safe opaque merge only)
+      if (ch.material.transparent || ch.material.blending === T.AdditiveBlending || ch.material.depthWrite === false) continue;
+      const key = _mergeKey(ch);
+      if (!key) continue;
+      if (!buckets.has(key)) buckets.set(key, []);
+      buckets.get(key).push(ch);
+    }
+    buckets.forEach((items) => {
+      if (items.length < 2) return;
+      const first = items[0];
+      const cloned = [];
+      for (let i = 0; i < items.length; i++) {
+        try {
+          items[i].updateMatrix();
+          // Detach outline LineSegments to the parent (preserving world transform)
+          // so the base mesh can merge; outlines are merged below by material.
+          if (items[i].children.length) {
+            const kids = items[i].children.slice();
+            for (let k = 0; k < kids.length; k++) {
+              const ln = kids[k];
+              ln.updateMatrix();
+              const lm = new T.Matrix4().multiplyMatrices(items[i].matrix, ln.matrix);
+              lm.decompose(ln.position, ln.quaternion, ln.scale);
+              parent.add(ln);
+            }
+          }
+          const cg = items[i].geometry.clone();
+          cg.applyMatrix4(items[i].matrix);
+          cloned.push(cg);
+        } catch (_e) { cloned.length = 0; break; }
+      }
+      if (cloned.length !== items.length) { cloned.forEach((g) => g.dispose()); return; }
+      let mergedGeo = null;
+      try {
+        if (typeof mergeGeometries === 'function') mergedGeo = mergeGeometries(cloned, false);
+      } catch (_e) { mergedGeo = null; }
+      cloned.forEach((g) => g.dispose());
+      if (!mergedGeo) return;
+      const mergedMesh = new T.Mesh(mergedGeo, first.material);
+      mergedMesh.castShadow = first.castShadow;
+      mergedMesh.receiveShadow = first.receiveShadow;
+      mergedMesh.renderOrder = first.renderOrder || 0;
+      mergedMesh.userData = Object.assign({}, first.userData || {});
+      mergedMesh.position.set(0, 0, 0);
+      mergedMesh.quaternion.set(0, 0, 0, 1);
+      mergedMesh.scale.set(1, 1, 1);
+      parent.add(mergedMesh);
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].parent) items[i].parent.remove(items[i]);
+        removed++;
+      }
+    });
+    // Merge detached / authored LineSegments of the same material under this parent.
+    const lineBuckets = new Map();
+    for (let i = 0; i < parent.children.length; i++) {
+      const ch = parent.children[i];
+      if (!ch || !ch.isLine || ch.isLineLoop || !ch.geometry || !ch.visible) continue;
+      if (ch.children.length || Array.isArray(ch.material) || !ch.material) continue;
+      if (guardMeshes.has(ch) || !ch.geometry.attributes || !ch.geometry.attributes.position) continue;
+      const g = ch.geometry;
+      const key = `${ch.material.uuid}|${g.index ? 1 : 0}|${Object.keys(g.attributes).sort().join(',')}`;
+      if (!lineBuckets.has(key)) lineBuckets.set(key, []);
+      lineBuckets.get(key).push(ch);
+    }
+    lineBuckets.forEach((items) => {
+      if (items.length < 2) return;
+      const first = items[0];
+      const cloned = [];
+      for (let i = 0; i < items.length; i++) {
+        try {
+          items[i].updateMatrix();
+          const cg = items[i].geometry.clone();
+          cg.applyMatrix4(items[i].matrix);
+          cloned.push(cg);
+        } catch (_e) { cloned.length = 0; break; }
+      }
+      if (cloned.length !== items.length) { cloned.forEach((g) => g.dispose()); return; }
+      let mergedGeo = null;
+      try {
+        if (typeof mergeGeometries === 'function') mergedGeo = mergeGeometries(cloned, false);
+      } catch (_e) { mergedGeo = null; }
+      cloned.forEach((g) => g.dispose());
+      if (!mergedGeo) return;
+      const mergedLine = first.isLineSegments ? new T.LineSegments(mergedGeo, first.material) : new T.Line(mergedGeo, first.material);
+      mergedLine.userData = Object.assign({}, first.userData || {});
+      parent.add(mergedLine);
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].parent) items[i].parent.remove(items[i]);
+        removed++;
+      }
+    });
+  }
+  return removed;
+}
+
 function batchStatic(roots) {
   const buckets = new Map();
   const localBuckets = new Map();

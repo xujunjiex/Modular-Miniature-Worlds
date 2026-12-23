@@ -739,6 +739,15 @@ const EM = {
     uSunsetK: { value: 0.0 },
     uRainK:   { value: 0.0 },
     uWindK:   { value: 0.2 },
+    uWaterLod: { value: (function () {
+      try {
+        if (window.HKQuality && typeof window.HKQuality.getConfig === 'function') {
+          const cfg = window.HKQuality.getConfig();
+          if (cfg && cfg.waterLod != null) return Number(cfg.waterLod) || 0;
+        }
+      } catch (_e) {}
+      return 1;
+    })() },
   };
 
   function syncEnv(opts = {}) {
@@ -822,6 +831,7 @@ const EM = {
 
   const SURFACE_FRAG = `
     uniform float uTime, uNightK, uSunsetK, uRainK, uWindK;
+    uniform float uWaterLod;
     uniform vec3 uSunDir, uSunCol, uSkyRefl;
     uniform float uMode;        // 0 = open, 1 = basin, 2 = film
     uniform float uShape;       // 0 = rect, 1 = ellipse, 2 = custom mesh shape (no UV cutout)
@@ -863,7 +873,10 @@ const EM = {
     float fbm(vec2 p) {
       mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
       float s = 0.0, a = 0.5;
+      // Tiered fbm: low = 1 octave, medium = 2 octaves, high = 3 octaves
       for (int i = 0; i < 3; i++) {
+        if (i == 1 && uWaterLod < 0.5) break;
+        if (i == 2 && uWaterLod < 1.5) break;
         s += a * vnoise(p);
         p = rot * p * 2.04 + vec2(7.3, 4.9);
         a *= 0.5;
@@ -873,6 +886,13 @@ const EM = {
 
     // Soft organic anime water caustics (no harsh giant hexagons!)
     float animeCaustic(vec2 p, float t) {
+      if (uWaterLod < 0.5) {
+        // Low tier: single-layer analytic caustic lace (no extra fbm taps)
+        float l1 = sin(p.x * 3.8 + cos(p.y * 2.6 + t * 0.78) * 1.65);
+        float l2 = sin(p.y * 4.2 + sin(p.x * 2.5 - t * 0.66) * 1.75);
+        float laceS = pow(max(0.0, (l1 + l2) * 0.5), 6.0);
+        return clamp(laceS * 0.92, 0.0, 1.0);
+      }
       vec2 q = p + vec2(fbm(p * 0.85 + vec2(t * 0.24, -t * 0.14)), fbm(p * 0.85 + vec2(-t * 0.18, t * 0.22))) * 1.15;
       float l1 = sin(q.x * 3.8 + cos(q.y * 2.6 + t * 0.78) * 1.65);
       float l2 = sin(q.y * 4.2 + sin(q.x * 2.5 - t * 0.66) * 1.75);
@@ -1104,6 +1124,7 @@ const EM = {
       uSunsetK:    shared.uSunsetK,
       uRainK:      shared.uRainK,
       uWindK:      shared.uWindK,
+      uWaterLod:   shared.uWaterLod,
       uMode:       { value: modeVal },
       uShape:      { value: opts.shape ?? 0.0 },
       uTint:       { value: new T.Color(opts.tint ?? 0xffffff) },
@@ -1276,6 +1297,7 @@ const EM = {
   };
   HKP.Water = waterAPI;
   window.HKWater = waterAPI;
+  window.HKWaterBridge = waterAPI;
 })();
 // === [SLOT:HK_UNIFIED_WATER_END] ===
 
@@ -2447,6 +2469,7 @@ const EM = {
     _iwPlankTex: _memoTex('iwP', _iwPlankTex),
     _iwMetalTex: _memoTex('iwM', _iwMetalTex),
     _iwBindColliders, _iwTag,
+    _memoTex,
     _aRng, _toonMat, buildMilkBottle,
     _createBarrelMeshRig, buildCellarOakBarrel, _COFFEE_ORIGINS, _createSculptedBurlapSack, buildCoffeeBurlapSack,
   };

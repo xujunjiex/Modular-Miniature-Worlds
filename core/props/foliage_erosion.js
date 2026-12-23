@@ -7370,15 +7370,29 @@ float hkCanopyNoise(vec3 p) {
     const ffSeed = [];
     const ffBio = [];
     let sumX = 0, sumY = 0, sumZ = 0;
+    let anchorMinX = Infinity, anchorMinY = Infinity, anchorMinZ = Infinity;
+    let anchorMaxX = -Infinity, anchorMaxY = -Infinity, anchorMaxZ = -Infinity;
 
     for (let i = 0; i < count; i++) {
       let fx, fy, fz, bio;
       if (anchors) {
         const a = anchors[i];
-        fx = Number(a[0]) || 0;
-        fy = Number(a[1]) || 0;
-        fz = Number(a[2]) || 0;
-        bio = a[3] != null ? Number(a[3]) : (cfg.bioMin + rn() * (cfg.bioMax - cfg.bioMin));
+        if (Array.isArray(a)) {
+          fx = Number(a[0]) || 0;
+          fy = Number(a[1]) || 0;
+          fz = Number(a[2]) || 0;
+          bio = a[3] != null ? Number(a[3]) : (cfg.bioMin + rn() * (cfg.bioMax - cfg.bioMin));
+        } else if (a && typeof a === 'object') {
+          fx = Number(a.x) || 0;
+          fy = Number(a.y) || 0;
+          fz = Number(a.z) || 0;
+          const aBio = (a.bio != null) ? a.bio : (a.b != null ? a.b : null);
+          bio = (aBio != null && Number.isFinite(Number(aBio)))
+            ? Number(aBio) : (cfg.bioMin + rn() * (cfg.bioMax - cfg.bioMin));
+        } else {
+          fx = 0; fy = 0; fz = 0;
+          bio = cfg.bioMin + rn() * (cfg.bioMax - cfg.bioMin);
+        }
       } else {
         fx = (rn() - 0.5) * spread[0];
         fy = cfg.baseY + (rn() - 0.5) * spread[1];
@@ -7389,7 +7403,20 @@ float hkCanopyNoise(vec3 p) {
       ffSeed.push(rn() * Math.PI * 2, 0.55 + rn() * 0.75, 0.68 + rn() * 0.62);
       ffBio.push(bio);
       sumX += fx; sumY += fy; sumZ += fz;
+      if (fx < anchorMinX) anchorMinX = fx;
+      if (fy < anchorMinY) anchorMinY = fy;
+      if (fz < anchorMinZ) anchorMinZ = fz;
+      if (fx > anchorMaxX) anchorMaxX = fx;
+      if (fy > anchorMaxY) anchorMaxY = fy;
+      if (fz > anchorMaxZ) anchorMaxZ = fz;
     }
+    // Bounding-box centroid + coverage radius for anchor-driven swarms.
+    const anchorCentroidX = anchors ? (anchorMinX + anchorMaxX) * 0.5 : 0;
+    const anchorCentroidY = anchors ? (anchorMinY + anchorMaxY) * 0.5 : cfg.baseY;
+    const anchorCentroidZ = anchors ? (anchorMinZ + anchorMaxZ) * 0.5 : 0;
+    const anchorCoverRadius = anchors
+      ? Math.hypot(anchorMaxX - anchorMinX, anchorMaxY - anchorMinY, anchorMaxZ - anchorMinZ) * 0.5
+      : 0;
 
     const geo = new T.BufferGeometry();
     geo.setAttribute('position', new T.Float32BufferAttribute(ffPos, 3));
@@ -7471,13 +7498,15 @@ float hkCanopyNoise(vec3 p) {
       return true;
     };
     if (opts.interactive !== false) {
-      const hitR = Math.max(0.75, Math.min(1.65, Math.max(spread[0], spread[2]) * 0.42));
+      const hitR = anchors
+        ? Math.max(0.75, Math.min(2.4, anchorCoverRadius * 1.1))
+        : Math.max(0.75, Math.min(1.65, Math.max(spread[0], spread[2]) * 0.42));
       const hitSphere = new T.Mesh(
         new T.SphereGeometry(hitR, 8, 6),
         new T.MeshBasicMaterial({ transparent: true, opacity: 0.0, depthWrite: false })
       );
       hitSphere.name = `${root.name}_hitProxy`;
-      hitSphere.position.set(0, cfg.baseY, 0);
+      hitSphere.position.set(anchorCentroidX, anchorCentroidY, anchorCentroidZ);
       hitSphere.userData.allowTransparentRaycast = true;
       hitSphere.userData.__hkHitProxy = true;
       hitSphere.userData.noCollider = true;

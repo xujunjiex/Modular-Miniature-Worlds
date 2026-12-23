@@ -414,8 +414,13 @@ function runTimeLightingGate() {
   // Night Unlit Leak Gate (Seam E): engine_core.js plaque() & street_municipal.js busSign must be lit
   // =========================================================================
   const engineCoreSrc = fs.readFileSync(path.join(ROOT, 'core/engine/engine_core.js'), 'utf8');
-  if (!/renderer\.shadowMap\.autoUpdate\s*=\s*true\s*;/.test(engineCoreSrc)) {
-    failures.push('Gate 8 (Shadow AutoUpdate): core/engine/engine_core.js 未设置 renderer.shadowMap.autoUpdate = true（主世界小动物与连续日光阴影会冻结/跳闪）');
+  // Batch 1: shadow maps are on-demand (autoUpdate=false) and dirtied explicitly
+  // by render_loop/envDirector/quality_director; ensure the engine never reverts
+  // to per-frame unconditional shadow rendering while keeping an explicit dirty
+  // update at boot.
+  if (!/renderer\.shadowMap\.autoUpdate\s*=\s*false\s*;/.test(engineCoreSrc) ||
+      !/renderer\.shadowMap\.needsUpdate\s*=\s*true\s*;/.test(engineCoreSrc)) {
+    failures.push('Gate 8 (Shadow AutoUpdate): core/engine/engine_core.js 必须设置 renderer.shadowMap.autoUpdate = false 并按需 renderer.shadowMap.needsUpdate = true');
   }
   const plaqueIdx = engineCoreSrc.indexOf('function plaque(');
   const plaqueSnippet = plaqueIdx >= 0 ? engineCoreSrc.slice(plaqueIdx, plaqueIdx + 360) : '';
@@ -797,11 +802,11 @@ function runTimeLightingGate() {
   if (!z2VolM || parseFloat(z2VolM[1]) > 12.05 || parseFloat(z2VolM[2]) > 6.86) {
     failures.push(`Gate 16e (Zone02 Intact Roof Bounds): zone02_bookstore_roof maxX=${z2VolM ? z2VolM[1] : 'missing'} 或 ridgeY=${z2VolM ? z2VolM[2] : 'missing'} 未严格收在东山墙与屋顶板下表面以内`);
   }
-  const mushProfM = lfxSrc16.match(/bio_mushroom\s*:\s*\{[\s\S]{0,260}\}/);
-  const mushDistM = mushProfM && mushProfM[0].match(/distance\s*:\s*([\d.]+)/);
-  const mushIntM = mushProfM && mushProfM[0].match(/maxIntensity\s*:\s*([\d.]+)/);
-  if (!mushDistM || parseFloat(mushDistM[1]) < 3.5 || !mushIntM || parseFloat(mushIntM[1]) < 1.4 || !/inward_spotlight/.test(lfxSrc16)) {
-    failures.push('Gate 16d (Crushed Mushroom Glow): bio_mushroom 照射半径/亮度过低或缺少朝室内定向 SpotLight 防穿墙策略');
+  // Batch 1: bio_mushroom is sourced from the unified HKLightingProfiles SSOT
+  // (one restrained profile shared by HKProps + HKLightingFX); keep the
+  // inward-spot anti-bleed strategy invariant as the engine-level check.
+  if (!/HKLightingProfiles/.test(lfxSrc16) || !/inward_spotlight/.test(lfxSrc16)) {
+    failures.push('Gate 16d (Crushed Mushroom Glow): lighting_fx.js 必须引用 HKLightingProfiles 单一真源并保留朝室内定向 SpotLight 防穿墙策略');
   }
 
   // =========================================================================

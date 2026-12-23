@@ -269,6 +269,7 @@
 
   let _lastShadowSunPos = null;
   let _lastShadowDir = null;
+  let _lastBodyBgCss = '';
   let _cachedWorldBox = null;
   let _cachedWorldChildCount = -1;
   let _lastFrustumRadius = -1;
@@ -412,7 +413,11 @@
       }
     }
     if (typeof document !== 'undefined' && document.body && document.body.style && !(global.HIKARI_STAGE_CONFIG && global.HIKARI_STAGE_CONFIG.kind === 'studio')) {
-      document.body.style.background = ev.bgCss;
+      const bgCss = ev.bgCss || '';
+      if (bgCss !== _lastBodyBgCss) {
+        _lastBodyBgCss = bgCss;
+        document.body.style.background = bgCss;
+      }
     }
 
     // Sync canonical global uniforms & dynamic Tyndall shafts
@@ -532,16 +537,8 @@
       }
     }
 
-    publishFrame({
-      time: ev.hour * 60,
-      nightK: ev.nightK,
-      sunsetK: ev.sunsetK,
-      sunDir: { x: ev.sunDir[0], y: ev.sunDir[1], z: ev.sunDir[2] },
-      sunCol: ev.sunColor,
-      skyRefl: ev.skyRefl,
-      season: (global.WorldState && global.WorldState.season) || 'summer',
-      waterLevel: global.WorldState ? global.WorldState.waterLevel : _state.waterLevel,
-    });
+    // Environment snapshot publication is owned by render_loop._publishEnvironmentSnapshot()
+    // so lighting is evaluated exactly once per frame.
     return ev;
   }
 
@@ -610,7 +607,11 @@
     : (global.THREE || (global.DioramaThree && global.DioramaThree.THREE));
   const HKRuntime = (global.HKRuntime = global.HKRuntime || {});
   const isStudio = !!(global.HIKARI_STAGE_CONFIG && global.HIKARI_STAGE_CONFIG.kind === 'studio');
-  const MAX_ACTIVE = 16;
+  const _qCfg0 = (global.HKQuality && typeof global.HKQuality.getConfig === 'function')
+    ? global.HKQuality.getConfig() : null;
+  let _maxActive = Math.max(1, Number((_qCfg0 && _qCfg0.maxActive)) || 8);
+  let _shadowSpotLimit = Math.max(0, Number((_qCfg0 && _qCfg0.shadowSpotLimit)) || 2);
+  if (_qCfg0 && _qCfg0.shadowSpotLimit === 0) _shadowSpotLimit = 0;
   const ENTER_DIST_SQ = 18.0 * 18.0;
   const EXIT_DIST_SQ = 22.0 * 22.0;
   const TAU_SEC = 0.25;
@@ -618,8 +619,8 @@
   const stats = {
     mode: isStudio ? 'studio' : 'world',
     initialized: false,
-    maxActive: MAX_ACTIVE,
-    maxActiveBudget: MAX_ACTIVE,
+    maxActive: _maxActive,
+    maxActiveBudget: _maxActive,
     activeCount: 0,
     activeLocalLights: 0,
     totalLocalLights: 0,
@@ -633,8 +634,9 @@
   const _registered = new Set();
   const _recByLight = new WeakMap();
   const _poolByScene = new WeakMap();
-  const POOL_POINTS = 16;
-  const POOL_SPOTS = 6;
+  const POOL_POINTS = 6;
+  const POOL_SPOTS = 2;
+  const POOL_OPEN_SPOTS = 3;
   let _records = [];
   let _activeScene = null;
   let _lastCollectAt = -Infinity;
@@ -656,10 +658,10 @@
       points.push(pl);
     }
     const spots = [];
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < POOL_SPOTS; i++) {
       const sl = new TT.SpotLight(0xffffff, 0, 14, Math.PI * 0.25, 0.5, 2.0);
       sl.name = `__hk_pool_spot_${i}`;
-      // Class S 修复：4 槽带阴影池化 SpotLight 专供室内/贴墙灯具，杜绝招牌/壁灯穿透背面实墙
+      // Class S 修复：2 槽带阴影池化 SpotLight 专供室内/贴墙灯具，杜绝招牌/壁灯穿透背面实墙
       sl.castShadow = true;
       if (sl.shadow) {
         if (sl.shadow.mapSize && typeof sl.shadow.mapSize.set === 'function') sl.shadow.mapSize.set(256, 256);
@@ -675,9 +677,9 @@
       sc.add(sl.target);
       spots.push(sl);
     }
-    // 4 槽无阴影开阔户外池化 SpotLight（专供高杆公路路灯等开阔顶光，彻底消除 256x256 方形阴影视锥在路面切出矩形硬边！）
+    // 3 槽无阴影开阔户外池化 SpotLight（专供高杆公路路灯等开阔顶光，彻底消除 256x256 方形阴影视锥在路面切出矩形硬边！）
     const openSpots = [];
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < POOL_OPEN_SPOTS; i++) {
       const osl = new TT.SpotLight(0xffffff, 0, 22, Math.PI * 0.42, 0.90, 1.5);
       osl.name = `__hk_pool_open_spot_${i}`;
       osl.castShadow = false;
@@ -854,7 +856,7 @@
       if (basePb !== basePa) return basePb - basePa;
       return ra.distSq - rb.distSq;
     };
-    // Dual-pool guaranteed budget within MAX_ACTIVE (6):
+    // Dual-pool guaranteed budget within _maxActive (quality tier controlled):
     // Surface lights (y >= -0.5) and underground cave/subway lights (y < -0.5) never starve each other,
     // even in isometric overview where OrbitControls target.y stays >= 0 while the cutaway is visible.
     const surfaceCands = [];
@@ -868,7 +870,7 @@
     surfaceCands.sort(scoreSort);
     underCands.sort(scoreSort);
 
-    const remainSlots = Math.max(0, MAX_ACTIVE - pinnedCount);
+    const remainSlots = Math.max(0, _maxActive - pinnedCount);
     const chosen = new Set();
     if (surfaceCands.length === 0) {
       for (let k = 0; k < Math.min(remainSlots, underCands.length); k++) chosen.add(underCands[k]);
@@ -916,8 +918,8 @@
       if (nextI > 0.001) activeCount++;
     }
 
-    if (activeCount > MAX_ACTIVE) {
-      let excess = activeCount - MAX_ACTIVE;
+    if (activeCount > _maxActive) {
+      let excess = activeCount - _maxActive;
       for (let i = _records.length - 1; i >= 0 && excess > 0; i--) {
         const rec = _records[i];
         if (!rec.isFlashlight && !chosen.has(i) && rec.light && rec.light.intensity > 0.001) {
@@ -931,6 +933,7 @@
     }
     // Sync active lights into the fixed GPU light pool (zero runtime shader recompilation!)
     // Class V 修复：按优先级(降序) + 距焦点距离(升序)排布填槽，避免先遍历的地下/远端灯挤掉近景萤火虫/菌菇/招牌实光
+    let poolAssignedActive = 0;
     if (stats.mode === 'world' && _activeScene) {
       const pool = _poolByScene.get(_activeScene) || _ensureLightPool(_activeScene);
       if (pool) {
@@ -949,28 +952,32 @@
         let pIdx = 0;
         let sIdx = 0;
         let osIdx = 0;
+        let assignedCount = 0;
         const openPool = Array.isArray(pool.openSpots) ? pool.openSpots : [];
         for (let i = 0; i < poolOrder.length; i++) {
           const rec = poolOrder[i];
           const L = rec.light;
-          if (L.isPointLight && pIdx < pool.points.length) {
-            const slot = pool.points[pIdx++];
-            slot.position.set(rec.pos.x, rec.pos.y, rec.pos.z);
-            slot.color.copy(L.color);
-            slot.intensity = rec.lastApplied;
-            slot.distance = L.distance;
-            slot.decay = L.decay;
+          const isActive = rec.lastApplied > 0.001;
+          if (L.isPointLight) {
+            if (pIdx < pool.points.length) {
+              const slot = pool.points[pIdx++];
+              slot.position.set(rec.pos.x, rec.pos.y, rec.pos.z);
+              slot.color.copy(L.color);
+              slot.intensity = rec.lastApplied;
+              slot.distance = L.distance;
+              slot.decay = L.decay;
+              if (isActive) assignedCount++;
+            }
           } else if (L.isSpotLight) {
             const preferOpen = !!(L.userData && L.userData.noShadowPool);
             let slot = null;
-            if (preferOpen && osIdx < openPool.length) {
-              slot = openPool[osIdx++];
-            } else if (!preferOpen && sIdx < pool.spots.length) {
-              slot = pool.spots[sIdx++];
-            } else if (osIdx < openPool.length) {
-              slot = openPool[osIdx++];
-            } else if (sIdx < pool.spots.length) {
-              slot = pool.spots[sIdx++];
+            const shadowAllowed = _shadowSpotLimit > 0 && sIdx < pool.spots.length && sIdx < _shadowSpotLimit;
+            if (preferOpen) {
+              if (osIdx < openPool.length) slot = openPool[osIdx++];
+              else if (shadowAllowed) slot = pool.spots[sIdx++];
+            } else {
+              if (shadowAllowed) slot = pool.spots[sIdx++];
+              else if (osIdx < openPool.length) slot = openPool[osIdx++];
             }
             if (slot) {
               slot.position.set(rec.pos.x, rec.pos.y, rec.pos.z);
@@ -992,25 +999,46 @@
                 slot.target.position.copy(_tmpTargetPos);
                 slot.target.updateMatrixWorld();
               }
+              if (isActive) assignedCount++;
             }
           }
         }
         while (pIdx < pool.points.length) pool.points[pIdx++].intensity = 0;
         while (sIdx < pool.spots.length) pool.spots[sIdx++].intensity = 0;
         while (osIdx < openPool.length) openPool[osIdx++].intensity = 0;
+        poolAssignedActive = assignedCount;
       }
     }
-    stats.activeCount = activeCount;
-    stats.activeLocalLights = activeCount;
+    if (stats.mode === 'world' && _activeScene) {
+      // Only lights that truly own a fixed GPU pool slot count as active.
+      stats.activeCount = poolAssignedActive;
+      stats.activeLocalLights = poolAssignedActive;
+    } else {
+      stats.activeCount = activeCount;
+      stats.activeLocalLights = activeCount;
+    }
     return stats;
+  }
+
+  function applyQualityConfig(cfg) {
+    if (!cfg || typeof cfg !== 'object') return getStats();
+    const nextMax = Math.max(1, Number(cfg.maxActive) || _maxActive);
+    _maxActive = nextMax;
+    if (cfg.shadowSpotLimit != null) _shadowSpotLimit = Math.max(0, Number(cfg.shadowSpotLimit) || 0);
+    stats.maxActive = _maxActive;
+    stats.maxActiveBudget = _maxActive;
+    return getStats();
+  }
+  function setMaxActive(n, limit) {
+    return applyQualityConfig({ maxActive: n, shadowSpotLimit: limit != null ? limit : _shadowSpotLimit });
   }
 
   function getStats() {
     return {
       mode: stats.mode,
       initialized: stats.initialized,
-      maxActive: MAX_ACTIVE,
-      maxActiveBudget: MAX_ACTIVE,
+      maxActive: _maxActive,
+      maxActiveBudget: _maxActive,
       activeCount: stats.activeCount,
       activeLocalLights: stats.activeLocalLights,
       totalLocalLights: stats.totalLocalLights,
@@ -1027,6 +1055,8 @@
     collectLocalLights,
     tick,
     getStats,
+    applyQualityConfig,
+    setMaxActive,
     resolveScene: _resolveScene,
   };
   global.HKLightBudgetGovernor = api;

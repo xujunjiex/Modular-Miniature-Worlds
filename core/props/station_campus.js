@@ -8,9 +8,27 @@
     _psRng, _psMetalTex, _psSteelSlideTex, _psWoodTex, _psStoneTex, _psLeafyVine, _psTag,
     _slRng, _slMetalTex, _slWoodTex, _slLacquerTex, _slStoneTex, _slLeafyVine, _slGlowSprite, _slTag,
     _iwRng, _iwPlankTex, _iwMetalTex, _iwTag,
-    _aRng, _toonMat, buildMilkBottle,
+    _aRng, _toonMat, buildMilkBottle, _memoTex,
     _createBarrelMeshRig, buildCellarOakBarrel, _COFFEE_ORIGINS, _createSculptedBurlapSack, buildCoffeeBurlapSack,
   } = window._HKPackHelpers || {};
+  // Pack-local procedural texture memoization (same 2 canonical seed slots as shared helpers).
+  if (typeof _memoTex === 'function') {
+    _makePaPoleTex = _memoTex('scPaPole', _makePaPoleTex);
+    _makePaHornTex = _memoTex('scPaHorn', _makePaHornTex);
+    _makePaMetalTex = _memoTex('scPaMetal', _makePaMetalTex);
+    _makePaNoticeTex = _memoTex('scPaNotice', _makePaNoticeTex);
+    _makePaSolarTex = _memoTex('scPaSolar', _makePaSolarTex);
+    _makeUwbCanvasTex = _memoTex('scUwbCanvas', _makeUwbCanvasTex);
+    _makeUwbRubberTex = _memoTex('scUwbRubber', _makeUwbRubberTex);
+    _makeUwbAccentTex = _memoTex('scUwbAccent', _makeUwbAccentTex);
+    _makeUwbSoleTex = _memoTex('scUwbSole', _makeUwbSoleTex);
+    _makeUwbInsoleTex = _memoTex('scUwbInsole', _makeUwbInsoleTex);
+    _makeVolleyballTexture = _memoTex('scVolley', _makeVolleyballTexture);
+    _makeBatonTexture = _memoTex('scBaton', _makeBatonTexture);
+    _makeCartPaintTex = _memoTex('scCartPaint', _makeCartPaintTex);
+    _makeWheelTreadTex = _memoTex('scWheelTread', _makeWheelTreadTex);
+    _makeChalkPowderTex = _memoTex('scChalk', _makeChalkPowderTex);
+  }
   function _makePaPoleTex(seed, tier) {
     const c = document.createElement('canvas'); c.width = 256; c.height = 512;
     const ctx = c.getContext('2d');

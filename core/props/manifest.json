@@ -1579,6 +1579,7 @@
     }
   ],
   "runtimePre": [
+    "core/engine/lighting_profiles.js",
     "core/engine/water_bridge.js"
   ],
   "runtimePost": [

@@ -566,9 +566,6 @@ plaque(menuBoard, 1.14, 0.76, 0, 0, 0.03, vintagePrint('純喫茶 ひかり', '�
 // 1F 吧台上方双盏昭和搪瓷伞形吊灯（HKProps pendantLamp，贴顶板 y=2.36，全部切换为资产库损坏/废土熔断交互态）
 zone02Adopt(eastBldg, HKProps.buildRetroAppliances(eastBldg, { variant: 'pendantLamp', noWallSwitch: true, x:  9.65, y: 2.36, z: -1.65, ry: 0, seed: 218, weathering: 0.80 }));
 zone02Adopt(eastBldg, HKProps.buildRetroAppliances(eastBldg, { variant: 'pendantLamp', noWallSwitch: true, x: 11.35, y: 2.36, z: -1.65, ry: 0, seed: 219, weathering: 0.78 }));
-const cafeLight = HKProps.createManagedPointLight(0xffcf88, 0.0, 6.8, 1.5);
-cafeLight.position.set(10.5, 1.75, -1.4);
-window.HKRuntime.zoneAssembly.registerZoneLight(eastBldg, cafeLight, { zoneId: '02_east_shops' });
 
 // 2F & 3F 内饰：古書「ひかり堂」（每区块严格最多 1 座书架开启 hasKeyBook: true；全部 HKProps 标准资产）
 zone02Adopt(eastBldg, HKProps.buildShelvingAndStorage(eastBldg, { variant: 'bookshelf', hasKeyBook: true, x: 10.75, y: 2.50, z: -5.79, ry: 0,           seed: 221, weathering: 0.42 }));

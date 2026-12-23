@@ -348,6 +348,9 @@
     let lastT = 0;
     let lastSimHoursDt = 0;
     let lastMood = '';
+    let _hudClockLast = '';
+    let _hudMetersLast = '';
+    let _hudPointerLast = '';
     const nodes = { dawn: 5.5, day: 13.5, dusk: 17.5, night: 22.0 };
     const _tmpSunDir = new TT.Vector3(0.42, 0.82, 0.38);
     const _cA = new TT.Color(), _cB = new TT.Color();
@@ -416,16 +419,30 @@
       if (readout) {
         const period = getPeriod(h);
         const icon = period === 'night' ? '🌙 深夜' : (period === 'dusk' ? '🌇 黄昏' : (period === 'dawn' ? '🌅 黎明' : '☀️ 白昼'));
-        readout.textContent = `Day ${getDay()} · ${formatClock(h)} ${icon}`;
+        const clockTxt = `Day ${getDay()} · ${formatClock(h)} ${icon}`;
+        if (clockTxt !== _hudClockLast) {
+          _hudClockLast = clockTxt;
+          readout.textContent = clockTxt;
+        }
       }
       const meters = document.getElementById('envMeters');
       if (meters) {
-        meters.textContent = `💧${Math.round((WorldState.rainLevel || 0) * 100)}% ❄${Math.round((WorldState.snowDepth || 0) * 100)}% 🧊${Math.round((WorldState.iceThickness || 0) * 100)}%`;
+        const metersTxt = `💧${Math.round((WorldState.rainLevel || 0) * 100)}% ❄${Math.round((WorldState.snowDepth || 0) * 100)}% 🧊${Math.round((WorldState.iceThickness || 0) * 100)}%`;
+        if (metersTxt !== _hudMetersLast) {
+          _hudMetersLast = metersTxt;
+          meters.textContent = metersTxt;
+        }
       }
       const tape = document.getElementById('timeTape');
       if (tape) {
         const ptr = tape.querySelector('.time-tape-pointer');
-        if (ptr) ptr.style.left = `${(h / 24) * 100}%`;
+        if (ptr) {
+          const leftTxt = `${(h / 24) * 100}%`;
+          if (leftTxt !== _hudPointerLast) {
+            _hudPointerLast = leftTxt;
+            ptr.style.left = leftTxt;
+          }
+        }
       }
     }
 
@@ -655,10 +672,6 @@
       // 柔和低通粉红噪声细雨环境音（随 rainLevel 平滑淡入淡出）
       if (!_isStudio && typeof AudioEngine.setRainAmbience === 'function') {
         AudioEngine.setRainAmbience(WorldState.rainLevel);
-      }
-      // 同步天气雾效、光照衰减与克制远景雷闪到主光照系统（零参默认当前时刻）
-      if (!_isStudio && typeof TimeSystem !== 'undefined' && typeof TimeSystem.applyContinuousLighting === 'function') {
-        TimeSystem.applyContinuousLighting();
       }
       if (!_isStudio && rainLines && rainMat) {
         const b = getFxBounds();

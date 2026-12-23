@@ -20,99 +20,66 @@
 
   const HKRuntime = (global.HKRuntime = global.HKRuntime || {});
 
-  const EMITTER_PROFILES = Object.freeze({
-    bio_firefly: {
-      color: 0xe6ff7a,
-      distance: 3.20,
-      decay: 1.75,
-      maxIntensity: 1.15,
-      priority: 2,
-      mode: 'lead_firefly',
-      freq: 1.75,
-      minMul: 0.45,
-      drift: 0.28,
-      floorClearance: 0.58,
-      rainDim: 0.28,
-    },
-    bio_mushroom: {
-      color: 0x3ef5dc,
-      distance: 5.80,
-      decay: 1.65,
-      maxIntensity: 3.40,
-      priority: 2,
-      mode: 'breathe',
-      freq: 1.05,
-      minMul: 0.80,
-      drift: 0.0,
-      floorClearance: 0.32,
-      rainDim: 1.0,
-    },
-    cave_ambient_bio: {
-      color: 0x3ef5dc,
-      distance: 8.50,
-      decay: 1.55,
-      maxIntensity: 5.20,
-      priority: 3,
-      mode: 'breathe',
-      freq: 0.72,
-      minMul: 0.88,
-      drift: 0.0,
-      floorClearance: 0.35,
-      rainDim: 1.0,
-    },
-    bio_fish: {
-      color: 0x52fff0,
-      distance: 3.40,
-      decay: 1.60,
-      maxIntensity: 2.20,
-      priority: 1,
-      mode: 'breathe',
-      freq: 1.85,
-      minMul: 0.72,
-      drift: 0.0,
-      floorClearance: 0.0,
-      rainDim: 1.0,
-    },
-    fixture_warm: {
-      color: 0xffbe6b,
-      distance: 3.40,
-      decay: 2.0,
-      maxIntensity: 1.45,
-      priority: 2,
-      mode: 'steady',
-      freq: 0.0,
-      minMul: 1.00,
-      drift: 0.0,
-      floorClearance: 0.0,
-      rainDim: 1.0,
-    },
-    fixture_spot: {
-      color: 0xffd28a,
-      distance: 7.50,
-      decay: 1.8,
-      maxIntensity: 2.10,
-      priority: 2,
-      mode: 'steady',
-      freq: 0.0,
-      minMul: 1.00,
-      drift: 0.0,
-      floorClearance: 0.0,
-      rainDim: 1.0,
-    },
-    spark_arc: {
-      color: 0x8ce2ff,
-      distance: 2.20,
-      decay: 2.0,
-      maxIntensity: 2.10,
-      priority: 2,
-      mode: 'spark',
-      freq: 46.0,
-      minMul: 0.25,
-      drift: 0.0,
-      floorClearance: 0.0,
-      rainDim: 1.0,
-    },
-  });
+  // Fallback mirrors core/engine/lighting_profiles.js (single source of truth) so
+  // standalone/offline builds stay numerically identical to the SSOT table.
+  function _fallbackEmitterProfiles() {
+    const P = {};
+    const _fireflyFallback = {
+      bio_firefly: {
+        color: 0xe6ff7a, distance: 3.20, decay: 1.75, maxIntensity: 1.15, priority: 2,
+        mode: 'lead_firefly', freq: 1.75, minMul: 0.45, drift: 0.28, floorClearance: 0.58,
+        rainDim: 0.28, penumbra: 0.90, spotPenumbra: 0.90,
+      },
+    };
+    P.bio_firefly = Object.freeze(_fireflyFallback.bio_firefly);
+    P.bio_mushroom = Object.freeze({
+      color: 0x3ef5dc, distance: 1.80, decay: 2.0, maxIntensity: 0.46, priority: 2,
+      mode: 'breathe', freq: 1.05, minMul: 0.80, drift: 0.0, floorClearance: 0.32,
+      rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88,
+    });
+    P.cave_ambient_bio = Object.freeze({
+      color: 0x3ef5dc, distance: 8.50, decay: 1.55, maxIntensity: 5.20, priority: 3,
+      mode: 'breathe', freq: 0.72, minMul: 0.88, drift: 0.0, floorClearance: 0.35,
+      rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88,
+    });
+    P.bio_fish = Object.freeze({
+      color: 0x52fff0, distance: 3.40, decay: 1.60, maxIntensity: 2.20, priority: 1,
+      mode: 'breathe', freq: 1.85, minMul: 0.72, drift: 0.0, floorClearance: 0.0,
+      rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88,
+    });
+    P.fixture_warm = Object.freeze({
+      color: 0xffbe6b, distance: 3.40, decay: 2.0, maxIntensity: 1.45, priority: 2,
+      mode: 'steady', freq: 0.0, minMul: 1.00, drift: 0.0, floorClearance: 0.0,
+      rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88,
+    });
+    P.fixture_point = Object.freeze({
+      color: 0xffd7a8, distance: 4.0, decay: 2.0, maxIntensity: 1.60, priority: 2,
+      mode: 'steady', freq: 0.0, minMul: 1.0, drift: 0.0, floorClearance: 0.0,
+      rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88,
+    });
+    P.fixture_spot = Object.freeze({
+      color: 0xffd28a, distance: 7.50, decay: 1.80, maxIntensity: 2.10, priority: 2,
+      mode: 'steady', freq: 0.0, minMul: 1.0, drift: 0.0, floorClearance: 0.0,
+      rainDim: 1.0, spotAngle: Math.PI * 0.42, penumbra: 0.88, spotPenumbra: 0.88,
+    });
+    P.ambient_warm = Object.freeze({
+      color: 0xffcf88, distance: 5.0, decay: 2.0, maxIntensity: 1.55, priority: 2,
+      mode: 'steady', freq: 0.0, minMul: 1.0, drift: 0.0, floorClearance: 0.0,
+      rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88,
+    });
+    P.spark_arc = Object.freeze({
+      color: 0x8ce2ff, distance: 2.20, decay: 2.0, maxIntensity: 2.10, priority: 2,
+      mode: 'spark', freq: 46.0, minMul: 0.25, drift: 0.0, floorClearance: 0.0,
+      rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88,
+    });
+    P.firefly_swarm = P.bio_firefly;
+    P.warm_window = P.fixture_warm;
+    P.electric_spark = P.spark_arc;
+    return Object.freeze(P);
+  }
+  const EMITTER_PROFILES = (global.HKLightingProfiles && typeof global.HKLightingProfiles === 'object')
+    ? global.HKLightingProfiles
+    : _fallbackEmitterProfiles();
 
   const PROFILE_ALIASES = Object.freeze({
     firefly_swarm: 'bio_firefly',
@@ -132,8 +99,26 @@
   const _canopyShaftSystems = [];
   const _apertureRaySystems = [];
   const _shadowBoundMaterials = [];
-  let _quality = 'high'; // 'high' (28 steps) | 'medium' (18 steps) | 'off' (0)
+  let _quality = (global.HKQuality && typeof global.HKQuality.getTier === 'function'
+    && ['low', 'medium', 'high'].includes(global.HKQuality.getTier()))
+    ? global.HKQuality.getTier() : 'medium';
   let _fireflyLightEnabled = true;
+
+  const _QUALITY_FALLBACK = Object.freeze({
+    low: Object.freeze({ id: 'low', volumetricDepthPass: false, depthPrepassScale: 0, volumetricSteps: 8 }),
+    medium: Object.freeze({ id: 'medium', volumetricDepthPass: true, depthPrepassScale: 0.5, volumetricSteps: 20 }),
+    high: Object.freeze({ id: 'high', volumetricDepthPass: true, depthPrepassScale: 1.0, volumetricSteps: 36 }),
+    off: Object.freeze({ id: 'off', volumetricDepthPass: false, depthPrepassScale: 0, volumetricSteps: 0 }),
+  });
+  function _qualityCfg() {
+    if (_quality === 'off') return _QUALITY_FALLBACK.off;
+    const q = global.HKQuality;
+    if (q && typeof q.getConfig === 'function') {
+      const cfg = q.getConfig(_quality);
+      if (cfg && cfg.id === _quality) return cfg;
+    }
+    return _QUALITY_FALLBACK[_quality] || _QUALITY_FALLBACK.medium;
+  }
 
   let _tmpSunDir = null;
   let _tmpRayDir = null;
@@ -291,14 +276,26 @@
   }
 
   function registerEmitter(parent, profileId, opts) {
-    const o = opts || {};
+    let o = opts || {};
+    if (profileId && typeof profileId === 'object') {
+      if (!opts) o = profileId;
+      profileId = profileId.profile || profileId.profileId || profileId.profileType || 'bio_mushroom';
+    }
     const { key, prof } = _resolveProfile(profileId);
     const THREE_REF = _getTHREE();
     if (!THREE_REF || !THREE_REF.PointLight) return null;
 
     const color = o.color != null ? o.color : prof.color;
     let distance = Math.min(Math.max(0.50, Number(o.distance) || prof.distance), 8.5);
-    const decay = Number.isFinite(o.decay) ? Number(o.decay) : prof.decay;
+    const rawDecay = (o.decay != null && Number.isFinite(Number(o.decay))) ? Number(o.decay) : Number(prof.decay);
+    const decay = Math.max(1.5, Number.isFinite(rawDecay) ? rawDecay : 2.0);
+    const rawPenumbra = (o.spotPenumbra != null && Number.isFinite(Number(o.spotPenumbra)))
+      ? Number(o.spotPenumbra)
+      : ((o.penumbra != null && Number.isFinite(Number(o.penumbra)))
+        ? Number(o.penumbra)
+        : (Number.isFinite(Number(prof.spotPenumbra)) ? Number(prof.spotPenumbra)
+          : (Number.isFinite(Number(prof.penumbra)) ? Number(prof.penumbra) : 0.88)));
+    const spotPenumbra = Math.max(0.85, Number.isFinite(rawPenumbra) ? rawPenumbra : 0.88);
     const scaleI = o.intensityScale != null ? Number(o.intensityScale) : 1.0;
     let maxIntensity = Math.max(0, (o.maxIntensity != null ? Number(o.maxIntensity) : prof.maxIntensity) * scaleI);
 
@@ -338,26 +335,36 @@
     let light;
     let targetObj = null;
     let wallSafeMode = 'unbounded_pointlight';
+    const forceSpot = (o.lightType === 'spot' || (o.lightType == null && key === 'fixture_spot'));
 
-    if (inwardDir && THREE_REF.SpotLight && key !== 'bio_firefly') {
-      const iLen = Math.hypot(inwardDir[0], inwardDir[1], inwardDir[2]) || 1;
-      const dx = inwardDir[0] / iLen;
-      const dy = inwardDir[1] / iLen;
-      const dz = inwardDir[2] / iLen;
-
-      const spotAngle = Number.isFinite(o.spotAngle) ? Number(o.spotAngle) : (Math.PI * 0.42);
-      const spotPenumbra = Number.isFinite(o.spotPenumbra) ? Number(o.spotPenumbra) : 0.78;
+    if ((inwardDir || forceSpot) && THREE_REF.SpotLight && key !== 'bio_firefly') {
+      const spotAngle = Number.isFinite(Number(o.spotAngle))
+        ? Number(o.spotAngle)
+        : (Number.isFinite(Number(prof.spotAngle)) ? Number(prof.spotAngle) : (Math.PI * 0.42));
       light = new THREE_REF.SpotLight(color, 0, distance, spotAngle, spotPenumbra, decay);
-      // 沿室内法向微偏 0.14m、抬高至菌伞上方 0.44m，朝室内斜下方投射宽角梦幻荧光
-      const lx = baseX + dx * 0.14;
-      const ly = Math.max(baseY + 0.44, minLightY);
-      const lz = baseZ + dz * 0.14;
-      light.position.set(lx, ly, lz);
-      if (light.target && light.target.position) {
-        light.target.position.set(lx + dx * 2.10, ly + dy * 1.45 - 0.12, lz + dz * 2.10);
-        targetObj = light.target;
+      if (inwardDir) {
+        const iLen = Math.hypot(inwardDir[0], inwardDir[1], inwardDir[2]) || 1;
+        const dx = inwardDir[0] / iLen;
+        const dy = inwardDir[1] / iLen;
+        const dz = inwardDir[2] / iLen;
+        // 沿室内法向微偏 0.14m、抬高至菌伞上方 0.44m，朝室内斜下方投射宽角梦幻荧光
+        const lx = baseX + dx * 0.14;
+        const ly = Math.max(baseY + 0.44, minLightY);
+        const lz = baseZ + dz * 0.14;
+        light.position.set(lx, ly, lz);
+        if (light.target && light.target.position) {
+          light.target.position.set(lx + dx * 2.10, ly + dy * 1.45 - 0.12, lz + dz * 2.10);
+          targetObj = light.target;
+        }
+        wallSafeMode = 'inward_spotlight';
+      } else {
+        light.position.set(baseX, Math.max(baseY, minLightY), baseZ);
+        if (light.target && light.target.position) {
+          light.target.position.set(baseX, Math.max(0, baseY - 1.0), baseZ);
+          targetObj = light.target;
+        }
+        wallSafeMode = 'fixture_spotlight';
       }
-      wallSafeMode = 'inward_spotlight';
     } else {
       if (o.wallSafeBounds && Number.isFinite(prox.minD)) {
         const margin = Number.isFinite(o.wallMargin) ? Number(o.wallMargin) : 0.08;
@@ -718,7 +725,13 @@
     }
   `;
 
-  function addVolumetricZone(spec) {
+  function addVolumetricZone(specOrParent, maybeSpec) {
+    let spec = specOrParent;
+    let parentOverride = null;
+    if (specOrParent && specOrParent.isObject3D && maybeSpec && typeof maybeSpec === 'object') {
+      parentOverride = specOrParent;
+      spec = maybeSpec;
+    }
     if (!spec || typeof spec !== 'object') return null;
     const THREE_REF = _getTHREE();
     if (!THREE_REF || !THREE_REF.BoxGeometry || !THREE_REF.ShaderMaterial) return null;
@@ -781,7 +794,7 @@
       uDensity: { value: Number.isFinite(spec.density) ? Number(spec.density) : 0.65 },
       uStriation: { value: Number.isFinite(spec.striation) ? Number(spec.striation) : 0.78 },
       uHeightFalloff: { value: Number.isFinite(spec.heightFalloff) ? Number(spec.heightFalloff) : 0.28 },
-      uSteps: { value: _quality === 'high' ? 40.0 : (_quality === 'medium' ? 24.0 : 0.0) },
+      uSteps: { value: Number(_qualityCfg().volumetricSteps) || 0.0 },
     };
 
     const uniforms = (THREE_REF.UniformsUtils && THREE_REF.UniformsLib && THREE_REF.UniformsLib.lights)
@@ -812,7 +825,7 @@
     mesh.userData.hkVolumetricZone = id;
     mesh.userData.noBatch = true;
 
-    const parent = spec.parent || ((typeof effects !== 'undefined' && effects) ? effects : ((typeof scene !== 'undefined' && scene) ? scene : null));
+    const parent = parentOverride || spec.parent || ((typeof effects !== 'undefined' && effects) ? effects : ((typeof scene !== 'undefined' && scene) ? scene : null));
     if (parent && typeof parent.add === 'function') {
       parent.add(mesh);
     }
@@ -1478,7 +1491,7 @@
 
     const weatherFade = env.wMode === 'storm' ? 0.08 : (env.wMode === 'rain' ? 0.22 : (env.wMode === 'snow' ? 0.30 : 1.0));
     const elevDeg = Math.asin(Math.max(-1, Math.min(1, _tmpSunDir.y))) * (180 / Math.PI);
-    const stepCount = _quality === 'high' ? 40.0 : (_quality === 'medium' ? 24.0 : 0.0);
+    const stepCount = Number(_qualityCfg().volumetricSteps) || 0.0;
 
     let maxZoneMul = 0.0;
     for (let i = 0; i < _volumetricZones.length; i++) {
@@ -1695,6 +1708,46 @@
     }
   }
 
+  let _depthOverrideMat = null;
+  const _depthCamProj = new Float32Array(16);
+  const _depthCamWorld = new Float32Array(16);
+  const _depthPrepassMeta = { valid: false, w: 0, h: 0, scale: 0 };
+
+  function _ensureDepthOverrideMat(THREE_REF) {
+    if (!_depthOverrideMat && THREE_REF && THREE_REF.MeshDepthMaterial) {
+      _depthOverrideMat = new THREE_REF.MeshDepthMaterial({
+        depthPacking: (THREE_REF.BasicDepthPacking != null ? THREE_REF.BasicDepthPacking : 0),
+        side: THREE_REF.FrontSide,
+      });
+      _depthOverrideMat.name = 'hk_depth_prepass_override';
+    }
+    return _depthOverrideMat;
+  }
+
+  function _depthPrepassNeeded(cam, w, h, scale) {
+    if (!_depthPrepassMeta.valid || !_depthPrepassRT) return true;
+    if (_depthPrepassMeta.w !== w || _depthPrepassMeta.h !== h || _depthPrepassMeta.scale !== scale) return true;
+    if (!cam || !cam.projectionMatrix || !cam.matrixWorld) return true;
+    const pe = cam.projectionMatrix.elements;
+    const we = cam.matrixWorld.elements;
+    for (let i = 0; i < 16; i++) {
+      if (Math.abs(pe[i] - _depthCamProj[i]) > 1e-7) return true;
+      if (Math.abs(we[i] - _depthCamWorld[i]) > 1e-7) return true;
+    }
+    return false;
+  }
+
+  function _markDepthPrepass(cam, w, h, scale) {
+    if (cam && cam.projectionMatrix && cam.matrixWorld) {
+      _depthCamProj.set(cam.projectionMatrix.elements);
+      _depthCamWorld.set(cam.matrixWorld.elements);
+    }
+    _depthPrepassMeta.valid = true;
+    _depthPrepassMeta.w = w;
+    _depthPrepassMeta.h = h;
+    _depthPrepassMeta.scale = scale;
+  }
+
   function renderWithDepthTruncation(renderer, scene, cam) {
     if (!renderer || !scene || !cam) return;
     const THREE_REF = _getTHREE();
@@ -1713,7 +1766,11 @@
         }
       }
     }
-    if (!hasActiveVol || _quality === 'off' || !THREE_REF || !THREE_REF.DepthTexture || !THREE_REF.WebGLRenderTarget) {
+    const qCfg = _qualityCfg();
+    // Low tier (volumetricDepthPass === false) / no active volumetrics / off:
+    // render ONCE with zero depth prepass (zero extra draw + zero shadow work).
+    if (!hasActiveVol || _quality === 'off' || qCfg.volumetricDepthPass === false ||
+        !THREE_REF || !THREE_REF.DepthTexture || !THREE_REF.WebGLRenderTarget) {
       _bindDepthUniforms(null, 1, 1, cam);
       renderer.render(scene, cam);
       return;
@@ -1721,24 +1778,24 @@
 
     if (!_drawBufSize) _drawBufSize = new THREE_REF.Vector2(1, 1);
     renderer.getDrawingBufferSize(_drawBufSize);
-    const w = Math.max(1, Math.floor(_drawBufSize.x));
-    const h = Math.max(1, Math.floor(_drawBufSize.y));
-
-    const prevVis = [];
-    for (let i = 0; i < _volumetricZones.length; i++) {
-      prevVis.push(_volumetricZones[i].mesh.visible);
-    }
-    const prevCanopyVis = [];
-    for (let i = 0; i < _canopyShaftSystems.length; i++) {
-      prevCanopyVis.push(_canopyShaftSystems[i].root.visible);
-    }
+    const fullW = Math.max(1, Math.floor(_drawBufSize.x));
+    const fullH = Math.max(1, Math.floor(_drawBufSize.y));
+    const prepassScale = Math.max(0.25, Math.min(1.0, Number(qCfg.depthPrepassScale) || 0.5));
+    const w = Math.max(1, Math.floor(fullW * prepassScale));
+    const h = Math.max(1, Math.floor(fullH * prepassScale));
 
     const depthRT = _ensureDepthRT(THREE_REF, w, h);
     const prevAutoUpdate = renderer.shadowMap ? renderer.shadowMap.autoUpdate : false;
+    const prevNeedsUpdate = renderer.shadowMap ? renderer.shadowMap.needsUpdate : false;
+    const prevVis = [];
+    for (let i = 0; i < _volumetricZones.length; i++) prevVis.push(_volumetricZones[i].mesh.visible);
+    const prevCanopyVis = [];
+    for (let i = 0; i < _canopyShaftSystems.length; i++) prevCanopyVis.push(_canopyShaftSystems[i].root.visible);
 
-    if (_depthMode === 'msaa_rt' && renderer.capabilities && renderer.capabilities.isWebGL2) {
+    if (_depthMode === 'msaa_rt' && renderer.capabilities && renderer.capabilities.isWebGL2 &&
+        typeof renderer.properties !== 'undefined' && renderer.properties) {
       const gl = renderer.getContext();
-      const msaaRT = _ensureMsaaRT(THREE_REF, w, h);
+      const msaaRT = _ensureMsaaRT(THREE_REF, fullW, fullH);
       renderer.setRenderTarget(depthRT);
       renderer.clear(false, true, false);
       for (let i = 0; i < _volumetricZones.length; i++) _volumetricZones[i].mesh.visible = false;
@@ -1754,7 +1811,7 @@
       if (srcFbo && dstFbo && typeof gl.blitFramebuffer === 'function') {
         gl.bindFramebuffer(gl.READ_FRAMEBUFFER, srcFbo);
         gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, dstFbo);
-        gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+        gl.blitFramebuffer(0, 0, fullW, fullH, 0, 0, w, h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
         gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
         gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
         _bindDepthUniforms(depthRT.depthTexture, w, h, cam);
@@ -1783,27 +1840,42 @@
       renderer.setRenderTarget(null);
     }
 
-    // Option A (默认): 独立 DepthTexture 深度预通道（colorMask=false 零颜色带宽）+ 原生 MSAA 主渲染
-    for (let i = 0; i < _volumetricZones.length; i++) _volumetricZones[i].mesh.visible = false;
-    for (let i = 0; i < _canopyShaftSystems.length; i++) _canopyShaftSystems[i].root.visible = false;
-    if (renderer.shadowMap) renderer.shadowMap.autoUpdate = false;
+    // Option A (默认): 独立 DepthTexture 深度预通道（colorMask=false 零颜色带宽）。
+    // Camera unchanged + lens static -> reuse existing depthRT and skip the prepass.
+    const needsPrepass = _depthPrepassNeeded(cam, w, h, prepassScale);
+    if (needsPrepass) {
+      for (let i = 0; i < _volumetricZones.length; i++) _volumetricZones[i].mesh.visible = false;
+      for (let i = 0; i < _canopyShaftSystems.length; i++) _canopyShaftSystems[i].root.visible = false;
 
-    const colorBuf = renderer.state && renderer.state.buffers && renderer.state.buffers.color;
-    const gl = renderer.getContext();
-    renderer.setRenderTarget(depthRT);
-    renderer.clear(false, true, false);
-    if (colorBuf && typeof colorBuf.setMask === 'function') colorBuf.setMask(false);
-    else if (gl) gl.colorMask(false, false, false, false);
-
-    renderer.render(scene, cam);
-
-    if (colorBuf && typeof colorBuf.setMask === 'function') colorBuf.setMask(true);
-    else if (gl) gl.colorMask(true, true, true, true);
-    renderer.setRenderTarget(null);
-
-    if (renderer.shadowMap) renderer.shadowMap.autoUpdate = prevAutoUpdate;
-    for (let i = 0; i < _volumetricZones.length; i++) _volumetricZones[i].mesh.visible = prevVis[i];
-    for (let i = 0; i < _canopyShaftSystems.length; i++) _canopyShaftSystems[i].root.visible = prevCanopyVis[i];
+      const colorBuf = renderer.state && renderer.state.buffers && renderer.state.buffers.color;
+      const gl = renderer.getContext ? renderer.getContext() : null;
+      const prevOverride = scene.overrideMaterial;
+      const depthOverride = _ensureDepthOverrideMat(THREE_REF);
+      renderer.setRenderTarget(depthRT);
+      if (typeof renderer.clear === 'function') renderer.clear(false, true, false);
+      if (colorBuf && typeof colorBuf.setMask === 'function') colorBuf.setMask(false);
+      else if (gl && typeof gl.colorMask === 'function') gl.colorMask(false, false, false, false);
+      if (renderer.shadowMap) {
+        renderer.shadowMap.autoUpdate = false;
+        renderer.shadowMap.needsUpdate = false;
+      }
+      scene.overrideMaterial = depthOverride;
+      try {
+        renderer.render(scene, cam);
+      } finally {
+        scene.overrideMaterial = prevOverride;
+        if (renderer.shadowMap) {
+          renderer.shadowMap.autoUpdate = prevAutoUpdate;
+          renderer.shadowMap.needsUpdate = prevNeedsUpdate;
+        }
+        if (colorBuf && typeof colorBuf.setMask === 'function') colorBuf.setMask(true);
+        else if (gl && typeof gl.colorMask === 'function') gl.colorMask(true, true, true, true);
+        if (typeof renderer.setRenderTarget === 'function') renderer.setRenderTarget(null);
+        for (let i = 0; i < _volumetricZones.length; i++) _volumetricZones[i].mesh.visible = prevVis[i];
+        for (let i = 0; i < _canopyShaftSystems.length; i++) _canopyShaftSystems[i].root.visible = prevCanopyVis[i];
+      }
+      _markDepthPrepass(cam, w, h, prepassScale);
+    }
 
     _bindDepthUniforms(depthRT.depthTexture, w, h, cam);
     renderer.render(scene, cam);
@@ -1838,7 +1910,7 @@
     getCanopyShaftSystems() { return _canopyShaftSystems.slice(); },
     getApertureRaySystems() { return _apertureRaySystems.slice(); },
     setQuality(q) {
-      if (q === 'high' || q === 'medium' || q === 'off') _quality = q;
+      if (q === 'low' || q === 'high' || q === 'medium' || q === 'off') _quality = q;
       return _quality;
     },
     getQuality() { return _quality; },

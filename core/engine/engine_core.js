@@ -99,8 +99,8 @@ renderer.toneMapping = T.NeutralToneMapping;
 renderer.toneMappingExposure = 1.04;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = T.PCFShadowMap;
-// Class Q: 始终开启 shadowMap.autoUpdate，保证动态小动物/摇曳植被与连续日光矩阵逐帧原子同步，杜绝冻结跳闪
-renderer.shadowMap.autoUpdate = true;
+// Class Q: on-demand shadow updates (dirty-driven from render_loop / envDirector / quality tiers)
+renderer.shadowMap.autoUpdate = false;
 renderer.domElement.setAttribute('aria-label', viewport.getAttribute('aria-label'));
 renderer.domElement.setAttribute('role', 'img');
 viewport.appendChild(renderer.domElement);
@@ -214,12 +214,15 @@ if (uSnowCover > 0.01) {
   }
 }
 const _maxShadowTex = (typeof renderer !== 'undefined' && renderer && renderer.capabilities && renderer.capabilities.maxTextureSize) || 2048;
-const _shadowMapRes = _maxShadowTex >= 4096 ? 4096 : 2048;
+const _initialQualityCfg = (window.HKQuality && typeof window.HKQuality.getConfig === 'function')
+  ? window.HKQuality.getConfig() : { sunShadowRes: 2048 };
+const _shadowMapRes = Math.max(256, Math.min(Number(_initialQualityCfg.sunShadowRes) || 2048, _maxShadowTex || 2048));
 sun.shadow.mapSize.set(_shadowMapRes, _shadowMapRes);
 sun.shadow.normalBias = 0.014;
 sun.shadow.bias = -0.00012;
 sun.shadow.radius = 1.0;
 sun.castShadow = true;
+renderer.shadowMap.needsUpdate = true;
 const sky = new T.HemisphereLight(0xeffdff, 0x89aba3, 1.05);
 const bounce = new T.DirectionalLight(0xbceaf4, .32);
 bounce.position.set(9, 8, -7);

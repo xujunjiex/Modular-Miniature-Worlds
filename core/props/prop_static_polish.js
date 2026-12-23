@@ -1194,33 +1194,27 @@ function _enhanceBicycleStatic(r, opts) {
   // ---------------------------------------------------------------------------
   // PACKS 07–12 static grounding / lights / interactable polish helpers
   // ---------------------------------------------------------------------------
+  // Construction-time synchronous grounding (never installs a fake userData.update,
+  // so static props from Packs 07-12 stay batchable by batchStatic).
   function _groundVisibleFlush(root, skip) {
     if (!root || skip || (root.userData && root.userData.allowSubGround)) return;
-    const prevU = root.userData.update;
-    let done = false;
-    root.userData.update = function (dt, t, ctx) {
-      if (typeof prevU === 'function') prevU(dt, t, ctx);
-      if (!done) {
-        done = true;
+    root.updateMatrixWorld(true);
+    const vb = new T.Box3();
+    root.traverse((o) => {
+      if (!o.isMesh || !o.visible) return;
+      let vis = true;
+      for (let p = o; p; p = p.parent) { if (!p.visible) { vis = false; break; } }
+      if (!vis) return;
+      vb.expandByObject(o);
+    });
+    if (!vb.isEmpty()) {
+      const targetMinY = root.matrixWorld ? root.matrixWorld.elements[13] : (root.position ? root.position.y : 0);
+      const dySnap = targetMinY - vb.min.y;
+      if (Math.abs(dySnap) > 0.002) {
+        root.position.y += dySnap;
         root.updateMatrixWorld(true);
-        const vb = new T.Box3();
-        root.traverse((o) => {
-          if (!o.isMesh || !o.visible) return;
-          let vis = true;
-          for (let p = o; p; p = p.parent) { if (!p.visible) { vis = false; break; } }
-          if (!vis) return;
-          vb.expandByObject(o);
-        });
-        if (!vb.isEmpty()) {
-          const targetMinY = root.matrixWorld ? root.matrixWorld.elements[13] : (root.position ? root.position.y : 0);
-          const dySnap = targetMinY - vb.min.y;
-          if (Math.abs(dySnap) > 0.002) {
-            root.position.y += dySnap;
-            root.updateMatrixWorld(true);
-          }
-        }
       }
-    };
+    }
   }
 
   function _attachPooledSpot(root, pos, tgt, colorHex, maxI, tier, getEnabledFn) {
