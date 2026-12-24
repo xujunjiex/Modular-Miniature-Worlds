@@ -119,12 +119,99 @@
     else if (typeof target.copy === 'function' && input && typeof input === 'object' && typeof input.r === 'number') target.copy(input);
   }
 
-  // [Batch 4] 24h global shadow / rim palette uniforms (day -> dusk -> night smooth blend).
+  // [Batch 4/5] 24h global shadow / rim palette uniforms (v3 luminous anime day -> dusk -> night smooth blend).
   const MOOD_UNIFORMS = {
-    shadowDay: 0x6f96c4, shadowDusk: 0x7a5c9e, shadowNight: 0x2c4e82,
-    rimDay: 0xfff4dc, rimDusk: 0xffb366, rimNight: 0x7ab4ff,
-    rimStrengthDay: 0.035, rimStrengthDusk: 0.14, rimStrengthNight: 0.10,
+    shadowDay: 0x6f96c4, shadowDusk: 0x7a5c9e, shadowNight: 0x3b689e,
+    rimDay: 0xfff4dc, rimDusk: 0xffb366, rimNight: 0x92ccff,
+    rimStrengthDay: 0.035, rimStrengthDusk: 0.14, rimStrengthNight: 0.16,
   };
+
+  // [Batch 5] Zero-WebGL-cost procedural starlit anime night sky backdrop (painted once on startup/resize).
+  let _nightSkyPaintedKey = '';
+  function _paintStarryNightSky(cv) {
+    if (!cv || typeof cv.getContext !== 'function') return;
+    const w = Math.max(640, Math.min(1920, (typeof window !== 'undefined' && window.innerWidth) || 1280));
+    const h = Math.max(400, Math.min(1200, (typeof window !== 'undefined' && window.innerHeight) || 720));
+    const key = `${w}x${h}`;
+    if (_nightSkyPaintedKey === key) return;
+    _nightSkyPaintedKey = key;
+    cv.width = w;
+    cv.height = h;
+    const ctx = cv.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, w, h);
+
+    // 1) Soft lavender-indigo moonlit horizon haze (matching v3 anime night depth)
+    const haze = ctx.createRadialGradient(w * 0.48, h * 0.44, h * 0.08, w * 0.48, h * 0.50, Math.max(w, h) * 0.68);
+    haze.addColorStop(0.0, 'rgba(98, 138, 198, 0.20)');
+    haze.addColorStop(0.42, 'rgba(72, 92, 152, 0.14)');
+    haze.addColorStop(0.78, 'rgba(26, 40, 78, 0.06)');
+    haze.addColorStop(1.0, 'rgba(10, 18, 36, 0.0)');
+    ctx.fillStyle = haze;
+    ctx.fillRect(0, 0, w, h);
+
+    // 2) Deterministic PRNG for delicate anime starfield & soft moonlit cloud wisps
+    let s = 20261224;
+    const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+
+    // Soft moonlit cloud wisps in upper-mid sky (left and right flanks framing the diorama)
+    const cloudSpecs = [
+      [0.14, 0.34, 0.16, 0.055, 0.11], [0.22, 0.39, 0.12, 0.042, 0.08],
+      [0.82, 0.28, 0.18, 0.062, 0.10], [0.90, 0.35, 0.13, 0.046, 0.09],
+      [0.74, 0.44, 0.14, 0.038, 0.06], [0.10, 0.50, 0.14, 0.040, 0.06],
+    ];
+    for (let i = 0; i < cloudSpecs.length; i++) {
+      const [cx, cy, rx, ry, a] = cloudSpecs[i];
+      ctx.save();
+      ctx.translate(cx * w, cy * h);
+      ctx.scale(rx * w, ry * h);
+      const cg = ctx.createRadialGradient(0, 0, 0.05, 0, 0, 1.0);
+      cg.addColorStop(0, `rgba(176, 206, 246, ${a})`);
+      cg.addColorStop(0.55, `rgba(122, 154, 208, ${a * 0.45})`);
+      cg.addColorStop(1, 'rgba(80, 110, 168, 0)');
+      ctx.fillStyle = cg;
+      ctx.beginPath();
+      ctx.arc(0, 0, 1.0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 190 crisp fine stars concentrated in the upper 62% of the sky
+    for (let i = 0; i < 190; i++) {
+      const x = rnd() * w;
+      const y = Math.pow(rnd(), 1.35) * h * 0.64;
+      const r = rnd() < 0.12 ? (1.15 + rnd() * 0.75) : (0.45 + rnd() * 0.75);
+      const fadeY = 1.0 - Math.max(0, (y / (h * 0.64) - 0.55) / 0.45);
+      const alpha = (0.28 + rnd() * 0.62) * fadeY;
+      const tintPick = rnd();
+      const rgb = tintPick < 0.2 ? '255,238,210' : (tintPick < 0.6 ? '220,238,255' : '255,255,255');
+      ctx.fillStyle = `rgba(${rgb},${alpha.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+      if (r > 1.45) {
+        const sg = ctx.createRadialGradient(x, y, 0, x, y, r * 3.8);
+        sg.addColorStop(0, `rgba(${rgb},${(alpha * 0.55).toFixed(3)})`);
+        sg.addColorStop(1, `rgba(${rgb},0)`);
+        ctx.fillStyle = sg;
+        ctx.beginPath();
+        ctx.arc(x, y, r * 3.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  function _syncNightSkyBackdrop(nightK) {
+    if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return;
+    if (global.HIKARI_STAGE_CONFIG && global.HIKARI_STAGE_CONFIG.kind === 'studio') return;
+    const cv = document.getElementById('hkNightSkyBackdrop');
+    if (!cv || !cv.style) return;
+    const nk = Math.max(0, Math.min(1, Number(nightK) || 0));
+    const u = Math.max(0, Math.min(1, (nk - 0.28) / 0.57));
+    const op = u * u * (3 - 2 * u);
+    if (op > 0.01) _paintStarryNightSky(cv);
+    cv.style.opacity = op.toFixed(3);
+  }
 
   function _applyMoodUniforms(nightK, sunsetK, kernel) {
     const wu = (typeof globalWeatherUniforms !== 'undefined' && globalWeatherUniforms)
@@ -489,6 +576,7 @@
       globalWeatherUniforms.uNightMix.value = ev.nightK;
     }
     _applyMoodUniforms(ev.nightK, ev.sunsetK, kernel);
+    _syncNightSkyBackdrop(ev.nightK);
     // Night Unlit-Ink SSOT coupling: attenuate unlit LineBasicMaterial (glass cracks, road cracks, ink outlines)
     // continuously with nightK & sunsetK so zero white/cyan neon lines float in dark cinematic night.
     const _inks = global.HKInkMaterials || {

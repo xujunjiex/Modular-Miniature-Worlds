@@ -217,7 +217,12 @@
     #colliderLegend .cl-cnt {
       margin-left: auto; opacity: 0.72; font-variant-numeric: tabular-nums; font-size: 11px;
     }
-    main { position: relative; isolation: isolate; }
+    #hkNightSkyBackdrop {
+      position: fixed; inset: 0; width: 100%; height: 100%;
+      z-index: 0; pointer-events: none; opacity: 0;
+      transition: opacity 0.45s ease;
+    }
+    main { position: relative; z-index: 1; isolation: isolate; }
     canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
     canvas:active { cursor: grabbing; }
     #hkBootVeil {
@@ -237,6 +242,7 @@
     <div class="bv-title">🌿 正在构建光坂町微缩世界…</div>
     <div class="bv-sub" id="hkBootSub">首次加载正在初始化 3D 场景与着色器，请稍候</div>
   </div>
+  <canvas id="hkNightSkyBackdrop" aria-hidden="true"></canvas>
   <main id="street" aria-label="被自然收回的ひかり坂街区。拖动旋转，滚轮缩放，右键拖动平移。"></main>
   <aside class="hud" id="mainHudAside" aria-label="街区视角与时段控制">
     <div id="hudRestoreWrap" class="hud-topbar">
@@ -5266,16 +5272,19 @@ function toon(color, options = {}) {
       } else if (uPaintMode > 6.5) {
         float rim = pow(1.0-abs(dot(normalize(vViewPosition), normal)), 2.8);
         float translucent = (.65 + .35 * sin(vSite.x*2.4 + vSite.z*2.0));
+        float moonTop = smoothstep(0.05, 0.82, vWorldN.y);
         vec3 dayLeafRim = diffuseColor.rgb * vec3(.38,.47,.15) * (.08 + rim*.30) * translucent;
-        vec3 nightLeafRim = (diffuseColor.rgb * 0.55 + vec3(.03,.08,.16)) * (0.02 + rim * 0.16) * translucent;
-        outgoingLight += mix(dayLeafRim, nightLeafRim, uNightMix);
+        vec3 nightLeafTop = mix(diffuseColor.rgb * vec3(0.48, 0.96, 0.74), vec3(0.11, 0.40, 0.34), 0.34) * moonTop;
+        vec3 nightLeafRim = (diffuseColor.rgb * 0.68 + vec3(.04,.13,.20)) * (0.035 + rim * 0.22) * translucent;
+        outgoingLight += mix(dayLeafRim, nightLeafTop * 0.44 + nightLeafRim, uNightMix);
       }
-      // 干净克制湿滑雨夜路面/地砖微反光（纯低频非周期积水掩膜 + 菲涅尔天光漫反射，绝不使用 sin*cos 棋盘格！）
-      if (uWetness > 0.02 && uSnowCover < 0.35 && vWorldN.y > 0.65 && (uPaintMode > 1.5 && uPaintMode < 3.5)) {
-        float wetF = pow(1.0 - clamp(abs(dot(normalize(vViewPosition), normalize(normal))), 0.0, 1.0), 2.8);
-        float puddleMask = smoothstep(0.36, 0.74, hkPaintNoise(vSite * vec3(0.42, 0.08, 0.42) + 1.9));
-        vec3 skySheen = mix(vec3(0.28, 0.38, 0.48), vec3(0.14, 0.28, 0.50), uNightMix);
-        outgoingLight += skySheen * uWetness * (0.025 + wetF * (0.18 + 0.22 * uNightMix) * (0.35 + 0.65 * puddleMask));
+      // 干净克制湿滑雨夜 & 晴夜夜露路面/地砖微反光（纯低频非周期积水掩膜 + 菲涅尔天光漫反射，绝不使用 sin*cos 棋盘格！）
+      float hkDewK = max(uWetness, uNightMix * 0.46);
+      if (hkDewK > 0.02 && uSnowCover < 0.35 && vWorldN.y > 0.65 && (uPaintMode > 1.5 && uPaintMode < 3.5)) {
+        float wetF = pow(1.0 - clamp(abs(dot(normalize(vViewPosition), normalize(normal))), 0.0, 1.0), 2.6);
+        float puddleMask = smoothstep(0.34, 0.74, hkPaintNoise(vSite * vec3(0.42, 0.08, 0.42) + 1.9));
+        vec3 skySheen = mix(vec3(0.28, 0.38, 0.48), vec3(0.16, 0.32, 0.54), uNightMix);
+        outgoingLight += skySheen * hkDewK * (0.028 + wetF * (0.19 + 0.24 * uNightMix) * (0.38 + 0.62 * puddleMask));
       }
       // [Batch 4] 全局通透冷调阴影着色：保留材质本色饱和度，向 24h 环境色（uShadowTint）做乘性冷/紫调偏移，杜绝灰白发粉
       float hkLum = dot(outgoingLight, vec3(0.299, 0.587, 0.114));
@@ -7131,28 +7140,30 @@ function waterSurface(points,height,kind) {
         float dayK = 1.0 - uNightK;
         float sunBand = step(0.58, fract(dot(p, normalize(uSunDir.xz + vec2(0.001))) * 0.22 + w * 0.08));
         vec3 celSunRefl = mix(uSkyRefl, uSunCol, 0.55 + uSunsetK * 0.38);
-        // 1. 线性空间全局夜间压暗（室外与室内统一压入深邃夜水基底，完全不自发光）
-        float nightDim = mix(1.0, 0.11, uNightK);
-        vec3 nightWaterBase = mix(vec3(0.012, 0.030, 0.062), vec3(0.008, 0.022, 0.044), deep * uDeep);
-        hue = mix(hue * nightDim, nightWaterBase, uNightK * 0.65);
-        // 2. 白昼/黄昏天空晚霞倒影（随 uNightK 收敛）+ 深夜微弱冷月光与街角暖灯局部微反射
+        // 1. 线性空间全局夜间压暗 + v3 清透碧蓝月光夜水基底（室外与室内统一受 uNightK 衰减，同时杜绝透底灰泥坑）
+        float nightDim = mix(1.0, 0.20, uNightK);
+        vec3 nightWaterBase = mix(vec3(0.042, 0.175, 0.255), vec3(0.018, 0.098, 0.185), deep * uDeep);
+        hue = mix(hue * nightDim, nightWaterBase, uNightK * 0.80);
+        // 2. 白昼/黄昏天空晚霞倒影（随 uNightK 收敛）+ 深夜清澈月光碧波倒影与街角/信号灯暖微反射
         hue = mix(hue, celSunRefl, outdoor * dayK * (0.20 + uSunsetK * 0.28) * sideClear * (0.5 + 0.5 * sunBand));
-        vec3 moonRefl = vec3(0.055, 0.105, 0.185) * (0.45 + 0.55 * sunBand);
-        hue += moonRefl * outdoor * uNightK * sideClear * 0.42;
-        float roadLampBounce = smoothstep(5.8, 0.6, length(p - vec2(4.2, 4.8))) * outdoor;
+        vec3 moonRefl = vec3(0.095, 0.265, 0.395) * (0.45 + 0.55 * sunBand);
+        hue += moonRefl * outdoor * uNightK * sideClear * 0.48;
+        float roadLampBounce = smoothstep(6.2, 0.5, length(p - vec2(4.4, 4.9))) * outdoor;
+        float vendBounce = smoothstep(3.4, 0.3, length(p - vec2(2.1, 3.7))) * outdoor;
         float shopLampBounce = smoothstep(4.2, 0.4, length(p - vec2(-1.2, -0.8))) * uIndoor;
         float lampWave = 0.55 + 0.45 * smoothstep(-0.3, 0.9, sin(p.x * 6.5 + w * 2.2));
-        hue += vec3(0.14, 0.085, 0.036) * (roadLampBounce * 0.65 + shopLampBounce * 0.55) * uNightK * lampWave * sideClear;
-        // 3. 焦散 / 波峰高光 / 岸线 / 涟漪全部随 uNightK 线性衰减
-        float laceAtten = mix(1.0, 0.06, uNightK);
-        float specAtten = mix(1.0, 0.15, uNightK);
-        float ringAtten = mix(1.0, 0.14, uNightK);
-        vec3 specCol = mix(mix(vec3(.65,.77,.52), uSunCol, outdoor * 0.65), vec3(0.28, 0.42, 0.64), uNightK);
-        hue += mix(vec3(.40,.69,.49), uSunCol, outdoor * 0.45) * (lace * (.22 + uIndoor * .18) * (1. - deep * .46)) * laceAtten;
+        hue += vec3(0.18, 0.105, 0.042) * (roadLampBounce * 0.62 + vendBounce * 0.38 + shopLampBounce * 0.42) * uNightK * lampWave * sideClear;
+        // 3. 焦散 / 波峰高光 / 岸线 / 涟漪随 uNightK 过渡为清透月光银蓝波光
+        float laceAtten = mix(1.0, 0.22, uNightK);
+        float specAtten = mix(1.0, 0.40, uNightK);
+        float ringAtten = mix(1.0, 0.44, uNightK);
+        vec3 specCol = mix(mix(vec3(.65,.77,.52), uSunCol, outdoor * 0.65), vec3(0.42, 0.76, 0.92), uNightK);
+        hue += mix(vec3(.40,.69,.49), mix(uSunCol, vec3(0.24, 0.68, 0.78), uNightK), 0.55) * (lace * (.22 + uIndoor * .18) * (1. - deep * .46)) * laceAtten;
         hue += specCol * (lightLine * .48 + glint * .17 + shore * .18) * specAtten;
-        hue += mix(vec3(.63,.78,.61), vec3(0.24, 0.38, 0.58), uNightK) * rings * .72 * ringAtten;
+        hue += mix(vec3(.63,.78,.61), vec3(0.36, 0.72, 0.88), uNightK) * rings * .72 * ringAtten;
         float alpha = mix(.24,.41,sideClear) + uDeep*(.09+deep*.15) + uIndoor*.17
                     + (lightLine*.24 + rings*.28 + shore*.08) * specAtten;
+        alpha = mix(alpha, min(0.86, alpha + 0.34), uNightK * sideClear);
         gl_FragColor=vec4(hue,alpha*smoothstep(.002,.03,edge));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -7497,13 +7508,13 @@ const glowStemMat = toon(0xd8efe6);
   // - Crisp high-contrast anime daytime shadows (higher key-to-fill ratio)
   const PALETTE = {
     night: {
-      sunColor: 0x9ec8ff, sunInt: 0.34,
+      sunColor: 0x9ec8ff, sunInt: 0.35,
       // Note: skyTop stays 0x3a648a — frozen gate tools/test_time_lighting_runtime.js asserts this exact hex at 23:00.
-      skyTop: 0x3a648a, skyBot: 0x1a2c4a, skyInt: 0.68,
-      bounceColor: 0x2a456c, bounceInt: 0.30,
-      fogColor: 0x162640, fogDensity: 0.0072,
-      exposure: 1.08,
-      bg: [0x213756, 0x15253f, 0x0a1424, 42, 28],
+      skyTop: 0x3a648a, skyBot: 0x2d4e72, skyInt: 1.12,
+      bounceColor: 0x6296cc, bounceInt: 0.58,
+      fogColor: 0x1a2c4b, fogDensity: 0.0044,
+      exposure: 1.22,
+      bg: [0x243b62, 0x182a4a, 0x0d182e, 46, 26],
     },
     dawn: {
       sunColor: 0xffbfa0, sunInt: 1.65,
@@ -7531,10 +7542,10 @@ const glowStemMat = toon(0xd8efe6);
     },
     twilight: {
       sunColor: 0xdca0c4, sunInt: 0.88,
-      skyTop: 0x6880cc, skyBot: 0x3b4478, skyInt: 0.96,
-      bounceColor: 0x7a72ae, bounceInt: 0.44,
-      fogColor: 0x4a5082, fogDensity: 0.0072,
-      exposure: 1.05,
+      skyTop: 0x6880cc, skyBot: 0x3f4c82, skyInt: 1.06,
+      bounceColor: 0x7e7bb8, bounceInt: 0.50,
+      fogColor: 0x465084, fogDensity: 0.0056,
+      exposure: 1.10,
       bg: [0xc68a9e, 0x5c6496, 0x222c4f, 36, 30],
     },
   };
@@ -8206,12 +8217,99 @@ const glowStemMat = toon(0xd8efe6);
     else if (typeof target.copy === 'function' && input && typeof input === 'object' && typeof input.r === 'number') target.copy(input);
   }
 
-  // [Batch 4] 24h global shadow / rim palette uniforms (day -> dusk -> night smooth blend).
+  // [Batch 4/5] 24h global shadow / rim palette uniforms (v3 luminous anime day -> dusk -> night smooth blend).
   const MOOD_UNIFORMS = {
-    shadowDay: 0x6f96c4, shadowDusk: 0x7a5c9e, shadowNight: 0x2c4e82,
-    rimDay: 0xfff4dc, rimDusk: 0xffb366, rimNight: 0x7ab4ff,
-    rimStrengthDay: 0.035, rimStrengthDusk: 0.14, rimStrengthNight: 0.10,
+    shadowDay: 0x6f96c4, shadowDusk: 0x7a5c9e, shadowNight: 0x3b689e,
+    rimDay: 0xfff4dc, rimDusk: 0xffb366, rimNight: 0x92ccff,
+    rimStrengthDay: 0.035, rimStrengthDusk: 0.14, rimStrengthNight: 0.16,
   };
+
+  // [Batch 5] Zero-WebGL-cost procedural starlit anime night sky backdrop (painted once on startup/resize).
+  let _nightSkyPaintedKey = '';
+  function _paintStarryNightSky(cv) {
+    if (!cv || typeof cv.getContext !== 'function') return;
+    const w = Math.max(640, Math.min(1920, (typeof window !== 'undefined' && window.innerWidth) || 1280));
+    const h = Math.max(400, Math.min(1200, (typeof window !== 'undefined' && window.innerHeight) || 720));
+    const key = `${w}x${h}`;
+    if (_nightSkyPaintedKey === key) return;
+    _nightSkyPaintedKey = key;
+    cv.width = w;
+    cv.height = h;
+    const ctx = cv.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, w, h);
+
+    // 1) Soft lavender-indigo moonlit horizon haze (matching v3 anime night depth)
+    const haze = ctx.createRadialGradient(w * 0.48, h * 0.44, h * 0.08, w * 0.48, h * 0.50, Math.max(w, h) * 0.68);
+    haze.addColorStop(0.0, 'rgba(98, 138, 198, 0.20)');
+    haze.addColorStop(0.42, 'rgba(72, 92, 152, 0.14)');
+    haze.addColorStop(0.78, 'rgba(26, 40, 78, 0.06)');
+    haze.addColorStop(1.0, 'rgba(10, 18, 36, 0.0)');
+    ctx.fillStyle = haze;
+    ctx.fillRect(0, 0, w, h);
+
+    // 2) Deterministic PRNG for delicate anime starfield & soft moonlit cloud wisps
+    let s = 20261224;
+    const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+
+    // Soft moonlit cloud wisps in upper-mid sky (left and right flanks framing the diorama)
+    const cloudSpecs = [
+      [0.14, 0.34, 0.16, 0.055, 0.11], [0.22, 0.39, 0.12, 0.042, 0.08],
+      [0.82, 0.28, 0.18, 0.062, 0.10], [0.90, 0.35, 0.13, 0.046, 0.09],
+      [0.74, 0.44, 0.14, 0.038, 0.06], [0.10, 0.50, 0.14, 0.040, 0.06],
+    ];
+    for (let i = 0; i < cloudSpecs.length; i++) {
+      const [cx, cy, rx, ry, a] = cloudSpecs[i];
+      ctx.save();
+      ctx.translate(cx * w, cy * h);
+      ctx.scale(rx * w, ry * h);
+      const cg = ctx.createRadialGradient(0, 0, 0.05, 0, 0, 1.0);
+      cg.addColorStop(0, `rgba(176, 206, 246, ${a})`);
+      cg.addColorStop(0.55, `rgba(122, 154, 208, ${a * 0.45})`);
+      cg.addColorStop(1, 'rgba(80, 110, 168, 0)');
+      ctx.fillStyle = cg;
+      ctx.beginPath();
+      ctx.arc(0, 0, 1.0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 190 crisp fine stars concentrated in the upper 62% of the sky
+    for (let i = 0; i < 190; i++) {
+      const x = rnd() * w;
+      const y = Math.pow(rnd(), 1.35) * h * 0.64;
+      const r = rnd() < 0.12 ? (1.15 + rnd() * 0.75) : (0.45 + rnd() * 0.75);
+      const fadeY = 1.0 - Math.max(0, (y / (h * 0.64) - 0.55) / 0.45);
+      const alpha = (0.28 + rnd() * 0.62) * fadeY;
+      const tintPick = rnd();
+      const rgb = tintPick < 0.2 ? '255,238,210' : (tintPick < 0.6 ? '220,238,255' : '255,255,255');
+      ctx.fillStyle = `rgba(${rgb},${alpha.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+      if (r > 1.45) {
+        const sg = ctx.createRadialGradient(x, y, 0, x, y, r * 3.8);
+        sg.addColorStop(0, `rgba(${rgb},${(alpha * 0.55).toFixed(3)})`);
+        sg.addColorStop(1, `rgba(${rgb},0)`);
+        ctx.fillStyle = sg;
+        ctx.beginPath();
+        ctx.arc(x, y, r * 3.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  function _syncNightSkyBackdrop(nightK) {
+    if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return;
+    if (global.HIKARI_STAGE_CONFIG && global.HIKARI_STAGE_CONFIG.kind === 'studio') return;
+    const cv = document.getElementById('hkNightSkyBackdrop');
+    if (!cv || !cv.style) return;
+    const nk = Math.max(0, Math.min(1, Number(nightK) || 0));
+    const u = Math.max(0, Math.min(1, (nk - 0.28) / 0.57));
+    const op = u * u * (3 - 2 * u);
+    if (op > 0.01) _paintStarryNightSky(cv);
+    cv.style.opacity = op.toFixed(3);
+  }
 
   function _applyMoodUniforms(nightK, sunsetK, kernel) {
     const wu = (typeof globalWeatherUniforms !== 'undefined' && globalWeatherUniforms)
@@ -8576,6 +8674,7 @@ const glowStemMat = toon(0xd8efe6);
       globalWeatherUniforms.uNightMix.value = ev.nightK;
     }
     _applyMoodUniforms(ev.nightK, ev.sunsetK, kernel);
+    _syncNightSkyBackdrop(ev.nightK);
     // Night Unlit-Ink SSOT coupling: attenuate unlit LineBasicMaterial (glass cracks, road cracks, ink outlines)
     // continuously with nightK & sunsetK so zero white/cyan neon lines float in dark cinematic night.
     const _inks = global.HKInkMaterials || {
@@ -39848,13 +39947,13 @@ float hkCanopyNoise(vec3 p) {
     rounded(flapPivot, chromeMat, 0, -slotH * 0.43, 0, slotW - 0.024, slotH - 0.044, 0.014, 0.004);
     box(flapPivot, darkMat, 0, -slotH * 0.72, 0.009, slotW * 0.42, 0.020, 0.006, false);
 
-    const vmGlowMat = new T.MeshBasicMaterial({ color: 0xeaf6ff, transparent: true, opacity: tier <= 1 ? 0.32 : (tier === 2 ? 0.14 : 0.0) });
+    const vmGlowMat = new T.MeshBasicMaterial({ color: 0xffebd0, transparent: true, opacity: tier <= 1 ? 0.34 : (tier === 2 ? 0.16 : 0.0) });
     mesh(new T.PlaneGeometry(innerW - 0.02, winH - 0.02), vmGlowMat, winG, false, false).position.set(0, winY, cavBackZ + 0.017);
-    // 正面定向 SpotLight（仅照亮橱窗前方地面，杜绝背面铁皮墙体透光穿帮！）
+    // 正面定向 SpotLight（昭和暖奶油色，仅照亮橱窗前方地面，杜绝背面铁皮墙体透光穿帮！）
     const vmLightTarget = new T.Object3D();
-    vmLightTarget.position.set(0, winY - 0.60, frontFaceZ + 2.20);
+    vmLightTarget.position.set(0, winY - 0.72, frontFaceZ + 2.10);
     winG.add(vmLightTarget);
-    const vmLight = HKProps.createManagedSpotLight(0xd2ecff, tier <= 1 ? 3.2 : (tier === 2 ? 1.6 : 0), 4.2, Math.PI * 0.38, 0.92, 2.0);
+    const vmLight = HKProps.createManagedSpotLight(0xffdaa2, tier <= 1 ? 3.2 : (tier === 2 ? 1.8 : 0), 4.6, Math.PI * 0.40, 0.92, 1.8);
     vmLight.position.set(0, winY, frontFaceZ + 0.04);
     vmLight.userData.lightPriority = 10;
     vmLight.target = vmLightTarget;
@@ -41581,32 +41680,63 @@ float hkCanopyNoise(vec3 p) {
       pedBot.position.set(0, -0.095, 0.102);
     }
 
-    // ==================== 3D 电火花粒子池 + 前向防透罩聚光灯（按离地 3.4m 照度反算：decay=1.5 跨过 Toon 阈值，0 透罩） ====================
-    const sparkLight = HKProps.createManagedSpotLight(0xffb84d, 0, 7.8, Math.PI * 0.34, 0.90, 1.5);
+    // ==================== 3D 电火花粒子池 + 前向防透罩聚光灯 + 湿润柏油路面暖光反射池 ====================
+    const sparkLight = HKProps.createManagedSpotLight(0xffb84d, 0, 8.6, Math.PI * 0.42, 0.92, 1.5);
     sparkLight.position.set(HEAD_X, HEAD_Y - 0.04, 0.28);
     const sparkTarget = new T.Object3D();
-    sparkTarget.position.set(HEAD_X, HEAD_Y - 2.9, 1.8);
+    sparkTarget.position.set(HEAD_X, 0.0, 1.15);
     lampG.add(sparkTarget);
     sparkLight.target = sparkTarget;
     sparkLight.userData.lightPriority = 10;
     lampG.add(sparkLight);
-    // 湿润夜空气柔光晕贴片（严格位于遮阳罩开口前方 z=0.22，绝不穿罩）
+    // 湿润夜空气柔光晕贴片（严格位于遮阳罩开口前方 z=0.22，绝不穿罩）+ 地面湿润信号灯反射贴片
     let signalHaloSprite = null;
+    let pedHaloSprite = null;
+    let signalGroundPool = null;
     if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
       const hc = document.createElement('canvas'); hc.width = 64; hc.height = 64;
       const hctx = hc.getContext('2d');
       if (hctx) {
-        const g = hctx.createRadialGradient(32, 32, 2, 32, 32, 32);
-        g.addColorStop(0, 'rgba(255,220,120,0.85)');
-        g.addColorStop(0.35, 'rgba(255,178,60,0.38)');
-        g.addColorStop(1, 'rgba(255,140,30,0.0)');
+        const g = hctx.createRadialGradient(32, 32, 1, 32, 32, 32);
+        g.addColorStop(0, 'rgba(255,235,160,0.92)');
+        g.addColorStop(0.28, 'rgba(255,175,62,0.44)');
+        g.addColorStop(0.62, 'rgba(255,130,36,0.12)');
+        g.addColorStop(1, 'rgba(255,110,20,0.0)');
         hctx.fillStyle = g; hctx.fillRect(0, 0, 64, 64);
         const hTex = new T.CanvasTexture(hc);
         const hMat = new T.SpriteMaterial({ map: hTex, color: 0xffc654, transparent: true, opacity: 0, depthWrite: false, blending: T.AdditiveBlending });
         signalHaloSprite = new T.Sprite(hMat);
         signalHaloSprite.position.set(HEAD_X, HEAD_Y, 0.22);
-        signalHaloSprite.scale.set(0.46, 0.46, 1);
+        signalHaloSprite.scale.set(0.62, 0.62, 1);
         lampG.add(signalHaloSprite);
+
+        const pMat = new T.SpriteMaterial({ map: hTex, color: 0xff5a36, transparent: true, opacity: 0, depthWrite: false, blending: T.AdditiveBlending });
+        pedHaloSprite = new T.Sprite(pMat);
+        pedHaloSprite.position.set(0, 1.88, 0.28);
+        pedHaloSprite.scale.set(0.46, 0.46, 1);
+        lampG.add(pedHaloSprite);
+
+        const gPoolMat = new T.MeshBasicMaterial({
+          map: hTex,
+          color: 0xffb242,
+          transparent: true,
+          opacity: 0,
+          depthTest: true,
+          depthWrite: false,
+          blending: T.AdditiveBlending,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
+          side: T.DoubleSide,
+        });
+        signalGroundPool = new T.Mesh(new T.PlaneGeometry(1, 1), gPoolMat);
+        signalGroundPool.name = 'trafficSignal_groundRefl';
+        signalGroundPool.userData = { __hkGroundPool: true, ignoreForBounds: true };
+        signalGroundPool.rotation.x = -Math.PI / 2;
+        signalGroundPool.position.set(HEAD_X * 0.55, 0.020, 0.95);
+        signalGroundPool.scale.set(3.8, 3.2, 1);
+        signalGroundPool.renderOrder = 4;
+        lampG.add(signalGroundPool);
       }
     }
 
@@ -41757,6 +41887,9 @@ float hkCanopyNoise(vec3 p) {
           tealMat.emissiveIntensity = 0.01; amberMat.emissiveIntensity = 0.01; redMat.emissiveIntensity = 0.01;
           pedRedMat.emissiveIntensity = 0.01; pedGreenMat.emissiveIntensity = 0.01;
           ctrlLedMat.emissiveIntensity = 0.01;
+          if (signalHaloSprite && signalHaloSprite.material) signalHaloSprite.material.opacity = 0;
+          if (pedHaloSprite && pedHaloSprite.material) pedHaloSprite.material.opacity = 0;
+          if (signalGroundPool && signalGroundPool.material) signalGroundPool.material.opacity = 0;
           return;
         }
 
@@ -41807,20 +41940,33 @@ float hkCanopyNoise(vec3 p) {
           const uNightSig = (window.HKWeatherUniforms && window.HKWeatherUniforms.uNightMix)
             ? Number(window.HKWeatherUniforms.uNightMix.value) || 0
             : 0;
-          const on = Math.sin(phaseTimer * 7.2) > 0.05;
-          amberMat.emissiveIntensity = on ? (1.8 + 1.2 * uNightSig) : 0.04;
-          tealMat.emissiveIntensity = 0.02; redMat.emissiveIntensity = 0.02;
-          pedRedMat.emissiveIntensity = (Math.sin(phaseTimer * 14.4) > 0.65) ? (0.55 + 0.35 * uNightSig) : 0.02;
+          // 柔和怀旧脉冲黄闪（避免黑灭 50% 造成截图或观感断档）+ 行人红灯微弱余辉 + 湿润路面暖琥珀反射池
+          const pulse = 0.62 + 0.38 * (0.5 + 0.5 * Math.sin(phaseTimer * 3.4));
+          const pedWave = 0.78 + 0.22 * Math.sin(phaseTimer * 5.2 + 0.8);
+          amberMat.emissiveIntensity = (1.65 + 1.35 * uNightSig) * pulse;
+          tealMat.emissiveIntensity = 0.02; redMat.emissiveIntensity = 0.06;
+          pedRedMat.emissiveIntensity = (1.00 + 0.85 * uNightSig) * pedWave;
           pedGreenMat.emissiveIntensity = 0.02;
-          ctrlLedMat.emissiveIntensity = on ? (0.6 + 0.4 * uNightSig) : 0.02;
-          sparkLight.color.setHex(0xffbf3c);
-          sparkLight.intensity = on ? (2.8 + 5.8 * uNightSig) : 0;
+          ctrlLedMat.emissiveIntensity = (0.55 + 0.45 * uNightSig) * pulse;
+          sparkLight.color.setHex(0xffb43c);
+          sparkLight.intensity = (3.2 + 6.8 * uNightSig) * pulse;
           if (signalHaloSprite && signalHaloSprite.material) {
-            signalHaloSprite.material.opacity = on ? (0.22 + 0.42 * uNightSig) : 0;
+            signalHaloSprite.material.color.setHex(0xffbe48);
+            signalHaloSprite.material.opacity = (0.28 + 0.44 * uNightSig) * pulse;
+          }
+          if (pedHaloSprite && pedHaloSprite.material) {
+            pedHaloSprite.material.color.setHex(0xff5232);
+            pedHaloSprite.material.opacity = (0.18 + 0.38 * uNightSig) * pedWave;
+          }
+          if (signalGroundPool && signalGroundPool.material) {
+            signalGroundPool.material.color.setHex(0xffa838);
+            signalGroundPool.material.opacity = (0.06 + 0.48 * uNightSig) * pulse;
           }
           return;
         }
         if (signalHaloSprite && signalHaloSprite.material) signalHaloSprite.material.opacity = 0;
+        if (pedHaloSprite && pedHaloSprite.material) pedHaloSprite.material.opacity = 0;
+        if (signalGroundPool && signalGroundPool.material) signalGroundPool.material.opacity = 0;
 
         if (api.state === 'pedRequest') {
           pedRequestTimer -= d;
@@ -41878,9 +42024,20 @@ float hkCanopyNoise(vec3 p) {
         pedGreenMat.emissiveIntensity = isR ? 1.3 * flicker : 0.04;
         pedRedMat.emissiveIntensity   = isR ? 0.04 : 1.3 * flicker;
         ctrlLedMat.emissiveIntensity  = 1.1 * flicker;
-        if (isG || isGf) { sparkLight.color.setHex(0x3be8b0); sparkLight.intensity = gVal * 0.45; }
-        else if (isY)    { sparkLight.color.setHex(0xffc940); sparkLight.intensity = 0.65; }
-        else             { sparkLight.color.setHex(0xff4a3b); sparkLight.intensity = 0.65; }
+        const uNightCyc = (window.HKWeatherUniforms && window.HKWeatherUniforms.uNightMix)
+          ? Number(window.HKWeatherUniforms.uNightMix.value) || 0
+          : 0;
+        if (isG || isGf) { sparkLight.color.setHex(0x3be8b0); sparkLight.intensity = gVal * (0.45 + 1.4 * uNightCyc); }
+        else if (isY)    { sparkLight.color.setHex(0xffc240); sparkLight.intensity = 0.75 + 2.6 * uNightCyc; }
+        else             { sparkLight.color.setHex(0xff4a3b); sparkLight.intensity = 0.75 + 2.4 * uNightCyc; }
+        if (signalGroundPool && signalGroundPool.material) {
+          signalGroundPool.material.color.copy(sparkLight.color);
+          signalGroundPool.material.opacity = (0.04 + 0.34 * uNightCyc) * flicker;
+        }
+        if (signalHaloSprite && signalHaloSprite.material) {
+          signalHaloSprite.material.color.copy(sparkLight.color);
+          signalHaloSprite.material.opacity = (0.14 + 0.34 * uNightCyc) * flicker;
+        }
       }
     });
 
@@ -66420,8 +66577,8 @@ if (_shopSignMesh && _shopSignMesh.material) {
     animators.push((t) => {
       const nk = (typeof globalNightK !== 'undefined' && globalNightK) ? (globalNightK.value || 0) : 0;
       if (nk < 0.05) { _shopSignMesh.material.emissiveIntensity = 0.0; return; }
-      const dip = (Math.sin(t * 2.3) > -0.88 && Math.sin(t * 17.0 + 1.1) > -0.92) ? 1.0 : 0.28;
-      _shopSignMesh.material.emissiveIntensity = nk * 0.22 * dip;
+      const dip = (Math.sin(t * 2.3) > -0.88 && Math.sin(t * 17.0 + 1.1) > -0.92) ? 1.0 : 0.38;
+      _shopSignMesh.material.emissiveIntensity = nk * 0.52 * dip;
     });
   }
 }

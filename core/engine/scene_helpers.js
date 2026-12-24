@@ -622,28 +622,30 @@ function waterSurface(points,height,kind) {
         float dayK = 1.0 - uNightK;
         float sunBand = step(0.58, fract(dot(p, normalize(uSunDir.xz + vec2(0.001))) * 0.22 + w * 0.08));
         vec3 celSunRefl = mix(uSkyRefl, uSunCol, 0.55 + uSunsetK * 0.38);
-        // 1. 线性空间全局夜间压暗（室外与室内统一压入深邃夜水基底，完全不自发光）
-        float nightDim = mix(1.0, 0.11, uNightK);
-        vec3 nightWaterBase = mix(vec3(0.012, 0.030, 0.062), vec3(0.008, 0.022, 0.044), deep * uDeep);
-        hue = mix(hue * nightDim, nightWaterBase, uNightK * 0.65);
-        // 2. 白昼/黄昏天空晚霞倒影（随 uNightK 收敛）+ 深夜微弱冷月光与街角暖灯局部微反射
+        // 1. 线性空间全局夜间压暗 + v3 清透碧蓝月光夜水基底（室外与室内统一受 uNightK 衰减，同时杜绝透底灰泥坑）
+        float nightDim = mix(1.0, 0.20, uNightK);
+        vec3 nightWaterBase = mix(vec3(0.042, 0.175, 0.255), vec3(0.018, 0.098, 0.185), deep * uDeep);
+        hue = mix(hue * nightDim, nightWaterBase, uNightK * 0.80);
+        // 2. 白昼/黄昏天空晚霞倒影（随 uNightK 收敛）+ 深夜清澈月光碧波倒影与街角/信号灯暖微反射
         hue = mix(hue, celSunRefl, outdoor * dayK * (0.20 + uSunsetK * 0.28) * sideClear * (0.5 + 0.5 * sunBand));
-        vec3 moonRefl = vec3(0.055, 0.105, 0.185) * (0.45 + 0.55 * sunBand);
-        hue += moonRefl * outdoor * uNightK * sideClear * 0.42;
-        float roadLampBounce = smoothstep(5.8, 0.6, length(p - vec2(4.2, 4.8))) * outdoor;
+        vec3 moonRefl = vec3(0.095, 0.265, 0.395) * (0.45 + 0.55 * sunBand);
+        hue += moonRefl * outdoor * uNightK * sideClear * 0.48;
+        float roadLampBounce = smoothstep(6.2, 0.5, length(p - vec2(4.4, 4.9))) * outdoor;
+        float vendBounce = smoothstep(3.4, 0.3, length(p - vec2(2.1, 3.7))) * outdoor;
         float shopLampBounce = smoothstep(4.2, 0.4, length(p - vec2(-1.2, -0.8))) * uIndoor;
         float lampWave = 0.55 + 0.45 * smoothstep(-0.3, 0.9, sin(p.x * 6.5 + w * 2.2));
-        hue += vec3(0.14, 0.085, 0.036) * (roadLampBounce * 0.65 + shopLampBounce * 0.55) * uNightK * lampWave * sideClear;
-        // 3. 焦散 / 波峰高光 / 岸线 / 涟漪全部随 uNightK 线性衰减
-        float laceAtten = mix(1.0, 0.06, uNightK);
-        float specAtten = mix(1.0, 0.15, uNightK);
-        float ringAtten = mix(1.0, 0.14, uNightK);
-        vec3 specCol = mix(mix(vec3(.65,.77,.52), uSunCol, outdoor * 0.65), vec3(0.28, 0.42, 0.64), uNightK);
-        hue += mix(vec3(.40,.69,.49), uSunCol, outdoor * 0.45) * (lace * (.22 + uIndoor * .18) * (1. - deep * .46)) * laceAtten;
+        hue += vec3(0.18, 0.105, 0.042) * (roadLampBounce * 0.62 + vendBounce * 0.38 + shopLampBounce * 0.42) * uNightK * lampWave * sideClear;
+        // 3. 焦散 / 波峰高光 / 岸线 / 涟漪随 uNightK 过渡为清透月光银蓝波光
+        float laceAtten = mix(1.0, 0.22, uNightK);
+        float specAtten = mix(1.0, 0.40, uNightK);
+        float ringAtten = mix(1.0, 0.44, uNightK);
+        vec3 specCol = mix(mix(vec3(.65,.77,.52), uSunCol, outdoor * 0.65), vec3(0.42, 0.76, 0.92), uNightK);
+        hue += mix(vec3(.40,.69,.49), mix(uSunCol, vec3(0.24, 0.68, 0.78), uNightK), 0.55) * (lace * (.22 + uIndoor * .18) * (1. - deep * .46)) * laceAtten;
         hue += specCol * (lightLine * .48 + glint * .17 + shore * .18) * specAtten;
-        hue += mix(vec3(.63,.78,.61), vec3(0.24, 0.38, 0.58), uNightK) * rings * .72 * ringAtten;
+        hue += mix(vec3(.63,.78,.61), vec3(0.36, 0.72, 0.88), uNightK) * rings * .72 * ringAtten;
         float alpha = mix(.24,.41,sideClear) + uDeep*(.09+deep*.15) + uIndoor*.17
                     + (lightLine*.24 + rings*.28 + shore*.08) * specAtten;
+        alpha = mix(alpha, min(0.86, alpha + 0.34), uNightK * sideClear);
         gl_FragColor=vec4(hue,alpha*smoothstep(.002,.03,edge));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>

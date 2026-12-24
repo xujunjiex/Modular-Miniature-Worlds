@@ -466,16 +466,19 @@ function toon(color, options = {}) {
       } else if (uPaintMode > 6.5) {
         float rim = pow(1.0-abs(dot(normalize(vViewPosition), normal)), 2.8);
         float translucent = (.65 + .35 * sin(vSite.x*2.4 + vSite.z*2.0));
+        float moonTop = smoothstep(0.05, 0.82, vWorldN.y);
         vec3 dayLeafRim = diffuseColor.rgb * vec3(.38,.47,.15) * (.08 + rim*.30) * translucent;
-        vec3 nightLeafRim = (diffuseColor.rgb * 0.55 + vec3(.03,.08,.16)) * (0.02 + rim * 0.16) * translucent;
-        outgoingLight += mix(dayLeafRim, nightLeafRim, uNightMix);
+        vec3 nightLeafTop = mix(diffuseColor.rgb * vec3(0.48, 0.96, 0.74), vec3(0.11, 0.40, 0.34), 0.34) * moonTop;
+        vec3 nightLeafRim = (diffuseColor.rgb * 0.68 + vec3(.04,.13,.20)) * (0.035 + rim * 0.22) * translucent;
+        outgoingLight += mix(dayLeafRim, nightLeafTop * 0.44 + nightLeafRim, uNightMix);
       }
-      // 干净克制湿滑雨夜路面/地砖微反光（纯低频非周期积水掩膜 + 菲涅尔天光漫反射，绝不使用 sin*cos 棋盘格！）
-      if (uWetness > 0.02 && uSnowCover < 0.35 && vWorldN.y > 0.65 && (uPaintMode > 1.5 && uPaintMode < 3.5)) {
-        float wetF = pow(1.0 - clamp(abs(dot(normalize(vViewPosition), normalize(normal))), 0.0, 1.0), 2.8);
-        float puddleMask = smoothstep(0.36, 0.74, hkPaintNoise(vSite * vec3(0.42, 0.08, 0.42) + 1.9));
-        vec3 skySheen = mix(vec3(0.28, 0.38, 0.48), vec3(0.14, 0.28, 0.50), uNightMix);
-        outgoingLight += skySheen * uWetness * (0.025 + wetF * (0.18 + 0.22 * uNightMix) * (0.35 + 0.65 * puddleMask));
+      // 干净克制湿滑雨夜 & 晴夜夜露路面/地砖微反光（纯低频非周期积水掩膜 + 菲涅尔天光漫反射，绝不使用 sin*cos 棋盘格！）
+      float hkDewK = max(uWetness, uNightMix * 0.46);
+      if (hkDewK > 0.02 && uSnowCover < 0.35 && vWorldN.y > 0.65 && (uPaintMode > 1.5 && uPaintMode < 3.5)) {
+        float wetF = pow(1.0 - clamp(abs(dot(normalize(vViewPosition), normalize(normal))), 0.0, 1.0), 2.6);
+        float puddleMask = smoothstep(0.34, 0.74, hkPaintNoise(vSite * vec3(0.42, 0.08, 0.42) + 1.9));
+        vec3 skySheen = mix(vec3(0.28, 0.38, 0.48), vec3(0.16, 0.32, 0.54), uNightMix);
+        outgoingLight += skySheen * hkDewK * (0.028 + wetF * (0.19 + 0.24 * uNightMix) * (0.38 + 0.62 * puddleMask));
       }
       // [Batch 4] 全局通透冷调阴影着色：保留材质本色饱和度，向 24h 环境色（uShadowTint）做乘性冷/紫调偏移，杜绝灰白发粉
       float hkLum = dot(outgoingLight, vec3(0.299, 0.587, 0.114));

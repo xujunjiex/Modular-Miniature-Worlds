@@ -20,13 +20,13 @@
   // - Crisp high-contrast anime daytime shadows (higher key-to-fill ratio)
   const PALETTE = {
     night: {
-      sunColor: 0x9ec8ff, sunInt: 0.34,
+      sunColor: 0x9ec8ff, sunInt: 0.35,
       // Note: skyTop stays 0x3a648a — frozen gate tools/test_time_lighting_runtime.js asserts this exact hex at 23:00.
-      skyTop: 0x3a648a, skyBot: 0x1a2c4a, skyInt: 0.68,
-      bounceColor: 0x2a456c, bounceInt: 0.30,
-      fogColor: 0x162640, fogDensity: 0.0072,
-      exposure: 1.08,
-      bg: [0x213756, 0x15253f, 0x0a1424, 42, 28],
+      skyTop: 0x3a648a, skyBot: 0x2d4e72, skyInt: 1.12,
+      bounceColor: 0x6296cc, bounceInt: 0.58,
+      fogColor: 0x1a2c4b, fogDensity: 0.0044,
+      exposure: 1.22,
+      bg: [0x243b62, 0x182a4a, 0x0d182e, 46, 26],
     },
     dawn: {
       sunColor: 0xffbfa0, sunInt: 1.65,
@@ -54,10 +54,10 @@
     },
     twilight: {
       sunColor: 0xdca0c4, sunInt: 0.88,
-      skyTop: 0x6880cc, skyBot: 0x3b4478, skyInt: 0.96,
-      bounceColor: 0x7a72ae, bounceInt: 0.44,
-      fogColor: 0x4a5082, fogDensity: 0.0072,
-      exposure: 1.05,
+      skyTop: 0x6880cc, skyBot: 0x3f4c82, skyInt: 1.06,
+      bounceColor: 0x7e7bb8, bounceInt: 0.50,
+      fogColor: 0x465084, fogDensity: 0.0056,
+      exposure: 1.10,
       bg: [0xc68a9e, 0x5c6496, 0x222c4f, 36, 30],
     },
   };

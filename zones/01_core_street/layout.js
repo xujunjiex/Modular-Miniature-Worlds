@@ -547,8 +547,8 @@ if (_shopSignMesh && _shopSignMesh.material) {
     animators.push((t) => {
       const nk = (typeof globalNightK !== 'undefined' && globalNightK) ? (globalNightK.value || 0) : 0;
       if (nk < 0.05) { _shopSignMesh.material.emissiveIntensity = 0.0; return; }
-      const dip = (Math.sin(t * 2.3) > -0.88 && Math.sin(t * 17.0 + 1.1) > -0.92) ? 1.0 : 0.28;
-      _shopSignMesh.material.emissiveIntensity = nk * 0.22 * dip;
+      const dip = (Math.sin(t * 2.3) > -0.88 && Math.sin(t * 17.0 + 1.1) > -0.92) ? 1.0 : 0.38;
+      _shopSignMesh.material.emissiveIntensity = nk * 0.52 * dip;
     });
   }
 }

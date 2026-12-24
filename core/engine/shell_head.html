@@ -217,7 +217,12 @@
     #colliderLegend .cl-cnt {
       margin-left: auto; opacity: 0.72; font-variant-numeric: tabular-nums; font-size: 11px;
     }
-    main { position: relative; isolation: isolate; }
+    #hkNightSkyBackdrop {
+      position: fixed; inset: 0; width: 100%; height: 100%;
+      z-index: 0; pointer-events: none; opacity: 0;
+      transition: opacity 0.45s ease;
+    }
+    main { position: relative; z-index: 1; isolation: isolate; }
     canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
     canvas:active { cursor: grabbing; }
     #hkBootVeil {
@@ -237,6 +242,7 @@
     <div class="bv-title">🌿 正在构建光坂町微缩世界…</div>
     <div class="bv-sub" id="hkBootSub">首次加载正在初始化 3D 场景与着色器，请稍候</div>
   </div>
+  <canvas id="hkNightSkyBackdrop" aria-hidden="true"></canvas>
   <main id="street" aria-label="被自然收回的ひかり坂街区。拖动旋转，滚轮缩放，右键拖动平移。"></main>
   <aside class="hud" id="mainHudAside" aria-label="街区视角与时段控制">
     <div id="hudRestoreWrap" class="hud-topbar">

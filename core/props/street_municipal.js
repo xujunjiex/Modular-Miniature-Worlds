@@ -3162,13 +3162,13 @@
     rounded(flapPivot, chromeMat, 0, -slotH * 0.43, 0, slotW - 0.024, slotH - 0.044, 0.014, 0.004);
     box(flapPivot, darkMat, 0, -slotH * 0.72, 0.009, slotW * 0.42, 0.020, 0.006, false);
 
-    const vmGlowMat = new T.MeshBasicMaterial({ color: 0xeaf6ff, transparent: true, opacity: tier <= 1 ? 0.32 : (tier === 2 ? 0.14 : 0.0) });
+    const vmGlowMat = new T.MeshBasicMaterial({ color: 0xffebd0, transparent: true, opacity: tier <= 1 ? 0.34 : (tier === 2 ? 0.16 : 0.0) });
     mesh(new T.PlaneGeometry(innerW - 0.02, winH - 0.02), vmGlowMat, winG, false, false).position.set(0, winY, cavBackZ + 0.017);
-    // 正面定向 SpotLight（仅照亮橱窗前方地面，杜绝背面铁皮墙体透光穿帮！）
+    // 正面定向 SpotLight（昭和暖奶油色，仅照亮橱窗前方地面，杜绝背面铁皮墙体透光穿帮！）
     const vmLightTarget = new T.Object3D();
-    vmLightTarget.position.set(0, winY - 0.60, frontFaceZ + 2.20);
+    vmLightTarget.position.set(0, winY - 0.72, frontFaceZ + 2.10);
     winG.add(vmLightTarget);
-    const vmLight = HKProps.createManagedSpotLight(0xd2ecff, tier <= 1 ? 3.2 : (tier === 2 ? 1.6 : 0), 4.2, Math.PI * 0.38, 0.92, 2.0);
+    const vmLight = HKProps.createManagedSpotLight(0xffdaa2, tier <= 1 ? 3.2 : (tier === 2 ? 1.8 : 0), 4.6, Math.PI * 0.40, 0.92, 1.8);
     vmLight.position.set(0, winY, frontFaceZ + 0.04);
     vmLight.userData.lightPriority = 10;
     vmLight.target = vmLightTarget;
@@ -4895,32 +4895,63 @@
       pedBot.position.set(0, -0.095, 0.102);
     }
 
-    // ==================== 3D 电火花粒子池 + 前向防透罩聚光灯（按离地 3.4m 照度反算：decay=1.5 跨过 Toon 阈值，0 透罩） ====================
-    const sparkLight = HKProps.createManagedSpotLight(0xffb84d, 0, 7.8, Math.PI * 0.34, 0.90, 1.5);
+    // ==================== 3D 电火花粒子池 + 前向防透罩聚光灯 + 湿润柏油路面暖光反射池 ====================
+    const sparkLight = HKProps.createManagedSpotLight(0xffb84d, 0, 8.6, Math.PI * 0.42, 0.92, 1.5);
     sparkLight.position.set(HEAD_X, HEAD_Y - 0.04, 0.28);
     const sparkTarget = new T.Object3D();
-    sparkTarget.position.set(HEAD_X, HEAD_Y - 2.9, 1.8);
+    sparkTarget.position.set(HEAD_X, 0.0, 1.15);
     lampG.add(sparkTarget);
     sparkLight.target = sparkTarget;
     sparkLight.userData.lightPriority = 10;
     lampG.add(sparkLight);
-    // 湿润夜空气柔光晕贴片（严格位于遮阳罩开口前方 z=0.22，绝不穿罩）
+    // 湿润夜空气柔光晕贴片（严格位于遮阳罩开口前方 z=0.22，绝不穿罩）+ 地面湿润信号灯反射贴片
     let signalHaloSprite = null;
+    let pedHaloSprite = null;
+    let signalGroundPool = null;
     if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
       const hc = document.createElement('canvas'); hc.width = 64; hc.height = 64;
       const hctx = hc.getContext('2d');
       if (hctx) {
-        const g = hctx.createRadialGradient(32, 32, 2, 32, 32, 32);
-        g.addColorStop(0, 'rgba(255,220,120,0.85)');
-        g.addColorStop(0.35, 'rgba(255,178,60,0.38)');
-        g.addColorStop(1, 'rgba(255,140,30,0.0)');
+        const g = hctx.createRadialGradient(32, 32, 1, 32, 32, 32);
+        g.addColorStop(0, 'rgba(255,235,160,0.92)');
+        g.addColorStop(0.28, 'rgba(255,175,62,0.44)');
+        g.addColorStop(0.62, 'rgba(255,130,36,0.12)');
+        g.addColorStop(1, 'rgba(255,110,20,0.0)');
         hctx.fillStyle = g; hctx.fillRect(0, 0, 64, 64);
         const hTex = new T.CanvasTexture(hc);
         const hMat = new T.SpriteMaterial({ map: hTex, color: 0xffc654, transparent: true, opacity: 0, depthWrite: false, blending: T.AdditiveBlending });
         signalHaloSprite = new T.Sprite(hMat);
         signalHaloSprite.position.set(HEAD_X, HEAD_Y, 0.22);
-        signalHaloSprite.scale.set(0.46, 0.46, 1);
+        signalHaloSprite.scale.set(0.62, 0.62, 1);
         lampG.add(signalHaloSprite);
+
+        const pMat = new T.SpriteMaterial({ map: hTex, color: 0xff5a36, transparent: true, opacity: 0, depthWrite: false, blending: T.AdditiveBlending });
+        pedHaloSprite = new T.Sprite(pMat);
+        pedHaloSprite.position.set(0, 1.88, 0.28);
+        pedHaloSprite.scale.set(0.46, 0.46, 1);
+        lampG.add(pedHaloSprite);
+
+        const gPoolMat = new T.MeshBasicMaterial({
+          map: hTex,
+          color: 0xffb242,
+          transparent: true,
+          opacity: 0,
+          depthTest: true,
+          depthWrite: false,
+          blending: T.AdditiveBlending,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
+          side: T.DoubleSide,
+        });
+        signalGroundPool = new T.Mesh(new T.PlaneGeometry(1, 1), gPoolMat);
+        signalGroundPool.name = 'trafficSignal_groundRefl';
+        signalGroundPool.userData = { __hkGroundPool: true, ignoreForBounds: true };
+        signalGroundPool.rotation.x = -Math.PI / 2;
+        signalGroundPool.position.set(HEAD_X * 0.55, 0.020, 0.95);
+        signalGroundPool.scale.set(3.8, 3.2, 1);
+        signalGroundPool.renderOrder = 4;
+        lampG.add(signalGroundPool);
       }
     }
 
@@ -5071,6 +5102,9 @@
           tealMat.emissiveIntensity = 0.01; amberMat.emissiveIntensity = 0.01; redMat.emissiveIntensity = 0.01;
           pedRedMat.emissiveIntensity = 0.01; pedGreenMat.emissiveIntensity = 0.01;
           ctrlLedMat.emissiveIntensity = 0.01;
+          if (signalHaloSprite && signalHaloSprite.material) signalHaloSprite.material.opacity = 0;
+          if (pedHaloSprite && pedHaloSprite.material) pedHaloSprite.material.opacity = 0;
+          if (signalGroundPool && signalGroundPool.material) signalGroundPool.material.opacity = 0;
           return;
         }
 
@@ -5121,20 +5155,33 @@
           const uNightSig = (window.HKWeatherUniforms && window.HKWeatherUniforms.uNightMix)
             ? Number(window.HKWeatherUniforms.uNightMix.value) || 0
             : 0;
-          const on = Math.sin(phaseTimer * 7.2) > 0.05;
-          amberMat.emissiveIntensity = on ? (1.8 + 1.2 * uNightSig) : 0.04;
-          tealMat.emissiveIntensity = 0.02; redMat.emissiveIntensity = 0.02;
-          pedRedMat.emissiveIntensity = (Math.sin(phaseTimer * 14.4) > 0.65) ? (0.55 + 0.35 * uNightSig) : 0.02;
+          // 柔和怀旧脉冲黄闪（避免黑灭 50% 造成截图或观感断档）+ 行人红灯微弱余辉 + 湿润路面暖琥珀反射池
+          const pulse = 0.62 + 0.38 * (0.5 + 0.5 * Math.sin(phaseTimer * 3.4));
+          const pedWave = 0.78 + 0.22 * Math.sin(phaseTimer * 5.2 + 0.8);
+          amberMat.emissiveIntensity = (1.65 + 1.35 * uNightSig) * pulse;
+          tealMat.emissiveIntensity = 0.02; redMat.emissiveIntensity = 0.06;
+          pedRedMat.emissiveIntensity = (1.00 + 0.85 * uNightSig) * pedWave;
           pedGreenMat.emissiveIntensity = 0.02;
-          ctrlLedMat.emissiveIntensity = on ? (0.6 + 0.4 * uNightSig) : 0.02;
-          sparkLight.color.setHex(0xffbf3c);
-          sparkLight.intensity = on ? (2.8 + 5.8 * uNightSig) : 0;
+          ctrlLedMat.emissiveIntensity = (0.55 + 0.45 * uNightSig) * pulse;
+          sparkLight.color.setHex(0xffb43c);
+          sparkLight.intensity = (3.2 + 6.8 * uNightSig) * pulse;
           if (signalHaloSprite && signalHaloSprite.material) {
-            signalHaloSprite.material.opacity = on ? (0.22 + 0.42 * uNightSig) : 0;
+            signalHaloSprite.material.color.setHex(0xffbe48);
+            signalHaloSprite.material.opacity = (0.28 + 0.44 * uNightSig) * pulse;
+          }
+          if (pedHaloSprite && pedHaloSprite.material) {
+            pedHaloSprite.material.color.setHex(0xff5232);
+            pedHaloSprite.material.opacity = (0.18 + 0.38 * uNightSig) * pedWave;
+          }
+          if (signalGroundPool && signalGroundPool.material) {
+            signalGroundPool.material.color.setHex(0xffa838);
+            signalGroundPool.material.opacity = (0.06 + 0.48 * uNightSig) * pulse;
           }
           return;
         }
         if (signalHaloSprite && signalHaloSprite.material) signalHaloSprite.material.opacity = 0;
+        if (pedHaloSprite && pedHaloSprite.material) pedHaloSprite.material.opacity = 0;
+        if (signalGroundPool && signalGroundPool.material) signalGroundPool.material.opacity = 0;
 
         if (api.state === 'pedRequest') {
           pedRequestTimer -= d;
@@ -5192,9 +5239,20 @@
         pedGreenMat.emissiveIntensity = isR ? 1.3 * flicker : 0.04;
         pedRedMat.emissiveIntensity   = isR ? 0.04 : 1.3 * flicker;
         ctrlLedMat.emissiveIntensity  = 1.1 * flicker;
-        if (isG || isGf) { sparkLight.color.setHex(0x3be8b0); sparkLight.intensity = gVal * 0.45; }
-        else if (isY)    { sparkLight.color.setHex(0xffc940); sparkLight.intensity = 0.65; }
-        else             { sparkLight.color.setHex(0xff4a3b); sparkLight.intensity = 0.65; }
+        const uNightCyc = (window.HKWeatherUniforms && window.HKWeatherUniforms.uNightMix)
+          ? Number(window.HKWeatherUniforms.uNightMix.value) || 0
+          : 0;
+        if (isG || isGf) { sparkLight.color.setHex(0x3be8b0); sparkLight.intensity = gVal * (0.45 + 1.4 * uNightCyc); }
+        else if (isY)    { sparkLight.color.setHex(0xffc240); sparkLight.intensity = 0.75 + 2.6 * uNightCyc; }
+        else             { sparkLight.color.setHex(0xff4a3b); sparkLight.intensity = 0.75 + 2.4 * uNightCyc; }
+        if (signalGroundPool && signalGroundPool.material) {
+          signalGroundPool.material.color.copy(sparkLight.color);
+          signalGroundPool.material.opacity = (0.04 + 0.34 * uNightCyc) * flicker;
+        }
+        if (signalHaloSprite && signalHaloSprite.material) {
+          signalHaloSprite.material.color.copy(sparkLight.color);
+          signalHaloSprite.material.opacity = (0.14 + 0.34 * uNightCyc) * flicker;
+        }
       }
     });
 
