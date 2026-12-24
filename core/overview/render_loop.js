@@ -104,11 +104,14 @@ if (window.HKSkyIBL && typeof window.HKSkyIBL.init === 'function' && typeof rend
 if (!_isStudioBoot && window.HKSkyDome && typeof window.HKSkyDome.init === 'function' && typeof scene !== 'undefined') {
   try { window.HKSkyDome.init(scene); } catch (err) { console.error('[HKRenderLoop] HKSkyDome init error:', err); }
 }
-// [Phase 4c] Initialize real planar reflection AFTER batchStatic + sky dome, then tag the curated reflect layer.
-if (window.HKPlanarReflector && typeof window.HKPlanarReflector.init === 'function' && typeof renderer !== 'undefined' && typeof scene !== 'undefined') {
+// [Phase 4c/R3] Initialize real planar reflection AFTER batchStatic + sky dome, then tag the curated reflect layer.
+if (!_isStudioBoot && window.HKPlanarReflector && typeof window.HKPlanarReflector.init === 'function' && typeof renderer !== 'undefined' && typeof scene !== 'undefined') {
   try {
     window.HKPlanarReflector.init(renderer, scene);
     window.HKPlanarReflector.registerPlane('street', { y: 0.055, role: 'street' });
+    const _splitZoneId = window.__HIKARI_SPLIT_TARGET_ZONE || '';
+    const _waterY = _splitZoneId === '06_north_river_east_wetland' ? -2.15 : -0.106;
+    window.HKPlanarReflector.registerPlane('water', { y: _waterY, role: 'water' });
     window.HKPlanarReflector.tagReflectable(scene);
   } catch (err) { console.error('[HKRenderLoop] HKPlanarReflector init error:', err); }
 }

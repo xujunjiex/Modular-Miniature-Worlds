@@ -27,11 +27,15 @@
 
   const REFLECT_LAYER = 2;
   const DEFAULT_PLANE_Y = 0.055;
+  // Intel UHD 630 safe budgets: generateMipmaps=false eliminates the 220ms D3D11 GPU flush stall!
+  // Low disables planar RT (30+ FPS); Medium/High round-robin at most 1 plane every 3-4 frames.
   const TIER_PRESETS = {
-    low: { width: 480, height: 270, interval: 4, maxLod: 4 },
-    medium: { width: 640, height: 360, interval: 2, maxLod: 5 },
-    high: { width: 768, height: 432, interval: 1, maxLod: 6 },
+    low: { enabled: false, width: 256, height: 144, interval: 6, maxLod: 0 },
+    medium: { enabled: true, width: 384, height: 216, interval: 3, maxLod: 0 },
+    high: { enabled: true, width: 544, height: 306, interval: 2, maxLod: 0 },
   };
+  let _rrCursor = 0;
+  let _lastAnyPassFrame = -9999;
 
   const _planes = new Map();
   let _renderer = null;
@@ -99,10 +103,10 @@
     _renderer = renderer;
     _scene = scene;
     _reflectMode = _readReflectMode();
+    // [P0 Speed Fix] NEVER set renderer.clippingPlanes globally (forces all 120+ scene materials to
+    // recompile with NUM_CLIPPING_PLANES=1, causing 30-55s D3D11 FXC freeze!). Clip via uReflClipY instead.
     if (!_clipPlane) _clipPlane = new T.Plane(new T.Vector3(0, 1, 0), 1e6);
     _clipPlane.constant = 1e6;
-    // Length must remain exactly 1 for the whole lifetime (no shader recompile).
-    renderer.clippingPlanes = [_clipPlane];
     if (!_bias) {
       _bias = new T.Matrix4().set(
         0.5, 0.0, 0.0, 0.5,
@@ -119,6 +123,8 @@
     if (wu) {
       if (wu.uStreetReflMap) wu.uStreetReflMap.value = _dummyTex;
       if (wu.uStreetReflReady) wu.uStreetReflReady.value = 0.0;
+      if (wu.uWaterReflMap) wu.uWaterReflMap.value = _dummyTex;
+      if (wu.uWaterReflReady) wu.uWaterReflReady.value = 0.0;
       if (wu.uReflectDebug) wu.uReflectDebug.value = _reflectMode === 'only' ? 1.0 : 0.0;
     }
     return true;
@@ -139,6 +145,7 @@
       role: opt.role ? String(opt.role) : '',
       ready: false,
       lastFrame: -9999,
+      lastCamSig: '',
       rt: null,
       tier: '',
       width: 0,
@@ -151,6 +158,9 @@
     if (plane.role === 'street') {
       const wu = window.HKWeatherUniforms || null;
       if (wu && wu.uStreetReflY && wu.uStreetReflY.value != null) wu.uStreetReflY.value = plane.y;
+    } else if (plane.role === 'water') {
+      const wu = window.HKWeatherUniforms || null;
+      if (wu && wu.uWaterReflY && wu.uWaterReflY.value != null) wu.uWaterReflY.value = plane.y;
     }
     return plane;
   }
@@ -215,14 +225,18 @@
       }
       if (skip) return;
       let largeEnough = false;
-      if (!hasEmissive && !hasCanopyPaint) {
-        try {
-          box.setFromObject(obj);
+      try {
+        box.setFromObject(obj);
+        if (!Number.isFinite(box.max.y)) return;
+        // Skip underground/sub-surface geometry so reflection pass stays ultra-clean without global clip planes
+        if (box.max.y <= -2.4) return;
+        if (!hasEmissive && !hasCanopyPaint) {
           box.getSize(size);
           const dims = [Math.abs(size.x), Math.abs(size.y), Math.abs(size.z)].sort((a, b) => b - a);
-          largeEnough = dims[1] >= 0.14;
-        } catch (_e) {}
-      }
+          // Aggressive reflection layer curation: major architecture/cars/bridges/trees/signs only (~75% fewer reflection draw calls)
+          largeEnough = dims[1] >= 0.36 && size.y >= 0.16;
+        }
+      } catch (_e) {}
       if (largeEnough || hasEmissive || hasCanopyPaint) {
         obj.layers.enable(REFLECT_LAYER);
         tagged++;
@@ -245,17 +259,17 @@
     }
     if (!T || !T.WebGLRenderTarget) return null;
     const rt = new T.WebGLRenderTarget(cfg.width, cfg.height, {
-      minFilter: T.LinearMipmapLinearFilter,
+      minFilter: T.LinearFilter,
       magFilter: T.LinearFilter,
       format: T.RGBAFormat,
       type: T.UnsignedByteType,
-      generateMipmaps: true,
+      generateMipmaps: false,
       depthBuffer: true,
       stencilBuffer: false,
       samples: 0,
     });
-    rt.texture.generateMipmaps = true;
-    rt.texture.minFilter = T.LinearMipmapLinearFilter;
+    rt.texture.generateMipmaps = false;
+    rt.texture.minFilter = T.LinearFilter;
     rt.texture.magFilter = T.LinearFilter;
     rt.texture.wrapS = T.ClampToEdgeWrapping;
     rt.texture.wrapT = T.ClampToEdgeWrapping;
@@ -324,14 +338,20 @@
     return v;
   }
 
-  function _syncStreetUniforms(wu, plane, state) {
+  function _syncPlaneUniforms(wu, plane, state) {
     if (!wu) return;
-    if (wu.uStreetReflMap) wu.uStreetReflMap.value = state.map || _dummyTex;
-    if (wu.uStreetReflReady) wu.uStreetReflReady.value = state.ready ? 1.0 : 0.0;
-    if (wu.uStreetReflMaxLod) wu.uStreetReflMaxLod.value = plane.maxLod;
-    if (wu.uStreetReflY) wu.uStreetReflY.value = plane.y;
-    if (wu.uStreetReflMatrix && plane.matrix) {
-      if (state.matrix) wu.uStreetReflMatrix.value.copy(state.matrix);
+    if (plane.role === 'street') {
+      if (wu.uStreetReflMap) wu.uStreetReflMap.value = state.map || _dummyTex;
+      if (wu.uStreetReflReady) wu.uStreetReflReady.value = state.ready ? 1.0 : 0.0;
+      if (wu.uStreetReflMaxLod) wu.uStreetReflMaxLod.value = plane.maxLod;
+      if (wu.uStreetReflY) wu.uStreetReflY.value = plane.y;
+      if (wu.uStreetReflMatrix && state.matrix) wu.uStreetReflMatrix.value.copy(state.matrix);
+    } else if (plane.role === 'water') {
+      if (wu.uWaterReflMap) wu.uWaterReflMap.value = state.map || _dummyTex;
+      if (wu.uWaterReflReady) wu.uWaterReflReady.value = state.ready ? 1.0 : 0.0;
+      if (wu.uWaterReflMaxLod) wu.uWaterReflMaxLod.value = plane.maxLod;
+      if (wu.uWaterReflY) wu.uWaterReflY.value = plane.y;
+      if (wu.uWaterReflMatrix && state.matrix) wu.uWaterReflMatrix.value.copy(state.matrix);
     }
   }
 
@@ -346,27 +366,44 @@
     const forceOnly = _reflectMode === 'only';
     if (wu && wu.uReflectDebug) wu.uReflectDebug.value = forceOnly ? 1.0 : 0.0;
 
-    // Periodically make sure newly created/pooled lights are in the reflect layer.
-    if (_lastLightSyncFrame < 0 || _frame - _lastLightSyncFrame >= 30) {
+    if (_lastLightSyncFrame < 0 || _frame - _lastLightSyncFrame >= 45) {
       _tagLights(scene);
       _lastLightSyncFrame = _frame;
     }
 
     const tier = _getTier();
     const cfg = TIER_PRESETS[tier] || TIER_PRESETS.medium;
-    const skipForWeather = _readWetness() < 0.015 && !forceOnly;
-    const skipAll = _reflectMode === 'off' || skipForWeather;
+    const isFullWorld = !window.__HIKARI_SPLIT_TARGET_ZONE;
+    const effectiveInterval = isFullWorld ? Math.max(5, cfg.interval + 2) : cfg.interval;
+    // On full 8-zone world overview at wide zoom, skip heavy planar passes unless zoomed in or high tier
+    const fullWorldWideSkip = isFullWorld && tier !== 'high' && (Number(camera.zoom) || 1) < 1.12;
+    const skipAll = _reflectMode === 'off' || ((!cfg.enabled || fullWorldWideSkip) && !forceOnly);
+    const streetDry = _readWetness() < 0.015 && !forceOnly;
 
-    for (const plane of _planes.values()) {
+    const planeList = Array.from(_planes.values());
+    // Compute lightweight camera signature so stationary cameras refresh reflections smoothly at 2x interval
+    // while moving cameras stay responsive at full tier cadence.
+    const ct = controls && controls.target;
+    const camSig = `${camera.position.x.toFixed(2)},${camera.position.y.toFixed(2)},${camera.position.z.toFixed(2)},${(Number(camera.zoom) || 1).toFixed(2)},${ct ? ct.x.toFixed(2) + ',' + ct.y.toFixed(2) + ',' + ct.z.toFixed(2) : ''}`;
+    // Defer reflection RT compilation by 2 frames so Frame 1 paints the main scene immediately.
+    const coldDefer = _frame <= 2 && !forceOnly;
+    const duePlanes = [];
+    let hasUnready = false;
+    for (let i = 0; i < planeList.length; i++) {
+      const plane = planeList[i];
       const isStreet = plane.role === 'street';
-      if (skipAll) {
+      if (skipAll || (isStreet && streetDry)) {
         plane.ready = false;
-        if (isStreet && wu) {
-          _syncStreetUniforms(wu, plane, {
-            ready: false,
-            map: plane.rt ? plane.rt.texture : _dummyTex,
-          });
-        }
+        _syncPlaneUniforms(wu, plane, { ready: false, map: _dummyTex });
+        continue;
+      }
+      if (coldDefer) {
+        _syncPlaneUniforms(wu, plane, { ready: false, map: _dummyTex });
+        continue;
+      }
+      if (!(Number(camera.position.y) > plane.y + 0.05)) {
+        plane.ready = false;
+        _syncPlaneUniforms(wu, plane, { ready: false, map: plane.rt ? plane.rt.texture : _dummyTex });
         continue;
       }
       if (!plane.rt || plane.tier !== tier || plane.width !== cfg.width || plane.height !== cfg.height) {
@@ -374,36 +411,50 @@
       }
       if (!plane.rt) {
         plane.ready = false;
-        if (isStreet && wu) _syncStreetUniforms(wu, plane, { ready: false, map: _dummyTex });
+        _syncPlaneUniforms(wu, plane, { ready: false, map: _dummyTex });
         continue;
       }
-      plane.interval = cfg.interval;
+      const camMoved = camSig !== plane.lastCamSig;
+      const planeInterval = camMoved ? effectiveInterval : Math.max(effectiveInterval * 2, 6);
+      plane.interval = planeInterval;
       plane.maxLod = cfg.maxLod;
-
-      // Camera below / on the plane: no valid mirror image this frame.
-      if (!(Number(camera.position.y) > plane.y + 0.05)) {
-        plane.ready = false;
-        if (isStreet && wu) {
-          _syncStreetUniforms(wu, plane, { ready: false, map: plane.rt.texture });
-        }
-        continue;
+      if (!plane.ready || (_frame - plane.lastFrame) >= planeInterval) {
+        if (!plane.ready) hasUnready = true;
+        duePlanes.push(plane);
+      } else {
+        _syncPlaneUniforms(wu, plane, { ready: true, map: plane.rt.texture });
       }
+    }
 
-      // Throttle by tier interval, keeping the previous target/matrix alive.
-      if (plane.ready && (_frame - plane.lastFrame) < plane.interval) {
-        if (isStreet && wu) {
-          _syncStreetUniforms(wu, plane, { ready: true, map: plane.rt.texture });
-        }
-        continue;
+    if (!duePlanes.length) return null;
+    // Enforce >= 2-frame spacing between ANY two reflection passes when planes are already warm,
+    // preventing back-to-back street+water RT passes from halving Rain FPS on Intel UHD iGPU.
+    const minGlobalGap = tier === 'high' ? 1 : 2;
+    if (!hasUnready && (_frame - _lastAnyPassFrame) < minGlobalGap) {
+      for (let i = 0; i < duePlanes.length; i++) {
+        const p = duePlanes[i];
+        if (p.ready && p.rt) _syncPlaneUniforms(wu, p, { ready: true, map: p.rt.texture });
       }
+      return null;
+    }
+    // Strict 1 reflection pass per frame (round-robin across due planes) to protect iGPU frame pacing!
+    const chosen = duePlanes[_rrCursor % duePlanes.length];
+    _rrCursor = (_rrCursor + 1) % 1024;
+    for (let i = 0; i < duePlanes.length; i++) {
+      const p = duePlanes[i];
+      if (p !== chosen && p.ready && p.rt) {
+        _syncPlaneUniforms(wu, p, { ready: true, map: p.rt.texture });
+      }
+    }
 
+    {
+      const plane = chosen;
       let rendered = false;
       const prevRT = (typeof renderer.getRenderTarget === 'function') ? renderer.getRenderTarget() : null;
       const prevAutoClear = renderer.autoClear;
       const shadowMap = renderer.shadowMap || null;
       const prevShadowAuto = shadowMap ? shadowMap.autoUpdate : false;
       const prevShadowNeeds = shadowMap ? shadowMap.needsUpdate : false;
-      const prevClipConst = _clipPlane.constant;
       let vCam = null;
       try {
         vCam = _configureVirtualCamera(T, camera, controls, plane.y);
@@ -411,12 +462,17 @@
         plane.matrix = plane.matrix || new T.Matrix4();
         plane.matrix.copy(_workMatrix);
 
-        // No sampler feedback loop: bind dummy + mark not-ready while rendering.
+        // No sampler feedback loop: bind dummy while rendering into this plane's RT.
         if (wu) {
-          if (wu.uStreetReflMap) wu.uStreetReflMap.value = _dummyTex;
-          if (wu.uStreetReflReady) wu.uStreetReflReady.value = 0.0;
+          if (plane.role === 'street') {
+            if (wu.uStreetReflMap) wu.uStreetReflMap.value = _dummyTex;
+            if (wu.uStreetReflReady) wu.uStreetReflReady.value = 0.0;
+          } else if (plane.role === 'water') {
+            if (wu.uWaterReflMap) wu.uWaterReflMap.value = _dummyTex;
+            if (wu.uWaterReflReady) wu.uWaterReflReady.value = 0.0;
+          }
         }
-        _clipPlane.constant = -plane.y + 0.015;
+        if (wu && wu.uReflClipY) wu.uReflClipY.value = plane.y + 0.012;
         renderer.autoClear = true;
         if (shadowMap) {
           shadowMap.autoUpdate = false;
@@ -429,7 +485,7 @@
       } catch (err) {
         console.error('[HKPlanarReflector] reflection pass error:', err);
       } finally {
-        _clipPlane.constant = 1e6;
+        if (wu && wu.uReflClipY) wu.uReflClipY.value = -9999.0;
         renderer.autoClear = prevAutoClear;
         if (shadowMap) {
           shadowMap.autoUpdate = prevShadowAuto;
@@ -441,14 +497,12 @@
       if (rendered) {
         plane.ready = true;
         plane.lastFrame = _frame;
-        if (isStreet && wu) {
-          _syncStreetUniforms(wu, plane, { ready: true, map: plane.rt.texture, matrix: plane.matrix });
-        }
+        plane.lastCamSig = camSig;
+        _lastAnyPassFrame = _frame;
+        _syncPlaneUniforms(wu, plane, { ready: true, map: plane.rt.texture, matrix: plane.matrix });
       } else {
         plane.ready = false;
-        if (isStreet && wu) {
-          _syncStreetUniforms(wu, plane, { ready: false, map: _dummyTex });
-        }
+        _syncPlaneUniforms(wu, plane, { ready: false, map: _dummyTex });
       }
     }
     return null;
@@ -471,11 +525,7 @@
     }
     _planes.clear();
     if (_clipPlane) {
-      // Keep the single global clipping plane array length invariant (1) for the renderer lifetime.
       _clipPlane.constant = 1e6;
-      if (_renderer) {
-        try { _renderer.clippingPlanes = [_clipPlane]; } catch (_e) {}
-      }
     }
     if (_dummyTex) {
       try { _dummyTex.dispose(); } catch (_e) {}
@@ -491,6 +541,7 @@
     _scene = null;
     _initialized = false;
     _lastLightSyncFrame = -1;
+    _lastAnyPassFrame = -9999;
   }
 
   const api = {

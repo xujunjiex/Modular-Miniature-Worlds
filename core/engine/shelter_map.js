@@ -224,7 +224,7 @@
       if (triCount <= 0) continue;
 
       const matWorld = mesh.matrixWorld;
-      const stride = triCount > 1600 ? Math.ceil(triCount / 1200) : 1;
+      const stride = triCount > 600 ? Math.ceil(triCount / 400) : 1;
 
       for (let t = 0; t < triCount; t += stride) {
         const i0 = idxAttr ? idxAttr.getX(t * 3) : t * 3;

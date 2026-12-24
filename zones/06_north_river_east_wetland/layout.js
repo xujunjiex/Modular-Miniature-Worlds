@@ -1738,6 +1738,13 @@
     uRainLevel: _hkWsShared ? _hkWsShared.uRainLevel : ((window.HKWeatherUniforms && window.HKWeatherUniforms.uRainLevel) || { value: 0 }),
     uWaterLightPos: _hkWsShared ? _hkWsShared.uWaterLightPos : { value: _fallbackWLPos },
     uWaterLightCol: _hkWsShared ? _hkWsShared.uWaterLightCol : { value: _fallbackWLCol },
+    uWaterReflMap: _hkWsShared ? _hkWsShared.uWaterReflMap : ((window.HKWeatherUniforms && window.HKWeatherUniforms.uWaterReflMap) || { value: null }),
+    uWaterReflMatrix: _hkWsShared ? _hkWsShared.uWaterReflMatrix : ((window.HKWeatherUniforms && window.HKWeatherUniforms.uWaterReflMatrix) || { value: new T.Matrix4() }),
+    uWaterReflReady: _hkWsShared ? _hkWsShared.uWaterReflReady : ((window.HKWeatherUniforms && window.HKWeatherUniforms.uWaterReflReady) || { value: 0 }),
+    uWaterReflY: _hkWsShared ? _hkWsShared.uWaterReflY : ((window.HKWeatherUniforms && window.HKWeatherUniforms.uWaterReflY) || { value: curWaterY }),
+    uRefractedMap: _hkWsShared ? _hkWsShared.uRefractedMap : { value: null },
+    uHasRefracted: _hkWsShared ? _hkWsShared.uHasRefracted : { value: 0 },
+    uDepthRes: _hkWsShared ? _hkWsShared.uDepthRes : { value: new T.Vector2(1, 1) },
     uRip:      { value: ripPool },
   };
   let nextRipSlot = 0;
@@ -1758,8 +1765,12 @@
       }
     `,
     fragmentShader: `
-      uniform float uTime, uWaterY, uNightK, uSunsetK, uRainLevel;
+      uniform float uTime, uWaterY, uNightK, uSunsetK, uRainLevel, uWaterReflReady, uWaterReflY, uHasRefracted;
       uniform vec3 uSunDir, uSunCol, uSkyRefl;
+      uniform sampler2D uWaterReflMap;
+      uniform mat4 uWaterReflMatrix;
+      uniform sampler2D uRefractedMap;
+      uniform vec2 uDepthRes;
       uniform vec4 uWaterLightPos[6];
       uniform vec4 uWaterLightCol[6];
       uniform vec4 uRip[12];
@@ -1875,12 +1886,56 @@
         col = mix(col, foamCol, foam2D);
         col = mix(col, ripCol, clamp(ripLines * 0.34, 0.0, 0.42));
 
-        // [Phase 3] 接入 HKWaterSystem 动态实光水面拉丝倒影 + 雨滴微涟漪（零硬编码坐标）
+        // [Step R3] 统一接入真平面倒影(uWaterReflMap) + 真折射(uRefractedMap) + 稀疏自然雨圈波前（根除旧版密集灰麻点与假橙块！）
         vec3 rViewDir = normalize(cameraPosition - vW);
-        float wGx = fbm((p + vec2(0.08, 0.0)) * 1.45 + vec2(uTime * 0.26, -uTime * 0.05)) - fbm((p - vec2(0.08, 0.0)) * 1.45 + vec2(uTime * 0.26, -uTime * 0.05));
-        float wGz = fbm((p + vec2(0.0, 0.08)) * 1.45 + vec2(uTime * 0.26, -uTime * 0.05)) - fbm((p - vec2(0.0, 0.08)) * 1.45 + vec2(uTime * 0.26, -uTime * 0.05));
-        vec3 rNorm = normalize(vec3(-wGx * 1.8, 1.0, -wGz * 1.8));
-        float rFresnel = 0.08 + 0.92 * pow(1.0 - max(dot(rNorm, rViewDir), 0.0), 3.2);
+        float wGx = fbm((p + vec2(0.08, 0.0)) * 1.35 + vec2(uTime * 0.24, -uTime * 0.05)) - fbm((p - vec2(0.08, 0.0)) * 1.35 + vec2(uTime * 0.24, -uTime * 0.05));
+        float wGz = fbm((p + vec2(0.0, 0.08)) * 1.35 + vec2(uTime * 0.24, -uTime * 0.05)) - fbm((p - vec2(0.0, 0.08)) * 1.35 + vec2(uTime * 0.24, -uTime * 0.05));
+        vec2 rGrad = vec2(wGx, wGz) * 1.45;
+        float sparseRing = 0.0;
+        if (uRainLevel > 0.02) {
+          // 稀疏自然占空比（32% 激活），波前直接扰动桥影/灯影，绝不铺满灰白泡泡！
+          vec2 rc = floor(p * 0.92), rf = fract(p * 0.92);
+          vec2 rh = hash2(rc);
+          float cyc = fract(uTime * (0.42 + rh.x * 0.34) + rh.y * 4.3);
+          if (cyc < 0.34) {
+            float nl = cyc / 0.34;
+            vec2 dv = rf - (0.24 + 0.52 * hash2(rc + 13.7));
+            float rd = length(dv);
+            float front = rd - 0.34 * nl;
+            float wave = exp(-front * front * 190.0) * (1.0 - nl) * smoothstep(0.0, 0.10, nl) * clamp(uRainLevel, 0.0, 1.0);
+            rGrad += (dv / max(0.01, rd)) * sin(front * 55.0) * wave * 0.75;
+            sparseRing = wave;
+          }
+        }
+        vec3 rNorm = normalize(vec3(-rGrad.x, 1.0, -rGrad.y));
+        float rFresnel = 0.08 + 0.74 * pow(1.0 - max(dot(rNorm, rViewDir), 0.0), 3.0);
+
+        // 真水下折射：混合真实河底鹅卵石与水草，去灰雾
+        if (uHasRefracted > 0.5) {
+          vec2 sUv = clamp(gl_FragCoord.xy / max(uDepthRes, vec2(1.0)) + rGrad * 0.010, vec2(0.002), vec2(0.998));
+          vec3 underRiver = texture2D(uRefractedMap, sUv).rgb;
+          vec3 trans = exp(-depth * vec3(1.15, 0.58, 0.42));
+          col = mix(col, underRiver * trans + col * (1.0 - trans * 0.65), 0.72);
+        }
+
+        // 真平面河面倒影（倒映铁桥、废弃电车、公路路灯、站牌与天空云层！）
+        if (uWaterReflReady > 0.5) {
+          vec4 rClip = uWaterReflMatrix * vec4(vW.x + rGrad.x * 0.28, uWaterReflY, vW.z + rGrad.y * 0.28, 1.0);
+          vec2 uvR = rClip.xy / max(rClip.w, 1e-4);
+          float rBor = smoothstep(0.0, 0.04, uvR.x) * smoothstep(0.0, 0.04, 1.0 - uvR.x)
+                     * smoothstep(0.0, 0.04, uvR.y) * smoothstep(0.0, 0.04, 1.0 - uvR.y);
+          vec2 uvC = clamp(uvR, vec2(0.002), vec2(0.998));
+          vec3 pRefl = texture2D(uWaterReflMap, uvC).rgb * 0.56
+            + texture2D(uWaterReflMap, clamp(uvC + vec2(0.0, 0.0045), vec2(0.002), vec2(0.998))).rgb * 0.22
+            + texture2D(uWaterReflMap, clamp(uvC - vec2(0.0, 0.0045), vec2(0.002), vec2(0.998))).rgb * 0.22;
+          float reflMix = clamp(rFresnel * mix(0.55, 0.70, uNightK), 0.12, 0.68) * rBor;
+          col = mix(col, pRefl, reflMix);
+          float pRLum = dot(pRefl, vec3(0.299, 0.587, 0.114));
+          vec3 emRefl = pRefl * smoothstep(0.36, 0.74, pRLum) * rBor * mix(0.40, 1.05, uNightK);
+          col += emRefl * (0.35 + 0.65 * rFresnel);
+        }
+
+        // 克制局部路灯光波碎金（辅助点缀，绝不再糊成大片橙斑！）
         vec3 riverLocalRefl = vec3(0.0);
         for (int li = 0; li < 6; li++) {
           vec4 lp = uWaterLightPos[li];
@@ -1888,27 +1943,22 @@
           if (lc.w <= 0.005) continue;
           vec3 toL = lp.xyz - vW;
           float ld = length(toL);
-          float maxR = max(lp.w, 1.5) * 1.55;
+          float maxR = max(lp.w, 1.5) * 1.45;
           if (ld > maxR) continue;
           vec3 Ldir = toL / max(ld, 0.001);
-          float att = pow(clamp(1.0 - ld / maxR, 0.0, 1.0), 1.55);
+          float att = pow(clamp(1.0 - ld / maxR, 0.0, 1.0), 1.85);
           vec3 H = normalize(Ldir + rViewDir);
           float nh = max(dot(rNorm, H), 0.0);
-          float ribbon = pow(nh, 32.0) * 1.35 + pow(nh, 8.0) * 0.26;
+          float ribbon = pow(nh, 54.0) * 0.68;
           riverLocalRefl += lc.rgb * lc.w * att * ribbon * (0.45 + 0.55 * rFresnel);
         }
         col += riverLocalRefl;
-        if (uRainLevel > 0.02) {
-          vec2 rc = floor(p * 1.65), rf = fract(p * 1.65);
-          vec2 rh = hash2(rc);
-          float rAge = fract(uTime / (0.85 + rh.x * 0.75) + rh.y);
-          float rDist = length(rf - (0.2 + 0.6 * hash2(rc + 13.7)));
-          float rRing = smoothstep(0.06, 0.0, abs(rDist - rAge * 0.44)) * (1.0 - smoothstep(0.3, 0.95, rAge)) * clamp(uRainLevel, 0.0, 1.0);
-          col += mix(vec3(0.75, 0.92, 0.95), vec3(0.42, 0.72, 0.92), uNightK) * rRing * 0.30;
-        }
+        col += mix(vec3(0.72, 0.88, 0.92), vec3(0.36, 0.62, 0.84), uNightK) * sparseRing * 0.16;
 
-        float alpha = mix(0.46, 0.76, depth) + foam2D * 0.18 + bandMask * 0.08 + clamp(length(riverLocalRefl) * 0.22, 0.0, 0.22);
-        gl_FragColor = vec4(col, clamp(alpha, 0.44, 0.92));
+        float alpha = (uHasRefracted > 0.5)
+          ? 0.96
+          : clamp(mix(0.42, 0.74, depth) + foam2D * 0.16 + bandMask * 0.06, 0.40, 0.88);
+        gl_FragColor = vec4(col, alpha);
       }
     `
   });
@@ -1951,6 +2001,10 @@
   // 统一合并为单张贯穿东西全河道的连续水面与北侧水断面，从根源消除 x=19.50 重影与接缝线！
   const wPlane = mesh(new T.PlaneGeometry(fullWaterW - 0.04, waterLen), riverTopMat, northDynamic, false, false);
   wPlane.rotation.x = -Math.PI / 2; wPlane.position.set(fullWaterCX, curWaterY, waterCZ);
+  wPlane.userData.__hkWater = true;
+  if (window.HKWaterSystem && typeof window.HKWaterSystem.registerExternalWater === 'function') {
+    window.HKWaterSystem.registerExternalWater(riverTopMat, wPlane);
+  }
   const wNorth = mesh(new T.PlaneGeometry(fullWaterW - 0.04, 1), riverSideMat, northDynamic, false, false);
   const wEast  = mesh(new T.PlaneGeometry(17.40, 1), riverSideMat, northDynamic, false, false); wEast.rotation.y = Math.PI / 2;
   const wWest  = mesh(new T.PlaneGeometry(11.40, 1), riverSideMat, northDynamic, false, false); wWest.rotation.y = -Math.PI / 2;

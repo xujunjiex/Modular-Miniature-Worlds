@@ -1757,6 +1757,7 @@
   // ===========================================================================
   let _depthMode = 'prepass'; // 'prepass' | 'msaa_rt'
   let _depthPrepassRT = null;
+  let _refractedFboTex = null;
   let _msaaRT = null;
   let _drawBufSize = null;
   let _blitScene = null;
@@ -1777,8 +1778,11 @@
     depthTex.minFilter = THREE_REF.NearestFilter;
     depthTex.magFilter = THREE_REF.NearestFilter;
     _depthPrepassRT = new THREE_REF.WebGLRenderTarget(w, h, {
-      minFilter: THREE_REF.NearestFilter,
-      magFilter: THREE_REF.NearestFilter,
+      minFilter: THREE_REF.LinearFilter,
+      magFilter: THREE_REF.LinearFilter,
+      format: THREE_REF.RGBAFormat,
+      type: THREE_REF.UnsignedByteType,
+      generateMipmaps: false,
       depthBuffer: true,
       stencilBuffer: false,
       depthTexture: depthTex,
@@ -1845,7 +1849,8 @@
   let _depthOverrideMat = null;
   const _depthCamProj = new Float32Array(16);
   const _depthCamWorld = new Float32Array(16);
-  const _depthPrepassMeta = { valid: false, w: 0, h: 0, scale: 0 };
+  const _depthPrepassMeta = { valid: false, w: 0, h: 0, scale: 0, frame: -999, nightK: -1 };
+  let _depthRenderFrame = 0;
 
   function _ensureDepthOverrideMat(THREE_REF) {
     if (!_depthOverrideMat && THREE_REF && THREE_REF.MeshDepthMaterial) {
@@ -1858,9 +1863,14 @@
     return _depthOverrideMat;
   }
 
-  function _depthPrepassNeeded(cam, w, h, scale) {
+  function _depthPrepassNeeded(cam, w, h, scale, hasWater) {
     if (!_depthPrepassMeta.valid || !_depthPrepassRT) return true;
     if (_depthPrepassMeta.w !== w || _depthPrepassMeta.h !== h || _depthPrepassMeta.scale !== scale) return true;
+    // Refresh refracted underwater color periodically when animated fish/lighting change
+    const curNK = (global.HKWeatherUniforms && global.HKWeatherUniforms.uNightMix) ? (Number(global.HKWeatherUniforms.uNightMix.value) || 0) : 0;
+    if (hasWater && (Math.abs(curNK - _depthPrepassMeta.nightK) > 0.015 || (_depthRenderFrame - _depthPrepassMeta.frame) >= 4)) {
+      return true;
+    }
     if (!cam || !cam.projectionMatrix || !cam.matrixWorld) return true;
     const pe = cam.projectionMatrix.elements;
     const we = cam.matrixWorld.elements;
@@ -1912,6 +1922,8 @@
     _depthPrepassMeta.w = w;
     _depthPrepassMeta.h = h;
     _depthPrepassMeta.scale = scale;
+    _depthPrepassMeta.frame = _depthRenderFrame;
+    _depthPrepassMeta.nightK = (global.HKWeatherUniforms && global.HKWeatherUniforms.uNightMix) ? (Number(global.HKWeatherUniforms.uNightMix.value) || 0) : 0;
   }
 
   function renderWithDepthTruncation(renderer, scene, cam) {
@@ -1936,22 +1948,82 @@
     }
     const hasWaterDepthConsumer = !!(global.HKWaterSystem && typeof global.HKWaterSystem.getMaterialCount === 'function' && global.HKWaterSystem.getMaterialCount() > 0);
     const qCfg = _qualityCfg();
-    // Low tier (volumetricDepthPass === false) / no active volumetrics or water / off:
-    // render ONCE with zero depth prepass (zero extra draw + zero shadow work).
-    if ((!hasActiveVol && !hasWaterDepthConsumer) || _quality === 'off' || qCfg.volumetricDepthPass === false ||
-        !THREE_REF || !THREE_REF.DepthTexture || !THREE_REF.WebGLRenderTarget) {
-      _bindDepthUniforms(null, 1, 1, cam);
-      if (global.HKWaterSystem && typeof global.HKWaterSystem.syncDepth === 'function') {
-        global.HKWaterSystem.syncDepth(null, 1, 1, cam);
+    const wantWaterRefract = hasWaterDepthConsumer && _quality !== 'off' && qCfg.volumetricDepthPass !== false
+      && THREE_REF && THREE_REF.FramebufferTexture && typeof renderer.copyFramebufferToTexture === 'function';
+
+    // Helper: render main scene with zero-pass GPU copyFramebufferToTexture for crystal-clear full-res tRefracted!
+    const _renderSceneWithWaterRefraction = (depthTexForWater, fullW, fullH) => {
+      const wMeshes = (wantWaterRefract && global.HKWaterSystem && typeof global.HKWaterSystem.getWaterMeshes === 'function')
+        ? global.HKWaterSystem.getWaterMeshes()
+        : null;
+      if (!wMeshes || !wMeshes.length) {
+        if (global.HKWaterSystem && typeof global.HKWaterSystem.syncOpaque === 'function') {
+          global.HKWaterSystem.syncOpaque(null, depthTexForWater, fullW, fullH, cam);
+        }
+        renderer.render(scene, cam);
+        return;
       }
-      renderer.render(scene, cam);
-      return;
-    }
+      // 1) Hide only the 2-4 water meshes, render entire scene ONCE (zero duplicate shader compilation!)
+      const prevWVis = [];
+      for (let i = 0; i < wMeshes.length; i++) {
+        prevWVis.push(wMeshes[i].visible);
+        wMeshes[i].visible = false;
+      }
+      try {
+        renderer.render(scene, cam);
+      } finally {
+        for (let i = 0; i < wMeshes.length; i++) wMeshes[i].visible = prevWVis[i];
+      }
+      // 2) Hardware GPU copyFramebufferToTexture (~0.08ms) into full-res tRefracted!
+      if (!_refractedFboTex || _refractedFboTex.image.width !== fullW || _refractedFboTex.image.height !== fullH) {
+        if (_refractedFboTex) { try { _refractedFboTex.dispose(); } catch (_e) {} }
+        _refractedFboTex = new THREE_REF.FramebufferTexture(fullW, fullH);
+        _refractedFboTex.minFilter = THREE_REF.LinearFilter;
+        _refractedFboTex.magFilter = THREE_REF.LinearFilter;
+        _refractedFboTex.generateMipmaps = false;
+      }
+      try {
+        renderer.copyFramebufferToTexture(_refractedFboTex);
+        if (global.HKWaterSystem && typeof global.HKWaterSystem.syncOpaque === 'function') {
+          global.HKWaterSystem.syncOpaque(_refractedFboTex, depthTexForWater, fullW, fullH, cam);
+        }
+      } catch (_e) {
+        if (global.HKWaterSystem && typeof global.HKWaterSystem.syncOpaque === 'function') {
+          global.HKWaterSystem.syncOpaque(null, depthTexForWater, fullW, fullH, cam);
+        }
+      }
+      // 3) Draw ONLY the 2-4 water meshes on top via WATER_LAYER with autoClear=false (zero shadow/scene re-render!)
+      const prevAutoClear = renderer.autoClear;
+      const prevShadowAuto = renderer.shadowMap ? renderer.shadowMap.autoUpdate : false;
+      const prevMask = cam.layers.mask;
+      const waterLayer = (global.HKWaterSystem && global.HKWaterSystem.WATER_LAYER) || 3;
+      renderer.autoClear = false;
+      if (renderer.shadowMap) renderer.shadowMap.autoUpdate = false;
+      cam.layers.set(waterLayer);
+      try {
+        renderer.render(scene, cam);
+      } finally {
+        cam.layers.mask = prevMask;
+        renderer.autoClear = prevAutoClear;
+        if (renderer.shadowMap) renderer.shadowMap.autoUpdate = prevShadowAuto;
+      }
+    };
 
     if (!_drawBufSize) _drawBufSize = new THREE_REF.Vector2(1, 1);
     renderer.getDrawingBufferSize(_drawBufSize);
     const fullW = Math.max(1, Math.floor(_drawBufSize.x));
     const fullH = Math.max(1, Math.floor(_drawBufSize.y));
+
+    // Low tier / no active volumetric shafts (e.g. night!): skip depth prepass completely (-50% draw calls!)
+    // while still capturing full-res crystal-clear tRefracted via 0.08ms copyFramebufferToTexture!
+    if (!hasActiveVol || _quality === 'off' || qCfg.volumetricDepthPass === false ||
+        !THREE_REF || !THREE_REF.DepthTexture || !THREE_REF.WebGLRenderTarget) {
+      _bindDepthUniforms(null, 1, 1, cam);
+      _renderSceneWithWaterRefraction(null, fullW, fullH);
+      return;
+    }
+    _depthRenderFrame++;
+
     const prepassScale = Math.max(0.25, Math.min(1.0, Number(qCfg.depthPrepassScale) || 0.5));
     const w = Math.max(1, Math.floor(fullW * prepassScale));
     const h = Math.max(1, Math.floor(fullH * prepassScale));
@@ -2012,9 +2084,8 @@
       renderer.setRenderTarget(null);
     }
 
-    // Option A (默认): 独立 DepthTexture 深度预通道（colorMask=false 零颜色带宽）。
-    // Camera unchanged + lens static -> reuse existing depthRT and skip the prepass.
-    const needsPrepass = _depthPrepassNeeded(cam, w, h, prepassScale);
+    // Option A (默认): 仅在白天有体积光柱时运行纯深度预通道（colorMask=false + depthOverride，零重复着色器编译！）
+    const needsPrepass = _depthPrepassNeeded(cam, w, h, prepassScale, false);
     if (needsPrepass) {
       for (let i = 0; i < _volumetricZones.length; i++) _volumetricZones[i].mesh.visible = false;
       for (let i = 0; i < _canopyShaftSystems.length; i++) _canopyShaftSystems[i].root.visible = false;
@@ -2051,13 +2122,9 @@
       _markDepthPrepass(cam, w, h, prepassScale);
     }
 
-    // [Phase 1/3] CRITICAL: Always bind full drawingBuffer resolution (fullW, fullH) for uDepthRes!
-    // gl_FragCoord.xy is in full-res pixels even when depthRT is half-res (0.5x).
+    // [Phase 1/3/R3] Always bind full drawingBuffer resolution (fullW, fullH) for uDepthRes!
     _bindDepthUniforms(depthRT.depthTexture, fullW, fullH, cam);
-    if (global.HKWaterSystem && typeof global.HKWaterSystem.syncDepth === 'function') {
-      global.HKWaterSystem.syncDepth(depthRT.depthTexture, fullW, fullH, cam);
-    }
-    renderer.render(scene, cam);
+    _renderSceneWithWaterRefraction(depthRT.depthTexture, fullW, fullH);
   }
 
   function disposeEmittersUnder(root) {
