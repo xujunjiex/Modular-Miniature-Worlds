@@ -225,73 +225,95 @@
     const ctx = cv.getContext('2d');
     if (!ctx || !_nightSkyBaseCanvas) return;
 
+    const rainLvl = (global.HKWeatherUniforms && global.HKWeatherUniforms.uRainLevel)
+      ? Math.max(0, Math.min(1, Number(global.HKWeatherUniforms.uRainLevel.value) || 0))
+      : 0;
+    const starVis = Math.max(0.0, 1.0 - rainLvl * 1.18);
+
     ctx.clearRect(0, 0, w, h);
+    ctx.save();
+    ctx.globalAlpha = 0.20 + 0.80 * starVis;
     ctx.drawImage(_nightSkyBaseCanvas, 0, 0);
+    ctx.restore();
+
+    if (rainLvl > 0.02) {
+      // Soft overcast rain-cloud veil over the upper night sky
+      const ov = ctx.createLinearGradient(0, 0, 0, h * 0.72);
+      ov.addColorStop(0.0, `rgba(18, 28, 48, ${(0.52 * rainLvl).toFixed(3)})`);
+      ov.addColorStop(0.55, `rgba(26, 40, 66, ${(0.34 * rainLvl).toFixed(3)})`);
+      ov.addColorStop(1.0, 'rgba(26, 40, 66, 0)');
+      ctx.fillStyle = ov;
+      ctx.fillRect(0, 0, w, h * 0.72);
+    }
 
     const t = Number.isFinite(elapsedSec) ? elapsedSec : 0;
 
-    // 1) Gently drifting layered moonlit anime clouds
+    // 1) Gently drifting layered moonlit anime clouds (thicken into moody rain clouds during rain)
+    const cloudBoost = 1.0 + rainLvl * 0.85;
     for (let i = 0; i < _cloudLayers.length; i++) {
       const cl = _cloudLayers[i];
-      const cx = (((cl.x + t * cl.spd) % 1.36) - 0.18) * w;
+      const cx = (((cl.x + t * cl.spd * (1.0 + rainLvl * 0.9)) % 1.36) - 0.18) * w;
       const cy = cl.y * h;
+      const ca = Math.min(0.24, cl.a * cloudBoost);
       for (let p = 0; p < cl.puffs.length; p++) {
         const [ox, oy, sc] = cl.puffs[p];
         const px = cx + ox * cl.rx * w;
         const py = cy + oy * cl.ry * h;
-        const rx = cl.rx * w * sc;
-        const ry = cl.ry * h * sc;
+        const rx = cl.rx * w * sc * (1.0 + rainLvl * 0.25);
+        const ry = cl.ry * h * sc * (1.0 + rainLvl * 0.25);
         ctx.save();
         ctx.translate(px, py);
         ctx.scale(rx, ry);
         const cg = ctx.createRadialGradient(0, -0.15, 0.05, 0, 0, 1.0);
-        cg.addColorStop(0.0, `rgba(182, 212, 250, ${cl.a})`);
-        cg.addColorStop(0.50, `rgba(120, 154, 212, ${(cl.a * 0.46).toFixed(4)})`);
-        cg.addColorStop(1.0, 'rgba(60, 86, 146, 0)');
+        cg.addColorStop(0.0, `rgba(${rainLvl > 0.3 ? '124, 152, 192' : '182, 212, 250'}, ${ca.toFixed(4)})`);
+        cg.addColorStop(0.50, `rgba(92, 122, 174, ${(ca * 0.48).toFixed(4)})`);
+        cg.addColorStop(1.0, 'rgba(42, 62, 108, 0)');
         ctx.fillStyle = cg;
         ctx.beginPath(); ctx.arc(0, 0, 1.0, 0, Math.PI * 2); ctx.fill();
         ctx.restore();
       }
     }
 
-    // 2) Twinkling stars & delicate 4-point cross glints
-    for (let i = 0; i < _twinkleStars.length; i++) {
-      const st = _twinkleStars[i];
-      const tw = 0.42 + 0.58 * (0.5 + 0.5 * Math.sin(t * st.freq + st.phase));
-      const a = Math.min(0.96, st.baseA * (0.65 + 0.75 * tw));
-      if (a < 0.03) continue;
-      ctx.fillStyle = `rgba(${st.rgb},${a.toFixed(3)})`;
-      ctx.beginPath(); ctx.arc(st.x, st.y, st.r * (0.85 + 0.25 * tw), 0, Math.PI * 2); ctx.fill();
-      if (st.hero && tw > 0.52) {
-        const arm = st.r * (2.6 + 3.4 * tw);
-        ctx.strokeStyle = `rgba(${st.rgb},${(a * 0.52).toFixed(3)})`;
-        ctx.lineWidth = 0.85;
-        ctx.beginPath();
-        ctx.moveTo(st.x - arm, st.y); ctx.lineTo(st.x + arm, st.y);
-        ctx.moveTo(st.x, st.y - arm); ctx.lineTo(st.x, st.y + arm);
-        ctx.stroke();
+    // 2) Twinkling stars & delicate 4-point cross glints (obscured naturally by rain clouds)
+    if (starVis > 0.02) {
+      for (let i = 0; i < _twinkleStars.length; i++) {
+        const st = _twinkleStars[i];
+        const tw = 0.42 + 0.58 * (0.5 + 0.5 * Math.sin(t * st.freq + st.phase));
+        const a = Math.min(0.96, st.baseA * (0.65 + 0.75 * tw)) * starVis;
+        if (a < 0.03) continue;
+        ctx.fillStyle = `rgba(${st.rgb},${a.toFixed(3)})`;
+        ctx.beginPath(); ctx.arc(st.x, st.y, st.r * (0.85 + 0.25 * tw), 0, Math.PI * 2); ctx.fill();
+        if (st.hero && tw > 0.52) {
+          const arm = st.r * (2.6 + 3.4 * tw);
+          ctx.strokeStyle = `rgba(${st.rgb},${(a * 0.52).toFixed(3)})`;
+          ctx.lineWidth = 0.85;
+          ctx.beginPath();
+          ctx.moveTo(st.x - arm, st.y); ctx.lineTo(st.x + arm, st.y);
+          ctx.moveTo(st.x, st.y - arm); ctx.lineTo(st.x, st.y + arm);
+          ctx.stroke();
+        }
       }
-    }
 
-    // 3) Rare delicate Makoto Shinkai shooting star (every 11.5s, 0.72s graceful glide)
-    const cycle = t % 11.5;
-    if (cycle > 1.2 && cycle < 1.92) {
-      const u = (cycle - 1.2) / 0.72;
-      const seedIdx = Math.floor(t / 11.5);
-      const sx0 = (0.18 + ((seedIdx * 37) % 62) * 0.01) * w;
-      const sy0 = (0.08 + ((seedIdx * 19) % 24) * 0.01) * h;
-      const dx = 0.16 * w, dy = 0.095 * h;
-      const hx = sx0 + dx * u, hy = sy0 + dy * u;
-      const tailLen = 0.34 * (1.0 - Math.abs(u - 0.5) * 1.4);
-      const tx = hx - dx * Math.max(0.05, tailLen), ty = hy - dy * Math.max(0.05, tailLen);
-      const env = Math.sin(u * Math.PI);
-      const lg = ctx.createLinearGradient(hx, hy, tx, ty);
-      lg.addColorStop(0.0, `rgba(255,250,235,${(0.90 * env).toFixed(3)})`);
-      lg.addColorStop(0.35, `rgba(175,222,255,${(0.42 * env).toFixed(3)})`);
-      lg.addColorStop(1.0, 'rgba(130,180,245,0)');
-      ctx.strokeStyle = lg;
-      ctx.lineWidth = 1.6;
-      ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(tx, ty); ctx.stroke();
+      // 3) Rare delicate Makoto Shinkai shooting star (clear nights only, every 11.5s)
+      const cycle = t % 11.5;
+      if (cycle > 1.2 && cycle < 1.92) {
+        const u = (cycle - 1.2) / 0.72;
+        const seedIdx = Math.floor(t / 11.5);
+        const sx0 = (0.18 + ((seedIdx * 37) % 62) * 0.01) * w;
+        const sy0 = (0.08 + ((seedIdx * 19) % 24) * 0.01) * h;
+        const dx = 0.16 * w, dy = 0.095 * h;
+        const hx = sx0 + dx * u, hy = sy0 + dy * u;
+        const tailLen = 0.34 * (1.0 - Math.abs(u - 0.5) * 1.4);
+        const tx = hx - dx * Math.max(0.05, tailLen), ty = hy - dy * Math.max(0.05, tailLen);
+        const env = Math.sin(u * Math.PI) * starVis;
+        const lg = ctx.createLinearGradient(hx, hy, tx, ty);
+        lg.addColorStop(0.0, `rgba(255,250,235,${(0.90 * env).toFixed(3)})`);
+        lg.addColorStop(0.35, `rgba(175,222,255,${(0.42 * env).toFixed(3)})`);
+        lg.addColorStop(1.0, 'rgba(130,180,245,0)');
+        ctx.strokeStyle = lg;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(tx, ty); ctx.stroke();
+      }
     }
   }
 

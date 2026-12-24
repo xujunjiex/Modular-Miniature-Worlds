@@ -138,6 +138,14 @@ const globalNightK  = { value: 0.0 };
 const globalSunsetK = { value: 0.0 };
 // v3.0 公共资产库统一天气/风场/积雪桥接（与独立资产工坊 100% 同源）
 const globalSnowUniform = snowCoverUniform;
+const _defaultShelterTex = (() => {
+  const tex = new T.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, T.RGBAFormat, T.UnsignedByteType);
+  tex.minFilter = T.LinearFilter;
+  tex.magFilter = T.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+})();
 const globalWeatherUniforms = {
   uWindTime:     clockUniform,
   uWindStrength: { value: 0.15 },
@@ -153,6 +161,10 @@ const globalWeatherUniforms = {
   uRimColor:     { value: new T.Color(0xfff4dc) },
   uRimStrength:  { value: 0.06 },
   uSunsetK:      globalSunsetK,
+  // [Phase 4] 全世界 256x256 屋檐/棚顶/树冠遮蔽高度图（HKShelterMap.bake 烘焙注入）
+  uShelterMap:    { value: _defaultShelterTex },
+  uShelterBounds: { value: new T.Vector4(-20, -20, 0.025, 0.025) },
+  uHasShelterMap: { value: 0.0 },
 };
 window.HKWeatherUniforms = globalWeatherUniforms;
 const HK_SNOW_SOLID_PARAMS   = { value: new T.Vector3(0.24, 0.96, 0.20) };
@@ -308,9 +320,53 @@ float hkPaintNoise(vec3 p) {
   }
   return paintNoise(p);
 }
+// [Phase 4] 全世界屋檐/建筑/桥梁遮蔽采样: x = openToSky (0=室内/屋檐下, 1=露天), y = canopyCover (0..1)
+vec2 hkSampleShelter(vec3 pos) {
+  if (uHasShelterMap > 0.5) {
+    vec2 sUv = (pos.xz - uShelterBounds.xy) * uShelterBounds.zw;
+    if (sUv.x >= 0.0 && sUv.x <= 1.0 && sUv.y >= 0.0 && sUv.y <= 1.0) {
+      vec4 sh = texture2D(uShelterMap, sUv);
+      float roofY = mix(-2.0, 18.0, sh.r);
+      float underRoof = (sh.r > 0.008) ? (1.0 - smoothstep(roofY - 0.42, roofY - 0.14, pos.y)) : 0.0;
+      float underCanopy = sh.g * (1.0 - smoothstep(4.2, 6.2, pos.y));
+      return vec2(1.0 - underRoof, underCanopy);
+    }
+  }
+  return vec2(1.0, 0.0);
+}
+// [Phase 4] 轻量程序化雨滴路面涟漪（2x2 稀疏间歇胞元，返回 xy=法线扰动，z=水环微高光，杜绝密集泡泡格）
+vec3 hkRoadRainRipple(vec2 xz, float t) {
+  vec2 p = xz * 2.45;
+  vec2 cell = floor(p);
+  vec2 f = fract(p);
+  vec2 grad = vec2(0.0);
+  float ringSum = 0.0;
+  for (int dy = 0; dy <= 1; dy++) {
+    for (int dx = 0; dx <= 1; dx++) {
+      vec2 nb = vec2(float(dx), float(dy));
+      vec2 cid = cell + nb - 0.5;
+      float h1 = fract(sin(dot(cid, vec2(127.1, 311.7))) * 43758.5453);
+      float h2 = fract(sin(dot(cid, vec2(269.5, 183.3))) * 43758.5453);
+      float h3 = fract(sin(dot(cid, vec2(419.2, 371.9))) * 43758.5453);
+      // 30% duty cycle: each puddle cell ripples briefly then stays calm, eliminating bubble-wrap grids
+      float cyc = fract(t * (0.42 + 0.28 * h3) + h1 * 3.17);
+      if (cyc < 0.30) {
+        float life = cyc / 0.30;
+        vec2 center = nb - 0.5 + vec2(0.16 + 0.68 * h1, 0.16 + 0.68 * h2);
+        vec2 diff = f - center;
+        float d = length(diff);
+        float rad = life * 0.29;
+        float band = exp(-pow((d - rad) * 30.0, 2.0)) * (1.0 - life) * smoothstep(0.0, 0.10, life);
+        ringSum += band;
+        grad += (diff / (d + 0.015)) * sin((d - rad) * 44.0) * band;
+      }
+    }
+  }
+  return vec3(grad, clamp(ringSum, 0.0, 1.0));
+}
 `;
 
-// 方向光保留 32 纹素平滑肩部 toonRamp 三渲二色阶；局部 PointLight/SpotLight 使用平滑漫反射 + [Phase 2] 真实湿润路面高光反射（硬件深度与几何边界严格裁剪，0 悬空 0 穿模）
+// 方向光保留 32 纹素平滑肩部 toonRamp 三渲二色阶；局部 PointLight/SpotLight 使用平滑漫反射 + [Phase 2/4] 真实湿润路面高光与雨滴涟漪扰动（硬件深度与遮蔽图严格裁剪）
 const _RE_DIRECT_LOCAL_SMOOTH_PARS = `#include <lights_toon_pars_fragment>
 void RE_Direct_LocalSmooth( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in ToonMaterial material, inout ReflectedLight reflectedLight ) {
   float dotNL = dot( geometryNormal, directLight.direction );
@@ -318,17 +374,23 @@ void RE_Direct_LocalSmooth( const in IncidentLight directLight, const in vec3 ge
   vec3 irradiance = vec3( softWrap * 0.90 ) * directLight.color;
   reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );
   if ( vWorldN.y > 0.60 && uPaintMode > 0.5 && uPaintMode < 3.5 && uSnowCover < 0.35 ) {
+    float openSky = hkSampleShelter( vSite ).x;
     float frontLit = smoothstep( 0.0, 0.22, dotNL );
     float roadBias = ( uPaintMode > 2.5 ) ? 1.0 : 0.68;
-    float dewWet = uNightMix * 0.38 * roadBias;
-    float puddle = ( uWetness > 0.02 )
-      ? smoothstep( 0.30, 0.72, hkPaintNoise( vSite * vec3( 0.45, 0.08, 0.45 ) + 1.9 ) )
+    float dewWet = uNightMix * 0.36 * roadBias * ( 0.22 + 0.78 * openSky );
+    float puddle = ( uWetness > 0.02 && openSky > 0.05 )
+      ? smoothstep( 0.30, 0.72, hkPaintNoise( vSite * vec3( 0.45, 0.08, 0.45 ) + 1.9 ) ) * openSky
       : 0.0;
-    float wetK = max( uWetness * ( 0.46 + 0.54 * puddle ) * roadBias, dewWet );
+    float wetK = max( uWetness * openSky * ( 0.46 + 0.54 * puddle ) * roadBias, dewWet );
     if ( wetK > 0.01 && frontLit > 0.001 ) {
+      vec3 specN = geometryNormal;
+      if ( uLowQuality < 0.5 && uRainLevel > 0.03 && puddle > 0.12 ) {
+        vec3 rip = hkRoadRainRipple( vSite.xz, uTime );
+        specN = normalize( geometryNormal + vec3( rip.x, 0.0, rip.y ) * ( 0.13 * puddle * uRainLevel ) );
+      }
       vec3 halfVec = normalize( directLight.direction + geometryViewDir );
-      float NdotH = max( dot( geometryNormal, halfVec ), 0.0 );
-      float NdotV = max( dot( geometryNormal, geometryViewDir ), 0.0 );
+      float NdotH = max( dot( specN, halfVec ), 0.0 );
+      float NdotV = max( dot( specN, geometryViewDir ), 0.0 );
       float fresnel = 0.22 + 0.78 * pow( 1.0 - NdotV, 3.0 );
       float broadSpec = pow( NdotH, mix( 12.0, 24.0, wetK ) ) * 0.38;
       float sharpSpec = pow( NdotH, mix( 44.0, 128.0, clamp( uWetness * puddle, 0.0, 1.0 ) ) ) * ( 0.22 + 0.95 * uWetness * puddle );
@@ -391,6 +453,9 @@ function toon(color, options = {}) {
     program.uniforms.uRimColor = globalWeatherUniforms.uRimColor;
     program.uniforms.uRimStrength = globalWeatherUniforms.uRimStrength;
     program.uniforms.uSunsetK = globalWeatherUniforms.uSunsetK;
+    program.uniforms.uShelterMap = globalWeatherUniforms.uShelterMap;
+    program.uniforms.uShelterBounds = globalWeatherUniforms.uShelterBounds;
+    program.uniforms.uHasShelterMap = globalWeatherUniforms.uHasShelterMap;
     program.vertexShader = program.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vSite;\nvarying vec3 vWorldN;\nuniform float uTime;\nuniform float uWindAmp;\nuniform vec2 uWindDir;\nuniform float uWindStrength;')
       .replace('#include <begin_vertex>', `
@@ -449,27 +514,34 @@ function toon(color, options = {}) {
                           * smoothstep(12.0, 12.6, vSite.z) * (1.0 - smoothstep(18.0, 18.6, vSite.z))
                           * smoothstep(-3.45, -2.80, vSite.y);
         float sAbove = clamp(smoothstep(-0.22, -0.02, vSite.y) + inZ05Crater, 0.0, 1.0);
-        float inOrigRoof = uUseWorldShelters * smoothstep(-5.75, -5.25, vSite.x) * (1.0 - smoothstep(0.95, 1.45, vSite.x))
-                         * smoothstep(-5.85, -5.35, vSite.z) * (1.0 - smoothstep(0.55, 1.05, vSite.z))
-                         * (1.0 - smoothstep(5.55, 6.05, vSite.y));
-        float inEastRoof = uUseWorldShelters * smoothstep(7.85, 8.35, vSite.x) * (1.0 - smoothstep(13.25, 13.75, vSite.x))
-                         * smoothstep(-6.05, -5.55, vSite.z) * (1.0 - smoothstep(0.65, 1.15, vSite.z))
-                         * (1.0 - smoothstep(6.25, 6.75, vSite.y));
-        // 地铁南口玻璃雨棚精确遮雪区（x: 4.30..9.05, z: 8.45..11.40, y < 2.20），修复旧版偏西 2.65m 导致公园草坪缺雪空洞
-        float inSubCan   = uUseWorldShelters * smoothstep(4.30, 4.60, vSite.x) * (1.0 - smoothstep(8.75, 9.05, vSite.x))
-                         * smoothstep(8.45, 8.70, vSite.z) * (1.0 - smoothstep(11.15, 11.40, vSite.z))
-                         * (1.0 - smoothstep(1.85, 2.20, vSite.y));
-        float sShelter   = 1.0 - clamp(inOrigRoof + inEastRoof + inSubCan, 0.0, 1.0);
-        float sUnderTree = (1.0 - smoothstep(3.2, 6.8, length((vSite.xz - vec2(-1.45, -0.40)) * vec2(1.0, 0.78))))
-                         * (1.0 - smoothstep(4.6, 5.5, vSite.y));
-        float sCanopyMul = mix(1.0, 0.36, sUnderTree);
+        float sShelter = 1.0;
+        float sCanopyMul = 1.0;
+        if (uHasShelterMap > 0.5) {
+          vec2 shInfo = hkSampleShelter(vSite);
+          sShelter = shInfo.x;
+          sCanopyMul = mix(1.0, 0.42, shInfo.y);
+        } else {
+          float inOrigRoof = uUseWorldShelters * smoothstep(-5.75, -5.25, vSite.x) * (1.0 - smoothstep(0.95, 1.45, vSite.x))
+                           * smoothstep(-5.85, -5.35, vSite.z) * (1.0 - smoothstep(0.55, 1.05, vSite.z))
+                           * (1.0 - smoothstep(5.55, 6.05, vSite.y));
+          float inEastRoof = uUseWorldShelters * smoothstep(7.85, 8.35, vSite.x) * (1.0 - smoothstep(13.25, 13.75, vSite.x))
+                           * smoothstep(-6.05, -5.55, vSite.z) * (1.0 - smoothstep(0.65, 1.15, vSite.z))
+                           * (1.0 - smoothstep(6.25, 6.75, vSite.y));
+          float inSubCan   = uUseWorldShelters * smoothstep(4.30, 4.60, vSite.x) * (1.0 - smoothstep(8.75, 9.05, vSite.x))
+                           * smoothstep(8.45, 8.70, vSite.z) * (1.0 - smoothstep(11.15, 11.40, vSite.z))
+                           * (1.0 - smoothstep(1.85, 2.20, vSite.y));
+          sShelter = 1.0 - clamp(inOrigRoof + inEastRoof + inSubCan, 0.0, 1.0);
+          float sUnderTree = (1.0 - smoothstep(3.2, 6.8, length((vSite.xz - vec2(-1.45, -0.40)) * vec2(1.0, 0.78))))
+                           * (1.0 - smoothstep(4.6, 5.5, vSite.y));
+          sCanopyMul = mix(1.0, 0.36, sUnderTree);
+        }
         float sNoise     = hkPaintNoise(vSite * 1.18);
         // 放宽山坡/陡坡草皮与塌方泥坡的法线积雪阈值（0.18..0.50），立面直墙(n.y≈0)仍严格无雪，消除陡坡绿/棕缺雪空洞
         float sUp        = uPaintMode > 6.5
           ? smoothstep(0.08, 0.65, vWorldN.y + 0.34 + (sNoise - 0.5) * 0.25) * 0.76
           : smoothstep(0.18, 0.50, vWorldN.y + (sNoise - 0.5) * 0.16);
         float snowAmt    = clamp(uSnowCover * 1.18 * sUp * sAbove * sShelter * sCanopyMul, 0.0, 1.0);
-        diffuseColor.rgb *= mix(1.0, 0.78, uWetness * sAbove * sShelter * (1.0 - snowAmt));
+        diffuseColor.rgb *= mix(1.0, 0.76, uWetness * sAbove * sShelter * (1.0 - snowAmt));
         diffuseColor.rgb  = mix(diffuseColor.rgb, vec3(0.95, 0.97, 1.00), snowAmt);
       }
     `;
@@ -491,13 +563,22 @@ function toon(color, options = {}) {
         vec3 nightLeafRim = (diffuseColor.rgb * 0.68 + vec3(.04,.13,.20)) * (0.035 + rim * 0.22) * translucent;
         outgoingLight += mix(dayLeafRim, nightLeafTop * 0.44 + nightLeafRim, uNightMix);
       }
-      // 干净克制湿滑雨夜 & 晴夜夜露路面/地砖微反光（纯低频非周期积水掩膜 + 菲涅尔天光漫反射，绝不使用 sin*cos 棋盘格！）
+      // 干净克制湿滑雨夜 & 晴夜夜露路面/地砖微反光 + [Phase 4] 屋檐遮蔽裁剪与露天积水雨滴同心涟漪
       float hkDewK = max(uWetness, uNightMix * 0.46);
       if (hkDewK > 0.02 && uSnowCover < 0.35 && vWorldN.y > 0.65 && (uPaintMode > 1.5 && uPaintMode < 3.5)) {
-        float wetF = pow(1.0 - clamp(abs(dot(normalize(vViewPosition), normalize(normal))), 0.0, 1.0), 2.6);
-        float puddleMask = smoothstep(0.34, 0.74, hkPaintNoise(vSite * vec3(0.42, 0.08, 0.42) + 1.9));
-        vec3 skySheen = mix(vec3(0.28, 0.38, 0.48), vec3(0.16, 0.32, 0.54), uNightMix);
-        outgoingLight += skySheen * hkDewK * (0.028 + wetF * (0.19 + 0.24 * uNightMix) * (0.38 + 0.62 * puddleMask));
+        float openSky = hkSampleShelter(vSite).x;
+        float wetMask = max(uWetness * openSky, uNightMix * 0.42 * (0.20 + 0.80 * openSky));
+        if (wetMask > 0.015) {
+          float wetF = pow(1.0 - clamp(abs(dot(normalize(vViewPosition), normalize(normal))), 0.0, 1.0), 2.6);
+          float puddleMask = smoothstep(0.32, 0.72, hkPaintNoise(vSite * vec3(0.42, 0.08, 0.42) + 1.9)) * openSky;
+          vec3 skySheen = mix(vec3(0.28, 0.38, 0.48), vec3(0.16, 0.32, 0.54), uNightMix);
+          outgoingLight += skySheen * wetMask * (0.028 + wetF * (0.19 + 0.24 * uNightMix) * (0.38 + 0.62 * puddleMask));
+          if (uLowQuality < 0.5 && uRainLevel > 0.03 && puddleMask > 0.24) {
+            vec3 roadRip = hkRoadRainRipple(vSite.xz, uTime);
+            vec3 ripTint = mix(vec3(0.55, 0.68, 0.82), vec3(0.32, 0.52, 0.80), uNightMix);
+            outgoingLight += ripTint * roadRip.z * puddleMask * uRainLevel * (0.032 + 0.068 * wetF);
+          }
+        }
       }
       // [Batch 4] 全局通透冷调阴影着色：保留材质本色饱和度，向 24h 环境色（uShadowTint）做乘性冷/紫调偏移，杜绝灰白发粉
       float hkLum = dot(outgoingLight, vec3(0.299, 0.587, 0.114));
@@ -522,7 +603,7 @@ function toon(color, options = {}) {
       outgoingLight += hkRimCol * hkRimK;
     `;
     program.fragmentShader = program.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldN;\nuniform float uSnowCover;\nuniform float uWetness;\nuniform float uNightMix;\nuniform float uLowQuality;\nuniform float uRainLevel;\nuniform float uPaintMode;\nuniform float uNoSnow;\nuniform float uUseWorldShelters;\nuniform vec3 uShadowTint;\nuniform vec3 uRimColor;\nuniform float uRimStrength;\nuniform float uSunsetK;\n' + paintFunctions)
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldN;\nuniform float uSnowCover;\nuniform float uWetness;\nuniform float uNightMix;\nuniform float uLowQuality;\nuniform float uRainLevel;\nuniform float uPaintMode;\nuniform float uNoSnow;\nuniform float uUseWorldShelters;\nuniform vec3 uShadowTint;\nuniform vec3 uRimColor;\nuniform float uRimStrength;\nuniform float uSunsetK;\nuniform sampler2D uShelterMap;\nuniform vec4 uShelterBounds;\nuniform float uHasShelterMap;\n' + paintFunctions)
       .replace('#include <lights_toon_pars_fragment>', _RE_DIRECT_LOCAL_SMOOTH_PARS)
       .replace('#include <lights_fragment_begin>', _SMOOTH_LOCAL_LIGHTS_BEGIN)
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + unifiedTreatment + unifiedSnow)

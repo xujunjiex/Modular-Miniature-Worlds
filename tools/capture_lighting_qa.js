@@ -50,17 +50,25 @@ const ALL_SHOTS = [
   { key: 'night_med', hour: 22.0, tier: 'medium' },
   { key: 'night_high_bloom', hour: 22.0, tier: 'high', bloom: true },
 ];
+const EXTRA_SHOTS = [
+  { key: 'rain_night_med', hour: 22.0, tier: 'medium', weather: 'rain' },
+  { key: 'storm_night_med', hour: 22.0, tier: 'medium', weather: 'storm' },
+];
 const ONLY_SHOTS = (process.env.HK_QA_SHOTS || '').split(',').map((s) => s.trim()).filter(Boolean);
-const SHOTS = ALL_SHOTS.filter((s) => !ONLY_SHOTS.length || ONLY_SHOTS.includes(s.key));
+const SHOTS = ONLY_SHOTS.length
+  ? [...ALL_SHOTS, ...EXTRA_SHOTS].filter((s) => ONLY_SHOTS.includes(s.key))
+  : ALL_SHOTS;
 const WANT_CLOSEUPS = process.env.HK_QA_CLOSEUPS === '1' || process.env.HK_QA_CLOSEUPS === 'true';
 
-// Phase 0/1 Devil Close-Up camera rigs (Zone 01 exact bug-repro angles):
+// Phase 0/1/4 Devil Close-Up camera rigs (Zone 01 exact bug-repro angles):
 const DEVIL_CLOSEUPS_Z01 = [
-  { key: 'closeup_signal_night',    hour: 22.0, tier: 'medium', weather: 'clear', pos: [6.5, 6.2, 11.4],  target: [6.0, 1.35, 2.8],  zoom: 2.9 },
-  { key: 'closeup_pond_day',        hour: 13.5, tier: 'medium', weather: 'clear', pos: [2.8, 5.4, 11.8],  target: [2.8, 0.20, 4.2],  zoom: 3.3 },
-  { key: 'closeup_trunk_day',       hour: 13.5, tier: 'medium', weather: 'clear', pos: [-2.1, 5.8, 7.6],  target: [-2.4, 3.55, -1.2], zoom: 3.1 },
-  { key: 'closeup_trunk_night',     hour: 22.0, tier: 'medium', weather: 'clear', pos: [-2.1, 5.8, 7.6],  target: [-2.4, 3.55, -1.2], zoom: 3.1 },
-  { key: 'closeup_pond_rain_night', hour: 22.0, tier: 'medium', weather: 'rain',  pos: [1.8, 5.6, 12.2],  target: [1.4, 0.45, 3.8],  zoom: 2.6 },
+  { key: 'closeup_signal_night',      hour: 22.0, tier: 'medium', weather: 'clear', pos: [6.5, 6.2, 11.4],  target: [6.0, 1.35, 2.8],  zoom: 2.9 },
+  { key: 'closeup_signal_rain_night', hour: 22.0, tier: 'medium', weather: 'rain',  pos: [6.5, 6.2, 11.4],  target: [6.0, 1.35, 2.8],  zoom: 2.7 },
+  { key: 'closeup_pond_day',          hour: 13.5, tier: 'medium', weather: 'clear', pos: [2.8, 5.4, 11.8],  target: [2.8, 0.20, 4.2],  zoom: 3.3 },
+  { key: 'closeup_trunk_day',         hour: 13.5, tier: 'medium', weather: 'clear', pos: [-2.1, 5.8, 7.6],  target: [-2.4, 3.55, -1.2], zoom: 3.1 },
+  { key: 'closeup_trunk_night',       hour: 22.0, tier: 'medium', weather: 'clear', pos: [-2.1, 5.8, 7.6],  target: [-2.4, 3.55, -1.2], zoom: 3.1 },
+  { key: 'closeup_pond_rain_night',   hour: 22.0, tier: 'medium', weather: 'rain',  pos: [1.8, 5.6, 12.2],  target: [1.4, 0.45, 3.8],  zoom: 2.6 },
+  { key: 'closeup_shop_rain_night',   hour: 22.0, tier: 'medium', weather: 'rain',  pos: [-1.8, 5.2, 11.5], target: [-2.2, 1.65, 1.2], zoom: 2.3 },
 ];
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -516,6 +524,8 @@ function collectWindowErrors(cdp) {
     loop: Array.isArray(window.__HK_LOOP_ERRORS) ? window.__HK_LOOP_ERRORS.slice(0, 20) : [],
     bloom: window.HKPostBloom ? window.HKPostBloom.getConfig() : null,
     ibl: window.HKSkyIBL && typeof window.HKSkyIBL.getState === 'function' ? window.HKSkyIBL.getState() : null,
+    shelter: window.HKShelterMap && typeof window.HKShelterMap.getStats === 'function' ? window.HKShelterMap.getStats() : null,
+    weatherFx: window.HKWeatherFX && typeof window.HKWeatherFX.getStats === 'function' ? window.HKWeatherFX.getStats() : null,
     zone: window.__HIKARI_SPLIT_TARGET_ZONE || null,
     frames: window.__HIKARI_FRAME_ID || 0,
   }))()`);
@@ -598,18 +608,21 @@ async function main() {
       for (const shot of SHOTS) {
         const fileName = `${zone.prefix}_${shot.key}.png`;
         const outPath = path.join(OUT_DIR, fileName);
-        await forceClearWeather(cdp);
+        const wMode = shot.weather || 'clear';
+        await forceWeatherMode(cdp, wMode);
         // Drive the clock BEFORE switching tiers: the synchronous TimeSystem.tick loop stays
         // responsive while the previous (medium) tier is active, then the tier switch's costly
         // first-frame shader compile is absorbed by the long-timeout frame wait below.
-        log(`  shot ${shot.key}: driving clock -> ${shot.hour}`);
+        log(`  shot ${shot.key}: driving clock -> ${shot.hour} weather=${wMode}`);
         const clock = await setExactHour(cdp, shot.hour);
         log(`  shot ${shot.key}: setting tier=${shot.tier} bloom=${!!shot.bloom}`);
         await setTierMode(cdp, shot.tier, !!shot.bloom);
+        await forceWeatherMode(cdp, wMode);
         await waitFrames(cdp, shot.key);
         await hideChromeUi(cdp);
-        // Re-assert lighting after the settle frames (weather tick may nudge wetness to 0).
-        await forceClearWeather(cdp);
+        // Re-assert weather after settle frames so wetness/rainLevel match target mode cleanly.
+        await forceWeatherMode(cdp, wMode);
+        await waitFrames(cdp, shot.key + '_wx');
         const bytes = await captureScreenshot(cdp, outPath);
         const wErr = await collectWindowErrors(cdp);
         const rec = {
@@ -617,9 +630,12 @@ async function main() {
           shot: shot.key,
           file: path.relative(ROOT, outPath).replace(/\\/g, '/'),
           hour: clock.hour,
+          weather: wMode,
           tier: wErr.bloom ? wErr.bloom.tier : shot.tier,
           bloom: wErr.bloom ? wErr.bloom.enabled : null,
           ibl: wErr.ibl ? wErr.ibl.active : null,
+          shelter: wErr.shelter || null,
+          weatherFx: wErr.weatherFx || null,
           bytes,
           frames: wErr.frames,
         };
@@ -627,7 +643,7 @@ async function main() {
         if (wErr.shader.length || wErr.loop.length) {
           windowErrorsAll.push({ zone: zone.id, shot: shot.key, shader: wErr.shader, loop: wErr.loop });
         }
-        log(`  [SHOT] ${rec.file} hour=${rec.hour} tier=${rec.tier} bloom=${rec.bloom} ibl=${rec.ibl} ${bytes}B`);
+        log(`  [SHOT] ${rec.file} hour=${rec.hour} weather=${wMode} tier=${rec.tier} shelter=${JSON.stringify(rec.shelter)} wxFx=${JSON.stringify(rec.weatherFx)} ${bytes}B`);
       }
       if (WANT_CLOSEUPS && zone.id === '01_core_street') {
         for (const cu of DEVIL_CLOSEUPS_Z01) {

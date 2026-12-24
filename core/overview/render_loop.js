@@ -80,6 +80,10 @@ if (!_isStudioBoot && window.HIKARI_LOCAL_DEV && typeof world !== 'undefined' &&
     console.warn('[HKRenderLoop] prop instance snapshot warning:', err);
   }
 }
+// [Phase 4] Bake 256x256 world roof/eave/canopy shelter heightmap BEFORE batchStatic merges meshes away.
+if (!_isStudioBoot && window.HKShelterMap && typeof window.HKShelterMap.bake === 'function' && typeof world !== 'undefined' && world) {
+  try { window.HKShelterMap.bake(world); } catch (err) { console.error('[HKRenderLoop] shelter map bake error:', err); }
+}
 if (typeof batchStatic === 'function') {
   if (!_isStudioBoot && typeof world !== 'undefined' && world && world.children && world.children.length > 0) {
     batchStatic([world]);
@@ -95,6 +99,10 @@ if (!_isStudioBoot && window.HKLightBudgetGovernor && typeof window.HKLightBudge
 // [Batch 4] Pre-bake day/dusk/night PMREM sky IBL once BEFORE the very first render.
 if (window.HKSkyIBL && typeof window.HKSkyIBL.init === 'function' && typeof renderer !== 'undefined' && typeof scene !== 'undefined') {
   try { window.HKSkyIBL.init(renderer, scene); } catch (err) { console.error('[HKRenderLoop] sky IBL init error:', err); }
+}
+// [Phase 4] Initialize multi-layer lit slanted rain curtain & ground/roof splash rings.
+if (!_isStudioBoot && window.HKWeatherFX && typeof window.HKWeatherFX.init === 'function') {
+  try { window.HKWeatherFX.init((typeof effects !== 'undefined' && effects) ? effects : scene); } catch (err) { console.error('[HKRenderLoop] HKWeatherFX init error:', err); }
 }
 
 let dirty = true;

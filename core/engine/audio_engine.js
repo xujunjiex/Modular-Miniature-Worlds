@@ -678,32 +678,45 @@
         const wind = WorldState.windStrength;
         const rl = WorldState.rainLevel;
         const isStorm = mode === 'storm';
-        rainMat.color.setHex(isStorm ? 0xc2daf0 : 0xd8eefc);
-        rainMat.opacity = isStorm ? Math.min(0.50, rl * 0.34) : Math.min(0.38, rl * 0.38);
-        rainLines.visible = rl > 0.02;
-        if (rainLines.visible) {
-          const activeRain = Math.max(36, Math.min(rainCnt, Math.round(rainCnt * Math.min(1, rl / 1.45))));
-          rainLines.geometry.setDrawRange(0, activeRain * 2);
-          const slantMag = 0.60 + wind * (isStorm ? 3.2 : 1.8);
-          const slantX = wxDirX * slantMag;
-          const slantZ = wxDirZ * slantMag;
-          const lenScale = isStorm ? 1.32 : 1.0;
-          for (let i = 0; i < activeRain; i++) {
-            const s = rainSeeds[i];
-            s.y -= s.spd * cdt * (0.76 + rl * 0.34);
-            s.x += slantX * cdt;
-            s.z += slantZ * cdt;
-            if (s.y < 0.05 || s.x > b.maxX || s.x < b.minX || s.z < b.minZ || s.z > b.maxZ) {
-              s.y = b.maxY - Math.random() * 2.5;
-              s.x = b.minX + Math.random() * b.spanX;
-              s.z = b.minZ + Math.random() * b.spanZ;
+        const _useModernRain = !!(window.HKWeatherFX && typeof window.HKWeatherFX.isActive === 'function' && window.HKWeatherFX.isActive());
+        if (_useModernRain) {
+          rainLines.visible = false;
+          window.HKWeatherFX.tick(cdt, time, {
+            rainLevel: rl,
+            windStrength: wind,
+            windDirX: wxDirX,
+            windDirZ: wxDirZ,
+            mode,
+            stormFlash: WorldState.stormFlash || 0,
+          });
+        } else {
+          rainMat.color.setHex(isStorm ? 0xc2daf0 : 0xd8eefc);
+          rainMat.opacity = isStorm ? Math.min(0.50, rl * 0.34) : Math.min(0.38, rl * 0.38);
+          rainLines.visible = rl > 0.02;
+          if (rainLines.visible) {
+            const activeRain = Math.max(36, Math.min(rainCnt, Math.round(rainCnt * Math.min(1, rl / 1.45))));
+            rainLines.geometry.setDrawRange(0, activeRain * 2);
+            const slantMag = 0.60 + wind * (isStorm ? 3.2 : 1.8);
+            const slantX = wxDirX * slantMag;
+            const slantZ = wxDirZ * slantMag;
+            const lenScale = isStorm ? 1.32 : 1.0;
+            for (let i = 0; i < activeRain; i++) {
+              const s = rainSeeds[i];
+              s.y -= s.spd * cdt * (0.76 + rl * 0.34);
+              s.x += slantX * cdt;
+              s.z += slantZ * cdt;
+              if (s.y < 0.05 || s.x > b.maxX || s.x < b.minX || s.z < b.minZ || s.z > b.maxZ) {
+                s.y = b.maxY - Math.random() * 2.5;
+                s.x = b.minX + Math.random() * b.spanX;
+                s.z = b.minZ + Math.random() * b.spanZ;
+              }
+              const idx = i * 6;
+              const l = s.len * lenScale;
+              rainArr[idx] = s.x; rainArr[idx + 1] = s.y; rainArr[idx + 2] = s.z;
+              rainArr[idx + 3] = s.x - slantX * 0.034 * lenScale; rainArr[idx + 4] = s.y + l; rainArr[idx + 5] = s.z - slantZ * 0.034 * lenScale;
             }
-            const idx = i * 6;
-            const l = s.len * lenScale;
-            rainArr[idx] = s.x; rainArr[idx + 1] = s.y; rainArr[idx + 2] = s.z;
-            rainArr[idx + 3] = s.x - slantX * 0.034 * lenScale; rainArr[idx + 4] = s.y + l; rainArr[idx + 5] = s.z - slantZ * 0.034 * lenScale;
+            rainLines.geometry.attributes.position.needsUpdate = true;
           }
-          rainLines.geometry.attributes.position.needsUpdate = true;
         }
         if (snowPoints && snowMat) {
           const nMixSnow = (window.HKWeatherUniforms && window.HKWeatherUniforms.uNightMix) ? (window.HKWeatherUniforms.uNightMix.value || 0) : 0;
