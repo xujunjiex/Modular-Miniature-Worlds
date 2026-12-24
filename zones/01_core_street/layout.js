@@ -116,7 +116,7 @@ const edge = 7.25;
 const footprint = [[-edge,-edge],[edge,-edge],[edge,edge],[-edge,edge]];
 const street = [[-edge,3.16],[3.17,3.16],[3.17,-edge],[edge,-edge],[edge,edge],[-edge,edge]];
 const shopFootprint = [[-6.17,-6.25],[1.56,-6.25],[1.56,1.28],[-6.17,1.28]];
-// [1区全量还原] 恢复东南主路下陷水坑（pondOutline）与连接室内积水的裂隙水沟（streamPath）
+// 东南主路下陷水坑（pondOutline）；已按验收意见移除贩卖机旁延伸裂隙水流（streamPath）
 const pondOutline = [
   [3.33,2.71],[3.63,2.98],[3.76,3.28],[4.19,3.38],[4.69,3.58],[4.86,3.89],
   [5.29,4.14],[5.46,4.61],[5.37,4.99],[5.12,5.32],[5.33,5.78],[5.08,6.23],
@@ -125,13 +125,8 @@ const pondOutline = [
   [1.04,4.71],[1.31,4.46],[1.51,4.25],[1.58,3.88],[1.95,3.66],[2.35,3.57],
   [2.76,3.38],[3.26,3.32],[3.30,2.99],
 ];
-const streamPath = [
-  [1.47,1.04],[1.85,1.44],[2.22,1.56],[2.29,1.94],[2.75,1.92],[3.04,2.17],
-  [3.06,2.44],[3.32,2.71],[3.69,2.91],[3.60,3.21],[3.32,3.34],[3.21,2.98],
-  [2.94,2.80],[2.82,2.51],[2.62,2.36],[2.24,2.38],[2.02,1.98],[1.92,1.75],[1.63,1.63],[1.38,1.28],
-];
-const erodedTerrain = [...streamPath.slice(0, 9), ...pondOutline.slice(2, 32), ...streamPath.slice(11)];
-const erodedRoad = [[3.19, 2.57], [3.33, 2.71], ...pondOutline.slice(1, 32), [3.19, 3.09]];
+const erodedTerrain = [...pondOutline];
+const erodedRoad = [...pondOutline];
 
 const contour = [];
 for (let side=0; side<4; side++) {
@@ -171,9 +166,6 @@ surface(ground,M.earth,footprint,.020,[erodedTerrain, manholeHole]);
 surface(ground,M.asphalt,street,.055,[erodedRoad, manholeHole]);
 edgeWalls(ground,M.riverbed,pondOutline,pondOutline,.047,-.43,signedArea(pondOutline)>0);
 surface(ground,M.riverbed,pondOutline,-.43);
-const littleChannel=[...streamPath.slice(0,9),...streamPath.slice(11)];
-edgeWalls(ground,M.broken,littleChannel,littleChannel,.11,-.25,signedArea(littleChannel)>0);
-surface(ground,M.riverbed,littleChannel,-.25);
 for (let i=0; i<440; i++) {
   const side = i%4, a=footprint[side], b=footprint[(side+1)%4];
   const f=range(.012,.988);
@@ -267,19 +259,19 @@ for (let i=0;i<19;i++) {
 }
 for (let i=0;i<18;i++) {
   const z=-6.98+i*.562;
-  if (z<1.55) curb(3.125,z,.26,.536);
+  if (z<2.65) curb(3.125,z,.26,.536);
 }
 for (let ix=0;ix<19;ix++) {
   for (let iz=0;iz<4;iz++) {
     const x=-7.006+ix*.515, z=1.40+iz*.454;
-    if ((x>1.3 && z<1.9) || inPolygon(x,z,streamPath) || random()<.075) continue;
+    if (random()<.075) continue;
     box(frontPavers,pick(tileColors),x,.095,z,.495,range(.095,.148),.429);
   }
 }
 for (let ix=0;ix<3;ix++) {
   for (let iz=0;iz<16;iz++) {
     const x=1.77+ix*.47, z=-6.95+iz*.488;
-    if (!inPolygon(x,z,streamPath) && random()>.10) box(frontPavers,pick(tileColors),x,.104,z,.443,range(.10,.15),.456);
+    if (random()>.10) box(frontPavers,pick(tileColors),x,.104,z,.443,range(.10,.15),.456);
   }
 }
 for (let j=0;j<3;j++) {
@@ -1246,14 +1238,9 @@ for(const [x,y,z,scale] of [
 // Thin runnels and the deeper pool share painted refraction and moving caustics.
 // 共享 effects 容器与 waterSurface 着色器已抽取至 core/engine/scene_helpers.js（顶部别名复用）
 
-// [1区全量还原] 主路水坑、室内积水、裂隙水流（含 6 处阶梯跌水碎石）与 4 条巡游锦鲤
+// 主路水坑、室内树下积水与 4 条巡游锦鲤（已移除延伸裂隙水流）
 waterSurface(pondOutline, -0.106, 'pond');
 waterSurface(indoorWater, 0.371, 'interior');
-waterSurface(streamPath, 0, 'stream');
-const runoff = group(ground, 0, 0, 0, '裂隙中的水流');
-for (const [x, y, z] of [[1.58, 0.327, 1.15], [1.85, 0.198, 1.49], [2.12, 0.154, 1.81], [2.52, 0.15, 2.13], [2.85, 0.108, 2.43], [3.27, 0.063, 2.69]]) {
-  cobble(runoff, x, y - 0.06, z, range(0.08, 0.15), pick(rockColors), 0.55);
-}
 const pondFishColors = [toon(0xeeb269), toon(0xe5d7a5), toon(0xcd7857), toon(0xdedb9f)];
 function spawnPondKoi(i, cx, cz, rx, rz, pace) {
   const g = moving(effects, cx, -0.209, cz);
