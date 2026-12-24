@@ -243,7 +243,7 @@ const rt = vm.runInContext(`(function(){
     out.iblWetBoost = (wetOn > wetOff);
   }
 
-  // L4: Dual-layer emitter glow (halo sprite + grounded light-pool decal, firefly skips ground pool)
+  // L4: Phase 0 Zero-Hovering-Decal Policy (bulb-hugging air halo ONLY; zero floating groundPool planes)
   const FX = window.HKLightingFX;
   if (FX && typeof FX.registerEmitter === 'function') {
     const lampG = new THREE.Group();
@@ -253,13 +253,10 @@ const rt = vm.runInContext(`(function(){
       groundPool: true,
       groundY: 0.0,
     });
-    let lampSprites = 0, lampPools = 0, lampPoolPolyOffset = false;
+    let lampSprites = 0, lampPools = 0;
     lampG.traverse((o) => {
       if (o.userData && o.userData.__hkAirHalo) lampSprites++;
-      if (o.userData && o.userData.__hkGroundPool) {
-        lampPools++;
-        if (o.material && o.material.polygonOffset && o.material.depthWrite === false) lampPoolPolyOffset = true;
-      }
+      if (o.userData && o.userData.__hkGroundPool) lampPools++;
     });
     const ffG = new THREE.Group();
     FX.registerEmitter(ffG, 'bio_firefly', { id: '__gate_ff_glow', localPos: [0, 1.2, 0] });
@@ -267,7 +264,6 @@ const rt = vm.runInContext(`(function(){
     ffG.traverse((o) => { if (o.userData && o.userData.__hkGroundPool) ffPools++; });
     out.lampSprites = lampSprites;
     out.lampPools = lampPools;
-    out.lampPoolPolyOffset = lampPoolPolyOffset;
     out.ffPools = ffPools;
     out.pooledTexCount = window.HKResourcePool ? window.HKResourcePool.getStats().textures : 0;
   }
@@ -304,8 +300,14 @@ check(rt.twiSkyInt >= 0.78 && rt.ngtSkyInt >= 0.65 && rt.ngtSunInt <= 0.36,
 check(rt.hasIBL && rt.iblCreated && rt.iblWetBoost,
   `L2.3: HKSkyIBL pre-bakes day/night PMREM envs and boosts PBR envMapIntensity with uWetness (${JSON.stringify({ hasIBL: rt.hasIBL, iblCreated: rt.iblCreated, iblWetBoost: rt.iblWetBoost })})`);
 
-check(rt.lampSprites >= 1 && rt.lampPools >= 1 && rt.lampPoolPolyOffset && rt.ffPools === 0,
-  `L4.1: registerEmitter builds air halo + polygonOffset ground pool for grounded fixtures and skips ground pool for fireflies (${JSON.stringify({ lampSprites: rt.lampSprites, lampPools: rt.lampPools, lampPoolPolyOffset: rt.lampPoolPolyOffset, ffPools: rt.ffPools })})`);
+check(rt.lampSprites >= 1 && rt.lampPools === 0 && rt.ffPools === 0,
+  `L4.1: Phase 0 zero-hovering-decal policy (bulb air halo present, zero floating groundPool planes: ${JSON.stringify({ lampSprites: rt.lampSprites, lampPools: rt.lampPools, ffPools: rt.ffPools })})`);
+const fxSrc = fs.readFileSync(path.join(ROOT, 'core/engine/lighting_fx.js'), 'utf8');
+check(
+  /_bindDepthUniforms\(depthRT\.depthTexture,\s*fullW,\s*fullH,\s*cam\)/.test(fxSrc) &&
+  fxSrc.includes('_hideNonOpaqueForDepthPass'),
+  'L4.3: Phase 1 volumetric depth prepass binds full-res (fullW, fullH) uDepthRes and skips non-opaque meshes'
+);
 check(rt.pooledTexCount >= 1, `L4.2: halo/pool textures are pooled via HKResourcePool (textures=${rt.pooledTexCount})`);
 
 check(rt.hasPB && rt.bloomMedDefault === false && rt.bloomLowDefault === false && rt.bloomHighDefault === true && rt.bloomManualOn === true,

@@ -4904,10 +4904,9 @@
     sparkLight.target = sparkTarget;
     sparkLight.userData.lightPriority = 10;
     lampG.add(sparkLight);
-    // 湿润夜空气柔光晕贴片（严格位于遮阳罩开口前方 z=0.22，绝不穿罩）+ 地面湿润信号灯反射贴片
+    // 湿润夜空气柔光晕贴片（严格位于遮阳罩开口前方 z=0.22，绝不穿罩；零悬空地面假贴片）
     let signalHaloSprite = null;
     let pedHaloSprite = null;
-    let signalGroundPool = null;
     if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
       const hc = document.createElement('canvas'); hc.width = 64; hc.height = 64;
       const hctx = hc.getContext('2d');
@@ -4922,36 +4921,14 @@
         const hMat = new T.SpriteMaterial({ map: hTex, color: 0xffc654, transparent: true, opacity: 0, depthWrite: false, blending: T.AdditiveBlending });
         signalHaloSprite = new T.Sprite(hMat);
         signalHaloSprite.position.set(HEAD_X, HEAD_Y, 0.22);
-        signalHaloSprite.scale.set(0.62, 0.62, 1);
+        signalHaloSprite.scale.set(0.54, 0.54, 1);
         lampG.add(signalHaloSprite);
 
         const pMat = new T.SpriteMaterial({ map: hTex, color: 0xff5a36, transparent: true, opacity: 0, depthWrite: false, blending: T.AdditiveBlending });
         pedHaloSprite = new T.Sprite(pMat);
         pedHaloSprite.position.set(0, 1.88, 0.28);
-        pedHaloSprite.scale.set(0.46, 0.46, 1);
+        pedHaloSprite.scale.set(0.40, 0.40, 1);
         lampG.add(pedHaloSprite);
-
-        const gPoolMat = new T.MeshBasicMaterial({
-          map: hTex,
-          color: 0xffb242,
-          transparent: true,
-          opacity: 0,
-          depthTest: true,
-          depthWrite: false,
-          blending: T.AdditiveBlending,
-          polygonOffset: true,
-          polygonOffsetFactor: -2,
-          polygonOffsetUnits: -2,
-          side: T.DoubleSide,
-        });
-        signalGroundPool = new T.Mesh(new T.PlaneGeometry(1, 1), gPoolMat);
-        signalGroundPool.name = 'trafficSignal_groundRefl';
-        signalGroundPool.userData = { __hkGroundPool: true, ignoreForBounds: true };
-        signalGroundPool.rotation.x = -Math.PI / 2;
-        signalGroundPool.position.set(HEAD_X * 0.55, 0.020, 0.95);
-        signalGroundPool.scale.set(3.8, 3.2, 1);
-        signalGroundPool.renderOrder = 4;
-        lampG.add(signalGroundPool);
       }
     }
 
@@ -5104,7 +5081,6 @@
           ctrlLedMat.emissiveIntensity = 0.01;
           if (signalHaloSprite && signalHaloSprite.material) signalHaloSprite.material.opacity = 0;
           if (pedHaloSprite && pedHaloSprite.material) pedHaloSprite.material.opacity = 0;
-          if (signalGroundPool && signalGroundPool.material) signalGroundPool.material.opacity = 0;
           return;
         }
 
@@ -5173,15 +5149,10 @@
             pedHaloSprite.material.color.setHex(0xff5232);
             pedHaloSprite.material.opacity = (0.18 + 0.38 * uNightSig) * pedWave;
           }
-          if (signalGroundPool && signalGroundPool.material) {
-            signalGroundPool.material.color.setHex(0xffa838);
-            signalGroundPool.material.opacity = (0.06 + 0.48 * uNightSig) * pulse;
-          }
           return;
         }
         if (signalHaloSprite && signalHaloSprite.material) signalHaloSprite.material.opacity = 0;
         if (pedHaloSprite && pedHaloSprite.material) pedHaloSprite.material.opacity = 0;
-        if (signalGroundPool && signalGroundPool.material) signalGroundPool.material.opacity = 0;
 
         if (api.state === 'pedRequest') {
           pedRequestTimer -= d;
@@ -5245,10 +5216,6 @@
         if (isG || isGf) { sparkLight.color.setHex(0x3be8b0); sparkLight.intensity = gVal * (0.45 + 1.4 * uNightCyc); }
         else if (isY)    { sparkLight.color.setHex(0xffc240); sparkLight.intensity = 0.75 + 2.6 * uNightCyc; }
         else             { sparkLight.color.setHex(0xff4a3b); sparkLight.intensity = 0.75 + 2.4 * uNightCyc; }
-        if (signalGroundPool && signalGroundPool.material) {
-          signalGroundPool.material.color.copy(sparkLight.color);
-          signalGroundPool.material.opacity = (0.04 + 0.34 * uNightCyc) * flicker;
-        }
         if (signalHaloSprite && signalHaloSprite.material) {
           signalHaloSprite.material.color.copy(sparkLight.color);
           signalHaloSprite.material.opacity = (0.14 + 0.34 * uNightCyc) * flicker;

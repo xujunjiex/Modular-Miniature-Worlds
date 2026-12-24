@@ -626,15 +626,10 @@ function waterSurface(points,height,kind) {
         float nightDim = mix(1.0, 0.20, uNightK);
         vec3 nightWaterBase = mix(vec3(0.042, 0.175, 0.255), vec3(0.018, 0.098, 0.185), deep * uDeep);
         hue = mix(hue * nightDim, nightWaterBase, uNightK * 0.80);
-        // 2. 白昼/黄昏天空晚霞倒影（随 uNightK 收敛）+ 深夜清澈月光碧波倒影与街角/信号灯暖微反射
+        // 2. 白昼/黄昏天空晚霞倒影（随 uNightK 收敛）+ 深夜清澈月光碧波倒影（Phase 0: 移除 01 区硬编码假灯坐标，待 Phase 3 接入动态实光）
         hue = mix(hue, celSunRefl, outdoor * dayK * (0.20 + uSunsetK * 0.28) * sideClear * (0.5 + 0.5 * sunBand));
         vec3 moonRefl = vec3(0.095, 0.265, 0.395) * (0.45 + 0.55 * sunBand);
         hue += moonRefl * outdoor * uNightK * sideClear * 0.48;
-        float roadLampBounce = smoothstep(6.2, 0.5, length(p - vec2(4.4, 4.9))) * outdoor;
-        float vendBounce = smoothstep(3.4, 0.3, length(p - vec2(2.1, 3.7))) * outdoor;
-        float shopLampBounce = smoothstep(4.2, 0.4, length(p - vec2(-1.2, -0.8))) * uIndoor;
-        float lampWave = 0.55 + 0.45 * smoothstep(-0.3, 0.9, sin(p.x * 6.5 + w * 2.2));
-        hue += vec3(0.18, 0.105, 0.042) * (roadLampBounce * 0.62 + vendBounce * 0.38 + shopLampBounce * 0.42) * uNightK * lampWave * sideClear;
         // 3. 焦散 / 波峰高光 / 岸线 / 涟漪随 uNightK 过渡为清透月光银蓝波光
         float laceAtten = mix(1.0, 0.22, uNightK);
         float specAtten = mix(1.0, 0.40, uNightK);

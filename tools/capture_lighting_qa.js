@@ -52,6 +52,15 @@ const ALL_SHOTS = [
 ];
 const ONLY_SHOTS = (process.env.HK_QA_SHOTS || '').split(',').map((s) => s.trim()).filter(Boolean);
 const SHOTS = ALL_SHOTS.filter((s) => !ONLY_SHOTS.length || ONLY_SHOTS.includes(s.key));
+const WANT_CLOSEUPS = process.env.HK_QA_CLOSEUPS === '1' || process.env.HK_QA_CLOSEUPS === 'true';
+
+// Phase 0/1 Devil Close-Up camera rigs (Zone 01 exact bug-repro angles):
+const DEVIL_CLOSEUPS_Z01 = [
+  { key: 'closeup_signal_night',    hour: 22.0, tier: 'medium', weather: 'clear', pos: [6.5, 6.2, 11.4],  target: [6.0, 1.35, 2.8],  zoom: 2.9 },
+  { key: 'closeup_trunk_day',       hour: 13.5, tier: 'medium', weather: 'clear', pos: [-2.1, 5.8, 7.6],  target: [-2.4, 3.55, -1.2], zoom: 3.1 },
+  { key: 'closeup_trunk_night',     hour: 22.0, tier: 'medium', weather: 'clear', pos: [-2.1, 5.8, 7.6],  target: [-2.4, 3.55, -1.2], zoom: 3.1 },
+  { key: 'closeup_pond_rain_night', hour: 22.0, tier: 'medium', weather: 'rain',  pos: [1.8, 5.6, 12.2],  target: [1.4, 0.45, 3.8],  zoom: 2.6 },
+];
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const log = (...args) => console.error('[qa]', ...args);
@@ -355,17 +364,58 @@ function isSoftware(rendererStr) {
   return /swiftshader|llvmpipe|softpipe|software|basic render driver|microsoft basic/i.test(String(rendererStr || ''));
 }
 
-async function forceClearWeather(cdp) {
+async function forceWeatherMode(cdp, mode) {
+  const m = mode || 'clear';
   await evaluate(cdp, `(() => {
-    try { if (window.WeatherSystem && typeof window.WeatherSystem.setWeather === 'function') window.WeatherSystem.setWeather('clear'); } catch (_e) {}
+    const mode = ${JSON.stringify(m)};
+    try { if (window.WeatherSystem && typeof window.WeatherSystem.setWeather === 'function') window.WeatherSystem.setWeather(mode); } catch (_e) {}
     const ws = window.WorldState;
     if (ws) {
-      ws._forcedMode = null;
-      ws._weatherMode = 'clear';
-      ws.rainLevel = 0; ws.wetness = 0; ws.snowLevel = 0; ws.snowDepth = 0;
-      ws.iceThickness = 0; ws.windStrength = 0.15; ws.stormFlash = 0;
+      ws._forcedMode = mode === 'clear' ? null : mode;
+      ws._weatherMode = mode;
+      if (mode === 'rain') {
+        ws.rainLevel = 0.85; ws.wetness = 0.90; ws.puddleDepth = 0.85;
+        ws.snowLevel = 0; ws.snowDepth = 0; ws.iceThickness = 0; ws.windStrength = 0.55; ws.stormFlash = 0;
+      } else {
+        ws.rainLevel = 0; ws.wetness = 0; ws.puddleDepth = 0;
+        ws.snowLevel = 0; ws.snowDepth = 0; ws.iceThickness = 0; ws.windStrength = 0.15; ws.stormFlash = 0;
+      }
+    }
+    const wu = window.HKWeatherUniforms;
+    if (wu) {
+      if (wu.uRainLevel) wu.uRainLevel.value = mode === 'rain' ? 0.85 : 0.0;
+      if (wu.uWetness) wu.uWetness.value = mode === 'rain' ? 0.90 : 0.0;
+      if (wu.uSnowCover) wu.uSnowCover.value = 0.0;
     }
     return true;
+  })()`);
+}
+
+async function forceClearWeather(cdp) {
+  return forceWeatherMode(cdp, 'clear');
+}
+
+async function setCameraRig(cdp, rig) {
+  return evaluate(cdp, `(() => {
+    const oc = window.HKOverviewCamera;
+    const cam = (oc && oc.camera) || window.camera;
+    const ctrls = (oc && oc.controls) || window.controls;
+    if (!cam) return { ok: false, err: 'no camera' };
+    const r = ${JSON.stringify(rig)};
+    cam.position.set(r.pos[0], r.pos[1], r.pos[2]);
+    if (ctrls && ctrls.target) {
+      ctrls.target.set(r.target[0], r.target[1], r.target[2]);
+      if (typeof ctrls.update === 'function') ctrls.update();
+    } else {
+      cam.lookAt(r.target[0], r.target[1], r.target[2]);
+    }
+    if (typeof r.zoom === 'number' && 'zoom' in cam) {
+      cam.zoom = r.zoom;
+      if (typeof cam.updateProjectionMatrix === 'function') cam.updateProjectionMatrix();
+    }
+    cam.updateMatrixWorld(true);
+    if (typeof window.__markSceneDirty === 'function') window.__markSceneDirty();
+    return { ok: true, pos: cam.position.toArray(), zoom: cam.zoom };
   })()`);
 }
 
@@ -577,6 +627,38 @@ async function main() {
           windowErrorsAll.push({ zone: zone.id, shot: shot.key, shader: wErr.shader, loop: wErr.loop });
         }
         log(`  [SHOT] ${rec.file} hour=${rec.hour} tier=${rec.tier} bloom=${rec.bloom} ibl=${rec.ibl} ${bytes}B`);
+      }
+      if (WANT_CLOSEUPS && zone.id === '01_core_street') {
+        for (const cu of DEVIL_CLOSEUPS_Z01) {
+          const fileName = `${zone.prefix}_${cu.key}.png`;
+          const outPath = path.join(OUT_DIR, fileName);
+          await forceWeatherMode(cdp, cu.weather || 'clear');
+          log(`  closeup ${cu.key}: clock -> ${cu.hour}, weather=${cu.weather || 'clear'}`);
+          const clock = await setExactHour(cdp, cu.hour);
+          await setTierMode(cdp, cu.tier || 'medium', !!cu.bloom);
+          await setCameraRig(cdp, cu);
+          await forceWeatherMode(cdp, cu.weather || 'clear');
+          await waitFrames(cdp, cu.key);
+          await hideChromeUi(cdp);
+          const bytes = await captureScreenshot(cdp, outPath);
+          const wErr = await collectWindowErrors(cdp);
+          const rec = {
+            zone: zone.id,
+            shot: cu.key,
+            file: path.relative(ROOT, outPath).replace(/\\/g, '/'),
+            hour: clock.hour,
+            weather: cu.weather || 'clear',
+            tier: wErr.bloom ? wErr.bloom.tier : (cu.tier || 'medium'),
+            bloom: wErr.bloom ? wErr.bloom.enabled : null,
+            bytes,
+            frames: wErr.frames,
+          };
+          results.push(rec);
+          if (wErr.shader.length || wErr.loop.length) {
+            windowErrorsAll.push({ zone: zone.id, shot: cu.key, shader: wErr.shader, loop: wErr.loop });
+          }
+          log(`  [CLOSEUP] ${rec.file} hour=${rec.hour} weather=${rec.weather} ${bytes}B`);
+        }
       }
       if (consoleErrors.length) {
         windowErrorsAll.push({ zone: zone.id, console: consoleErrors.slice(0, 20) });

@@ -468,27 +468,28 @@
       groundPool: null,
     };
 
-    // [Batch 4] Dual-layer glow decor (tight jewel-like air halo + subtle grounded light pool).
-    // Runs regardless of whether the real light wins a GPU light-pool slot, while keeping
-    // bio-glow & fireflies delicate (no oversized neon beach balls or floating void leaks).
+    // [Phase 0] Zero-Hovering-Decal Policy:
+    // Tight bulb-hugging air halo ONLY — never spawn floating PlaneGeometry groundPool decals
+    // (which overhang diorama cliffs and clip through crates/barricades). Real ground reflections
+    // belong in Phase 2 wet-surface shader speculars, never floating planes.
     const haloTexture = _getSoftHaloTexture(THREE_REF);
-    let haloOpacityMul = 0.30;
-    let haloScale = Math.max(0.35, Math.min(0.90, distance * 0.15));
+    let haloOpacityMul = 0.22;
+    let haloScale = Math.max(0.24, Math.min(0.56, distance * 0.09));
     if (key === 'bio_firefly') {
-      haloScale = 0.24;
-      haloOpacityMul = 0.16;
+      haloScale = 0.20;
+      haloOpacityMul = 0.14;
     } else if (key === 'bio_mushroom') {
-      haloScale = Math.max(0.26, Math.min(0.56, distance * 0.12));
-      haloOpacityMul = 0.28;
+      haloScale = Math.max(0.22, Math.min(0.44, distance * 0.09));
+      haloOpacityMul = 0.22;
     } else if (key === 'bio_fish') {
-      haloScale = 0.28;
-      haloOpacityMul = 0.20;
+      haloScale = 0.24;
+      haloOpacityMul = 0.18;
     } else if (key === 'fixture_spot') {
-      haloScale = Math.max(0.48, Math.min(1.05, distance * 0.13));
-      haloOpacityMul = 0.36;
+      haloScale = Math.max(0.32, Math.min(0.64, distance * 0.08));
+      haloOpacityMul = 0.26;
     } else if (key === 'spark_arc') {
-      haloScale = 0.36;
-      haloOpacityMul = 0.32;
+      haloScale = 0.30;
+      haloOpacityMul = 0.28;
     }
     rec.haloOpacityMul = haloOpacityMul;
     if (haloTexture && THREE_REF.Sprite && THREE_REF.SpriteMaterial && parent && typeof parent.add === 'function') {
@@ -511,45 +512,6 @@
       halo.renderOrder = 5;
       parent.add(halo);
       rec.halo = halo;
-    }
-
-    // Grounded pools are strictly for elevated lamp/pole fixtures (never bio_mushroom which
-    // already sits on the floor with a real light, never fireflies, and never underground/wall-safe
-    // emitters that could bleed outside the diorama edge).
-    const groundedProfiles = { fixture_spot: true, fixture_warm: true, fixture_point: true, ambient_warm: true };
-    const skipGroundPool = (key === 'bio_firefly' || key === 'bio_mushroom' || key === 'bio_fish' || key === 'spark_arc' || o.groundPool === false);
-    const hasExplicitGround = (o.groundPool === true || Number.isFinite(o.groundY) || Number.isFinite(o.floorY));
-    const safeAutoGround = !!groundedProfiles[key] && !wallSafeMode && baseY >= 0.40;
-    const wantGroundPool = !skipGroundPool && (hasExplicitGround ? (o.groundPool === true || !!groundedProfiles[key]) : safeAutoGround);
-    if (wantGroundPool && haloTexture && THREE_REF.Mesh && THREE_REF.PlaneGeometry && THREE_REF.MeshBasicMaterial && parent && typeof parent.add === 'function') {
-      const poolY = Number.isFinite(o.groundY) ? Number(o.groundY) : (Number.isFinite(o.floorY) ? Number(o.floorY) : 0.0);
-      const poolMat = new THREE_REF.MeshBasicMaterial({
-        map: haloTexture,
-        color,
-        transparent: true,
-        opacity: 0,
-        depthTest: true,
-        depthWrite: false,
-        blending: THREE_REF.AdditiveBlending,
-        toneMapped: true,
-        polygonOffset: true,
-        polygonOffsetFactor: -2,
-        polygonOffsetUnits: -2,
-        side: THREE_REF.DoubleSide,
-      });
-      const poolMesh = new THREE_REF.Mesh(new THREE_REF.PlaneGeometry(1, 1), poolMat);
-      poolMesh.name = `${rec.id}_groundPool`;
-      poolMesh.userData = poolMesh.userData || {};
-      poolMesh.userData.__hkGroundPool = true;
-      poolMesh.rotation.x = -Math.PI / 2;
-      poolMesh.position.set(baseX, poolY + 0.015, baseZ);
-      const poolSize = Math.max(0.85, Math.min(3.40, distance * 0.40));
-      poolMesh.scale.set(poolSize, poolSize, 1);
-      poolMesh.castShadow = false;
-      poolMesh.receiveShadow = false;
-      poolMesh.renderOrder = 4;
-      parent.add(poolMesh);
-      rec.groundPool = poolMesh;
     }
 
     _emitters.push(rec);
@@ -779,7 +741,8 @@
       }
 
       float rayLen = tEnd - tStart;
-      if (rayLen < 0.04) discard;
+      if (rayLen < 0.02) discard;
+      float depthSoft = smoothstep(0.02, 0.55, rayLen);
 
       vec3 sunN = normalize(uSunDir);
       float viewDotSun = abs(dot(rayDir, sunN));
@@ -790,7 +753,7 @@
       vec3 boxSpan = max(uBoxMax - uBoxMin, vec3(0.05));
       float jitter = hkIgnNoise(gl_FragCoord.xy);
       float stepLen = rayLen / float(iSteps);
-      float stepWeight = stepLen * 0.34;
+      float stepWeight = stepLen * 0.34 * depthSoft;
       float drift = uTime * 0.09;
 
       float accum = 0.0;
@@ -1437,11 +1400,13 @@
     varying vec2 vUv;
     varying vec3 vNormal;
     varying vec3 vWorldPos;
+    varying vec3 vAxisW;
     void main() {
       vUv = uv;
       vec4 wp = modelMatrix * vec4(position, 1.0);
       vWorldPos = wp.xyz;
       vNormal = normalize(normalMatrix * normal);
+      vAxisW = normalize(mat3(modelMatrix) * vec3(0.0, 1.0, 0.0));
       gl_Position = projectionMatrix * viewMatrix * wp;
     }
   `;
@@ -1451,6 +1416,7 @@
     varying vec2 vUv;
     varying vec3 vNormal;
     varying vec3 vWorldPos;
+    varying vec3 vAxisW;
     uniform float uTime;
     uniform float uStrength;
     uniform float uPhase;
@@ -1468,38 +1434,40 @@
 
     void main() {
       if (uStrength < 0.003 || uShaftFade < 0.004) discard;
+      // Low tier without opaque depth prepass: avoid raw hardware-clipped geometric cone cuts.
+      if (uHasSceneDepth < 0.5) discard;
 
-      // 软深度裁切：前景树干、气根、楼板自然遮挡后方光柱，落地处丝滑消融
-      float depthFade = 1.0;
-      if (uHasSceneDepth > 0.5) {
-        vec2 screenUv = gl_FragCoord.xy / max(uDepthRes, vec2(1.0));
-        float rawDepth = texture2D(uSceneDepth, screenUv).r;
-        float fragDist;
-        float sceneDist;
-        if (uIsOrtho > 0.5) {
-          fragDist = mix(uCamNear, uCamFar, gl_FragCoord.z);
-          sceneDist = mix(uCamNear, uCamFar, rawDepth);
-        } else {
-          float cosAlpha = max(0.001, dot(normalize(vWorldPos - cameraPosition), normalize(uCamForward)));
-          fragDist = (-perspectiveDepthToViewZ(gl_FragCoord.z, uCamNear, uCamFar)) / cosAlpha;
-          sceneDist = (-perspectiveDepthToViewZ(rawDepth, uCamNear, uCamFar)) / cosAlpha;
-        }
-        float gap = sceneDist - fragDist;
-        if (gap <= 0.0) discard;
-        depthFade = smoothstep(0.0, 0.36, gap);
+      // [Phase 1] Full-resolution UV aligned soft-depth truncation (1.25m silky dissolution into trunks/slabs)
+      vec2 screenUv = clamp(gl_FragCoord.xy / max(uDepthRes, vec2(1.0)), vec2(0.001), vec2(0.999));
+      float rawDepth = texture2D(uSceneDepth, screenUv).r;
+      float fragDist;
+      float sceneDist;
+      if (uIsOrtho > 0.5) {
+        fragDist = mix(uCamNear, uCamFar, gl_FragCoord.z);
+        sceneDist = mix(uCamNear, uCamFar, rawDepth);
+      } else {
+        float cosAlpha = max(0.001, dot(normalize(vWorldPos - cameraPosition), normalize(uCamForward)));
+        fragDist = (-perspectiveDepthToViewZ(gl_FragCoord.z, uCamNear, uCamFar)) / cosAlpha;
+        sceneDist = (-perspectiveDepthToViewZ(rawDepth, uCamNear, uCamFar)) / cosAlpha;
       }
+      float gap = sceneDist - fragDist;
+      if (gap <= 0.0) discard;
+      float depthFade = smoothstep(0.0, 0.55, gap);
 
-      float crossSection = pow(abs(normalize(vNormal).z), 2.1);
-      float fades = smoothstep(0.0, 0.145, vUv.y) * (1.0 - smoothstep(0.57, 1.0, vUv.y));
+      // Single-sided smooth radial & axial view falloff (zero hollow-cylinder edge creases)
+      vec3 viewDirW = uIsOrtho > 0.5 ? normalize(-uCamForward) : normalize(cameraPosition - vWorldPos);
+      float axialFade = 1.0 - smoothstep(0.62, 0.92, abs(dot(viewDirW, normalize(vAxisW))));
+      float crossSection = pow(max(0.0, normalize(vNormal).z), 1.9);
+      float fades = smoothstep(0.0, 0.24, vUv.y) * (1.0 - smoothstep(0.56, 1.0, vUv.y));
       float pollen = 0.88 + 0.12 * sin(vUv.y * 13.0 + uTime * 0.52 + uPhase);
-      float brightness = 0.79 + 0.21 * sin(uTime * 0.41 + uPhase);
+      float brightness = 0.82 + 0.18 * sin(uTime * 0.41 + uPhase);
 
       vec3 dayCol = mix(vec3(0.99, 0.87, 0.56), vec3(1.0, 0.64, 0.36), uSunsetK * 0.72);
       vec3 moonCol = vec3(0.56, 0.78, 0.98);
       vec3 beamCol = mix(dayCol, moonCol, uNightK);
       float nightAtten = mix(1.0, uNightAtten, uNightK);
 
-      float energy = crossSection * fades * pollen * brightness * uStrength * 0.58 * nightAtten * uShaftFade * depthFade;
+      float energy = crossSection * axialFade * fades * pollen * brightness * uStrength * 0.72 * nightAtten * uShaftFade * depthFade;
       if (energy < 0.002) discard;
       // Alpha-Safe 纯加色混合：严格输出 alpha = 0.0，绝不污染透明画布
       gl_FragColor = vec4(beamCol * energy, 0.0);
@@ -1563,7 +1531,7 @@
         uniforms,
         vertexShader: CANOPY_SHAFT_VERTEX_SHADER,
         fragmentShader: CANOPY_SHAFT_FRAGMENT_SHADER,
-        side: THREE_REF.DoubleSide,
+        side: THREE_REF.FrontSide,
         depthTest: true,
         depthWrite: false,
       }), THREE_REF);
@@ -1896,6 +1864,38 @@
     return false;
   }
 
+  // [Phase 1] Purify opaque depth prepass: skip transparent meshes, sprites, points, lines,
+  // water, glass, mist, rain, and volumetric meshes so scene.overrideMaterial never writes
+  // bogus opaque depth for transparent overlays.
+  function _hideNonOpaqueForDepthPass(scene) {
+    const hidden = [];
+    if (!scene || typeof scene.traverse !== 'function') return hidden;
+    scene.traverse((obj) => {
+      if (!obj || !obj.visible) return;
+      if (obj.isSprite || obj.isPoints || obj.isLine || obj.isLineSegments) {
+        obj.visible = false;
+        hidden.push(obj);
+        return;
+      }
+      if (obj.isMesh && obj.material) {
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        let allNonOpaque = mats.length > 0;
+        for (let i = 0; i < mats.length; i++) {
+          const m = mats[i];
+          if (m && !m.transparent && m.depthWrite !== false) {
+            allNonOpaque = false;
+            break;
+          }
+        }
+        if (allNonOpaque) {
+          obj.visible = false;
+          hidden.push(obj);
+        }
+      }
+    });
+    return hidden;
+  }
+
   function _markDepthPrepass(cam, w, h, scale) {
     if (cam && cam.projectionMatrix && cam.matrixWorld) {
       _depthCamProj.set(cam.projectionMatrix.elements);
@@ -1975,7 +1975,7 @@
         gl.blitFramebuffer(0, 0, fullW, fullH, 0, 0, w, h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
         gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
         gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
-        _bindDepthUniforms(depthRT.depthTexture, w, h, cam);
+        _bindDepthUniforms(depthRT.depthTexture, fullW, fullH, cam);
         renderer.setRenderTarget(null);
         renderer.clear(true, true, false);
         _blitMat.uniforms.tDiffuse.value = msaaRT.texture;
@@ -2020,11 +2020,13 @@
         renderer.shadowMap.autoUpdate = false;
         renderer.shadowMap.needsUpdate = false;
       }
+      const hiddenTransparent = _hideNonOpaqueForDepthPass(scene);
       scene.overrideMaterial = depthOverride;
       try {
         renderer.render(scene, cam);
       } finally {
         scene.overrideMaterial = prevOverride;
+        for (let i = 0; i < hiddenTransparent.length; i++) hiddenTransparent[i].visible = true;
         if (renderer.shadowMap) {
           renderer.shadowMap.autoUpdate = prevAutoUpdate;
           renderer.shadowMap.needsUpdate = prevNeedsUpdate;
@@ -2038,7 +2040,9 @@
       _markDepthPrepass(cam, w, h, prepassScale);
     }
 
-    _bindDepthUniforms(depthRT.depthTexture, w, h, cam);
+    // [Phase 1] CRITICAL: Always bind full drawingBuffer resolution (fullW, fullH) for uDepthRes!
+    // gl_FragCoord.xy is in full-res pixels even when depthRT is half-res (0.5x).
+    _bindDepthUniforms(depthRT.depthTexture, fullW, fullH, cam);
     renderer.render(scene, cam);
   }
 
