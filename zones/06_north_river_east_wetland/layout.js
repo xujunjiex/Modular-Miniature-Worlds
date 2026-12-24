@@ -1259,16 +1259,19 @@
   // 展开为显式数值坐标调用，便于 audit 逐件核验显式碰撞与贴地）
   zone06Adopt(northScene, HKProps.buildStreetPost(northScene, {
     x: -6.05, y: 0.11, z: -14.85, ry: -Math.PI * 0.5,
-    variant: 'streetLamp', damageMode: 'headDamage', seed: 608, weathering: 0.85, name: '沿河西路灯_headDamage',
+    variant: 'streetLamp', damageMode: 'headDamage', seed: 608, weathering: 0.85,
+    initialMode: 'off', name: '沿河西路灯_headDamage',
   }));
   zone06Adopt(northScene, HKProps.buildStreetPost(northScene, {
     x: 8.35, y: 0.11, z: -14.85, ry: -Math.PI * 0.5,
-    variant: 'streetLamp', damageMode: 'bentNeck', seed: 609, weathering: 0.88, name: '沿河东路灯_bentNeck',
+    variant: 'streetLamp', damageMode: 'bentNeck', seed: 609, weathering: 0.88,
+    initialMode: 'off', name: '沿河东路灯_bentNeck',
   }));
   // [HKProps] 北岸铁桥西侧废弃公路高杆路灯（置于南侧人行道 y=0.11 悬臂向北跨路，零遮挡零与护栏重叠；已移除旧孤立 northStreetLight1/2）
+  // [废土路灯限亮 ≤ 2] 桥东头保留 1 盏残亮偶闪（flicker），其余路灯全部 initialMode:'off'（废弃熄灭）。
   zone06Adopt(northScene, HKProps.buildHighwayLamp(northScene, {
     variant: 'abandoned', x: 12.60, y: 0.11, z: -7.88, ry: Math.PI * 0.5,
-    seed: 901, weathering: 0.84, name: '北岸铁桥口废弃公路路灯',
+    seed: 901, weathering: 0.84, initialMode: 'flicker', name: '北岸铁桥口废弃公路路灯',
   }));
 
   // ---------- 2. C区：破败风化双层堤岸 + 紧凑圆形排水涵管 + 圆形破损防水门 + 三渲二自定义水体Shader ----------
@@ -2038,14 +2041,44 @@
     }
   }
   // [HKProps] 跨河钢桁架桥顶梁慢闪暗红警示航标灯（立起夜景铁桥剪影）
-  zone06Adopt(northDynamic, HKProps.buildBridgeBeacon(northDynamic, {
+  const z06BeaconA = zone06Adopt(northDynamic, HKProps.buildBridgeBeacon(northDynamic, {
     variant: 'railTruss', x: railX - 1.66, y: trussYTop + 0.08, z: -24.30,
     seed: 921, weathering: 0.78, name: '铁桥断口西顶警示红灯',
   }));
-  zone06Adopt(northDynamic, HKProps.buildBridgeBeacon(northDynamic, {
+  const z06BeaconB = zone06Adopt(northDynamic, HKProps.buildBridgeBeacon(northDynamic, {
     variant: 'railTruss', x: railX + 1.66, y: trussYTop + 0.08, z: -16.85,
     seed: 922, weathering: 0.76, noLocalLight: true, name: '铁桥南端东顶警示红灯',
   }));
+  // [图 2 标 1] 航标灯光晕收紧：纯白柔和径向渐变贴图 × 柔和红色（不再用红心大光斑），
+  // 精灵尺寸缩小 50% 并收进棱纹灯罩内部，彻底避免超大红球罩穿铁桥桁架。
+  {
+    if (typeof document !== 'undefined' && !window.__hkZ06WhiteSoftHaloTex) {
+      const hc = document.createElement('canvas'); hc.width = 64; hc.height = 64;
+      const hctx = hc.getContext('2d');
+      const hg = hctx.createRadialGradient(32, 32, 1, 32, 32, 31);
+      hg.addColorStop(0.0, 'rgba(255,255,255,0.95)');
+      hg.addColorStop(0.34, 'rgba(255,255,255,0.40)');
+      hg.addColorStop(0.72, 'rgba(255,255,255,0.09)');
+      hg.addColorStop(1.0, 'rgba(255,255,255,0.0)');
+      hctx.fillStyle = hg; hctx.fillRect(0, 0, 64, 64);
+      const ht = new T.CanvasTexture(hc); ht.colorSpace = T.SRGBColorSpace;
+      window.__hkZ06WhiteSoftHaloTex = ht;
+    }
+    const whiteSoftTex = window.__hkZ06WhiteSoftHaloTex || null;
+    for (const beh of [z06BeaconA, z06BeaconB]) {
+      const broot = beh && beh.root ? beh.root : beh;
+      if (!broot || typeof broot.traverse !== 'function') continue;
+      broot.traverse((c) => {
+        if (!c.isSprite || !c.material) return;
+        if (whiteSoftTex) c.material.map = whiteSoftTex;
+        c.material.color.setHex(0xff6a54); // 柔和红
+        c.material.opacity = 0;
+        c.scale.set(0.56, 0.56, 1); // 原 1.15 → 0.56（缩小约 50%）
+        c.position.set(0, 0.40, 0); // 收进灯罩内（翼罩中心≈0.41）
+        c.renderOrder = 7;
+      });
+    }
+  }
   box(northScene, M.dust, railX, 5.32, -16.425, 2.45, 0.08, 18.35);
   for (let tz = -7.50; tz >= -25.45; tz -= 0.48) box(northScene, M.rootDark, railX, 5.36, tz, 1.74, 0.07, 0.16);
   for (const ox of [-0.58, 0.58]) box(northScene, M.rust, railX + ox, 5.42, -16.425, 0.08, 0.11, 18.35, true);
@@ -4042,13 +4075,13 @@ staticRoots.push(eastScene);
 
   // 5) 【③ 重做柔和水彩动态涟漪 Shader】替代生硬椭圆白圈，随河水柔和波动扩散 + 半沉浮木与浮萍！
   const noseWaterG = group(eastDynamic, 26.35, sharedZone06.riverShared ? sharedZone06.riverShared.getWaterY() + 0.018 : -2.13, -20.45);
-  const rippleUniforms = { uTime: { value: 0 } };
+  const rippleUniforms = { uTime: { value: 0 }, uNightMix: globalNightK };
   const softRippleMat = new T.ShaderMaterial({
     transparent: true, depthWrite: false, side: T.DoubleSide,
     uniforms: rippleUniforms,
     vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     fragmentShader: `
-      uniform float uTime;
+      uniform float uTime, uNightMix;
       varying vec2 vUv;
       void main() {
         vec2 p = (vUv - 0.5) * 2.0;
@@ -4062,9 +4095,12 @@ staticRoots.push(eastScene);
         // 向外轻柔扩散的细碎水彩波纹线（外缘平滑淡出至 0）
         float wave1 = smoothstep(0.76, 0.94, sin((r * 22.0) - uTime * 2.1 + sin(ang * 4.0) * 0.9));
         float mask = smoothstep(0.42, 0.56, r) * (1.0 - smoothstep(0.76, 0.98, r));
-        float alpha = clamp(foam * fNoise * 0.46 + wave1 * mask * 0.28, 0.0, 0.54);
-        if (alpha < 0.02) discard;
-        gl_FragColor = vec4(0.89, 0.97, 0.96, alpha);
+        // [图 7 白沫纠偏] 夜晚压低为深青蓝月光细水纹，彻底消除惨白塑料泡沫边（白昼 0.16 / 夜晚 0.07 上限）
+        float foamK = mix(0.16, 0.07, uNightMix);
+        float alpha = clamp(foam * fNoise * foamK + wave1 * mask * foamK * 0.55, 0.0, foamK);
+        if (alpha < 0.015) discard;
+        vec3 foamCol = mix(vec3(0.80, 0.89, 0.94), vec3(0.16, 0.28, 0.44), uNightMix);
+        gl_FragColor = vec4(foamCol, alpha);
       }
     `
   });
@@ -4708,14 +4744,14 @@ staticRoots.push(eastScene);
     ry: 0.55, seed: 619, weathering: 0.78, name: '东湿地栈道旧水桶',
   }));
 
-  // [HKProps] 东延段公路废弃高杆路灯（2 盏，默认弱光偶闪 + 点击切换 弱光偶闪/常亮/熄灭，照亮 3 号车、波形护栏与东延公路）
+  // [HKProps] 东延段公路废弃高杆路灯（2 盏，仅保留 3 号车旁 1 盏柔亮 auto；东端路灯明确熄灭，全局亮灯 ≤ 2 盏）
   zone06Adopt(eastScene, HKProps.buildHighwayLamp(eastScene, {
     variant: 'abandoned', x: 26.20, y: 0.166, z: -14.88, ry: -Math.PI * 0.5,
-    seed: 902, weathering: 0.86, name: '东延段3号车旁废弃公路路灯',
+    seed: 902, weathering: 0.86, initialMode: 'auto', name: '东延段3号车旁废弃公路路灯',
   }));
   zone06Adopt(eastScene, HKProps.buildHighwayLamp(eastScene, {
     variant: 'abandoned', x: 33.40, y: 0.166, z: -14.88, ry: -Math.PI * 0.5,
-    seed: 903, weathering: 0.82, name: '东延段东端废弃公路路灯',
+    seed: 903, weathering: 0.82, initialMode: 'off', name: '东延段东端废弃公路路灯',
   }));
 
   // [HKProps] 河底冷青蓝荧光水草丛（6 簇：破木栈桥木桩、铁桥桥墩与落水桁架、半浮自行车与系船桩水底）
@@ -4728,10 +4764,17 @@ staticRoots.push(eastScene);
     [ 8.35, -19.20, 'fanFrond',        1.12,  1.65],
   ].entries()) {
     const bedElev = wx >= 19.5 ? Math.min(-3.45, eastBankY(wx, wz)) : -3.58;
-    zone06Adopt(eastDynamic, HKProps.buildBioWaterweed(eastDynamic, {
+    const builtWeed = zone06Adopt(eastDynamic, HKProps.buildBioWaterweed(eastDynamic, {
       variant: wv, x: wx, y: bedElev, z: wz, ry: wry, scale: wsc,
       seed: 940 + wi * 7, weathering: 0.40, name: `河底荧光水草_${wi + 1}`,
     }));
+    // [水下植物体积光] 注册为水体次表面散射光源（冷青蓝，随水波向上折射焦散）
+    const weedRoot = builtWeed && builtWeed.root ? builtWeed.root : builtWeed;
+    if (weedRoot && window.HKUnderwaterBioLights && typeof window.HKUnderwaterBioLights.register === 'function') {
+      window.HKUnderwaterBioLights.register(`z06:bioWeed:${wi + 1}`, weedRoot, {
+        color: [0.20, 0.95, 0.80], radius: 2.35, intensity: 0.95,
+      });
+    }
   }
 
   // [HKProps] 水面夜光睡莲簇（3 簇：随实时水位起伏漂浮）
@@ -4746,7 +4789,16 @@ staticRoots.push(eastScene);
       variant: lv, x: lx, y: _initWY, z: lz, ry: li * 1.9, scale: lsc,
       seed: 960 + li * 11, weathering: 0.25, name: `水面夜光睡莲_${li + 1}`,
     }));
-    if (builtLily && builtLily.root) _bioLilies.push({ root: builtLily.root, ph: li * 2.1 });
+    if (builtLily && builtLily.root) {
+      _bioLilies.push({ root: builtLily.root, ph: li * 2.1 });
+      // [水下植物体积光] 夜光睡莲：moonLotus 冷青白 / amberDew 暖琥珀，随水面漂浮实时更新
+      if (window.HKUnderwaterBioLights && typeof window.HKUnderwaterBioLights.register === 'function') {
+        window.HKUnderwaterBioLights.register(`z06:bioLily:${li + 1}`, builtLily.root, {
+          color: lv === 'amberDew' ? [1.0, 0.72, 0.28] : [0.42, 0.86, 1.0],
+          radius: 2.05, intensity: 0.85,
+        });
+      }
+    }
   }
 
   // [HKProps] 浅水发光鱼复用（复用资产库既有 bioFish caveGhost，与荧光水草动静呼应）
@@ -4762,6 +4814,12 @@ staticRoots.push(eastScene);
     }));
     if (builtFish && builtFish.root) {
       _shallowBioFish.push({ root: builtFish.root, cx, cz, rx, rz, spd, ph: fi * 2.2 });
+      // [水下植物体积光] 浅水发光鱼：游动中的水下微光，让水体随波泛起翡翠柔光
+      if (window.HKUnderwaterBioLights && typeof window.HKUnderwaterBioLights.register === 'function') {
+        window.HKUnderwaterBioLights.register(`z06:bioFish:${fi + 1}`, builtFish.root, {
+          color: [0.32, 1.0, 0.84], radius: 1.9, intensity: 0.8, maxDistance: 36,
+        });
+      }
     }
   }
   animators.push((t) => {

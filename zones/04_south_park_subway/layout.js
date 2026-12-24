@@ -770,8 +770,13 @@ if (window.HKLightingFX && typeof window.HKLightingFX.addCanopyShafts === 'funct
   window.HKLightingFX.addCanopyShafts({
     id: 'zone04_subway_shaft',
     parent: subwayG,
-    nightAtten: 0.22,
+    nightAtten: 0.0,
+    nightScale: 0.0,
     maxSwingDeg: 10,
+    timeWindows: [
+      { start: 6.5, end: 9.5, feather: 0.55, weight: 1.0 },
+      { start: 16.0, end: 18.25, feather: 0.6, weight: 0.92 },
+    ],
     shafts: [
       { top: [7.62, 1.78, 9.75], low: [8.18, -2.85, 10.15], r: [0.32, 0.78], power: 0.34 },
       { top: [6.62, 1.94, 9.85], low: [7.22, -2.55, 10.22], r: [0.24, 0.62], power: 0.26 },

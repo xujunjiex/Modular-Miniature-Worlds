@@ -95,7 +95,12 @@ var __fish_exports = (function (ctx, scene, EnvState, WorldState, animators, Stu
     });
     const bodyMat = cfg.isGlow
       ? new T.MeshBasicMaterial({ map: fishTex, color: 0xd8fff8 })
-      : (fishTex ? toon(0xffffff, { map: fishTex }) : toon(cfg.backInt || 0xeb7838));
+      : (fishTex ? toon(0xffffff, { map: fishTex }) : toon(cfg.backInt || 0xeb7838)).clone();
+    if (!cfg.isGlow) {
+      // 夜间水下环境散射微亮：极弱自发光让背脊可读，但绝不把普通鱼变成发光体
+      bodyMat.emissive.setHex(cfg.hasBarbels ? 0x7a4a1e : 0x2b6270);
+      bodyMat.emissiveIntensity = 0.0;
+    }
 
     // 2. 34×22 流线梭形 5 骨行波放样（严格从 -Z 尾柄 -> +Z 吻尖，彻底杜绝倒游！）
     const plump = cfg.plump || 1.0;
@@ -211,7 +216,7 @@ var __fish_exports = (function (ctx, scene, EnvState, WorldState, animators, Stu
       pecL.rotation.y =  0.22 + pecWave;
       pecR.rotation.y = -0.22 - pecWave;
     };
-    return { fRoot, bodyRoot, updateSwimWave };
+    return { fRoot, bodyRoot, updateSwimWave, bodyMat, finMat, cfg };
   }
 
   // 共享池塘多鱼独立巡游引擎（严格用真实位移向量 atan2(dx, dz) 设定朝向，数学保证 100% 永不倒游！）
@@ -274,6 +279,27 @@ var __fish_exports = (function (ctx, scene, EnvState, WorldState, animators, Stu
   const _fishBody = { x: 0, z: 0, y: 0, r: 0.20, h: 0.18, aquatic: true };
   const _fishOut = { x: 0, z: 0, hit: false, hits: [] };
       const dt = Math.min(0.05, Math.max(0.001, t - lastT)); lastT = t;
+      const _fishWx = (typeof window !== 'undefined') ? window.HKWeatherUniforms : null;
+      const _fishNight = (_fishWx && _fishWx.uNightMix)
+        ? Math.max(0, Math.min(1, Number(_fishWx.uNightMix.value) || 0)) : 0;
+      const _fishGlowLights = (typeof window !== 'undefined') ? window.HKUnderwaterBioLights : null;
+      // 发光鱼游动光痕：每帧安全注册/更新水体次表面散射光源（小半径 1.1m 柔和青蓝）
+      if (_fishGlowLights && typeof _fishGlowLights.register === 'function') {
+        const _glowPulse = 0.84 + 0.16 * Math.sin(t * 1.4);
+        const _glowBase = (0.30 + 0.70 * _fishNight) * _glowPulse;
+        for (let gi = 0; gi < members.length; gi++) {
+          const gm = members[gi];
+          if (!gm.cfg || !gm.cfg.isGlow) continue;
+          try {
+            _fishGlowLights.register(`${entityId}:glow:${gm.idx}`, gm.holder, {
+              color: [0.34, 0.95, 1.0],
+              radius: 1.1,
+              intensity: _glowBase,
+              maxDistance: 34,
+            });
+          } catch (_e) {}
+        }
+      }
       const auto = (EnvState.mode === 'auto');
       const lock = (!auto && EnvState.activeId === entityId) ? EnvState.lockedAction : null;
 
@@ -689,6 +715,10 @@ var __fish_exports = (function (ctx, scene, EnvState, WorldState, animators, Stu
         st.ampSm = mix(st.ampSm === undefined ? waveAmp : st.ampSm, waveAmp, Math.min(1, dt * 9.0));
         st.swimPh += dt * waveFreq;
         m.fish.updateSwimWave(st.swimPh, st.ampSm, isHover);
+        if (!m.cfg.isGlow && m.fish.bodyMat && m.fish.bodyMat.emissiveIntensity !== undefined) {
+          const _nightReadable = (m.cfg.hasBarbels ? 0.10 : 0.075) * _fishNight;
+          m.fish.bodyMat.emissiveIntensity = _nightReadable * (0.90 + 0.10 * Math.sin(t * 1.35 + m.idx * 1.7));
+        }
 
         if ((auto || m.idx > 0) && st.jumpT < 0) {
           st.timer -= dt;

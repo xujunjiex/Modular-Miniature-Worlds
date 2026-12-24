@@ -27,10 +27,28 @@
   }
 
   const MAX_WATER_LIGHTS = 6;
+  const MAX_BIO_LIGHTS = 8;
   const WATER_LAYER = 3;
   const _materials = [];
   const _waterMeshes = [];
   let _sharedUniforms = null;
+  // Underwater bioluminescent source registry (zero per-frame allocation).
+  const _bioById = new Map();
+  const _bioEntries = [];
+  const _bioTopEntries = new Array(MAX_BIO_LIGHTS).fill(null);
+  const _bioTopScore = new Float32Array(MAX_BIO_LIGHTS);
+  let _bioFocus = { x: 0, y: 0, z: 0 };
+  let _bioTmp = { x: 0, y: 0, z: 0 };
+  let _bioTmpColor = null;
+
+  const _WATER_REFLECTION_GLSL = `
+    uniform sampler2D uWaterReflMap;
+    uniform float uWaterReflReady;
+    uniform mat4 uWaterReflMatrix;
+    uniform float uWaterReflY;
+    uniform vec4 uSubBioPos[${MAX_BIO_LIGHTS}];
+    uniform vec4 uSubBioCol[${MAX_BIO_LIGHTS}];
+  `;
 
   function _ensureSharedUniforms() {
     if (_sharedUniforms) return _sharedUniforms;
@@ -45,10 +63,20 @@
       lightPos.push(mkV4(0, -999, 0, 1));
       lightCol.push(mkV4(0, 0, 0, 0));
     }
+    const bioPos = [];
+    const bioCol = [];
+    for (let i = 0; i < MAX_BIO_LIGHTS; i++) {
+      bioPos.push(mkV4(0, -999, 0, 1));
+      bioCol.push(mkV4(0, 0, 0, 0));
+    }
 
     const wx = global.HKWeatherUniforms || {};
     if (wx.uSceneLightPos) wx.uSceneLightPos.value = lightPos;
     if (wx.uSceneLightCol) wx.uSceneLightCol.value = lightCol;
+    // Publish the 8-slot underwater bio-light uniforms on the shared weather uniform bus too,
+    // so any future shader/material can sample the same pool without extra wiring.
+    if (!wx.uSubBioPos) wx.uSubBioPos = { value: bioPos };
+    if (!wx.uSubBioCol) wx.uSubBioCol = { value: bioCol };
 
     _sharedUniforms = {
       uTime: (typeof clockUniform !== 'undefined' && clockUniform) ? clockUniform : { value: 0 },
@@ -61,6 +89,13 @@
       uStormIntensity: wx.uStormIntensity || { value: 0 },
       uWetness: wx.uWetness || { value: 0 },
       uLowQuality: wx.uLowQuality || { value: 0 },
+      // Live planar water reflection (HKPlanarReflector role:'water'); reference the bus uniforms directly.
+      uWaterReflMap: wx.uWaterReflMap || { value: null },
+      uWaterReflReady: wx.uWaterReflReady || { value: 0 },
+      uWaterReflMatrix: wx.uWaterReflMatrix || { value: T ? new T.Matrix4() : null },
+      uWaterReflY: wx.uWaterReflY || { value: -0.106 },
+      uSubBioPos: { value: bioPos },
+      uSubBioCol: { value: bioCol },
       uSceneDepth: { value: null },
       uHasSceneDepth: { value: 0.0 },
       uDepthRes: { value: mkV2(1, 1) },
@@ -71,6 +106,17 @@
       uWaterLightPos: { value: lightPos },
       uWaterLightCol: { value: lightCol },
     };
+    // Ensure the weather uniform bus exposes the same uniform objects (hosts that pre-date the water
+    // reflection uniforms get them lazily so HKPlanarReflector can publish into the live references).
+    const wu = global.HKWeatherUniforms;
+    if (wu) {
+      if (!wu.uWaterReflMap) wu.uWaterReflMap = _sharedUniforms.uWaterReflMap;
+      if (!wu.uWaterReflReady) wu.uWaterReflReady = _sharedUniforms.uWaterReflReady;
+      if (!wu.uWaterReflMatrix) wu.uWaterReflMatrix = _sharedUniforms.uWaterReflMatrix;
+      if (!wu.uWaterReflY) wu.uWaterReflY = _sharedUniforms.uWaterReflY;
+      if (!wu.uSubBioPos) wu.uSubBioPos = _sharedUniforms.uSubBioPos;
+      if (!wu.uSubBioCol) wu.uSubBioCol = _sharedUniforms.uSubBioCol;
+    }
     return _sharedUniforms;
   }
 
@@ -205,6 +251,12 @@
       uDeepDay: { value: new T.Color(o.deepDay != null ? o.deepDay : preset.deepDay) },
       uShallowNight: { value: new T.Color(o.shallowNight != null ? o.shallowNight : preset.shallowNight) },
       uDeepNight: { value: new T.Color(o.deepNight != null ? o.deepNight : preset.deepNight) },
+      uWaterReflMap: shared.uWaterReflMap,
+      uWaterReflReady: shared.uWaterReflReady,
+      uWaterReflMatrix: shared.uWaterReflMatrix,
+      uWaterReflY: shared.uWaterReflY,
+      uSubBioPos: shared.uSubBioPos,
+      uSubBioCol: shared.uSubBioCol,
     };
 
     const MatCtor = T.MeshPhysicalMaterial || T.MeshStandardMaterial;
@@ -235,7 +287,7 @@
         .replace('#include <common>', `#include <common>\nattribute float aEdgeDist;\nvarying vec3 vWaterWorld;\nvarying float vEdgeDist;`)
         .replace('#include <project_vertex>', `#include <project_vertex>\nvWaterWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvEdgeDist = aEdgeDist;`);
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', `#include <common>\n${WATER_GLSL_COMMON}`)
+        .replace('#include <common>', `#include <common>\n${WATER_GLSL_COMMON}\n${_WATER_REFLECTION_GLSL}`)
         .replace('#include <color_fragment>', `#include <color_fragment>
           float hkWDeep = (uUseEdgeAttr > 0.5)
             ? clamp(vEdgeDist, 0.0, 1.0)
@@ -248,6 +300,7 @@
           diffuseColor.a = mix(uAlphaRange.x, uAlphaRange.y, hkWDeep);`)
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
           float hkRainCrest = 0.0;
+          vec3 hkWaveWorldN = vec3(0.0, 1.0, 0.0);
           {
             vec2 wp = vWaterWorld.xz;
             float px = length(fwidth(wp));
@@ -277,6 +330,8 @@
               g += gradSum * rK * rippleGain * mix(0.22, 0.58, fine);
               hkRainCrest = clamp(crestSum * rK * rippleGain * mix(0.45, 1.0, fine), 0.0, 1.0);
             }
+            // 3-layer anti-aliased wave normal in world space (drives liquid reflection distortion + bio caustics)
+            hkWaveWorldN = normalize(vec3(-g.x, 1.0, -g.y));
             normal = normalize(normal - mat3(viewMatrix) * vec3(g.x, 0.0, g.y));
           }`)
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
@@ -284,13 +339,398 @@
           vec3 hkCrestCol = mix(vec3(0.45, 0.62, 0.68), vec3(0.16, 0.28, 0.42), uNightK);
           totalEmissiveRadiance += hkCrestCol * hkRainCrest * 0.42 * (1.0 - uIndoor);`)
         .replace('#include <opaque_fragment>', `
-          diffuseColor.a = clamp(diffuseColor.a + dot(reflectedLight.directSpecular + reflectedLight.indirectSpecular, vec3(0.3333)) * 0.9 + hkRainCrest * 0.22, 0.0, 1.0);
+          vec3 hkViewW = normalize(cameraPosition - vWaterWorld);
+          float hkNdotV = clamp(dot(hkWaveWorldN, hkViewW), 0.0, 1.0);
+          float hkBioAlpha = 0.0;
+          {
+            // [Real Planar Water Reflection] 3-tap 1.5-texel liquid-normal distortion (zero ghosting,
+            // hand-painted watercolor feel) fused with physical grazing-angle Fresnel. Top-down stays
+            // crystal clear (cobbles / koi / waterweed visible); grazing angles mirror tram, dock,
+            // broken bridge, bank trees and warm lamps.
+            if (uWaterReflReady > 0.5 && gl_FrontFacing) {
+              vec2 hkRipOff = hkWaveWorldN.xz * 0.055;
+              vec4 hkReflClip = uWaterReflMatrix * vec4(vWaterWorld.x + hkRipOff.x, uWaterReflY, vWaterWorld.z + hkRipOff.y, 1.0);
+              vec2 hkRuv = hkReflClip.xy / max(hkReflClip.w, 1e-4);
+              float hkBorder = smoothstep(0.0, 0.04, hkRuv.x) * smoothstep(0.0, 0.04, 1.0 - hkRuv.x)
+                             * smoothstep(0.0, 0.04, hkRuv.y) * smoothstep(0.0, 0.04, 1.0 - hkRuv.y);
+              vec2 hkRuvC = clamp(hkRuv, vec2(0.002), vec2(0.998));
+              vec3 hr0 = texture2D(uWaterReflMap, hkRuvC).rgb;
+              vec3 hr1 = texture2D(uWaterReflMap, clamp(hkRuvC + vec2(0.0028, 0.0048), vec2(0.002), vec2(0.998))).rgb;
+              vec3 hr2 = texture2D(uWaterReflMap, clamp(hkRuvC - vec2(0.0028, 0.0048), vec2(0.002), vec2(0.998))).rgb;
+              vec3 hkReflRaw = hr0 * 0.50 + (hr1 + hr2) * 0.25;
+              // Tint reflected darks toward clear glass-town teal so water never turns into a black mirror
+              vec3 hkReflTint = mix(vec3(0.84, 0.95, 0.96), vec3(0.74, 0.88, 0.99), uNightK);
+              vec3 hkReflCol = mix(hkReflRaw, hkReflRaw * hkReflTint, 0.30);
+              float hkFresnel = 0.14 + 0.62 * pow(1.0 - hkNdotV, 3.0);
+              float hkReflK = clamp(hkFresnel, 0.0, 0.78) * hkBorder;
+              outgoingLight = mix(outgoingLight, hkReflCol, hkReflK);
+              // Luminous lamp/sign reflections glisten on the water at night
+              float hkReflLum = dot(hkReflRaw, vec3(0.299, 0.587, 0.114));
+              vec3 hkEmRefl = hkReflRaw * smoothstep(0.42, 0.80, hkReflLum);
+              hkEmRefl = hkEmRefl / (vec3(1.0) + hkEmRefl * 0.6);
+              outgoingLight += hkEmRefl * hkBorder * (0.10 + 0.42 * hkFresnel) * mix(0.40, 1.0, uNightK);
+            }
+            // [Underwater Bio Lights] True subsurface water-volume glow + upwelling wave caustic:
+            // broad volume scatter exp(-d^2 / r^2) modulated by the live 3-layer wave normal, so the
+            // whole water sheet shimmers jade-cyan / amber as waves pass over glowing weeds and fish.
+            vec3 hkBioAcc = vec3(0.0);
+            float hkBioSum = 0.0;
+            if (uIndoor < 0.5) {
+              for (int i = 0; i < ${MAX_BIO_LIGHTS}; i++) {
+                vec4 hkBp = uSubBioPos[i];
+                vec4 hkBc = uSubBioCol[i];
+                if (hkBc.w > 0.001) {
+                  vec2 hkDxz = vWaterWorld.xz - hkBp.xz;
+                  float hkR2 = hkBp.w * hkBp.w;
+                  float hkVol = exp(-dot(hkDxz, hkDxz) / max(0.25, hkR2 * 0.42));
+                  float hkWaveFocus = 0.78 + 0.36 * clamp(dot(normalize(hkDxz + 1e-4), hkWaveWorldN.xz * 4.5) + 0.5, 0.0, 1.0);
+                  float hkAtt = hkVol * hkWaveFocus * hkBc.w;
+                  hkBioAcc += hkBc.rgb * hkAtt;
+                  hkBioSum += hkAtt;
+                }
+              }
+              float hkBioNight = mix(0.16, 1.0, clamp(uNightK + uSunsetK * 0.35, 0.0, 1.0));
+              vec3 hkBioGlow = hkBioAcc * hkBioNight;
+              hkBioGlow = hkBioGlow / (vec3(1.0) + hkBioGlow * 0.85);
+              outgoingLight += hkBioGlow * 0.82;
+              hkBioAlpha = clamp(hkBioSum * hkBioNight, 0.0, 1.0);
+            }
+          }
+          diffuseColor.a = clamp(diffuseColor.a + dot(reflectedLight.directSpecular + reflectedLight.indirectSpecular, vec3(0.3333)) * 0.9 + hkRainCrest * 0.22 + hkBioAlpha * 0.10, 0.0, 0.94);
           #include <opaque_fragment>`);
     };
+    material.onBeforeRender = _onWaterBeforeRender;
 
     _materials.push(material);
     return material;
   }
+
+  // ===========================================================================
+  // Live planar water reflection registration (HKPlanarReflector role:'water')
+  // ===========================================================================
+  function _pickWaterPlaneY(focus) {
+    if (!_waterMeshes.length) return null;
+    const splitZone = global.__HIKARI_SPLIT_TARGET_ZONE || '';
+    let riverY = null, pondY = null, anyY = null;
+    let bestY = null, bestD2 = Infinity;
+    let bestRiverY = null, bestRiverD2 = Infinity;
+    let fx = 0, fz = 0, hasFocus = false;
+    if (focus && Number.isFinite(Number(focus.x)) && Number.isFinite(Number(focus.z))) {
+      fx = Number(focus.x); fz = Number(focus.z); hasFocus = true;
+    }
+    for (let i = 0; i < _waterMeshes.length; i++) {
+      const m = _waterMeshes[i];
+      if (!m || !m.position) continue;
+      const y = Number(m.position.y);
+      if (!Number.isFinite(y)) continue;
+      const kind = (m.userData && m.userData.waterKind) || '';
+      const xz = m.userData && m.userData.__hkWaterXZ;
+      const px = (xz ? Number(xz.x) || 0 : 0) + (Number(m.position.x) || 0);
+      const pz = (xz ? Number(xz.z) || 0 : 0) + (Number(m.position.z) || 0);
+      const dx = px - fx, dz = pz - fz;
+      const d2 = dx * dx + dz * dz;
+      if (kind === 'river') {
+        if (riverY == null) riverY = y;
+        if (d2 < bestRiverD2) { bestRiverD2 = d2; bestRiverY = y; }
+      } else if (kind !== 'stream') {
+        if (pondY == null) pondY = y;
+      }
+      if (anyY == null) anyY = y;
+      if (hasFocus && d2 < bestD2) { bestD2 = d2; bestY = y; }
+    }
+    // Zone 06 split preview: river is the hero surface.
+    if (splitZone === '06_north_river_east_wetland') {
+      if (bestRiverY != null) return bestRiverY;
+      if (riverY != null) return riverY;
+    }
+    // Full world / outdoor overview: mirror the water sheet nearest the current focus (pond vs river).
+    if (hasFocus && bestY != null) return bestY;
+    if (pondY != null) return pondY;
+    if (riverY != null) return riverY;
+    if (anyY != null) return anyY;
+    const ry = Number(global.__hkRiverWaterY);
+    return Number.isFinite(ry) ? ry : -0.106;
+  }
+
+  function _updateWaterPlane() {
+    let focus = null;
+    try {
+      const oc = global.HKOverviewCamera;
+      if (oc && oc.controls && oc.controls.target && Number.isFinite(Number(oc.controls.target.x))) {
+        focus = oc.controls.target;
+      } else {
+        const cams = [
+          global.__hkWorldRuntime && global.__hkWorldRuntime.fpCamera,
+          global.camera,
+          oc && oc.camera,
+        ];
+        for (let i = 0; i < cams.length; i++) {
+          const c = cams[i];
+          if (c && c.isCamera && c.position) { focus = c.position; break; }
+        }
+      }
+    } catch (_e) {}
+    const y = _pickWaterPlaneY(focus);
+    if (y == null) return null;
+    const wu = global.HKWeatherUniforms || null;
+    if (wu && wu.uWaterReflY && wu.uWaterReflY.value != null && wu.uWaterReflY.value !== y) {
+      wu.uWaterReflY.value = y;
+    }
+    const R = global.HKPlanarReflector;
+    if (R) {
+      const plane = (typeof R.getPlane === 'function') ? R.getPlane('water') : null;
+      if (!plane) {
+        if (typeof R.registerPlane === 'function') R.registerPlane('water', { y: y, role: 'water' });
+      } else if (typeof R.updatePlane === 'function') {
+        R.updatePlane('water', { y: y });
+      } else if (plane.y !== y) {
+        plane.y = y;
+        plane.ready = false;
+        plane.lastFrame = -9999;
+        plane.lastCamSig = '';
+      }
+    }
+    return y;
+  }
+
+  function _onWaterBeforeRender(_renderer, _scene, camera) {
+    try { _updateWaterPlane(); } catch (_e) {}
+    try { syncBioLights(camera); } catch (_e) {}
+  }
+
+  function _attachWaterMeshHook(meshObj) {
+    if (!meshObj || meshObj.__hkPlanarHook) return;
+    meshObj.__hkPlanarHook = true;
+    const prev = (typeof meshObj.onBeforeRender === 'function') ? meshObj.onBeforeRender : null;
+    meshObj.onBeforeRender = function () {
+      try { _updateWaterPlane(); } catch (_e) {}
+      if (prev) prev.apply(this, arguments);
+    };
+  }
+
+  // ===========================================================================
+  // HKUnderwaterBioLights — global 8-slot underwater bioluminescence pool
+  // ===========================================================================
+  function _setBioColor(entry, color) {
+    let r = 0.36, g = 0.95, b = 0.82;
+    if (Array.isArray(color) && color.length >= 3) {
+      r = Number(color[0]); g = Number(color[1]); b = Number(color[2]);
+    } else if (typeof color === 'number') {
+      const T = _getTHREE();
+      if (T && T.Color) {
+        if (!_bioTmpColor) _bioTmpColor = new T.Color();
+        _bioTmpColor.setHex(color);
+        r = _bioTmpColor.r; g = _bioTmpColor.g; b = _bioTmpColor.b;
+      } else {
+        r = ((color >> 16) & 255) / 255; g = ((color >> 8) & 255) / 255; b = (color & 255) / 255;
+      }
+    } else if (typeof color === 'string') {
+      const T = _getTHREE();
+      if (T && T.Color) {
+        if (!_bioTmpColor) _bioTmpColor = new T.Color();
+        _bioTmpColor.set(color);
+        r = _bioTmpColor.r; g = _bioTmpColor.g; b = _bioTmpColor.b;
+      }
+    } else if (color && typeof color === 'object') {
+      r = Number(color.r); g = Number(color.g); b = Number(color.b);
+    }
+    if (!Number.isFinite(r)) r = 0;
+    if (!Number.isFinite(g)) g = 0;
+    if (!Number.isFinite(b)) b = 0;
+    if (r > 1.5 || g > 1.5 || b > 1.5) { r /= 255; g /= 255; b /= 255; }
+    entry.r = Math.max(0, Math.min(2.0, r));
+    entry.g = Math.max(0, Math.min(2.0, g));
+    entry.b = Math.max(0, Math.min(2.0, b));
+  }
+
+  function registerBioLight(id, objOrGetter, opts) {
+    if (!id) return null;
+    const key = String(id);
+    const o = opts || {};
+    let entry = _bioById.get(key);
+    if (!entry) {
+      entry = {
+        id: key,
+        source: null,
+        getter: null,
+        getIntensity: null,
+        r: 0.36, g: 0.95, b: 0.82,
+        radius: 2.2,
+        intensity: 1.0,
+        maxDistance: 60,
+        enabled: true,
+        cx: 0, cy: 0, cz: 0, score: 0, selInten: 0,
+      };
+      _bioById.set(key, entry);
+      _bioEntries.push(entry);
+    }
+    entry.source = (typeof objOrGetter === 'function') ? null : (objOrGetter || null);
+    entry.getter = (typeof objOrGetter === 'function')
+      ? objOrGetter
+      : (typeof o.getPos === 'function' ? o.getPos : null);
+    entry.radius = Math.max(0.2, Number(o.radius) || 2.2);
+    entry.intensity = (o.intensity != null && Number.isFinite(Number(o.intensity))) ? Number(o.intensity) : 1.0;
+    entry.maxDistance = (o.maxDistance != null && Number.isFinite(Number(o.maxDistance))) ? Number(o.maxDistance) : 60;
+    entry.enabled = o.enabled !== false;
+    entry.getIntensity = (typeof o.getIntensity === 'function') ? o.getIntensity : null;
+    _setBioColor(entry, o.color != null ? o.color : 0x5cf2d6);
+    return entry;
+  }
+
+  function unregisterBioLight(id) {
+    if (!id) return false;
+    const key = String(id);
+    const entry = _bioById.get(key);
+    if (!entry) return false;
+    _bioById.delete(key);
+    const idx = _bioEntries.indexOf(entry);
+    if (idx >= 0) _bioEntries.splice(idx, 1);
+    return true;
+  }
+
+  function _resolveBioFocus(cameraOrTarget) {
+    const f = cameraOrTarget;
+    if (f && typeof f === 'object') {
+      if ((f.isCamera || f.isObject3D) && typeof f.getWorldPosition === 'function') {
+        const T = _getTHREE();
+        if (T && T.Vector3) {
+          if (!(_bioFocus instanceof T.Vector3)) _bioFocus = new T.Vector3();
+          f.getWorldPosition(_bioFocus);
+          return _bioFocus;
+        }
+      }
+      if (f.x !== undefined && Number.isFinite(Number(f.x))) {
+        _bioFocus.x = Number(f.x);
+        _bioFocus.y = Number(f.y) || 0;
+        _bioFocus.z = Number(f.z) || 0;
+        return _bioFocus;
+      }
+    }
+    try {
+      const ctrls = (global.HKOverviewCamera && global.HKOverviewCamera.controls)
+        || (typeof controls !== 'undefined' ? controls : null);
+      if (ctrls && ctrls.target && Number.isFinite(Number(ctrls.target.x))) {
+        _bioFocus.x = Number(ctrls.target.x);
+        _bioFocus.y = Number(ctrls.target.y) || 0;
+        _bioFocus.z = Number(ctrls.target.z) || 0;
+        return _bioFocus;
+      }
+    } catch (_e) {}
+    const cams = [
+      global.__hkWorldRuntime && global.__hkWorldRuntime.fpCamera,
+      global.camera,
+      global.HKOverviewCamera && global.HKOverviewCamera.camera,
+      global.__hkStudio && global.__hkStudio.camera,
+    ];
+    for (let i = 0; i < cams.length; i++) {
+      const c = cams[i];
+      if (c && c.isCamera && typeof c.getWorldPosition === 'function') {
+        const T = _getTHREE();
+        if (T && T.Vector3) {
+          if (!(_bioFocus instanceof T.Vector3)) _bioFocus = new T.Vector3();
+          c.getWorldPosition(_bioFocus);
+          return _bioFocus;
+        }
+      }
+    }
+    _bioFocus.x = 0; _bioFocus.y = 0; _bioFocus.z = 0;
+    return _bioFocus;
+  }
+
+  // Per-frame (zero-allocation) selection of the up-to-8 nearest/brightest underwater emitters,
+  // written into the fixed uniform slots consumed by the water volume-scatter shader.
+  function syncBioLights(cameraOrTarget) {
+    const shared = _ensureSharedUniforms();
+    const posArr = shared.uSubBioPos.value;
+    const colArr = shared.uSubBioCol.value;
+    const focus = _resolveBioFocus(cameraOrTarget);
+    const fx = focus.x, fy = focus.y, fz = focus.z;
+    let count = 0;
+    for (let i = 0; i < MAX_BIO_LIGHTS; i++) {
+      _bioTopEntries[i] = null;
+      _bioTopScore[i] = -Infinity;
+    }
+    const entries = _bioEntries;
+    for (let eIdx = 0; eIdx < entries.length; eIdx++) {
+      const e = entries[eIdx];
+      if (!e.enabled) continue;
+      let src = e.getter ? e.getter() : e.source;
+      if (typeof src === 'function') src = src();
+      if (!src) continue;
+      let cx, cy, cz;
+      if (src.isObject3D && typeof src.getWorldPosition === 'function') {
+        const T = _getTHREE();
+        if (!T || !T.Vector3) continue;
+        if (!(_bioTmp instanceof T.Vector3)) _bioTmp = new T.Vector3();
+        src.getWorldPosition(_bioTmp);
+        cx = _bioTmp.x; cy = _bioTmp.y; cz = _bioTmp.z;
+      } else if (src.position && Number.isFinite(Number(src.position.x))) {
+        cx = Number(src.position.x); cy = Number(src.position.y) || 0; cz = Number(src.position.z) || 0;
+      } else if (Number.isFinite(Number(src.x))) {
+        cx = Number(src.x); cy = Number(src.y) || 0; cz = Number(src.z) || 0;
+      } else {
+        continue;
+      }
+      if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(cz)) continue;
+      let inten = e.intensity;
+      if (e.getIntensity) {
+        const ig = Number(e.getIntensity());
+        if (Number.isFinite(ig)) inten *= ig;
+      }
+      if (!(inten > 0.001)) continue;
+      const dx = cx - fx, dy = cy - fy, dz = cz - fz;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 > e.maxDistance * e.maxDistance) continue;
+      const dist = Math.sqrt(d2);
+      const score = (inten * (0.65 + 0.35 * Math.min(1.5, e.radius)))
+        / (1.0 + Math.max(0, dist - e.radius) * 0.5);
+      if (count < MAX_BIO_LIGHTS || score > _bioTopScore[MAX_BIO_LIGHTS - 1]) {
+        e.cx = cx; e.cy = cy; e.cz = cz; e.score = score; e.selInten = inten;
+        let slot = count < MAX_BIO_LIGHTS ? count : MAX_BIO_LIGHTS - 1;
+        while (slot > 0 && _bioTopScore[slot - 1] < score) {
+          _bioTopScore[slot] = _bioTopScore[slot - 1];
+          _bioTopEntries[slot] = _bioTopEntries[slot - 1];
+          slot--;
+        }
+        _bioTopScore[slot] = score;
+        _bioTopEntries[slot] = e;
+        if (count < MAX_BIO_LIGHTS) count++;
+      }
+    }
+    for (let i = 0; i < MAX_BIO_LIGHTS; i++) {
+      const e = i < count ? _bioTopEntries[i] : null;
+      if (e) {
+        posArr[i].set(e.cx, e.cy, e.cz, e.radius);
+        colArr[i].set(e.r, e.g, e.b, e.selInten);
+      } else {
+        posArr[i].set(0, -999, 0, 1);
+        colArr[i].set(0, 0, 0, 0);
+      }
+    }
+    return count;
+  }
+
+  function clearBioLights() {
+    _bioById.clear();
+    _bioEntries.length = 0;
+    for (let i = 0; i < MAX_BIO_LIGHTS; i++) {
+      _bioTopEntries[i] = null;
+      _bioTopScore[i] = -Infinity;
+    }
+  }
+
+  const bioApi = {
+    MAX_LIGHTS: MAX_BIO_LIGHTS,
+    register: registerBioLight,
+    unregister: unregisterBioLight,
+    sync: syncBioLights,
+    clear: clearBioLights,
+    get count() { return _bioEntries.length; },
+    get uSubBioPos() { return _ensureSharedUniforms().uSubBioPos.value; },
+    get uSubBioCol() { return _ensureSharedUniforms().uSubBioCol.value; },
+  };
+  global.HKUnderwaterBioLights = bioApi;
+  HKRuntime.underwaterBioLights = bioApi;
 
   function _attachEdgeDistAttr(T, geometry, fn) {
     const pos = geometry && geometry.attributes && geometry.attributes.position;
@@ -363,7 +803,11 @@
     obj.userData = obj.userData || {};
     obj.userData.__hkWater = true;
     obj.userData.waterKind = kind || 'pond';
+    // World-space XZ footprint (geometry vertices are baked in world XZ; mesh position only holds height)
+    obj.userData.__hkWaterXZ = { x: cx, z: cz, rx, rz };
     _waterMeshes.push(obj);
+    _attachWaterMeshHook(obj);
+    _updateWaterPlane();
     return obj;
   }
 
@@ -406,6 +850,8 @@
       if (wx.uSceneLightPos && wx.uSceneLightPos.value !== posArr) wx.uSceneLightPos.value = posArr;
       if (wx.uSceneLightCol && wx.uSceneLightCol.value !== colArr) wx.uSceneLightCol.value = colArr;
     }
+    // Keep the water reflection mirror height in lockstep with live river/pond level changes.
+    try { _updateWaterPlane(); } catch (_e) {}
   }
 
   function getSharedUniforms() {
@@ -414,13 +860,27 @@
 
   function registerExternalWater(mat, meshObj) {
     if (mat && _materials.indexOf(mat) < 0) _materials.push(mat);
-    if (meshObj && _waterMeshes.indexOf(meshObj) < 0) _waterMeshes.push(meshObj);
+    if (meshObj) {
+      meshObj.userData = meshObj.userData || {};
+      if (!meshObj.userData.waterKind) {
+        const n = (mat && typeof mat.name === 'string') ? mat.name : '';
+        meshObj.userData.waterKind = n.indexOf('river') >= 0 ? 'river' : (n.indexOf('stream') >= 0 ? 'stream' : 'pond');
+      }
+      if (_waterMeshes.indexOf(meshObj) < 0) _waterMeshes.push(meshObj);
+      _attachWaterMeshHook(meshObj);
+    }
+    _updateWaterPlane();
+  }
+
+  function syncPlanar() {
+    return _updateWaterPlane();
   }
 
   const api = {
     __hkWaterSystem: true,
     version: '3.0.0',
     MAX_WATER_LIGHTS,
+    MAX_BIO_LIGHTS,
     WATER_LAYER,
     PRESETS,
     createWaterMaterial,
@@ -431,6 +891,7 @@
     syncDepth,
     syncOpaque,
     syncLights,
+    syncPlanar,
     getSharedUniforms,
     getMaterialCount: () => _materials.length,
   };

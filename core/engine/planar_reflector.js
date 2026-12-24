@@ -1,12 +1,22 @@
 /**
  * core/engine/planar_reflector.js — HKPlanarReflector
  * =============================================================================
- * Real planar reflection for the wet street: mirrors the active orthographic
- * (or perspective) camera across the horizontal plane y = planeY into a
- * persistent low-cost WebGL2 render target, tags only a curated reflectable
- * layer (REFLECT_LAYER = 2) so reflections stay cheap and keep working with
- * the fixed GPU light pool, and exposes the scene-projected reflection matrix
- * plus mipmapped texture to `HKWeatherUniforms` for the wet-road toon shader.
+ * Real planar reflection for the wet street + water surfaces: mirrors the active
+ * orthographic (or perspective) camera across the horizontal plane y = planeY
+ * into a persistent low-cost WebGL2 render target, tags only a curated
+ * reflectable layer (REFLECT_LAYER = 2) so reflections stay cheap and keep
+ * working with the fixed GPU light pool, and exposes the scene-projected
+ * reflection matrix plus texture to `HKWeatherUniforms`:
+ *   - 'street' role -> uStreetRefl* (wet road, skipped when dry)
+ *   - 'water'  role -> uWaterRefl* (river/pond, registered automatically by
+ *     HKWaterSystem; height can be updated live via updatePlane('water', {y})).
+ *
+ * Dual-plane policy:
+ *   - Sunny (streetDry): street pass is skipped, only the water plane renders.
+ *   - Rain (street + water): when the camera moves/zooms/first-frames, BOTH
+ *     planes are rendered in the same frame (zero 1-frame lag on either). When
+ *     stationary each plane throttles independently by its own interval.
+ *   - Water target uses a lighter budget (medium 384x216 / high 512x288).
  *
  * Key invariants:
  *  - renderer.clippingPlanes always keeps EXACTLY ONE Plane (zero shader
@@ -33,6 +43,12 @@
     low: { enabled: false, width: 256, height: 144, interval: 6, maxLod: 0 },
     medium: { enabled: true, width: 448, height: 252, interval: 6, maxLod: 0 },
     high: { enabled: true, width: 640, height: 360, interval: 4, maxLod: 0 },
+  };
+  // Water reflection runs alongside the wet street; lighter targets keep Intel UHD 630 smooth.
+  const WATER_TIER_PRESETS = {
+    low: { enabled: false, width: 256, height: 144, interval: 6, maxLod: 0 },
+    medium: { enabled: true, width: 384, height: 216, interval: 6, maxLod: 0 },
+    high: { enabled: true, width: 512, height: 288, interval: 4, maxLod: 0 },
   };
   let _rrCursor = 0;
   let _lastAnyPassFrame = -9999;
@@ -134,19 +150,69 @@
     return true;
   }
 
+  function _syncPlaneHeightUniform(plane) {
+    const wu = window.HKWeatherUniforms || null;
+    if (!wu || !plane) return;
+    if (plane.role === 'street') {
+      if (wu.uStreetReflY && wu.uStreetReflY.value != null) wu.uStreetReflY.value = plane.y;
+    } else if (plane.role === 'water') {
+      if (wu.uWaterReflY && wu.uWaterReflY.value != null) wu.uWaterReflY.value = plane.y;
+    }
+  }
+
+  function _setPlaneY(plane, yRaw) {
+    if (!plane) return false;
+    const y = Number(yRaw);
+    if (!Number.isFinite(y)) {
+      _syncPlaneHeightUniform(plane);
+      return false;
+    }
+    if (plane.y === y) {
+      _syncPlaneHeightUniform(plane);
+      return false;
+    }
+    plane.y = y;
+    // Mirror plane moved: the previous reflection image is mirrored across a stale plane.
+    plane.ready = false;
+    plane.lastFrame = -9999;
+    plane.lastCamSig = '';
+    _syncPlaneHeightUniform(plane);
+    return true;
+  }
+
+  function updatePlane(id, opts) {
+    const plane = _planes.get(String(id));
+    if (!plane) return null;
+    if (opts) {
+      if (opts.y != null) _setPlaneY(plane, opts.y);
+      if (opts.role != null) plane.role = String(opts.role);
+    }
+    _syncPlaneHeightUniform(plane);
+    return plane;
+  }
+
   function registerPlane(id, opts) {
     if (!id) return null;
     const opt = opts || {};
-    const prev = _planes.get(id);
-    if (prev && prev.rt) {
-      try { prev.rt.dispose(); } catch (_e) {}
-    }
-    const yRaw = Number(opt.y);
     const T = _getThree();
+    const yRaw = Number(opt.y);
+    const y = Number.isFinite(yRaw) ? yRaw : DEFAULT_PLANE_Y;
+    const role = opt.role ? String(opt.role) : '';
+    const prev = _planes.get(String(id));
+    if (prev) {
+      // Idempotent re-registration (render loop + water system): keep the live RT and only sync height.
+      if (prev.role === role) {
+        _setPlaneY(prev, y);
+        return prev;
+      }
+      if (prev.rt) {
+        try { prev.rt.dispose(); } catch (_e) {}
+      }
+    }
     const plane = {
       id: String(id),
-      y: Number.isFinite(yRaw) ? yRaw : DEFAULT_PLANE_Y,
-      role: opt.role ? String(opt.role) : '',
+      y,
+      role,
       ready: false,
       lastFrame: -9999,
       lastCamSig: '',
@@ -166,14 +232,12 @@
     } else {
       _planeList.push(plane);
     }
-    if (plane.role === 'street') {
-      const wu = window.HKWeatherUniforms || null;
-      if (wu && wu.uStreetReflY && wu.uStreetReflY.value != null) wu.uStreetReflY.value = plane.y;
-    } else if (plane.role === 'water') {
-      const wu = window.HKWeatherUniforms || null;
-      if (wu && wu.uWaterReflY && wu.uWaterReflY.value != null) wu.uWaterReflY.value = plane.y;
-    }
+    _syncPlaneHeightUniform(plane);
     return plane;
+  }
+
+  function setPlaneY(id, y) {
+    return updatePlane(id, { y: y }) ? true : false;
   }
 
   function _tagLights(scene) {
@@ -189,6 +253,33 @@
     return count;
   }
 
+  // Water-side volumes from the live HKWaterSystem meshes: geometry whose AABB overlaps a water
+  // sheet (expanded to dock/bridge/bank reach) gets relaxed curation thresholds so half-sunk trams,
+  // wooden docks, broken bridge legs, piles and bank-side woodwork are all reflected.
+  function _collectWaterVolumes(T) {
+    const out = [];
+    try {
+      const ws = window.HKWaterSystem || null;
+      const list = (ws && typeof ws.getWaterMeshes === 'function') ? ws.getWaterMeshes() : null;
+      if (list && list.length) {
+        for (let i = 0; i < list.length; i++) {
+          const wm = list[i];
+          if (!wm) continue;
+          const b = new T.Box3();
+          try { b.setFromObject(wm); } catch (_e) { continue; }
+          if (!Number.isFinite(b.min.x) || !Number.isFinite(b.max.x)
+              || !Number.isFinite(b.min.y) || !Number.isFinite(b.max.y)
+              || !Number.isFinite(b.min.z) || !Number.isFinite(b.max.z)) continue;
+          b.min.x -= 2.2; b.max.x += 2.2;
+          b.min.z -= 2.2; b.max.z += 2.2;
+          b.min.y -= 1.0; b.max.y += 3.0;
+          out.push(b);
+        }
+      }
+    } catch (_e) {}
+    return out;
+  }
+
   function tagReflectable(scene) {
     const sc = scene || _scene;
     const T = _getThree();
@@ -196,6 +287,7 @@
     try { sc.updateMatrixWorld(true); } catch (_e) {}
     const box = new T.Box3();
     const size = new T.Vector3();
+    const waterVolumes = _collectWaterVolumes(T);
     let tagged = 0;
     sc.traverse((obj) => {
       if (!obj) return;
@@ -212,6 +304,12 @@
       }
       if (!obj.isMesh || obj.isSprite || obj.isPoints || obj.isLine) return;
       if (obj.visible === false) return;
+      // Explicit opt-in from a prop/group (and its descendants): half-sunk trams, docks, bridges...
+      if (ud.hkReflectAlways || ud.hkReflect) {
+        obj.layers.enable(REFLECT_LAYER);
+        tagged++;
+        return;
+      }
       if (ud.__hkWater || ud.isWeatherFx || ud.hkVolumetricZone || ud.hkCanopyShaft
           || ud.__hkHitProxy || ud.ignoreReflection) {
         return;
@@ -222,6 +320,7 @@
       let skip = false;
       let hasEmissive = false;
       let hasCanopyPaint = false;
+      let hasPaint = false;
       for (let i = 0; i < mats.length; i++) {
         const m = mats[i];
         if (!m) continue;
@@ -230,9 +329,14 @@
         if (m.transparent && op < 0.35) { skip = true; break; }
         const ei = Number(m.emissiveIntensity);
         if (Number.isFinite(ei) && ei >= 0.35) hasEmissive = true;
+        // Dynamic lamp covers (set emissive color at build time, intensity driven per frame) must
+        // enter REFLECT_LAYER even while their current intensity is still 0.
+        const em = m.emissive;
+        if (em && (Number(em.r) + Number(em.g) + Number(em.b)) > 0.08) hasEmissive = true;
         const paint = (m.userData && m.userData.__toonOpts && m.userData.__toonOpts.paint)
           || (m.userData && m.userData.paint);
-        if (paint === 'canopy') hasCanopyPaint = true;
+        if (paint) hasPaint = true;
+        if (paint === 'canopy' || paint === 'leaf') hasCanopyPaint = true;
       }
       if (skip) return;
       let largeEnough = false;
@@ -254,6 +358,20 @@
             const dims = [Math.abs(size.x), Math.abs(size.y), Math.abs(size.z)].sort((a, b) => b - a);
             // Aggressive reflection layer curation: major architecture/cars/bridges/trees/signs only (~75% fewer reflection draw calls)
             largeEnough = dims[1] >= 0.36 && size.y >= 0.16;
+            if (!largeEnough && hasPaint && waterVolumes.length) {
+              for (let wi = 0; wi < waterVolumes.length; wi++) {
+                const wb = waterVolumes[wi];
+                if (box.max.x >= wb.min.x && box.min.x <= wb.max.x
+                    && box.max.z >= wb.min.z && box.min.z <= wb.max.z
+                    && box.max.y >= wb.min.y && box.min.y <= wb.max.y) {
+                  // Water-side structure: planks/decks, piles/posts/trunks, long rails & beams.
+                  largeEnough = (dims[1] >= 0.28 && size.y >= 0.045)
+                    || (dims[0] >= 0.55 && size.y >= 0.28)
+                    || (dims[0] >= 1.1 && dims[1] >= 0.045);
+                  break;
+                }
+              }
+            }
           }
         } catch (_e) {}
       }
@@ -375,6 +493,65 @@
     }
   }
 
+  function _renderPlaneNow(T, renderer, scene, camera, controls, plane, wu, camSig) {
+    let rendered = false;
+    const prevRT = (typeof renderer.getRenderTarget === 'function') ? renderer.getRenderTarget() : null;
+    const prevAutoClear = renderer.autoClear;
+    const shadowMap = renderer.shadowMap || null;
+    const prevShadowAuto = shadowMap ? shadowMap.autoUpdate : false;
+    const prevShadowNeeds = shadowMap ? shadowMap.needsUpdate : false;
+    let vCam = null;
+    try {
+      vCam = _configureVirtualCamera(T, camera, controls, plane.y);
+      _workMatrix.multiplyMatrices(_bias, vCam.projectionMatrix).multiply(vCam.matrixWorldInverse);
+      plane.matrix = plane.matrix || new T.Matrix4();
+      plane.matrix.copy(_workMatrix);
+
+      // No sampler feedback loop: bind dummy while rendering into this plane's RT.
+      if (wu) {
+        if (plane.role === 'street') {
+          if (wu.uStreetReflMap) wu.uStreetReflMap.value = _dummyTex;
+          if (wu.uStreetReflReady) wu.uStreetReflReady.value = 0.0;
+        } else if (plane.role === 'water') {
+          if (wu.uWaterReflMap) wu.uWaterReflMap.value = _dummyTex;
+          if (wu.uWaterReflReady) wu.uWaterReflReady.value = 0.0;
+        }
+      }
+      if (wu && wu.uReflClipY) wu.uReflClipY.value = plane.y + 0.012;
+      renderer.autoClear = true;
+      if (shadowMap) {
+        shadowMap.autoUpdate = false;
+        shadowMap.needsUpdate = false;
+      }
+      renderer.setRenderTarget(plane.rt);
+      renderer.clear(true, true, true);
+      renderer.render(scene, vCam);
+      rendered = true;
+    } catch (err) {
+      console.error('[HKPlanarReflector] reflection pass error:', err);
+    } finally {
+      if (wu && wu.uReflClipY) wu.uReflClipY.value = -9999.0;
+      renderer.autoClear = prevAutoClear;
+      if (shadowMap) {
+        shadowMap.autoUpdate = prevShadowAuto;
+        shadowMap.needsUpdate = prevShadowNeeds;
+      }
+      try { renderer.setRenderTarget(prevRT); } catch (_e) {}
+    }
+
+    if (rendered) {
+      plane.ready = true;
+      plane.lastFrame = _frame;
+      plane.lastCamSig = camSig;
+      _lastAnyPassFrame = _frame;
+      _syncPlaneUniforms(wu, plane, { ready: true, map: plane.rt.texture, matrix: plane.matrix });
+    } else {
+      plane.ready = false;
+      _syncPlaneUniforms(wu, plane, { ready: false, map: _dummyTex });
+    }
+    return rendered;
+  }
+
   function renderScheduled(renderer, scene, camera, controls, opts) {
     if (!_initialized) {
       if (!init(renderer, scene)) return null;
@@ -393,6 +570,7 @@
 
     const tier = _getTier();
     const cfg = TIER_PRESETS[tier] || TIER_PRESETS.medium;
+    const waterCfg = WATER_TIER_PRESETS[tier] || WATER_TIER_PRESETS.medium;
     const isFullWorld = !window.__HIKARI_SPLIT_TARGET_ZONE;
     const wideDowngrade = isFullWorld && tier === 'medium' && (Number(camera.zoom) || 1) < 1.12;
     const activeCfg = wideDowngrade ? FULL_WORLD_MEDIUM_WIDE : cfg;
@@ -412,7 +590,9 @@
     for (let i = 0; i < planeList.length; i++) {
       const plane = planeList[i];
       const isStreet = plane.role === 'street';
-      if (skipAll || (isStreet && streetDry)) {
+      const isWater = plane.role === 'water';
+      const pCfg = isWater ? waterCfg : activeCfg;
+      if (skipAll || (isStreet && streetDry) || (isWater && !pCfg.enabled && !forceOnly)) {
         plane.ready = false;
         _syncPlaneUniforms(wu, plane, { ready: false, map: _dummyTex });
         continue;
@@ -426,8 +606,8 @@
         _syncPlaneUniforms(wu, plane, { ready: false, map: plane.rt ? plane.rt.texture : _dummyTex });
         continue;
       }
-      if (!plane.rt || plane.tier !== tier || plane.width !== activeCfg.width || plane.height !== activeCfg.height) {
-        _ensureTarget(plane, tier, activeCfg);
+      if (!plane.rt || plane.tier !== tier || plane.width !== pCfg.width || plane.height !== pCfg.height) {
+        _ensureTarget(plane, tier, pCfg);
       }
       if (!plane.rt) {
         plane.ready = false;
@@ -439,7 +619,7 @@
       const camMoved = camSig !== plane.lastCamSig;
       const planeInterval = camMoved ? 1 : Math.max(effectiveInterval, 4);
       plane.interval = planeInterval;
-      plane.maxLod = activeCfg.maxLod;
+      plane.maxLod = pCfg.maxLod;
       if (!plane.ready || camMoved || (_frame - plane.lastFrame) >= planeInterval) {
         if (!plane.ready || camMoved) hasUrgent = true;
         duePlanes.push(plane);
@@ -449,83 +629,36 @@
     }
 
     if (!duePlanes.length) return null;
-    // Only apply idle spacing when camera is stationary; moving cameras ALWAYS sync immediately!
-    const minGlobalGap = tier === 'high' ? 1 : 2;
-    if (!hasUrgent && (_frame - _lastAnyPassFrame) < minGlobalGap) {
+
+    if (!hasUrgent) {
+      // Stationary camera: idle spacing + strict 1 reflection pass per frame (round-robin) to protect iGPU pacing.
+      const minGlobalGap = tier === 'high' ? 1 : 2;
+      if ((_frame - _lastAnyPassFrame) < minGlobalGap) {
+        for (let i = 0; i < duePlanes.length; i++) {
+          const p = duePlanes[i];
+          if (p.ready && p.rt) _syncPlaneUniforms(wu, p, { ready: true, map: p.rt.texture });
+        }
+        return null;
+      }
+      const chosen = duePlanes[_rrCursor % duePlanes.length];
+      _rrCursor = (_rrCursor + 1) % 1024;
       for (let i = 0; i < duePlanes.length; i++) {
         const p = duePlanes[i];
-        if (p.ready && p.rt) _syncPlaneUniforms(wu, p, { ready: true, map: p.rt.texture });
+        if (p !== chosen && p.ready && p.rt) {
+          _syncPlaneUniforms(wu, p, { ready: true, map: p.rt.texture });
+        }
       }
+      _renderPlaneNow(T, renderer, scene, camera, controls, chosen, wu, camSig);
       return null;
     }
-    // Strict 1 reflection pass per frame (round-robin across due planes) to protect iGPU frame pacing!
-    const chosen = duePlanes[_rrCursor % duePlanes.length];
-    _rrCursor = (_rrCursor + 1) % 1024;
+
+    // [0-Lag Dual Plane] Camera moved/zoomed (or first ready frame): render BOTH street and water
+    // reflections in the SAME frame so neither plane ever trails by a frame. Water uses the lighter
+    // 384x216 (medium) / 512x288 (high) target to keep integrated GPUs smooth.
     for (let i = 0; i < duePlanes.length; i++) {
-      const p = duePlanes[i];
-      if (p !== chosen && p.ready && p.rt) {
-        _syncPlaneUniforms(wu, p, { ready: true, map: p.rt.texture });
-      }
+      _renderPlaneNow(T, renderer, scene, camera, controls, duePlanes[i], wu, camSig);
     }
-
-    {
-      const plane = chosen;
-      let rendered = false;
-      const prevRT = (typeof renderer.getRenderTarget === 'function') ? renderer.getRenderTarget() : null;
-      const prevAutoClear = renderer.autoClear;
-      const shadowMap = renderer.shadowMap || null;
-      const prevShadowAuto = shadowMap ? shadowMap.autoUpdate : false;
-      const prevShadowNeeds = shadowMap ? shadowMap.needsUpdate : false;
-      let vCam = null;
-      try {
-        vCam = _configureVirtualCamera(T, camera, controls, plane.y);
-        _workMatrix.multiplyMatrices(_bias, vCam.projectionMatrix).multiply(vCam.matrixWorldInverse);
-        plane.matrix = plane.matrix || new T.Matrix4();
-        plane.matrix.copy(_workMatrix);
-
-        // No sampler feedback loop: bind dummy while rendering into this plane's RT.
-        if (wu) {
-          if (plane.role === 'street') {
-            if (wu.uStreetReflMap) wu.uStreetReflMap.value = _dummyTex;
-            if (wu.uStreetReflReady) wu.uStreetReflReady.value = 0.0;
-          } else if (plane.role === 'water') {
-            if (wu.uWaterReflMap) wu.uWaterReflMap.value = _dummyTex;
-            if (wu.uWaterReflReady) wu.uWaterReflReady.value = 0.0;
-          }
-        }
-        if (wu && wu.uReflClipY) wu.uReflClipY.value = plane.y + 0.012;
-        renderer.autoClear = true;
-        if (shadowMap) {
-          shadowMap.autoUpdate = false;
-          shadowMap.needsUpdate = false;
-        }
-        renderer.setRenderTarget(plane.rt);
-        renderer.clear(true, true, true);
-        renderer.render(scene, vCam);
-        rendered = true;
-      } catch (err) {
-        console.error('[HKPlanarReflector] reflection pass error:', err);
-      } finally {
-        if (wu && wu.uReflClipY) wu.uReflClipY.value = -9999.0;
-        renderer.autoClear = prevAutoClear;
-        if (shadowMap) {
-          shadowMap.autoUpdate = prevShadowAuto;
-          shadowMap.needsUpdate = prevShadowNeeds;
-        }
-        try { renderer.setRenderTarget(prevRT); } catch (_e) {}
-      }
-
-      if (rendered) {
-        plane.ready = true;
-        plane.lastFrame = _frame;
-        plane.lastCamSig = camSig;
-        _lastAnyPassFrame = _frame;
-        _syncPlaneUniforms(wu, plane, { ready: true, map: plane.rt.texture, matrix: plane.matrix });
-      } else {
-        plane.ready = false;
-        _syncPlaneUniforms(wu, plane, { ready: false, map: _dummyTex });
-      }
-    }
+    _rrCursor = (_rrCursor + duePlanes.length) % 1024;
     return null;
   }
 
@@ -569,8 +702,11 @@
   const api = {
     REFLECT_LAYER,
     TIER_PRESETS,
+    WATER_TIER_PRESETS,
     init,
     registerPlane,
+    updatePlane,
+    setPlaneY,
     tagReflectable,
     renderScheduled,
     getPlane,

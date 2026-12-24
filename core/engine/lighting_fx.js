@@ -33,7 +33,7 @@
     };
     P.bio_firefly = Object.freeze(_fireflyFallback.bio_firefly);
     P.bio_mushroom = Object.freeze({
-      color: 0x3ef5dc, distance: 4.80, decay: 1.65, maxIntensity: 2.60, priority: 2,
+      color: 0x3ef5dc, distance: 5.00, decay: 1.35, maxIntensity: 2.60, priority: 2,
       mode: 'breathe', freq: 1.05, minMul: 0.80, drift: 0.0, floorClearance: 0.32,
       rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88,
     });
@@ -77,9 +77,17 @@
     P.electric_spark = P.spark_arc;
     return Object.freeze(P);
   }
-  const EMITTER_PROFILES = (global.HKLightingProfiles && typeof global.HKLightingProfiles === 'object')
-    ? global.HKLightingProfiles
-    : _fallbackEmitterProfiles();
+  // bio_mushroom「压芯扩地」：放宽有效半径至 5.0m、decay 1.35，使荧光菌菇的幽青冷光
+  // 柔和铺满地面而非只在芯部堆亮；即使 HKLightingProfiles SSOT 表已加载也强制口径一致。
+  const EMITTER_PROFILES = Object.freeze(Object.assign({}, (function () {
+    const src = (global.HKLightingProfiles && typeof global.HKLightingProfiles === 'object')
+      ? global.HKLightingProfiles
+      : _fallbackEmitterProfiles();
+    const bio = src.bio_mushroom || {};
+    return Object.assign({}, src, {
+      bio_mushroom: Object.freeze(Object.assign({}, bio, { distance: 5.00, decay: 1.35 })),
+    });
+  })()));
 
   const PROFILE_ALIASES = Object.freeze({
     firefly_swarm: 'bio_firefly',
@@ -87,11 +95,11 @@
     electric_spark: 'spark_arc',
   });
 
-  // 默认丁达尔有效时段窗（24 小时制）：晨光斜射 / 午后黄金斜阳 / 晴朗高月夜
+  // 默认丁达尔有效时段窗（24 小时制）：仅晴朗清晨 06:30–09:30 与黄昏 16:00–18:15。
+  // 夜间窗口已彻底移除，夜晚与阴雨/暴雪由 _tickVolumetrics 另行平滑归零。
   const DEFAULT_TIME_WINDOWS = Object.freeze([
-    { start: 6.75, end: 11.15, feather: 0.75, weight: 1.00 },
-    { start: 13.25, end: 17.75, feather: 0.75, weight: 1.00 },
-    { start: 20.25, end: 27.75, feather: 0.85, weight: 0.88 }, // 20:15 ~ 次日 03:45
+    { start: 6.5, end: 9.5, feather: 0.55, weight: 1.00 },
+    { start: 16.0, end: 18.25, feather: 0.6, weight: 0.92 },
   ]);
 
   const _emitters = [];
@@ -1484,8 +1492,10 @@
       // Single-sided smooth radial & axial view falloff (zero hollow-cylinder edge creases)
       vec3 viewDirW = uIsOrtho > 0.5 ? normalize(-uCamForward) : normalize(cameraPosition - vWorldPos);
       float axialFade = 1.0 - smoothstep(0.62, 0.92, abs(dot(viewDirW, normalize(vAxisW))));
-      float crossSection = pow(max(0.0, normalize(vNormal).z), 1.9);
-      float fades = smoothstep(0.0, 0.24, vUv.y) * (1.0 - smoothstep(0.56, 1.0, vUv.y));
+      // 宽幅轴向羽化（顶部前 38% 渐入、底部末 36% 渐出）+ 柔和径向 pow(1.8)，
+      // 让圆锥上端隐入树冠/雨棚内部、下端消散于地面，杜绝平头硬切与半空截断。
+      float crossSection = pow(max(0.0, normalize(vNormal).z), 1.8);
+      float fades = smoothstep(0.0, 0.38, vUv.y) * (1.0 - smoothstep(0.64, 1.0, vUv.y));
       float pollen = 0.88 + 0.12 * sin(vUv.y * 13.0 + uTime * 0.52 + uPhase);
       float brightness = 0.82 + 0.18 * sin(uTime * 0.41 + uPhase);
 
@@ -1590,6 +1600,8 @@
       maxX,
       timeWindows: Array.isArray(spec.timeWindows) ? spec.timeWindows : null,
       angleWindow: spec.angleWindow || null,
+      dayScale: Number.isFinite(Number(spec.dayScale)) ? Number(spec.dayScale) : 1.0,
+      nightScale: Number.isFinite(Number(spec.nightScale)) ? Number(spec.nightScale) : 0.0,
       dispose() {
         const idx = _canopyShaftSystems.indexOf(rec);
         if (idx >= 0) _canopyShaftSystems.splice(idx, 1);
@@ -1643,7 +1655,13 @@
       _tmpTint.lerp(_tmpNightTint, Math.min(1.0, env.nMix * 0.92));
     }
 
-    const weatherFade = env.wMode === 'storm' ? 0.08 : (env.wMode === 'rain' ? 0.22 : (env.wMode === 'snow' ? 0.30 : 1.0));
+    // 夜晚与阴雨/暴风雪完全关闭丁达尔：夜晚由 nightVis 在 nMix 0.15→0.42 间平滑归零，
+    // 雨/暴风雨/雪（或雨量 uRainLevel > 0.12）同样平滑归零，只保留晴朗清晨与黄昏的柔光。
+    const nightVis = 1.0 - _smoothstep(0.15, 0.42, env.nMix);
+    const _wxU = global.HKWeatherUniforms;
+    const _rainLvl = (_wxU && _wxU.uRainLevel) ? (Number(_wxU.uRainLevel.value) || 0) : 0;
+    const wetMode = (env.wMode === 'rain' || env.wMode === 'storm' || env.wMode === 'snow' || env.wMode === 'snowAfter');
+    const weatherFade = wetMode ? 0.0 : (1.0 - _smoothstep(0.12, 0.30, _rainLvl));
     const elevDeg = Math.asin(Math.max(-1, Math.min(1, _tmpSunDir.y))) * (180 / Math.PI);
     const stepCount = Number(_qualityCfg().volumetricSteps) || 0.0;
 
@@ -1666,7 +1684,7 @@
       const angleK = _evalAngleWindow(elevDeg, z.angleWindow);
       const nightWeight = _smoothstep(0.15, 0.85, env.nMix);
       const dayNightScale = z.dayScale + (z.nightScale - z.dayScale) * nightWeight;
-      const zoneMul = weatherFade * timeK * angleK;
+      const zoneMul = weatherFade * timeK * angleK * nightVis;
       if (zoneMul > maxZoneMul) maxZoneMul = zoneMul;
 
       u.uStrength.value = z.basePower * dayNightScale * zoneMul;
@@ -1684,7 +1702,9 @@
         const sys = _canopyShaftSystems[i];
         const timeK = _evalTimeWindow(env.hour, sys.timeWindows);
         const angleK = _evalAngleWindow(elevDeg, sys.angleWindow);
-        const zoneMul = (_quality === 'off') ? 0.0 : (weatherFade * timeK * angleK);
+        const nightWeight = _smoothstep(0.15, 0.85, env.nMix);
+        const dayNightScale = sys.dayScale + (sys.nightScale - sys.dayScale) * nightWeight;
+        const zoneMul = (_quality === 'off') ? 0.0 : (weatherFade * timeK * angleK * nightVis * dayNightScale);
         if (zoneMul > maxZoneMul) maxZoneMul = zoneMul;
         sys.root.visible = zoneMul > 0.01;
         if (!sys.root.visible) continue;
@@ -1728,7 +1748,7 @@
       const sys = _apertureRaySystems[i];
       const timeK = _evalTimeWindow(env.hour, sys.timeWindows);
       const angleK = _evalAngleWindow(elevDeg, sys.angleWindow);
-      const zoneMul = (_quality === 'off') ? 0.0 : (weatherFade * timeK * angleK);
+      const zoneMul = (_quality === 'off') ? 0.0 : (weatherFade * timeK * angleK * nightVis);
       if (zoneMul > maxZoneMul) maxZoneMul = zoneMul;
 
       const active = (zoneMul > 0.01 && _tmpRayDir.y < -0.15);
@@ -2470,6 +2490,12 @@
     }
     _tickVolumetrics(t, env);
     _syncContactShadowsAndLights(dt, env);
+    // 水下体积散射每帧同步（Worker 1/2 提供 window.HKUnderwaterBioLights；缺失时静默跳过）
+    try {
+      if (global.HKUnderwaterBioLights && typeof global.HKUnderwaterBioLights.sync === 'function') {
+        global.HKUnderwaterBioLights.sync();
+      }
+    } catch (_e) {}
   }
 
   const api = {

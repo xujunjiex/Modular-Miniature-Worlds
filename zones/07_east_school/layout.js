@@ -1544,13 +1544,18 @@
   //    总实光占 6/16 槽位（4 PointLight + 2 inward_spotlight），全部由资产库原生驱动，零 noLocalLight 旁路。
   // ---------------------------------------------------------------------------
   (function buildZone07NightLighting() {
-    // 7A. 大银杏树冠丝绸月光光锥（零 raymarch 开销，自带 uSceneDepth 软深度裁切，晴夜自动转 #9ec8ff 银蓝月光）
+    // 7A. 大银杏树冠丝绸柔光锥（零 raymarch 开销，自带 uSceneDepth 软深度裁切；仅晴朗清晨/黄昏出现，夜晚与雨雪完全关闭）
     if (window.HKLightingFX && typeof window.HKLightingFX.addCanopyShafts === 'function') {
       window.HKLightingFX.addCanopyShafts({
         id: 'zone07_ginkgo_canopy',
         parent: eastDynamic,
-        nightAtten: 0.72,
+        nightAtten: 0.0,
+        nightScale: 0.0,
         maxSwingDeg: 12,
+        timeWindows: [
+          { start: 6.5, end: 9.5, feather: 0.55, weight: 1.0 },
+          { start: 16.0, end: 18.25, feather: 0.6, weight: 0.92 },
+        ],
         shafts: [
           { top: [22.10, 4.75, 2.95], low: [23.35, 0.10, 4.15], r: [0.24, 0.82], power: 0.34 },
           { top: [23.15, 4.95, 3.55], low: [24.40, 0.10, 4.85], r: [0.22, 0.74], power: 0.30 },
@@ -1559,25 +1564,8 @@
       });
     }
 
-    // 7B. L 型校舍南翼屋顶破洞 #2 真实阴影体积月光盒（roofClip 严格低于铁皮屋顶下表面 0.02m，零溢光）
-    if (window.HKLightingFX && typeof window.HKLightingFX.addVolumetricZone === 'function') {
-      window.HKLightingFX.addVolumetricZone({
-        id: 'zone07_school_roof_hole',
-        parent: eastDynamic,
-        bounds: { min: [25.60, 0.35, 16.35], max: [28.75, 4.56, 19.25] },
-        roofClip: { ridgeZ: 19.30, ridgeY: 4.56, slope: 0.493 },
-        shape: 'softbox',
-        crepuscular: 1.0,
-        bottomFade: 0.36,
-        density: 0.84,
-        striation: 0.54,
-        heightFalloff: 0.26,
-        power: 0.70,
-        dayScale: 0.56,
-        nightScale: 1.18,
-        angleWindow: { minElevDeg: 20, maxElevDeg: 70 },
-      });
-    }
+    // 7B. 原 L 型校舍南翼屋顶破洞 addVolumetricZone 体积月光盒已彻底移除，
+    // 杜绝穿墙/穿屋顶的硬切体积光幕；校园体积光只保留 7A 树冠柔光且在清晨/黄昏晴日出现。
 
     // 7C. 主焦点暖黄绿萤火虫群 ×2（沿用资产库黄金高度带原生领航实光，自然照亮银杏树干、草坪、钟楼与兔笼周边）
     const ginkgoFireflyAnchors = [

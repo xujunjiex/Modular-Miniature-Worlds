@@ -3259,7 +3259,8 @@ vAllowSnow = aSway.z;
     float capFreckle = step(0.84, spotN) * (1.0 - vBio.z) * 0.46 * vBio.x;
     float snowMask = 1.0 - hkSnAmt * 0.82;
     float capFloor = 0.52 + vBio.x * 1.25 + capFreckle;
-    float glowAmt = capFloor * bioPulse * wetBoost * envBoost * bioAlive * snowMask;
+    // 压芯约 30%：保留通透翡翠菌盖纹理与柔和自发光，绝不炸白
+    float glowAmt = capFloor * bioPulse * wetBoost * envBoost * bioAlive * snowMask * 0.70;
     vec3 gillGlow = vec3(0.28, 1.00, 0.88);
     vec3 rimGlow  = vec3(0.42, 0.96, 0.94);
     vec3 bioTint  = mix(rimGlow, gillGlow, smoothstep(0.30, 0.90, vBio.x));
@@ -3784,6 +3785,30 @@ void main() {
     acc.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
   }
 
+  // 荧光菌菇/水草/睡莲共用的超柔宽衰减贴地柔光盘贴图（白底纯亮度，颜色交给材质 color）：
+  // 中心 0.42 → 中段 0.18 → 边缘平滑归零，彻底消除硬边小亮圈。
+  function _ensureBioGroundBounceTex() {
+    if (typeof document === 'undefined') return null;
+    if (window.__hkBioGroundBounceTex) return window.__hkBioGroundBounceTex;
+    const cv = document.createElement('canvas');
+    cv.width = 256; cv.height = 256;
+    const c2 = cv.getContext('2d');
+    if (!c2) return null;
+    const g = c2.createRadialGradient(128, 128, 8, 128, 128, 126);
+    g.addColorStop(0.0, 'rgba(255,255,255,0.42)');
+    g.addColorStop(0.38, 'rgba(255,255,255,0.18)');
+    g.addColorStop(0.74, 'rgba(255,255,255,0.05)');
+    g.addColorStop(1.0, 'rgba(255,255,255,0.0)');
+    c2.fillStyle = g;
+    c2.fillRect(0, 0, 256, 256);
+    const tex = new T.CanvasTexture(cv);
+    tex.colorSpace = T.SRGBColorSpace;
+    tex.minFilter = T.LinearFilter;
+    tex.magFilter = T.LinearFilter;
+    window.__hkBioGroundBounceTex = tex;
+    return tex;
+  }
+
   function buildBioMushrooms(parent, opts = {}) {
     const seed = opts.seed != null ? opts.seed : 903;
     const weathering = HKP.quantizeWeathering(opts.weathering != null ? opts.weathering : 0.38);
@@ -4245,13 +4270,14 @@ void main() {
     // 柔和体积光晕精灵（兜底自发光：即便未分到 6 盏实光槽位，夜晚在洞穴/墙角仍通透发亮）
     if (isBio && typeof document !== 'undefined') {
       if (!window.__hkBioHaloTex) {
+        // 柔和纯白无白芯渐变：颜色完全由材质 color 单次着色，避免绿色叠加出过曝白团
         const hc = document.createElement('canvas'); hc.width = 128; hc.height = 128;
         const hctx = hc.getContext('2d');
         const hg = hctx.createRadialGradient(64, 64, 4, 64, 64, 62);
-        hg.addColorStop(0.0, 'rgba(130, 255, 236, 0.85)');
-        hg.addColorStop(0.35, 'rgba(64, 238, 212, 0.36)');
-        hg.addColorStop(0.72, 'rgba(38, 190, 182, 0.10)');
-        hg.addColorStop(1.0, 'rgba(32, 160, 160, 0.0)');
+        hg.addColorStop(0.0, 'rgba(255, 255, 255, 0.42)');
+        hg.addColorStop(0.38, 'rgba(255, 255, 255, 0.18)');
+        hg.addColorStop(0.74, 'rgba(255, 255, 255, 0.045)');
+        hg.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
         hctx.fillStyle = hg; hctx.fillRect(0, 0, 128, 128);
         const ht = new T.CanvasTexture(hc);
         ht.colorSpace = T.SRGBColorSpace;
@@ -4261,7 +4287,7 @@ void main() {
         map: window.__hkBioHaloTex,
         color: cSpore.clone().lerp(new T.Color(0x66ffe8), 0.55),
         transparent: true,
-        opacity: 0.72 * aliveGlobal,
+        opacity: 0.22 * aliveGlobal,
         blending: T.AdditiveBlending,
         depthWrite: false,
       });
@@ -4282,9 +4308,9 @@ void main() {
           ? window.HKRuntime.envDirector.getSnapshot() : null;
         const nMix = isStudio ? 0.88 : Math.max(nK || 0, rtSnap && Number(rtSnap.nightK) || 0);
         const pulse = 0.86 + 0.14 * Math.sin(bioPhase);
-        haloMat.opacity = Math.min(1.0, (0.10 + 0.88 * nMix) * pulse * aliveGlobal);
+        haloMat.opacity = Math.min(0.22, (0.03 + 0.19 * nMix) * pulse * aliveGlobal);
         if (sporesG.userData.__bounceMat) {
-          sporesG.userData.__bounceMat.opacity = Math.min(0.85, (0.04 + 0.62 * nMix) * pulse * aliveGlobal);
+          sporesG.userData.__bounceMat.opacity = Math.min(0.36, (0.06 + 0.30 * nMix) * pulse * aliveGlobal);
         }
       };
     }
@@ -4295,29 +4321,32 @@ void main() {
     root.userData.colliders = mTrig ? [mTrig] : [HKP.colliderCylinder('mushroom_trigger', [0, 0, 0], [0, 0.24, 0], 0.28, { kind: 'trigger' })];
 
     // 贴地柔光反光盘（在碰撞体计算之后挂载，不膨胀物理包络；不受 GPU 6 槽 PointLight 抽签影响，同屏任意数量菌菇 100% 一致照地）
-    if (isBio && typeof document !== 'undefined' && window.__hkBioHaloTex) {
-      const bounceMat = new T.MeshBasicMaterial({
-        map: window.__hkBioHaloTex,
-        color: cSpore.clone().lerp(new T.Color(0x48ffe8), 0.60),
-        transparent: true,
-        opacity: 0.52 * aliveGlobal,
-        blending: T.AdditiveBlending,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1,
-        toneMapped: false,
-        side: T.DoubleSide,
-      });
-      const bounceR = (variant === 'sporeLog' ? 0.96 : 0.84) * Math.max(0.90, Number(opts.scale) || 1.0);
-      const bounceMesh = new T.Mesh(new T.CircleGeometry(bounceR, 10), bounceMat);
-      bounceMesh.rotation.x = -Math.PI * 0.5;
-      bounceMesh.position.set(0, 0.022, 0);
-      bounceMesh.renderOrder = 6;
-      bounceMesh.userData.noCollider = true;
-      bounceMesh.userData.ignoreBounds = true;
-      sporesG.add(bounceMesh);
-      sporesG.userData.__bounceMat = bounceMat;
+    if (isBio && typeof document !== 'undefined') {
+      const bounceTex = _ensureBioGroundBounceTex();
+      if (bounceTex) {
+        const bounceMat = new T.MeshBasicMaterial({
+          map: bounceTex,
+          color: cSpore.clone().lerp(new T.Color(0x48ffe8), 0.60),
+          transparent: true,
+          opacity: 0.36 * aliveGlobal,
+          blending: T.AdditiveBlending,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+          polygonOffsetUnits: -1,
+          toneMapped: true,
+          side: T.DoubleSide,
+        });
+        const bounceR = (variant === 'sporeLog' ? 2.75 : 2.35) * Math.max(0.90, Number(opts.scale) || 1.0);
+        const bounceMesh = new T.Mesh(new T.CircleGeometry(bounceR, 24), bounceMat);
+        bounceMesh.rotation.x = -Math.PI * 0.5;
+        bounceMesh.position.set(0, 0.022, 0);
+        bounceMesh.renderOrder = 6;
+        bounceMesh.userData.noCollider = true;
+        bounceMesh.userData.ignoreBounds = true;
+        sporesG.add(bounceMesh);
+        sporesG.userData.__bounceMat = bounceMat;
+      }
     }
 
     // 资产库原生绑定真实 3D 荧光实光（架构强制：所有 bio 菌菇必带实光，禁止 noLocalLight 旁路；不需要发光请使用 mode:'normal'）
@@ -4327,9 +4356,9 @@ void main() {
         pos: [0, 0.38, 0],
         seed,
         intensityScale: Math.min(1.25, Math.max(0.90, sc)),
-        distance: opts.distance,
+        distance: opts.distance != null ? opts.distance : 5.0,
         maxIntensity: opts.maxIntensity,
-        decay: opts.decay,
+        decay: opts.decay != null ? opts.decay : 1.35,
         priority: opts.priority != null ? opts.priority : 2,
         inwardDir: opts.inwardDir || null,
         spotAngle: opts.spotAngle,
@@ -7472,7 +7501,7 @@ float hkCanopyNoise(vec3 p) {
           vPulse = min(1.0, vPulse + uScatter * 0.45);
           vBio = aBio;
           gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
-          gl_PointSize = clamp(uScale * ${pointMul.toFixed(2)} * aSeed.z * (1.0 + uScatter * 0.25), 3.8, 24.0);
+          gl_PointSize = clamp(uScale * (${pointMul.toFixed(2)} * 0.36) * aSeed.z * (1.0 + uScatter * 0.20), 1.8, 7.2);
         }
       `,
       fragmentShader: `
@@ -7480,12 +7509,16 @@ float hkCanopyNoise(vec3 p) {
         varying float vPulse;
         varying float vBio;
         void main() {
-          float d = length(gl_PointCoord - 0.5);
-          float glow = exp(-d * d * 15.5);
-          vec3 ffCol = vec3(0.86, 1.0, 0.48);
+          vec2 pc = gl_PointCoord - 0.5;
+          float r2 = dot(pc, pc);
+          // 精致微缩针尖亮芯 + 极薄轻柔呼吸晕，控制峰值避免过爆 Bloom 膨胀
+          float core = exp(-r2 * 18.0);
+          float halo = exp(-r2 * 4.4) * 0.26;
+          float lit = (core + halo) * 0.80;
+          vec3 ffCol = vec3(1.0, 0.96, 0.72);
           vec3 bioCol = vec3(0.40, 0.96, 0.84);
           vec3 col = mix(ffCol, bioCol, vBio);
-          gl_FragColor = vec4(col, glow * vPulse * uOpacity);
+          gl_FragColor = vec4(col, lit * vPulse * uOpacity);
         }
       `,
     });
@@ -7687,10 +7720,10 @@ float hkCanopyNoise(vec3 p) {
     // 2) 多株 3D V脊波浪水草叶带（白天深青绿，夜晚叶脉与叶梢亮起冷青蓝自发光）
     const bladeCount = opts.count != null ? Math.max(5, Math.min(20, Number(opts.count))) : (variant === 'driftingCurtain' ? 13 : (variant === 'fanFrond' ? 11 : 12));
     const maxH = (opts.height != null ? Number(opts.height) : (variant === 'driftingCurtain' ? 1.18 : 0.92)) * sc;
-    const cRoot = new T.Color(0x164640);
-    const cMid = new T.Color(0x237e76);
-    const cTip = new T.Color(0x46fff0);
-    const bPos = [], bCol = [], bIdx = [];
+    const cRoot = new T.Color(0x103a36);
+    const cMid = new T.Color(0x1f6d64);
+    const cTip = new T.Color(0x4fe8c8);
+    const bPos = [], bCol = [], bUv = [], bIdx = [];
 
     const pushRibbonBlade = (ox, oz, yaw, len, halfW, leanDist, waveFreq, waveAmp, phase) => {
       const segs = 10;
@@ -7712,13 +7745,16 @@ float hkCanopyNoise(vec3 p) {
           : cMid.clone().lerp(cTip, (t - 0.45) / 0.55);
         const colMid = col.clone().lerp(cTip, 0.25 + 0.35 * t);
 
-        // 左缘、中脊、右缘 3 顶点
+        // 左缘、中脊、右缘 3 顶点（uv.y = 叶片高度，用于叶根暗→叶尖柔亮的自发光渐变）
         bPos.push(cx - rx * w, y, cz - rz * w);
         bCol.push(col.r, col.g, col.b);
+        bUv.push(0.0, t);
         bPos.push(cx + cy * ridge, y, cz + sy * ridge);
         bCol.push(colMid.r, colMid.g, colMid.b);
+        bUv.push(0.5, t);
         bPos.push(cx + rx * w, y, cz + rz * w);
         bCol.push(col.r, col.g, col.b);
+        bUv.push(1.0, t);
       }
       for (let s = 0; s < segs; s++) {
         const r0 = baseV + s * 3;
@@ -7751,12 +7787,37 @@ float hkCanopyNoise(vec3 p) {
     const bladeGeo = new T.BufferGeometry();
     bladeGeo.setAttribute('position', new T.Float32BufferAttribute(bPos, 3));
     bladeGeo.setAttribute('color', new T.Float32BufferAttribute(bCol, 3));
+    bladeGeo.setAttribute('uv', new T.Float32BufferAttribute(bUv, 2));
     bladeGeo.setIndex(bIdx);
     bladeGeo.computeVertexNormals();
+
+    // 垂直自发光渐变贴图：叶根深沉青墨 → 叶尖柔和翡翠微光（Canvas 顶部对应 uv.y=1 叶尖）
+    let weedGradTex = null;
+    if (typeof document !== 'undefined') {
+      if (!window.__hkBioWeedGradTex) {
+        const gcv = document.createElement('canvas'); gcv.width = 8; gcv.height = 128;
+        const gctx = gcv.getContext('2d');
+        if (gctx) {
+          const gg = gctx.createLinearGradient(0, 0, 0, 128);
+          gg.addColorStop(0.0, 'rgb(255,255,255)');
+          gg.addColorStop(0.55, 'rgb(128,128,128)');
+          gg.addColorStop(1.0, 'rgb(14,14,14)');
+          gctx.fillStyle = gg; gctx.fillRect(0, 0, 8, 128);
+          const gt = new T.CanvasTexture(gcv);
+          gt.colorSpace = T.SRGBColorSpace;
+          gt.wrapS = T.ClampToEdgeWrapping;
+          gt.wrapT = T.ClampToEdgeWrapping;
+          window.__hkBioWeedGradTex = gt;
+        }
+      }
+      weedGradTex = window.__hkBioWeedGradTex || null;
+    }
+
     const bladeMat = new T.MeshStandardMaterial({
       vertexColors: true,
-      emissive: new T.Color(0x22d6cc),
-      emissiveIntensity: 0.08,
+      emissive: new T.Color(0x2ee2cc),
+      emissiveMap: weedGradTex,
+      emissiveIntensity: 0.10,
       roughness: 0.52,
       metalness: 0.04,
       side: T.DoubleSide,
@@ -7789,43 +7850,52 @@ float hkCanopyNoise(vec3 p) {
 
     let bedGlowMat = null;
     if (typeof document !== 'undefined') {
-      if (!window.__hkBioHaloTex) {
-        const hc = document.createElement('canvas'); hc.width = 96; hc.height = 96;
-        const hctx = hc.getContext('2d');
-        const hg = hctx.createRadialGradient(48, 48, 3, 48, 48, 46);
-        hg.addColorStop(0.0, 'rgba(255,255,255,0.92)');
-        hg.addColorStop(0.38, 'rgba(130,255,244,0.44)');
-        hg.addColorStop(1.0, 'rgba(60,240,232,0.0)');
-        hctx.fillStyle = hg; hctx.fillRect(0, 0, 96, 96);
-        const ht = new T.CanvasTexture(hc); ht.colorSpace = T.SRGBColorSpace;
-        window.__hkBioHaloTex = ht;
+      const bounceTex = _ensureBioGroundBounceTex();
+      if (bounceTex) {
+        bedGlowMat = new T.MeshBasicMaterial({
+          map: bounceTex,
+          color: 0x2fe0c8,
+          transparent: true,
+          opacity: 0.18,
+          blending: T.AdditiveBlending,
+          depthWrite: false,
+          side: T.DoubleSide,
+          toneMapped: true,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+          polygonOffsetUnits: -1,
+        });
+        const bedDisc = new T.Mesh(new T.CircleGeometry(2.2 * sc, 28), bedGlowMat);
+        bedDisc.rotation.x = -Math.PI * 0.5;
+        bedDisc.position.set(0, 0.045, 0);
+        bedDisc.renderOrder = 5;
+        bedDisc.userData.noCollider = true;
+        bedDisc.userData.ignoreBounds = true;
+        bedDisc.userData.noBatch = true;
+        bedDisc.userData.noMerge = true;
+        sporesG.add(bedDisc);
       }
-      bedGlowMat = new T.MeshBasicMaterial({
-        map: window.__hkBioHaloTex,
-        color: 0x26d8ce,
-        transparent: true,
-        opacity: 0.22,
-        blending: T.AdditiveBlending,
-        depthWrite: false,
-        side: T.DoubleSide,
-        toneMapped: true,
-        polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1,
-      });
-      const bedDisc = new T.Mesh(new T.CircleGeometry(0.82 * sc, 20), bedGlowMat);
-      bedDisc.rotation.x = -Math.PI * 0.5;
-      bedDisc.position.set(0, 0.045, 0);
-      bedDisc.renderOrder = 5;
-      bedDisc.userData.noCollider = true;
-      bedDisc.userData.ignoreBounds = true;
-      bedDisc.userData.noBatch = true;
-      bedDisc.userData.noMerge = true;
-      sporesG.add(bedDisc);
     }
 
     // 水流摇曳 + 柔和呼吸浅青微光动画（中远景可辨柔和浅青光斑，严格弱于公路路灯主光）
     let bwPh = (seed * 0.91) % TAU;
+    let bioNight = 0;
+    let bioPulse = 0.86;
+    const bioLightId = `foliage_erosion:bioWaterweed:${seed}`;
+    const registerBioWaterLight = () => {
+      if (typeof window === 'undefined' || !window.HKUnderwaterBioLights
+        || typeof window.HKUnderwaterBioLights.register !== 'function') return;
+      try {
+        window.HKUnderwaterBioLights.register(bioLightId, root, {
+          color: [0.14, 0.88, 0.84],
+          radius: 2.4 * sc,
+          intensity: 1.0,
+          getIntensity: () => 0.62 * bioNight * bioPulse,
+          maxDistance: 48,
+        });
+      } catch (_e) {}
+    };
+    registerBioWaterLight();
     root.userData.update = (dt) => {
       const stepDt = Math.min(0.05, Math.max(0.001, dt || 0.016));
       bwPh += stepDt * 1.35;
@@ -7837,10 +7907,13 @@ float hkCanopyNoise(vec3 p) {
       const isStudio = (typeof window !== 'undefined') && !!(window.__HK_STUDIO_MODE || window.__hkStudio);
       const nMix = isStudio ? 0.90 : Math.max(0, Math.min(1, (uNight - 0.10) / 0.45));
       const pulse = 0.84 + 0.16 * Math.sin(bwPh * 1.1);
+      bioNight = nMix;
+      bioPulse = pulse;
 
-      bladeMat.emissiveIntensity = (0.04 + 0.56 * nMix) * pulse;
+      bladeMat.emissiveIntensity = (0.04 + 0.34 * nMix) * pulse;
       bubbleMat.opacity = (0.08 + 0.42 * nMix) * pulse;
-      if (bedGlowMat) bedGlowMat.opacity = (0.01 + 0.24 * nMix) * pulse;
+      if (bedGlowMat) bedGlowMat.opacity = (0.01 + 0.17 * nMix) * pulse;
+      registerBioWaterLight();
 
       for (let i = 0; i < bubbles.length; i++) {
         const b = bubbles[i];
@@ -7851,8 +7924,8 @@ float hkCanopyNoise(vec3 p) {
     };
 
     root.userData.glowBudget = {
-      maxBladeEmissive: 0.60,
-      maxHaloOpacity: 0.25,
+      maxBladeEmissive: 0.38,
+      maxHaloOpacity: 0.18,
       hasVerticalBillboard: false,
       toneMapped: true,
     };
@@ -7925,7 +7998,13 @@ float hkCanopyNoise(vec3 p) {
       side: T.DoubleSide,
       toneMapped: true,
     });
-    const stamenMat = new T.MeshBasicMaterial({ color: isAmber ? 0xffdc7a : 0x7ef2ea, toneMapped: true });
+    const stamenMat = new T.MeshStandardMaterial({
+      color: isAmber ? 0xffdc7a : 0x7ef2ea,
+      emissive: new T.Color(isAmber ? 0xffb448 : 0x35d8cc),
+      emissiveIntensity: 0.12,
+      roughness: 0.42,
+      toneMapped: true,
+    });
 
     const addGlowingLotus = (cx, cy, cz, fRad) => {
       const pPos = [], pIdx = [];
@@ -7998,34 +8077,54 @@ float hkCanopyNoise(vec3 p) {
     }
     _buildTubeAccMesh(stemAcc, stemMat, stemsG, false);
 
-    // 水面柔和呼吸光环（克制浅青/暖琥珀微光，绝不 HDR 过曝压过路灯）
+    // 水面柔和呼吸光环（超宽衰减、克制浅青/暖琥珀微光，绝不 HDR 过曝压过路灯）
     let waterGlowMat = null;
-    if (typeof document !== 'undefined' && window.__hkBioHaloTex) {
-      waterGlowMat = new T.MeshBasicMaterial({
-        map: window.__hkBioHaloTex,
-        color: isAmber ? 0xffc464 : 0x3adcd4,
-        transparent: true,
-        opacity: 0.20,
-        blending: T.AdditiveBlending,
-        depthWrite: false,
-        side: T.DoubleSide,
-        toneMapped: true,
-        polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1,
-      });
-      const disc = new T.Mesh(new T.CircleGeometry(baseR * 1.65, 20), waterGlowMat);
-      disc.rotation.x = -Math.PI * 0.5;
-      disc.position.set(0, 0.016, 0);
-      disc.renderOrder = 6;
-      disc.userData.noCollider = true;
-      disc.userData.ignoreBounds = true;
-      disc.userData.noBatch = true;
-      disc.userData.noMerge = true;
-      blossomG.add(disc);
+    if (typeof document !== 'undefined') {
+      const bounceTex = _ensureBioGroundBounceTex();
+      if (bounceTex) {
+        waterGlowMat = new T.MeshBasicMaterial({
+          map: bounceTex,
+          color: isAmber ? 0xffc464 : 0x3adcd4,
+          transparent: true,
+          opacity: 0.13,
+          blending: T.AdditiveBlending,
+          depthWrite: false,
+          side: T.DoubleSide,
+          toneMapped: true,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+          polygonOffsetUnits: -1,
+        });
+        const disc = new T.Mesh(new T.CircleGeometry(baseR * 2.6, 28), waterGlowMat);
+        disc.rotation.x = -Math.PI * 0.5;
+        disc.position.set(0, 0.016, 0);
+        disc.renderOrder = 6;
+        disc.userData.noCollider = true;
+        disc.userData.ignoreBounds = true;
+        disc.userData.noBatch = true;
+        disc.userData.noMerge = true;
+        blossomG.add(disc);
+      }
     }
 
     let wlPh = (seed * 1.17) % TAU;
+    let bioNight = 0;
+    let bioPulse = 0.86;
+    const bioLightId = `foliage_erosion:bioWaterLily:${seed}`;
+    const registerBioLilyLight = () => {
+      if (typeof window === 'undefined' || !window.HKUnderwaterBioLights
+        || typeof window.HKUnderwaterBioLights.register !== 'function') return;
+      try {
+        window.HKUnderwaterBioLights.register(bioLightId, root, {
+          color: isAmber ? [1.0, 0.72, 0.28] : [0.42, 0.86, 1.0],
+          radius: 2.1 * sc,
+          intensity: 1.0,
+          getIntensity: () => 0.55 * bioNight * bioPulse,
+          maxDistance: 48,
+        });
+      } catch (_e) {}
+    };
+    registerBioLilyLight();
     root.userData.update = (dt) => {
       wlPh += Math.min(0.05, Math.max(0.001, dt || 0.016)) * 1.25;
       const wx = (typeof window !== 'undefined') ? window.HKWeatherUniforms : null;
@@ -8033,8 +8132,12 @@ float hkCanopyNoise(vec3 p) {
       const isStudio = (typeof window !== 'undefined') && !!(window.__HK_STUDIO_MODE || window.__hkStudio);
       const nMix = isStudio ? 0.90 : Math.max(0, Math.min(1, (uNight - 0.12) / 0.45));
       const pulse = 0.86 + 0.14 * Math.sin(wlPh);
-      petalMat.emissiveIntensity = (0.04 + 0.54 * nMix) * pulse;
-      if (waterGlowMat) waterGlowMat.opacity = (0.01 + 0.22 * nMix) * pulse;
+      bioNight = nMix;
+      bioPulse = pulse;
+      petalMat.emissiveIntensity = (0.04 + 0.34 * nMix) * pulse;
+      stamenMat.emissiveIntensity = (0.04 + 0.34 * nMix) * pulse;
+      if (waterGlowMat) waterGlowMat.opacity = (0.01 + 0.12 * nMix) * pulse;
+      registerBioLilyLight();
     };
 
     root.userData.hkGroundExempt = { reason: 'water_surface_mounted', note: '浮水夜光睡莲簇' };

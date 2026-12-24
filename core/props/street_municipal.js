@@ -4939,11 +4939,12 @@
       const hc = document.createElement('canvas'); hc.width = 64; hc.height = 64;
       const hctx = hc.getContext('2d');
       if (hctx) {
+        // 纯白-透明柔和径向渐变：颜色完全交回 SpriteMaterial.color 单次控制，避免橙×橙叠成血红/砖红
         const g = hctx.createRadialGradient(32, 32, 1, 32, 32, 32);
-        g.addColorStop(0, 'rgba(255,235,160,0.92)');
-        g.addColorStop(0.28, 'rgba(255,175,62,0.44)');
-        g.addColorStop(0.62, 'rgba(255,130,36,0.12)');
-        g.addColorStop(1, 'rgba(255,110,20,0.0)');
+        g.addColorStop(0, 'rgba(255,255,255,0.92)');
+        g.addColorStop(0.28, 'rgba(255,255,255,0.44)');
+        g.addColorStop(0.62, 'rgba(255,255,255,0.12)');
+        g.addColorStop(1, 'rgba(255,255,255,0.0)');
         hctx.fillStyle = g; hctx.fillRect(0, 0, 64, 64);
         const hTex = new T.CanvasTexture(hc);
         const hMat = new T.SpriteMaterial({ map: hTex, color: 0xffc654, transparent: true, opacity: 0, depthWrite: false, blending: T.AdditiveBlending });
@@ -5085,6 +5086,8 @@
         for (const sp of sparkPool) sp.mesh.visible = false;
       },
       onUpdate(dt, api) {
+        const _bloomOn = !!(typeof window !== 'undefined' && window.HKPostBloom && typeof window.HKPostBloom.isEnabled === 'function' && window.HKPostBloom.isEnabled());
+        const _haloBloomMul = _bloomOn ? 0.40 : 1.0;
         const d = Math.min(dt || 0.016, 0.05);
         phaseTimer += d;
         const sigHaloVis = haloFacingVis(signalHaloSprite);
@@ -5190,11 +5193,11 @@
           sparkLight.intensity = (3.2 + 6.8 * uNightSig) * pulse;
           if (signalHaloSprite && signalHaloSprite.material) {
             signalHaloSprite.material.color.setHex(0xffbe48);
-            signalHaloSprite.material.opacity = (0.28 + 0.44 * uNightSig) * pulse * sigHaloVis;
+            signalHaloSprite.material.opacity = (0.28 + 0.44 * uNightSig) * pulse * sigHaloVis * _haloBloomMul;
           }
           if (pedHaloSprite && pedHaloSprite.material) {
             pedHaloSprite.material.color.setHex(0xff5232);
-            pedHaloSprite.material.opacity = (0.18 + 0.38 * uNightSig) * pedWave * pedHaloVis;
+            pedHaloSprite.material.opacity = (0.18 + 0.38 * uNightSig) * pedWave * pedHaloVis * _haloBloomMul;
           }
           return;
         }
@@ -5265,7 +5268,7 @@
         else             { sparkLight.color.setHex(0xff4a3b); sparkLight.intensity = 0.75 + 2.4 * uNightCyc; }
         if (signalHaloSprite && signalHaloSprite.material) {
           signalHaloSprite.material.color.copy(sparkLight.color);
-          signalHaloSprite.material.opacity = (0.14 + 0.34 * uNightCyc) * flicker * sigHaloVis;
+          signalHaloSprite.material.opacity = (0.14 + 0.34 * uNightCyc) * flicker * sigHaloVis * _haloBloomMul;
         }
       }
     });
@@ -5906,20 +5909,21 @@
     let haloSp = null;
     if (typeof document !== 'undefined') {
       if (!window.__hkHighwayLampHaloTex) {
+        // 纯白-透明柔和径向渐变：暖金白颜色只由 haloMat.color 单次控制，绝不二次叠色发红
         const hc = document.createElement('canvas'); hc.width = 128; hc.height = 128;
         const hctx = hc.getContext('2d');
         const hg = hctx.createRadialGradient(64, 64, 4, 64, 64, 62);
-        hg.addColorStop(0.0, 'rgba(255, 224, 152, 0.95)');
-        hg.addColorStop(0.32, 'rgba(255, 170, 68, 0.46)');
-        hg.addColorStop(0.72, 'rgba(255, 136, 38, 0.12)');
-        hg.addColorStop(1.0, 'rgba(255, 128, 32, 0.0)');
+        hg.addColorStop(0.0, 'rgba(255, 255, 255, 0.88)');
+        hg.addColorStop(0.32, 'rgba(255, 255, 255, 0.34)');
+        hg.addColorStop(0.72, 'rgba(255, 255, 255, 0.08)');
+        hg.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
         hctx.fillStyle = hg; hctx.fillRect(0, 0, 128, 128);
         const ht = new T.CanvasTexture(hc); ht.colorSpace = T.SRGBColorSpace;
         window.__hkHighwayLampHaloTex = ht;
       }
       haloMat = new T.SpriteMaterial({
         map: window.__hkHighwayLampHaloTex,
-        color: isAbandoned ? 0xffa63e : 0xffbc58,
+        color: isAbandoned ? 0xffd084 : 0xffe2a8,
         transparent: true,
         opacity: 0,
         blending: T.AdditiveBlending,
@@ -5927,8 +5931,8 @@
         toneMapped: false,
       });
       haloSp = new T.Sprite(haloMat);
-      haloSp.position.set(0.08, -0.15, 0);
-      haloSp.scale.set(1.35, 0.92, 1);
+      haloSp.position.set(0.07, -0.07, 0);
+      haloSp.scale.set(0.62, 0.44, 1);
       haloSp.renderOrder = 7;
       haloSp.userData.noCollider = true;
       haloSp.userData.ignoreBounds = true;
@@ -5962,6 +5966,14 @@
 
     // 电子交互：废弃版默认「暖光偶闪」(flicker)，点击在 暖光偶闪 -> 强常亮 -> 熄灭 间循环
     const initMode = opts.initialMode || (isAbandoned ? 'flicker' : 'auto');
+    // 分区指定 initialMode:'off'：默认彻底熄灭（含灯芯玻璃、灯碗、光晕与聚光），但点击仍可点亮
+    if (initMode === 'off') {
+      diffuserMat.emissiveIntensity = 0;
+      innerBowlMat.emissiveIntensity = 0;
+      if (haloMat) haloMat.opacity = 0;
+      if (hlSpot) hlSpot.intensity = 0;
+      bulbMat.color.setHex(0x5c574d);
+    }
     let hlPh = (seed * 1.13) % TAU;
     let hlCur = 0;
     let nextDip = 1.8 + rn() * 2.4;
@@ -5989,7 +6001,7 @@
             api.audioHint = 'streetlamp_flicker';
           }
         } else {
-          if (api.state === 'off') {
+          if (api.state !== 'on') {
             api.state = 'on';
             api.statusText = '公路高杆路灯已点亮';
             api.audioHint = 'streetlamp_hum_on';
@@ -6009,6 +6021,8 @@
         if (hlSpot) hlSpot.intensity = 0;
       },
       onUpdate(dt, api) {
+        const _bloomOn = !!(typeof window !== 'undefined' && window.HKPostBloom && typeof window.HKPostBloom.isEnabled === 'function' && window.HKPostBloom.isEnabled());
+        const _haloBloomMul = _bloomOn ? 0.40 : 1.0;
         const stepDt = Math.min(0.05, Math.max(0.001, dt || 0.016));
         hlPh += stepDt;
         if (hlSpark) hlSpark.update(stepDt);
@@ -6067,7 +6081,7 @@
             const hdist = Math.hypot(hdx, hdy, hdz) || 1e-4;
             haloShade = _smSmoothstep(0.92, 0.42, clamp(hdy / hdist, 0, 1));
           }
-          haloMat.opacity = Math.min(0.86, hlCur * 0.72) * haloShade;
+          haloMat.opacity = Math.min(0.86, hlCur * 0.72) * haloShade * _haloBloomMul;
         }
         if (hlSpot) hlSpot.intensity = hlCur * (isAbandoned ? 28.0 : 34.0);
       },

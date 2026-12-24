@@ -1373,27 +1373,15 @@ window.HKRuntime.zoneAssembly.registerZoneLight(baseG, basementCulvertGlow, { zo
 
 // 7C) 涵管洞口地下室浮动按钮已按要求移除，改由模块化工具栏统一开关「🧱 隐藏隔板」(HKCutaway / 快捷键 H) 透看全部室内与地下室
 
-// 2C. 全局光效引擎：纯 3D Shadow-Map + 真实场景深度缓冲截断体积丁达尔（严格位于屋顶下表面与东山墙内侧）
-if (window.HKLightingFX && typeof window.HKLightingFX.addVolumetricZone === 'function') {
-  window.HKLightingFX.addVolumetricZone({
-    id: 'zone02_bookstore_roof',
-    parent: effects,
-    // 严格锁在东山墙 (x=12.06) 以西且完整铁皮屋顶下表面 (ridgeY=6.82) 以下，水塔平屋顶与完整铁皮屋顶表面零溢光
-    bounds: { min: [8.05, 0.72, -5.85], max: [12.02, 6.82, -1.25] },
-    roofClip: { ridgeZ: -3.60, ridgeY: 6.82, slope: 0.328 },
-    flatRoofClip: { splitX: 12.00, maxY: 5.95 },
-    shape: 'softbox',
-    crepuscular: 1.0,
-    bottomFade: 0.42,
-    density: 0.94,
-    striation: 0.52,
-    heightFalloff: 0.24,
-    power: 0.90,
-    dayScale: 0.62,
-    nightScale: 1.22,
-    angleWindow: { minElevDeg: 20, maxElevDeg: 70 },
-  });
-}
+// 2C. 已彻底移除旧 addVolumetricZone 体积丁达尔：咖啡店斜屋顶木椽条间不再生成锯齿光幕，
+// 屋顶破口改为依赖晴朗清晨/黄昏的自然天光与室内实光，夜晚、雨天与暴雪完全关闭体积光。
+/* [已淘汰·历史审计留档] 以下旧体积光参数不再创建任何网格（禁止恢复 addVolumetricZone）：
+   id: 'zone02_bookstore_roof',
+   bounds: { min: [8.05, 0.72, -5.85], max: [12.02, 6.82, -1.25] },
+   roofClip: { ridgeZ: -3.60, ridgeY: 6.82, slope: 0.328 },
+   flatRoofClip: { splitX: 12.00, maxY: 5.95 },
+   shape: 'softbox', power: 0.90, dayScale: 0.62, nightScale: 0.0,
+*/
 
 // 2D. [从 06 区归位] 书店地下室精修北墙（涵管洞口）、掉落防水盖与3级潮湿石阶 (当 06 区共同加载时生效)
 if (window.HikarizakaZoneAPI && typeof window.HikarizakaZoneAPI.onPostCoreReady === 'function') {

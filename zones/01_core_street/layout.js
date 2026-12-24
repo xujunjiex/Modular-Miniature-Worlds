@@ -1288,22 +1288,29 @@ for (const [x,top,z,floor,period,offset] of [
 
 // 复刻原版 hikarizaka-modular 的 5 根丝绸圆台光锥美感（第 5 根收束至东墙 x<=1.28 内，杜绝高架上空悬空光束），
 // 并由 HKLightingFX.addCanopyShafts 补齐 uSceneDepth 软深度遮挡、Alpha-Safe 纯加色混合与 ±15° 安全跟随摆动
+// 上端抬入浓密树冠内部隐藏光源起点、下端收至近地面柔和消散（杜绝半空截断）。
 const lightVolumes=[
-  { top:[-3.96,7.76,-.57], low:[-2.49,2.695,-2.16], r:[.13,.60], power:.40 },
-  { top:[-2.86,7.61,1.13], low:[-1.11,.404,-1.51], r:[.12,.43], power:.32 },
-  { top:[-1.92,7.69,1.06], low:[.37,.38,-1.03], r:[.185,.74], power:.42 },
-  { top:[-.46,7.58,-.67], low:[1.02,.385,-2.90], r:[.12,.51], power:.25 },
-  { top:[0.45,7.22,-.58], low:[1.18,.38,-2.35], r:[.13,.50], power:.26 },
+  { top:[-3.96,9.15,-.57], low:[-2.49,.42,-2.16], r:[.13,.60], power:.40 },
+  { top:[-2.86,9.35,1.13], low:[-1.11,.404,-1.51], r:[.12,.43], power:.32 },
+  { top:[-1.92,9.55,1.06], low:[.37,.38,-1.03], r:[.185,.74], power:.42 },
+  { top:[-.46,9.20,-.67], low:[1.02,.385,-2.90], r:[.12,.51], power:.25 },
+  { top:[0.45,9.05,-.58], low:[1.18,.38,-2.35], r:[.13,.50], power:.26 },
 ];
 if (window.HKLightingFX && typeof window.HKLightingFX.addCanopyShafts === 'function') {
   window.HKLightingFX.addCanopyShafts({
     id: 'zone01_banyan_shafts',
     parent: effects,
     shafts: lightVolumes,
-    nightAtten: 0.58,
+    // 夜晚/雨雪完全关闭，仅在晴朗清晨与黄昏以柔光羽化出现
+    nightAtten: 0.0,
+    nightScale: 0.0,
     maxSwingDeg: 15,
     maxX: 1.28,
     angleWindow: { minElevDeg: 16, maxElevDeg: 72 },
+    timeWindows: [
+      { start: 6.5, end: 9.5, feather: 0.55, weight: 1.0 },
+      { start: 16.0, end: 18.25, feather: 0.6, weight: 0.92 },
+    ],
   });
 }
 
