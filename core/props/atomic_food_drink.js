@@ -1963,7 +1963,7 @@
         if (isWaste) _softOrganicWear(g, w, h, seed + 13, 0.9);
       }, { noSnow: true });
 
-      const geo = new T.SphereGeometry(rad, 32, 24);
+      const geo = new T.SphereGeometry(rad, 8, 6);
       const pos = geo.attributes.position;
       for (let i = 0; i < pos.count; i++) {
         const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
@@ -1983,23 +1983,23 @@
 
       const topY = rad * flat * 2 - 0.004;
       const calyxMat = _mat(isWaste ? 0x62562a : 0x3b7226, { weathering: isWaste ? 0.65 : 0.1 });
-      const calyxCore = new T.Mesh(new T.CylinderGeometry(0.0042, 0.0052, 0.004, 10), calyxMat);
+      const calyxCore = new T.Mesh(new T.CylinderGeometry(0.0042, 0.0052, 0.004, 6), calyxMat);
       calyxCore.position.y = topY;
       stemG.add(calyxCore);
       for (let i = 0; i < 5; i++) {
         const a = (i / 5) * Math.PI * 2 + rn() * 0.2;
-        const p = new T.Mesh(new T.ConeGeometry(0.0036, 0.011, 5), calyxMat);
+        const p = new T.Mesh(new T.ConeGeometry(0.0036, 0.011, 4), calyxMat);
         p.position.set(Math.cos(a) * 0.0058, topY + 0.0005, Math.sin(a) * 0.0058);
         p.rotation.set(Math.sin(a) * 1.32, 0, -Math.cos(a) * 1.32);
         stemG.add(p);
       }
-      const twig = new T.Mesh(new T.CylinderGeometry(0.0018, 0.0024, 0.015, 8), _mat(0x5c4628, { style: 'wood' }));
+      const twig = new T.Mesh(new T.CylinderGeometry(0.0018, 0.0024, 0.015, 5), _mat(0x5c4628, { style: 'wood' }));
       twig.position.set(0, topY + 0.007, 0);
       twig.rotation.z = (rn() - 0.5) * 0.28;
       stemG.add(twig);
 
       const leafN = rn() < 0.2 ? 0 : (rn() < 0.72 ? 1 : 2);
-      const lGeo = makeCurved3DLeafGeo(0.044, 0.022, 0.014, 0.0045, 8, 4);
+      const lGeo = makeCurved3DLeafGeo(0.044, 0.024, 0.014, 0.0045, 4, 2);
       const lfMat = _mat(isWaste ? 0x767a34 : 0x38842c, { side: T.DoubleSide, weathering: isWaste ? 0.7 : 0.08 });
       for (let li = 0; li < leafN; li++) {
         const lf = new T.Mesh(lGeo, lfMat);
@@ -2040,14 +2040,14 @@
       const ribMat = _mat(isWaste ? 0xd2ce9e : 0xe4f0c4, { weathering: isWaste ? 0.5 : 0.06 });
 
       // 内芯饱满叶球（完全封闭顶部）
-      const core = new T.Mesh(new T.SphereGeometry(rBase * 0.94, 24, 20), innerMat);
+      const core = new T.Mesh(new T.SphereGeometry(rBase * 0.94, 8, 6), innerMat);
       core.scale.set(sx, sy, sz);
       core.position.y = rBase * sy;
       core.castShadow = true;
       bodyG.add(core);
 
       // 第 1 层：3 片紧包顶冠叶（phiMin = 0.02 完整盖住北极，彼此交错叠压）
-      const crownGeo = makeRuffledCabbageLeafGeo(rBase * 0.99, 0.02, 2.25, 2.55, 0.0025, 0.002, 14, 14);
+      const crownGeo = makeRuffledCabbageLeafGeo(rBase * 0.99, 0.02, 2.25, 2.55, 0.0025, 0.002, 6, 4);
       for (let i = 0; i < 3; i++) {
         const a = (i / 3) * Math.PI * 2 + rn() * 0.4;
         const p = new T.Mesh(crownGeo, leafMat);
@@ -2059,7 +2059,7 @@
       }
 
       // 第 2 层：4 片中层杯状叶（略微张开，显露层叠厚叶边）
-      const midGeo = makeRuffledCabbageLeafGeo(rBase * 1.04, 0.14, 2.55, 2.15, 0.0045, 0.006, 14, 14);
+      const midGeo = makeRuffledCabbageLeafGeo(rBase * 1.04, 0.14, 2.55, 2.15, 0.0045, 0.006, 6, 4);
       for (let i = 0; i < 4; i++) {
         const a = (i / 4) * Math.PI * 2 + 0.42 + (rn() - 0.5) * 0.25;
         const p = new T.Mesh(midGeo, leafMat);
@@ -2072,7 +2072,7 @@
 
       // 第 3 层：4~5 片外层自然外翻荷叶边大叶（带立体白梗主脉）
       const outerN = 4 + Math.floor(rn() * 2);
-      const outerGeo = makeRuffledCabbageLeafGeo(rBase * 1.07, 0.36, 2.75, 1.85, 0.0075, isWaste ? 0.022 : 0.015, 16, 14);
+      const outerGeo = makeRuffledCabbageLeafGeo(rBase * 1.07, 0.36, 2.75, 1.85, 0.0075, isWaste ? 0.022 : 0.015, 6, 4);
       for (let i = 0; i < outerN; i++) {
         const a = (i / outerN) * Math.PI * 2 + 0.18 + (rn() - 0.5) * 0.28;
         const grp = new T.Group();
@@ -2089,11 +2089,11 @@
           new T.Vector3(0, -rBase * sy * 0.35, rBase * 0.96),
           new T.Vector3(0, rBase * sy * 0.25, rBase * 1.06),
         ]);
-        grp.add(new T.Mesh(new T.TubeGeometry(ribCurve, 10, 0.0042, 6, false), ribMat));
+        grp.add(new T.Mesh(new T.TubeGeometry(ribCurve, 5, 0.0042, 3, false), ribMat));
         bodyG.add(grp);
       }
 
-      const stalk = new T.Mesh(new T.CylinderGeometry(0.020, 0.016, 0.014, 16), ribMat);
+      const stalk = new T.Mesh(new T.CylinderGeometry(0.020, 0.016, 0.014, 8), ribMat);
       stalk.position.y = 0.007;
       stemG.add(stalk);
       const _cabbCol = HKP.colliderSphere('cabbage', [0, rBase * sy, 0], rBase * 1.56);
@@ -2129,7 +2129,7 @@
         [0.020, 0.079], [0.009, 0.072], [0.000, 0.064],
       ];
       for (const [r, y] of prof) pts.push(new T.Vector2(r * rK, y * hK));
-      const geo = new T.LatheGeometry(pts, 32);
+      const geo = new T.LatheGeometry(pts, 8);
       const pos = geo.attributes.position;
       const tiltX = (rn() - 0.5) * 0.08, tiltZ = (rn() - 0.5) * 0.08;
       for (let i = 0; i < pos.count; i++) {
@@ -2148,9 +2148,9 @@
         new T.Vector3(0.002, 0.080 * hK, 0),
         new T.Vector3(0.008, 0.094 * hK, 0.002),
       ]);
-      stemG.add(new T.Mesh(new T.TubeGeometry(stemCurve, 12, 0.0022, 8, false), _mat(0x5a3c1e, { style: 'wood' })));
+      stemG.add(new T.Mesh(new T.TubeGeometry(stemCurve, 5, 0.0022, 4, false), _mat(0x5a3c1e, { style: 'wood' })));
       if (rn() > 0.2) {
-        const lf = new T.Mesh(makeCurved3DLeafGeo(0.038, 0.020, 0.012, 0.004, 8, 4), _mat(isWaste ? 0x827a34 : 0x3e8c2c, { side: T.DoubleSide }));
+        const lf = new T.Mesh(makeCurved3DLeafGeo(0.041, 0.023, 0.012, 0.004, 4, 2), _mat(isWaste ? 0x827a34 : 0x3e8c2c, { side: T.DoubleSide }));
         lf.position.set(0.004, 0.084 * hK, 0);
         lf.rotation.set(isWaste ? 0.35 : -0.15, rn() * 2.5, 0);
         stemG.add(lf);
@@ -2187,7 +2187,7 @@
         else r = 0.034 * Math.cos(((t - 0.86) / 0.14) * Math.PI * 0.5);
         pts.push(new T.Vector2(Math.max(0, r * radK), t * H));
       }
-      const geo = new T.LatheGeometry(pts, 28);
+      const geo = new T.LatheGeometry(pts, 8);
       const pos = geo.attributes.position;
       for (let i = 0; i < pos.count; i++) {
         const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
@@ -2201,10 +2201,10 @@
       bodyG.add(radMesh);
 
       // 7~10 片收拢束状青首萝卜菜缨（沿根轴自然向上收拢、轮廓紧贴根径，装筐绝不穿模！）
-      const leafN = 7 + Math.floor(rn() * 4);
+      const leafN = 5 + Math.floor(rn() * 3);
       const petMat = _mat(isWaste ? 0x80924c : 0x86c456, { weathering: isWaste ? 0.6 : 0.08 });
       const lfMat = _mat(isWaste ? 0x6c7c34 : 0x3a882c, { weathering: isWaste ? 0.65 : 0.08, side: T.DoubleSide });
-      const lGeo = makeCurved3DLeafGeo(0.072, 0.024, isWaste ? 0.022 : 0.014, 0.0045, 8, 4);
+      const lGeo = makeCurved3DLeafGeo(0.080, 0.027, isWaste ? 0.022 : 0.014, 0.0045, 4, 2);
       for (let i = 0; i < leafN; i++) {
         const a = (i / leafN) * Math.PI * 2 + (rn() - 0.5) * 0.25;
         const lScale = 0.78 + rn() * 0.26;
@@ -2217,7 +2217,7 @@
           new T.Vector3(0, 0.022 * lScale, 0.007 + flare * 0.012),
           new T.Vector3(0, 0.044 * lScale, 0.014 + flare * 0.018),
         ]);
-        grp.add(new T.Mesh(new T.TubeGeometry(pCurve, 8, 0.0028, 6, false), petMat));
+        grp.add(new T.Mesh(new T.TubeGeometry(pCurve, 4, 0.0028, 3, false), petMat));
         const lf = new T.Mesh(lGeo, lfMat);
         lf.scale.set(lScale, lScale, lScale);
         lf.position.set(0, 0.022 * lScale, 0.008 + flare * 0.012);
@@ -2268,7 +2268,7 @@
         if (isWaste) _softOrganicWear(g, w, h, seed + 59, 0.95);
       }, { noSnow: true });
 
-      const geo = new T.SphereGeometry(R, 32, 24);
+      const geo = new T.SphereGeometry(R, 8, 6);
       geo.scale(1.0, elong, 1.0);
       const melon = new T.Mesh(geo, skinMat);
       melon.position.y = R * elong;
@@ -2283,7 +2283,7 @@
         new T.Vector3(0.004, topY + 0.018, 0),
         new T.Vector3(0.016, topY + 0.028, 0.006),
       ]);
-      stemG.add(new T.Mesh(new T.TubeGeometry(stemCurve, 10, 0.0045, 8, false), vineMat));
+      stemG.add(new T.Mesh(new T.TubeGeometry(stemCurve, 5, 0.0045, 4, false), vineMat));
       // 螺旋细卷须
       const curlPts = [];
       for (let i = 0; i <= 18; i++) {
@@ -2292,7 +2292,7 @@
         const cr = 0.008 * (1 - t * 0.35);
         curlPts.push(new T.Vector3(0.016 + t * 0.026 + Math.cos(ang) * cr, topY + 0.026 + Math.sin(ang) * cr, 0.006 + t * 0.016));
       }
-      stemG.add(new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(curlPts), 20, 0.0016, 6, false), vineMat));
+      stemG.add(new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(curlPts), 8, 0.0016, 3, false), vineMat));
       const _melonCols = [HKP.colliderSphere('watermelon', [0, R * elong, 0], R * elong)];
       const _melonStem = HKP.colliderFromNode(stemG, { id: 'watermelon_stem', kind: 'solid', pad: 0.002 });
       if (_melonStem) _melonCols.push(_melonStem);
@@ -2324,7 +2324,7 @@
         else r = 0.027 * Math.cos(((t - 0.90) / 0.10) * Math.PI * 0.5);
         pts.push(new T.Vector2(Math.max(0, r * radK), t * H));
       }
-      const geo = new T.LatheGeometry(pts, 24);
+      const geo = new T.LatheGeometry(pts, 8);
       const pos = geo.attributes.position;
       for (let i = 0; i < pos.count; i++) {
         const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
@@ -2337,9 +2337,9 @@
       bodyG.add(rootMesh);
 
       // 束状羽叶胡萝卜缨（沿根轴自然向上收束，装筐整齐不穿模）
-      const stalkN = 6 + Math.floor(rn() * 3);
+      const stalkN = 4 + Math.floor(rn() * 3);
       const stalkMat = _mat(isWaste ? 0x6e7830 : 0x3b8a2a, { weathering: isWaste ? 0.65 : 0.08, side: T.DoubleSide });
-      const featherGeo = makeCurved3DLeafGeo(0.042, 0.014, isWaste ? 0.014 : 0.008, 0.0025, 6, 3);
+      const featherGeo = makeCurved3DLeafGeo(0.046, 0.016, isWaste ? 0.014 : 0.008, 0.0025, 4, 2);
       for (let i = 0; i < stalkN; i++) {
         const a = (i / stalkN) * Math.PI * 2 + rn() * 0.30;
         const sc = 0.78 + rn() * 0.28;
@@ -2351,7 +2351,7 @@
           new T.Vector3(0, 0.026 * sc, 0.008),
           new T.Vector3(0, 0.052 * sc, 0.016),
         ]);
-        grp.add(new T.Mesh(new T.TubeGeometry(curve, 8, 0.0018, 6, false), stalkMat));
+        grp.add(new T.Mesh(new T.TubeGeometry(curve, 4, 0.0018, 3, false), stalkMat));
         const lf = new T.Mesh(featherGeo, stalkMat);
         lf.scale.set(sc * 0.82, sc * 0.82, sc * 0.82);
         lf.position.set(0, 0.024 * sc, 0.008);
@@ -2386,7 +2386,7 @@
         else r = 0.014 * Math.cos(((t - 0.94) / 0.06) * Math.PI * 0.5);
         pts.push(new T.Vector2(Math.max(0, r * radK), t * H));
       }
-      const geo = new T.LatheGeometry(pts, 28);
+      const geo = new T.LatheGeometry(pts, 8);
       const pos = geo.attributes.position;
       for (let i = 0; i < pos.count; i++) {
         const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
@@ -2400,12 +2400,12 @@
 
       // 贴合果顶的 5 裂紫绿萼片（ガク）+ 粗弯曲茄柄
       const calyxMat = _mat(isWaste ? 0x4c482a : 0x3b5828, { weathering: isWaste ? 0.65 : 0.10 });
-      const crownCap = new T.Mesh(new T.CylinderGeometry(0.012 * radK, 0.018 * radK, 0.016, 16), calyxMat);
+      const crownCap = new T.Mesh(new T.CylinderGeometry(0.012 * radK, 0.018 * radK, 0.016, 8), calyxMat);
       crownCap.position.set(0, H - 0.006, 0);
       stemG.add(crownCap);
       for (let i = 0; i < 5; i++) {
         const a = (i / 5) * Math.PI * 2;
-        const sepal = new T.Mesh(new T.ConeGeometry(0.008 * radK, 0.030, 5), calyxMat);
+        const sepal = new T.Mesh(new T.ConeGeometry(0.008 * radK, 0.030, 4), calyxMat);
         sepal.position.set(Math.cos(a) * 0.015 * radK, H - 0.022, Math.sin(a) * 0.015 * radK);
         sepal.rotation.set(Math.sin(a) * 0.45 + Math.PI, 0, -Math.cos(a) * 0.45);
         stemG.add(sepal);
@@ -2415,7 +2415,7 @@
         new T.Vector3(-0.004, H + 0.020, 0),
         new T.Vector3(-0.016, H + 0.036, 0.004),
       ]);
-      stemG.add(new T.Mesh(new T.TubeGeometry(stemCurve, 10, 0.0046, 8, false), calyxMat));
+      stemG.add(new T.Mesh(new T.TubeGeometry(stemCurve, 5, 0.0046, 4, false), calyxMat));
       // 沿弯曲中轴 3 段贴合圆柱 + 顶部萼片/茄柄节点自动贴合 OBB（随废土态旋转缩放同步）
       const _eggX = (t) => bend * Math.sin(t * Math.PI);
       const _eggCols = [
@@ -2448,7 +2448,7 @@
         if (isWaste) _softOrganicWear(g, w, h, seed + 97, 0.9);
       }, { noSnow: true });
 
-      const geo = new T.SphereGeometry(R, 40, 24);
+      const geo = new T.SphereGeometry(R, 8, 6);
       const pos = geo.attributes.position;
       for (let i = 0; i < pos.count; i++) {
         const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
@@ -2474,10 +2474,10 @@
         new T.Vector3(0.003, topY + 0.016, 0),
         new T.Vector3(0.014, topY + 0.032, 0.005),
       ]);
-      const stemMesh = new T.Mesh(new T.TubeGeometry(stemCurve, 10, 0.0095, 5, false), _mat(isWaste ? 0x645436 : 0x7c683c, { style: 'wood', weathering: 0.5 }));
+      const stemMesh = new T.Mesh(new T.TubeGeometry(stemCurve, 5, 0.0095, 3, false), _mat(isWaste ? 0x645436 : 0x7c683c, { style: 'wood', weathering: 0.5 }));
       stemMesh.castShadow = true;
       stemG.add(stemMesh);
-      const flareBase = new T.Mesh(new T.CylinderGeometry(0.012, 0.020, 0.010, 5), _mat(0x6e5c36, { style: 'wood' }));
+      const flareBase = new T.Mesh(new T.CylinderGeometry(0.012, 0.020, 0.010, 4), _mat(0x6e5c36, { style: 'wood' }));
       flareBase.position.y = topY + 0.004;
       stemG.add(flareBase);
 
@@ -2521,7 +2521,7 @@
       const moldMat = HKP.makeToonMat({ color: 0x6f7c62 });
       for (let m = 0; m < 2; m++) {
         const mR = bRad * (0.16 + m * 0.06);
-        const mGeo = new T.DodecahedronGeometry(mR, 1);
+        const mGeo = new T.DodecahedronGeometry(mR, 0);
         mGeo.scale(1.2, 0.45, 1.1);
         const mMesh = new T.Mesh(mGeo, moldMat);
         const off = dentDir.clone().multiplyScalar(bRad * 0.68);
@@ -2540,6 +2540,9 @@
       stemG.rotation.x += 0.38;
       stemG.rotation.z += 0.25;
     }
+
+    // 微小果蔬不投射太阳硬阴影（货摊/木箱自身已投射阴影，避免 8 万级微物阴影三角）
+    root.traverse(o => { if (o && o.isMesh) o.castShadow = false; });
 
     HKP.snapToGround(root, 0);
     return HKP.finalizeProp(root, { body: bodyG, stem: stemG }, 'atomic_food_drink/produceItems', seed, weathering);

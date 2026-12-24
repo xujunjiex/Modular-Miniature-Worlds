@@ -2464,20 +2464,20 @@
 
     // 1) 底座（平贴 y = 0，使用真实 3D 圆柱/OBB）
     if (variant === 'busStop') {
-      cylinder(baseG, baseMat, [0, 0, 0], [0, 0.20, 0], 0.17, 10);
-      cylinder(baseG, tier >= 2 ? rustMat : poleMat, [0, 0.20, 0], [0, 0.26, 0], 0.058, 10);
+      cylinder(baseG, baseMat, [0, 0, 0], [0, 0.20, 0], 0.17, 8);
+      cylinder(baseG, tier >= 2 ? rustMat : poleMat, [0, 0.20, 0], [0, 0.26, 0], 0.058, 8);
       spCols.push(HKP.colliderCylinder('post_base', [0, 0, 0], [0, 0.20, 0], 0.172));
       spCols.push(HKP.colliderCylinder('post_collar', [0, 0.20, 0], [0, 0.26, 0], 0.062));
     } else if (variant === 'warningSign') {
-      rounded(baseG, baseMat, 0, 0.08, 0, 0.30, 0.16, 0.30, 0.015);
+      box(baseG, baseMat, 0, 0.08, 0, 0.30, 0.16, 0.30);
       box(baseG, tier >= 2 ? rustMat : poleMat, 0, 0.170, 0, 0.14, 0.020, 0.14, true);
       for (const bx of [-0.048, 0.048]) for (const bz of [-0.048, 0.048]) {
         cylinder(baseG, rustMat, [bx, 0.180, bz], [bx, 0.198, bz], 0.007, 6);
       }
       spCols.push({ id: 'post_base', kind: 'solid', shape: 'obb', box: [-0.155, 0.155, 0, 0.18, -0.155, 0.155] });
     } else {
-      cylinder(baseG, baseMat, [0, 0, 0], [0, 0.34, 0], 0.14, 10);
-      cylinder(baseG, poleMat, [0, 0.34, 0], [0, 0.56, 0], 0.088, 10);
+      cylinder(baseG, baseMat, [0, 0, 0], [0, 0.34, 0], 0.14, 8);
+      cylinder(baseG, poleMat, [0, 0.34, 0], [0, 0.56, 0], 0.088, 8);
       box(baseG, tier >= 2 ? rustMat : darkMetalMat, 0, 0.45, 0.088, 0.075, 0.13, 0.014, true);
       spCols.push(HKP.colliderCylinder('post_base', [0, 0, 0], [0, 0.34, 0], 0.142));
       spCols.push(HKP.colliderCylinder('post_collar', [0, 0.34, 0], [0, 0.56, 0], 0.092));
@@ -2488,19 +2488,19 @@
       const armG = group(targetG, 0, localY, 0);
       const pts = [V(0, -0.06, 0), V(0.18, 0.19, 0), V(0.54, 0.27, 0), V(0.84, 0.17, 0)];
       const crv = new T.CatmullRomCurve3(pts);
-      curve(armG, poleMat, pts.map(p => [p.x, p.y, p.z]), 0.026, 16, 10);
+      curve(armG, poleMat, pts.map(p => [p.x, p.y, p.z]), 0.026, 8, 8);
       // 精确采样弯臂 t=0.42 点作为斜撑上端点，使斜撑深入管心（0 悬空！）
       const strutTop = crv.getPoint(0.42);
-      cylinder(armG, poleMat, [0, -0.26, 0], [strutTop.x, strutTop.y, strutTop.z], 0.013, 8);
+      cylinder(armG, poleMat, [0, -0.26, 0], [strutTop.x, strutTop.y, strutTop.z], 0.013, 6);
       // 主杆上下抱箍
-      cylinder(armG, tier >= 2 ? rustMat : steelMat, [0, -0.29, 0], [0, -0.23, 0], poleR + 0.008, 10);
-      cylinder(armG, tier >= 2 ? rustMat : steelMat, [0, -0.09, 0], [0, -0.03, 0], poleR + 0.008, 10);
+      cylinder(armG, tier >= 2 ? rustMat : steelMat, [0, -0.29, 0], [0, -0.23, 0], poleR + 0.008, 6);
+      cylinder(armG, tier >= 2 ? rustMat : steelMat, [0, -0.09, 0], [0, -0.03, 0], poleR + 0.008, 6);
       // 弯臂末端实心封口管套 + 黑内芯（彻底杜绝空心管露白！）
       const tipPos = crv.getPoint(1.0);
       const tipTan = crv.getTangent(1.0).normalize();
       const capA = tipPos.clone().addScaledVector(tipTan, -0.025);
       const capB = tipPos.clone().addScaledVector(tipTan, 0.012);
-      cylinder(armG, darkMetalMat, [capA.x, capA.y, capA.z], [capB.x, capB.y, capB.z], 0.028, 10);
+      cylinder(armG, darkMetalMat, [capA.x, capA.y, capA.z], [capB.x, capB.y, capB.z], 0.028, 6);
       // v3.2 弯臂胶囊链 + 斜撑胶囊（挂在 armG 上：直立/歪斜/折弯/断杆倒地全部自动 100% 贴合！）
       _pushCurveCapsules(spCols, 'lamp_arm', crv, 0, 1, 0.030, 'solid', 4, armG);
       spCols.push(HKP.colliderCapsule('lamp_strut', [0, -0.26, 0], [strutTop.x, strutTop.y, strutTop.z], 0.016, { node: armG }));
@@ -2513,24 +2513,24 @@
       // 伞罩圆台碰撞体（挂在 targetG 上：高空直立 / 悬线单摆摇晃 / 断杆倒地 / 独立脱落躺地全部精确跟随！）
       spCols.push(HKP.colliderCylinder('lamp_shade', [0, -0.055, 0], [0, 0.125, 0], 0.242, { radiusTop: 0.052, radiusBottom: 0.245, node: targetG }));
       // 顶部金属颈套 + 绝缘瓷瓶
-      cylinder(targetG, darkMetalMat, [0, 0.085, 0], [0, 0.125, 0], 0.032, 10);
-      cylinder(targetG, tier >= 2 ? rustMat : poleMat, [0, 0.045, 0], [0, 0.090, 0], 0.052, 12);
+      cylinder(targetG, darkMetalMat, [0, 0.085, 0], [0, 0.125, 0], 0.032, 6);
+      cylinder(targetG, tier >= 2 ? rustMat : poleMat, [0, 0.045, 0], [0, 0.090, 0], 0.052, 6);
       // 外层绿色双面空心伞罩（openEnded=true，不再像实心纸锥）
-      const outerCone = mesh(new T.ConeGeometry(0.24, 0.115, 20, 1, true), accentDoubleMat, targetG, true, true);
+      const outerCone = mesh(new T.ConeGeometry(0.24, 0.115, 10, 1, true), accentDoubleMat, targetG, true, true);
       outerCone.position.y = 0.005;
       // 伞罩外沿金属滚边
-      const rim = torus(targetG, accentMat, 0, -0.052, 0, 0.240, 0.010, 20);
+      const rim = torus(targetG, accentMat, 0, -0.052, 0, 0.240, 0.010, 6);
       rim.rotation.x = Math.PI * 0.5;
       // 内侧浅白反光内碗（独立实例材质，通电时仅内碗暖亮，绝不穿透照亮绿色金属盖顶！）
       const innerBowlMat = HKP.cloneToonMaterial(innerReflectMat);
-      const innerCone = mesh(new T.ConeGeometry(0.226, 0.102, 18, 1, true), innerBowlMat, targetG, false, true);
+      const innerCone = mesh(new T.ConeGeometry(0.226, 0.102, 10, 1, true), innerBowlMat, targetG, false, true);
       innerCone.position.y = -0.002;
       // 陶瓷灯座
-      cylinder(targetG, M.cream, [0, 0.010, 0], [0, 0.050, 0], 0.036, 10);
+      cylinder(targetG, M.cream, [0, 0.010, 0], [0, 0.050, 0], 0.036, 6);
       if (!isDamaged) {
         // 哑光玻璃灯球
         const slBulbMat = new T.MeshStandardMaterial({ color: 0xeae4d2, emissive: 0xffa838, emissiveIntensity: 0, roughness: 0.35, transparent: true, opacity: 0.88 });
-        const bulb = ellipsoid(targetG, slBulbMat, 0, -0.042, 0, 0.088, 0.068, 0.088, smoothStone);
+        const bulb = ellipsoid(targetG, slBulbMat, 0, -0.042, 0, 0.088, 0.068, 0.088, new T.SphereGeometry(1, 7, 5));
         if (!allowElectric) return bulb;
 
         // 聚光灯严格置于灯罩底沿下方 y=-0.095 向下照射，彻底杜绝无阴影光源反向穿罩照亮金属盖顶！
@@ -2590,7 +2590,7 @@
         return bulb;
       } else {
         // 碎裂残余金属灯头螺口 + 歪斜灯丝架
-        cylinder(targetG, rustMat, [0, -0.025, 0], [0, 0.012, 0], 0.028, 10);
+        cylinder(targetG, rustMat, [0, -0.025, 0], [0, 0.012, 0], 0.028, 6);
         cylinder(targetG, darkMetalMat, [0, -0.050, 0], [0.012, -0.022, 0.006], 0.005, 6);
         if (!allowElectric) return outerCone;
         const slSpark = HKP.createSparkFx(targetG, 0, -0.04, 0);
@@ -2643,43 +2643,43 @@
         if (isDetachedOnGround) {
           // 脱落平躺地面圆盘（以圆盘中心为原点）
           const discG = group(targetG, 0, localY, 0);
-          const drum = cylinder(discG, M.cream, [0, 0, -0.022], [0, 0, 0.022], 0.236, 28);
+          const drum = cylinder(discG, M.cream, [0, 0, -0.022], [0, 0, 0.022], 0.236, 12);
           drum.rotation.x = Math.PI * 0.5;
-          torus(discG, redRimMat, 0, 0, 0.022, 0.240, 0.015, 28);
-          torus(discG, redRimMat, 0, 0, -0.022, 0.240, 0.015, 28);
+          torus(discG, redRimMat, 0, 0, 0.022, 0.240, 0.015, 6);
+          torus(discG, redRimMat, 0, 0, -0.022, 0.240, 0.015, 6);
           const faceMat = makeBusStopDiscMat();
-          const f1 = mesh(new T.CircleGeometry(0.228, 28), faceMat, discG, false, true); f1.position.z = 0.027;
-          const f2 = mesh(new T.CircleGeometry(0.228, 28), faceMat, discG, false, true); f2.position.z = -0.027; f2.rotation.y = Math.PI;
+          const f1 = mesh(new T.CircleGeometry(0.228, 12), faceMat, discG, false, true); f1.position.z = 0.027;
+          const f2 = mesh(new T.CircleGeometry(0.228, 12), faceMat, discG, false, true); f2.position.z = -0.027; f2.rotation.y = Math.PI;
           spCols.push(HKP.colliderCylinder('bus_disc_fallen', [0, 0, -0.032], [0, 0, 0.032], 0.252, { node: discG }));
           return discG;
         }
         // 在杆上：以立柱顶端抱箍为旋转枢轴（localY = 立柱顶端），headDamage 绕抱箍歪斜绝不穿模/脱节！
         const pivotG = group(targetG, 0, localY, 0);
         // 底部抱箍固定套在立柱顶端
-        cylinder(pivotG, tier >= 2 ? rustMat : poleMat, [0, -0.035, 0], [0, 0.030, 0], poleR + 0.010, 10);
+        cylinder(pivotG, tier >= 2 ? rustMat : poleMat, [0, -0.035, 0], [0, 0.030, 0], poleR + 0.010, 6);
         const tiltG = group(pivotG, 0, 0.020, 0);
         if (isDamagedHead) {
           tiltG.rotation.z = -0.36;
           tiltG.rotation.y = 0.18;
         }
         // 连接短颈 + 圆盘本体（圆盘底缘高于抱箍 0.015，完全不撞立柱）
-        cylinder(tiltG, poleMat, [0, -0.010, 0], [0, 0.040, 0], 0.022, 8);
+        cylinder(tiltG, poleMat, [0, -0.010, 0], [0, 0.040, 0], 0.022, 6);
         const discG = group(tiltG, 0, 0.265, 0);
-        const drum = cylinder(discG, M.cream, [0, 0, -0.022], [0, 0, 0.022], 0.236, 28);
+        const drum = cylinder(discG, M.cream, [0, 0, -0.022], [0, 0, 0.022], 0.236, 12);
         drum.rotation.x = Math.PI * 0.5;
-        torus(discG, redRimMat, 0, 0, 0.022, 0.240, 0.015, 28);
-        torus(discG, redRimMat, 0, 0, -0.022, 0.240, 0.015, 28);
+        torus(discG, redRimMat, 0, 0, 0.022, 0.240, 0.015, 6);
+        torus(discG, redRimMat, 0, 0, -0.022, 0.240, 0.015, 6);
         const faceMat = makeBusStopDiscMat();
-        const frontFace = mesh(new T.CircleGeometry(0.228, 28), faceMat, discG, false, true);
+        const frontFace = mesh(new T.CircleGeometry(0.228, 12), faceMat, discG, false, true);
         frontFace.position.z = 0.027;
-        const backFace = mesh(new T.CircleGeometry(0.228, 28), faceMat, discG, false, true);
+        const backFace = mesh(new T.CircleGeometry(0.228, 12), faceMat, discG, false, true);
         backFace.position.z = -0.027;
         backFace.rotation.y = Math.PI;
         spCols.push(HKP.colliderCylinder('bus_disc', [0, 0, -0.032], [0, 0, 0.032], 0.252, { node: discG }));
         return pivotG;
       } else if (variant === 'warningSign') {
         if (!isDetachedOnGround) {
-          cylinder(targetG, poleMat, [0, localY, 0], [0, localY + 0.045, 0], poleR * 1.18, 10);
+          cylinder(targetG, poleMat, [0, localY, 0], [0, localY + 0.045, 0], poleR * 1.18, 8);
         }
         return targetG;
       } else {
@@ -2699,7 +2699,7 @@
             [0, 0, 0],
             [-0.012, -0.055, 0.008],
             [-0.024, -0.105, 0.016]
-          ], 0.0065, 10, 6);
+          ], 0.0065, 6, 4);
           buildLampShade(lampG, true, hangPivot, allowElectric);
         } else {
           const lampG = group(armG, tipPos.x, tipPos.y - 0.105, tipPos.z);
@@ -2718,7 +2718,7 @@
           boxG.rotation.z = -0.26;
           boxG.rotation.y = 0.06;
         }
-        rounded(boxG, accentMat, 0, 0, 0, 0.34, 0.44, 0.044, 0.012);
+        box(boxG, accentMat, 0, 0, 0, 0.34, 0.44, 0.044);
         const ttFace = mesh(new T.PlaneGeometry(0.28, 0.36), makeTimetableMat(), boxG, false, true);
         ttFace.position.z = 0.026; // 距前表面 0.022 有 4mm 台阶 + polygonOffset
         // 背面加强筋
@@ -2726,7 +2726,7 @@
         box(boxG, tier >= 2 ? rustMat : steelMat, 0, -0.14, -0.024, 0.26, 0.022, 0.008, false);
         if (!isDetachedOnGround) {
           for (const cy of [-0.14, 0.14]) {
-            cylinder(boxG, tier >= 2 ? rustMat : steelMat, [0, cy, -boxZ], [0, cy, -0.022], 0.013, 8);
+            cylinder(boxG, tier >= 2 ? rustMat : steelMat, [0, cy, -boxZ], [0, cy, -0.022], 0.013, 6);
           }
         }
         spCols.push({ id: isDetachedOnGround ? 'timetable_fallen' : 'timetable_box', kind: 'solid', shape: 'obb', box: [-0.175, 0.175, -0.225, 0.225, -0.028, 0.028], node: boxG });
@@ -2739,7 +2739,7 @@
           plateG.rotation.z = -0.36;
           plateG.rotation.y = 0.07;
         }
-        rounded(plateG, accentMat, 0, 0, 0, 0.54, 0.54, 0.022, 0.010);
+        box(plateG, accentMat, 0, 0, 0, 0.54, 0.54, 0.022);
         const faceMat = makeWarningSignMat();
         const front = mesh(new T.PlaneGeometry(0.49, 0.49), faceMat, plateG, false, true);
         front.position.z = 0.015; // 距前表面 0.011 有 4mm 间距 + polygonOffset
@@ -2760,12 +2760,12 @@
         const idZ = isDetachedOnGround ? 0 : (poleR + 0.014);
         const idG = group(targetG, 0, localY, idZ);
         if (isDamagedSign && !isDetachedOnGround) idG.rotation.z = 0.22;
-        rounded(idG, steelMat, 0, 0, 0, 0.135, 0.245, 0.012, 0.004);
+        box(idG, steelMat, 0, 0, 0, 0.135, 0.245, 0.012);
         const idFace = mesh(new T.PlaneGeometry(0.122, 0.230), makeLampIdMat(), idG, false, true);
         idFace.position.z = 0.009;
         if (!isDetachedOnGround) {
           for (const cy of [-0.08, 0.08]) {
-            cylinder(idG, tier >= 2 ? rustMat : steelMat, [0, cy, -idZ], [0, cy, -idZ + 0.001], poleR + 0.005, 10);
+            cylinder(idG, tier >= 2 ? rustMat : steelMat, [0, cy, -idZ], [0, cy, -idZ + 0.001], poleR + 0.005, 6);
           }
         }
         spCols.push({ id: 'lamp_id_plate', kind: 'solid', shape: 'obb', box: [-0.072, 0.072, -0.126, 0.126, -0.012, 0.012], node: idG });
@@ -2780,13 +2780,13 @@
     // ==================== 按 5 种确定性损毁形态组装（同步绑定真实 3D 胶囊/圆柱杆件碰撞体） ====================
     if (dMode === 'snappedPole') {
       const stumpTop = baseTopY + 0.24;
-      cylinder(poleG, poleMat, [0, baseTopY - 0.02, 0], [0, stumpTop, 0], poleR, 10);
+      cylinder(poleG, poleMat, [0, baseTopY - 0.02, 0], [0, stumpTop, 0], poleR, 8);
       _addBrokenPipeCap(poleG, rustMat, darkMetalMat, V(0, stumpTop, 0), V(0, 1, 0), poleR, rn);
       spCols.push(HKP.colliderCylinder('pole_stump', [0, baseTopY - 0.01, 0], [0, stumpTop + 0.01, 0], poleR + 0.008));
 
       const fallenTop = group(fallenG, 0.26, 0, 0.16, 'post_fallenTop');
       const remLen = poleH - stumpTop;
-      cylinder(fallenTop, poleMat, [0, 0, 0], [0, remLen, 0], poleR, 10);
+      cylinder(fallenTop, poleMat, [0, 0, 0], [0, remLen, 0], poleR, 8);
       _addBrokenPipeCap(fallenTop, rustMat, darkMetalMat, V(0, 0, 0), V(0, -1, 0), poleR, rn);
       buildHeadInto(fallenTop, headY - stumpTop, true, false, false);
       buildSignInto(fallenTop, signY - stumpTop, false, false);
@@ -2806,16 +2806,16 @@
 
     } else if (dMode === 'bentNeck') {
       // 模式 2：中上段折弯 + 折点无缝弯头球过渡（彻底消除三角裂口）
-      cylinder(poleG, poleMat, [0, baseTopY - 0.02, 0], [0, bendY, 0], poleR, 10);
-      const joint = mesh(new T.SphereGeometry(poleR * 1.04, 12, 10), poleMat, poleG, true, true);
+      cylinder(poleG, poleMat, [0, baseTopY - 0.02, 0], [0, bendY, 0], poleR, 8);
+      const joint = mesh(new T.SphereGeometry(poleR * 1.04, 6, 4), poleMat, poleG, true, true);
       joint.position.set(0, bendY, 0);
-      const crease = torus(poleG, rustMat, 0, bendY, 0, poleR * 1.02, 0.008, 12);
+      const crease = torus(poleG, rustMat, 0, bendY, 0, poleR * 1.02, 0.008, 6);
       crease.rotation.x = Math.PI * 0.5;
       crease.rotation.y = -0.36;
 
       const upperPiv = group(poleG, 0, bendY, 0);
       upperPiv.rotation.z = -0.72;
-      cylinder(upperPiv, poleMat, [0, 0, 0], [0, poleH - bendY, 0], poleR * 0.96, 10);
+      cylinder(upperPiv, poleMat, [0, 0, 0], [0, poleH - bendY, 0], poleR * 0.96, 8);
       spCols.push(HKP.colliderCylinder('pole_lower', [0, baseTopY - 0.01, 0], [0, bendY, 0], poleR + 0.008));
       spCols.push(HKP.colliderCapsule('pole_upper_bent', [0, 0, 0], [0, poleH - bendY, 0], poleR + 0.008, { node: upperPiv }));
 
@@ -2831,7 +2831,7 @@
     } else if (dMode === 'strippedRuin') {
       const tiltA = -0.16;
       const pPiv = group(poleG, 0, baseTopY, 0); pPiv.rotation.z = tiltA;
-      cylinder(pPiv, poleMat, [0, -0.02, 0], [0, poleH - baseTopY, 0], poleR, 10);
+      cylinder(pPiv, poleMat, [0, -0.02, 0], [0, poleH - baseTopY, 0], poleR, 8);
       spCols.push(HKP.colliderCapsule('pole_main', [0, 0, 0], [0, poleH - baseTopY, 0], poleR + 0.008, { node: pPiv }));
       if (variant === 'streetLamp') {
         // 完整复用 buildLampArm（含斜撑与封口管塞）+ 垂落断线；灯罩掉在地上且无多余电线
@@ -2841,7 +2841,7 @@
           [tipPos.x, poleH - baseTopY + tipPos.y, 0],
           [tipPos.x + 0.02, poleH - baseTopY + tipPos.y - 0.14, 0.02],
           [tipPos.x - 0.01, poleH - baseTopY + tipPos.y - 0.28, 0.03]
-        ], 0.006, 8, 6);
+        ], 0.006, 6, 4);
         const sPiv = group(signG, 0, baseTopY, 0); sPiv.rotation.z = tiltA;
         buildSignInto(sPiv, signY - baseTopY, true, false);
         // 掉落灯罩以宽大口沿平扣/微斜侧卧地面（已彻底断电，禁止通电/电火花交互！）
@@ -2853,7 +2853,7 @@
       } else if (variant === 'busStop') {
         // 立柱顶端留空抱箍，站牌圆盘平躺地面，时刻表歪斜保留
         const hPiv = group(headG, 0, baseTopY, 0); hPiv.rotation.z = tiltA;
-        cylinder(hPiv, rustMat, [0, poleH - baseTopY - 0.035, 0], [0, poleH - baseTopY + 0.030, 0], poleR + 0.010, 10);
+        cylinder(hPiv, rustMat, [0, poleH - baseTopY - 0.035, 0], [0, poleH - baseTopY + 0.030, 0], poleR + 0.010, 6);
         const sPiv = group(signG, 0, baseTopY, 0); sPiv.rotation.z = tiltA;
         buildSignInto(sPiv, signY - baseTopY, true, false);
         const fDisc = group(fallenG, 0.34, 0, 0.26);
@@ -2876,11 +2876,11 @@
       const tiltA = dMode === 'leaning' ? -0.32 : 0;
       if (variant === 'streetLamp' && dMode === 'leaning') {
         // 套筒顶端受力弯折变形环（枢轴在套筒顶 y=0.55，彻底避免主杆穿出套筒侧面！）
-        const collar = torus(baseG, rustMat, 0, baseTopY, 0, poleR * 1.15, 0.012, 12);
+        const collar = torus(baseG, rustMat, 0, baseTopY, 0, poleR * 1.15, 0.012, 6);
         collar.rotation.x = Math.PI * 0.5;
       }
       const pPiv = group(poleG, 0, baseTopY, 0); pPiv.rotation.z = tiltA;
-      cylinder(pPiv, poleMat, [0, -0.015, 0], [0, poleH - baseTopY, 0], poleR, 10);
+      cylinder(pPiv, poleMat, [0, -0.015, 0], [0, poleH - baseTopY, 0], poleR, 8);
       // 彻底修复截图 7 & 8：整根主杆按真实倾角与全长挂在 pPiv 上（0 歪斜错位、0 截断！）
       spCols.push(HKP.colliderCapsule('pole_main', [0, 0, 0], [0, poleH - baseTopY, 0], poleR + 0.008, { node: pPiv }));
 

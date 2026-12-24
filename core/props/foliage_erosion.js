@@ -1364,7 +1364,8 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
         heightSpan = 2.2,
       } = optsF;
 
-      const rawCnt = count * globalDensityScale;
+      // 三渲二微缩减面：藤叶节点与重叠双叶精简，单叶 +14% 宽幅补偿保持冠层蓬松度
+      const rawCnt = count * globalDensityScale * 0.46;
       const actualCount = rawCnt < 1.0 ? (rn() < rawCnt ? 1 : 0) : Math.round(rawCnt);
       if (actualCount <= 0) return;
 
@@ -1381,7 +1382,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
         sideAxis.normalize();
 
         // 高风化时不再双叶叠簇，更显稀疏萧瑟
-        const doubleChance = isWitheredVar ? 0.0 : (isSecondary ? 0.42 : 0.62) * (1.0 - effW * 0.85);
+        const doubleChance = isWitheredVar ? 0.0 : (isSecondary ? 0.28 : 0.40) * (1.0 - effW * 0.85);
         const clusterNum = rn() < doubleChance ? 2 : 1;
 
         for (let k = 0; k < clusterNum; k++) {
@@ -1394,7 +1395,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
           const dryProb = isWitheredVar ? clamp(0.18 + effW * 0.82, 0.18, 1.0) : clamp(effW * 0.85, 0, 0.95);
           const isDry = rn() < dryProb;
           const layerScale = k === 0 ? 1.0 : 0.74;
-          const sz = sizeBase * taperSz * layerScale * (0.85 + rn() * 0.32) * (isDry ? (0.88 - effW * 0.14) : 1.0);
+          const sz = sizeBase * 1.24 * taperSz * layerScale * (0.85 + rn() * 0.32) * (isDry ? (0.88 - effW * 0.14) : 1.0);
 
           const normalLift = isCurtain ? (0.28 + k * 0.16 + rn() * 0.24) : (0.20 + k * 0.14 + rn() * 0.18);
           const outDir = sideAxis.clone().multiplyScalar(sign * (0.52 + rn() * 0.48))
@@ -1425,12 +1426,12 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
           if (k === 0 && effW < 0.92) {
             const flowerChance = isWitheredVar
               ? (effW < 0.35 ? 0.10 : 0.14 * (1.0 - (effW - 0.35) * 0.8))
-              : (isSecondary ? 0.18 : 0.11) * (1.0 - effW * 0.45);
+              : (isSecondary ? 0.14 : 0.08) * (1.0 - effW * 0.45);
             if (rn() < flowerChance) {
               const flCenter = anchor.clone().addScaledVector(outDir, sz * 0.30).addScaledVector(wNorm, 0.026);
               if ((effW > 0.48 || (isWitheredVar && effW > 0.28)) && rn() < 0.72) {
                 const bHex = berryPalette[Math.floor(rn() * berryPalette.length)];
-                const bCnt = 3 + Math.floor(rn() * 2);
+                const bCnt = 2 + Math.floor(rn() * 2);
                 for (let b = 0; b < bCnt; b++) {
                   const bp = flCenter.clone().add(V((rn() - 0.5) * 0.030, -b * 0.016, (rn() - 0.5) * 0.022));
                   _pushVineBerry(flowerAcc, anchor, bp, 0.015 + rn() * 0.006, bHex, stemBranchW, waveCoord);
@@ -1439,7 +1440,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
                 const flHex = flPalette[Math.floor(rn() * flPalette.length)];
                 const isBud = u > 0.78 || rn() < 0.28;
                 const flNorm = wNorm.clone().multiplyScalar(0.82).addScaledVector(outDir, 0.42).normalize();
-                _pushVineFlower(flowerAcc, anchor, flCenter, flNorm, 0.036 + rn() * 0.015, flHex, stemBranchW, waveCoord, isBud);
+                _pushVineFlower(flowerAcc, anchor, flCenter, flNorm, 0.039 + rn() * 0.016, flHex, stemBranchW, waveCoord, isBud);
               }
             }
           }
@@ -1448,8 +1449,9 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
     };
 
     const addWallRootlets = (crv, wallNormalFn, swayFn, count, maxDepth = 0.045) => {
-      for (let i = 0; i < count; i++) {
-        const u = 0.07 + (i / Math.max(1, count)) * 0.78 + (rn() - 0.5) * 0.04;
+      const useCount = Math.max(1, Math.round(count * 0.55));
+      for (let i = 0; i < useCount; i++) {
+        const u = 0.07 + (i / Math.max(1, useCount)) * 0.78 + (rn() - 0.5) * 0.04;
         const uc = clamp(u, 0.05, 0.90);
         const p = crv.getPoint(uc);
         const tan = crv.getTangent(uc).normalize();
@@ -1459,7 +1461,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
         if (sideA.lengthSq() < 1e-4) sideA.set(1, 0, 0);
         sideA.normalize();
 
-        const clawCnt = 2 + Math.floor(rn() * 2);
+        const clawCnt = 1 + Math.floor(rn() * 2);
         for (let c = 0; c < clawCnt; c++) {
           const sgn = c % 2 === 0 ? 1 : -1;
           const reach = 0.048 + rn() * 0.055;
@@ -1472,7 +1474,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
             .addScaledVector(wN, -maxDepth)
             .addScaledVector(sideA, sgn * reach)
             .addScaledVector(tan, (rn() - 0.5) * 0.06);
-          _pushTaperedTube(rootletAcc, new T.CatmullRomCurve3([p0, p1, p2]), 3, 4, (t) => mix(0.0056, 0.0018, t), (t) => baseW * (1 - t), 4.0, false);
+          _pushTaperedTube(rootletAcc, new T.CatmullRomCurve3([p0, p1, p2]), 3, 3, (t) => mix(0.0056, 0.0018, t), (t) => baseW * (1 - t), 4.0, false);
         }
       }
     };
@@ -1496,7 +1498,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
           .addScaledVector(s, Math.cos(ang) * rad)
           .addScaledVector(n, Math.sin(ang) * rad + t * 0.025));
       }
-      _pushTaperedTube(rootletAcc, new T.CatmullRomCurve3(pts), 8, 4, (u) => mix(0.0036, 0.0017, u), (u) => baseW + u * 0.32, 5.0, false);
+      _pushTaperedTube(rootletAcc, new T.CatmullRomCurve3(pts), 4, 2, (u) => mix(0.0036, 0.0017, u), (u) => baseW + u * 0.32, 5.0, false);
     };
 
     // 真·连根抓地板根（直接从每条主藤本体下部无缝分叉，沿曲线缓缓扎入泥土，零断裂！）
@@ -1532,7 +1534,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
 
         const rCrv = new T.CatmullRomCurve3([p0, p1, p2, p3]);
         // 与主藤共用 primaryAcc 与 stemMat，材质无缝一体！
-        _pushTaperedTube(primaryAcc, rCrv, 7, 5, (u) => mix(r0 * 0.72, 0.0045, Math.pow(u, 0.78)), (u) => baseW * (1.0 - u), 3.0, false);
+        _pushTaperedTube(primaryAcc, rCrv, 4, 4, (u) => mix(r0 * 0.72, 0.0045, Math.pow(u, 0.78)), (u) => baseW * (1.0 - u), 3.0, false);
 
         // 末端再派生 1 根贴地细根须
         if (rn() < 0.75) {
@@ -1541,7 +1543,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
             .addScaledVector(wN, 0.05 + rn() * 0.06);
           const s1 = tEnd.clone().addScaledVector(subDir, 0.55); s1.y = 0.012;
           const s2 = tEnd.clone().add(subDir); s2.y = 0.001;
-          _pushTaperedTube(rootletAcc, new T.CatmullRomCurve3([tEnd, s1, s2]), 4, 4, (u) => mix(0.007, 0.0022, u), () => 0, 4.0, false);
+          _pushTaperedTube(rootletAcc, new T.CatmullRomCurve3([tEnd, s1, s2]), 3, 3, (u) => mix(0.007, 0.0022, u), () => 0, 4.0, false);
         }
       }
     };
@@ -1560,13 +1562,13 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
       const spanX = Math.max(0.28, (maxX - minX) * 0.58 + 0.18);
 
       // 1) 主腐殖土缝隙土丘（低矮自然起伏、紧贴墙角地面）
-      const soilGeo = _buildOrganicMoundGeo(spanX, 0.052 + rn() * 0.018, 0.17 + rn() * 0.05, rn, 5, 14);
+      const soilGeo = _buildOrganicMoundGeo(spanX, 0.052 + rn() * 0.018, 0.17 + rn() * 0.05, rn, 3, 8);
       const soilM = mesh(soilGeo, soilMat, rootletsG, false, true);
       soilM.position.set(cx, 0.0, avgZ + 0.05);
 
       // 每个主藤脚下叠加一团略微隆起的护根小土包，把主藤底部与板根严实包住
       for (const ap of anchorPts) {
-        const subGeo = _buildOrganicMoundGeo(0.11 + rn() * 0.05, 0.044 + rn() * 0.020, 0.09 + rn() * 0.04, rn, 4, 10);
+        const subGeo = _buildOrganicMoundGeo(0.11 + rn() * 0.05, 0.044 + rn() * 0.020, 0.09 + rn() * 0.04, rn, 2, 6);
         const subM = mesh(subGeo, soilMat, rootletsG, false, true);
         subM.position.set(ap.x + (rn() - 0.5) * 0.03, 0.0, ap.z + 0.03);
       }
@@ -1578,7 +1580,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
         const refP = anchorPts[m % anchorPts.length];
         const mx = refP.x + (rn() - 0.5) * 0.24;
         const mz = refP.z + 0.04 + rn() * 0.10;
-        const mGeo = _buildOrganicMoundGeo((0.08 + rn() * 0.07) * mossScale, (0.022 + rn() * 0.016) * mossScale, (0.06 + rn() * 0.05) * mossScale, rn, 4, 10);
+        const mGeo = _buildOrganicMoundGeo((0.08 + rn() * 0.07) * mossScale, (0.022 + rn() * 0.016) * mossScale, (0.06 + rn() * 0.05) * mossScale, rn, 2, 6);
         const mObj = mesh(mGeo, m % 2 === 0 ? mossMatA : mossMatB, rootletsG, false, true);
         mObj.position.set(mx, 0.008 + rn() * 0.010, mz);
       }
@@ -1627,7 +1629,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
         const crv = new T.CatmullRomCurve3(usedPts);
         const len = Math.max(0.4, crv.getLength());
         const sSway = (u) => isHanging ? (0.08 + Math.pow(u, 1.25) * 0.72) : (0.04 + Math.pow(u, 1.35) * 0.36);
-        _pushTaperedTube(primaryAcc, crv, Math.max(10, Math.round(len * 7)), 6, (u) => mix(st.r0, st.r1, u), sSway, 2.8, true);
+        _pushTaperedTube(primaryAcc, crv, Math.max(6, Math.round(len * 5)), 5, (u) => mix(st.r0, st.r1, u), sSway, 2.8, true);
         if (!hasCustomPts) {
           baseAnchors.push(usedPts[0]);
           if (allowSoilBed) addTrunkRootFlares(crv, st.r0, usedWallN, sSway);
@@ -1645,7 +1647,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
           heightSpan: Math.max(0.5, Math.abs(st.pts[st.pts.length - 1].y - st.pts[0].y)),
         });
         // 密集 3D 立体樱花粉花簇（高明度大花团 + 花蕊 + GPU 同步摆动，远景视觉锚点清晰）
-        const flNodes = Math.max(10, Math.round(len * 10.5));
+        const flNodes = Math.max(6, Math.round(len * 6.0));
         for (let fi = 0; fi < flNodes; fi++) {
           if (rn() > bloomProb) continue;
           const u = 0.08 + (fi / flNodes) * 0.86 + (rn() - 0.5) * 0.03;
@@ -1654,7 +1656,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
           const side = new T.Vector3().crossVectors(tan, customFace);
           if (side.lengthSq() < 1e-4) side.set(1, 0, 0); else side.normalize();
           const sw = sSway(u);
-          const clusterN = effW > 0.72 ? 2 : (3 + (rn() < 0.55 ? 1 : 0));
+          const clusterN = effW > 0.72 ? 1 : (1 + (rn() < 0.45 ? 1 : 0));
           for (let ci = 0; ci < clusterN; ci++) {
             const off = side.clone().multiplyScalar((rn() - 0.5) * 0.16)
               .addScaledVector(customFace, 0.042 + rn() * 0.040)
@@ -1662,7 +1664,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
             const fPos = pt.clone().add(off);
             const fNorm = customFace.clone().add(V((rn() - 0.5) * 0.35, (rn() - 0.3) * 0.35, (rn() - 0.5) * 0.35)).normalize();
             const fCol = rosePal[Math.floor(rn() * rosePal.length)];
-            _pushVineFlower(flowerAcc, pt, fPos, fNorm, 0.056 + rn() * 0.030, fCol, sw, _calcWaveCoord(fPos), rn() < 0.14);
+            _pushVineFlower(flowerAcc, pt, fPos, fNorm, 0.072 + rn() * 0.038, fCol, sw, _calcWaveCoord(fPos), rn() < 0.14);
           }
         }
         // 侧生细枝与卷须
@@ -1681,7 +1683,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
             pB.clone().addScaledVector(sideB, sgn * bLen).addScaledVector(customFace, 0.06).add(V(0, isHanging ? -0.20 : -0.06, 0)),
           ]);
           const bSway = (u) => sSway(uB) + Math.pow(u, 1.3) * 0.42;
-          _pushTaperedTube(secondaryAcc, bCrv, 7, 4, (u) => mix(0.0085, 0.0020, u), bSway, 3.2, true);
+          _pushTaperedTube(secondaryAcc, bCrv, 4, 3, (u) => mix(0.0085, 0.0020, u), bSway, 3.2, true);
           populateFoliageAlongCurve(bCrv, { count: 6, uStart: 0.10, uEnd: 0.94, sizeBase: 0.128, wallNormalFn: usedWallN, swayFn: bSway, isSecondary: true });
           if (rn() < 0.72) addSpiralTendril(bCrv.getPoint(0.95), bCrv.getTangent(0.95), usedWallN(bCrv.getPoint(0.95), 0.95), bSway(0.95));
         }
@@ -1710,7 +1712,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
       const headerWallN = snappedHeader ? snappedHeader.normalFn : (() => defaultWallN);
       const headerCrv = new T.CatmullRomCurve3(headerPts);
       const headerSway = (u) => 0.04 + Math.pow(Math.abs(u - 0.5) * 2, 2) * 0.14;
-      _pushTaperedTube(primaryAcc, headerCrv, 18, 6, (u) => 0.0055 + Math.sin(u * Math.PI) * 0.019, headerSway, 2.5, true);
+      _pushTaperedTube(primaryAcc, headerCrv, 10, 5, (u) => 0.0055 + Math.sin(u * Math.PI) * 0.019, headerSway, 2.5, true);
       populateFoliageAlongCurve(headerCrv, { count: 22, uStart: 0.04, uEnd: 0.96, sizeBase: 0.165, wallNormalFn: headerWallN, swayFn: headerSway, heightMin: 0.4, heightSpan: 1.9 });
 
       const strandCnt = 7 + (rn() < 0.5 ? 1 : 0);
@@ -1736,7 +1738,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
         const crv = new T.CatmullRomCurve3(pts);
         const rBase = 0.014 + rn() * 0.005;
         const strandSway = (u) => hW + Math.pow(u, 1.35) * 1.05;
-        _pushTaperedTube(primaryAcc, crv, 14, 5, (u) => {
+        _pushTaperedTube(primaryAcc, crv, 8, 4, (u) => {
           const nodeBump = 1.0 + Math.pow(Math.abs(Math.sin(u * Math.PI * 5)), 6) * 0.14;
           return mix(rBase, 0.0028, Math.pow(u, 0.82)) * nodeBump;
         }, strandSway, 3.0, true);
@@ -1772,7 +1774,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
           const subWallN = snappedSub ? snappedSub.normalFn : strandWallN;
           const subCrv = new T.CatmullRomCurve3(subPts);
           const subSway = (u) => baseW + Math.pow(u, 1.2) * 0.78;
-          _pushTaperedTube(secondaryAcc, subCrv, 10, 4, (u) => mix(0.008, 0.0022, u), subSway, 3.6, true);
+          _pushTaperedTube(secondaryAcc, subCrv, 5, 3, (u) => mix(0.008, 0.0022, u), subSway, 3.6, true);
           populateFoliageAlongCurve(subCrv, {
             count: 8,
             uStart: 0.10,
@@ -1820,7 +1822,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
         const crv = new T.CatmullRomCurve3(pts);
         baseAnchors.push(pts[0].clone());
         const trunkSway = (u) => 0.035 + u * 0.16 + Math.pow(Math.max(0, u - 0.55) / 0.45, 1.8) * 0.30;
-        _pushTaperedTube(primaryAcc, crv, 20, 6, (u) => {
+        _pushTaperedTube(primaryAcc, crv, 7, 4, (u) => {
           const baseFlare = u < 0.12 ? 1.0 + (0.12 - u) * 2.0 : 1.0;
           return mix(cfg.r0, 0.0032, Math.pow(u, 0.80)) * baseFlare;
         }, trunkSway, 2.4, true);
@@ -1853,7 +1855,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
           }
           const bCrv = new T.CatmullRomCurve3(bPts);
           const bSway = (u) => baseW + Math.pow(u, 1.3) * 0.52;
-          _pushTaperedTube(secondaryAcc, bCrv, 10, 4, (u) => mix(0.0105, 0.0024, u), bSway, 3.4, true);
+          _pushTaperedTube(secondaryAcc, bCrv, 3, 3, (u) => mix(0.0105, 0.0024, u), bSway, 3.4, true);
           populateFoliageAlongCurve(bCrv, {
             count: 10,
             uStart: 0.10,
@@ -1908,7 +1910,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
         const trunkSway = (u) => 0.035 + u * 0.18 + Math.pow(Math.max(0, u - 0.55) / 0.45, 1.8) * 0.32;
         mainSways.push(trunkSway);
         const r0 = (isWitheredVar ? 0.025 : 0.029) + rn() * 0.005;
-        _pushTaperedTube(primaryAcc, crv, 20, 6, (u) => {
+        _pushTaperedTube(primaryAcc, crv, 7, 4, (u) => {
           const baseFlare = u < 0.12 ? 1.0 + (0.12 - u) * 2.1 : 1.0;
           const nodeBump = 1.0 + Math.pow(Math.abs(Math.sin(u * Math.PI * 6 + s)), 8) * 0.15;
           return mix(r0, 0.0030, Math.pow(u, 0.78)) * baseFlare * nodeBump;
@@ -1950,7 +1952,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
           const bWallN = snappedBranch ? snappedBranch.normalFn : wallN;
           const bCrv = new T.CatmullRomCurve3(bPts);
           const bSway = (u) => baseW + Math.pow(u, 1.3) * 0.56;
-          _pushTaperedTube(secondaryAcc, bCrv, 10, 4, (u) => mix(0.0115, 0.0022, u), bSway, 3.4, true);
+          _pushTaperedTube(secondaryAcc, bCrv, 3, 3, (u) => mix(0.0115, 0.0022, u), bSway, 3.4, true);
 
           populateFoliageAlongCurve(bCrv, {
             count: 11,
@@ -1986,7 +1988,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
             const bridgeCrv = new T.CatmullRomCurve3(snappedBridge ? snappedBridge.pts : rawBridge);
             const brWallN = snappedBridge ? snappedBridge.normalFn : mainWallNs[i];
             const brSway = (u) => mix(wA, wB, u) + Math.sin(u * Math.PI) * 0.14;
-            _pushTaperedTube(secondaryAcc, bridgeCrv, 8, 4, (u) => 0.0072 - Math.sin(u * Math.PI) * 0.0024, brSway, 3.8, false);
+            _pushTaperedTube(secondaryAcc, bridgeCrv, 4, 3, (u) => 0.0072 - Math.sin(u * Math.PI) * 0.0024, brSway, 3.8, false);
             if (rn() < 0.72) {
               populateFoliageAlongCurve(bridgeCrv, {
                 count: 6,
@@ -2314,7 +2316,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
       const mossCol = new T.Color(0x74a452).lerp(new T.Color(0x94aa5a), weathering * 0.7);
       const rawMossMat = toon(mossCol.getHex(), { noSnow });
       const mossMat = noSnow ? rawMossMat : _getVineStemWindMat(rawMossMat);
-      const pad = new T.Mesh(_buildOrganicMoundGeo(rx * 0.82, Math.min(0.018, ry * 0.45), rz * 0.82, rn, 3, 10), mossMat);
+      const pad = new T.Mesh(_buildOrganicMoundGeo(rx * 0.82, Math.min(0.018, ry * 0.45), rz * 0.82, rn, 2, 8), mossMat);
       pad.position.set(0, -0.002, 0);
       pad.castShadow = false;
       pad.receiveShadow = true;
@@ -2326,17 +2328,17 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
     const rawPebbleMat = HKP.makeWeatheredMat(0x9a9486, { seed: seed + 47, weathering, style: 'concrete', noSnow });
     const soilMat = noSnow ? rawSoilMat : _getVineStemWindMat(rawSoilMat);
     const pebbleMat = noSnow ? rawPebbleMat : _getVineStemWindMat(rawPebbleMat);
-    const mound = new T.Mesh(_buildOrganicMoundGeo(rx, ry, rz, rn, 3, 10), soilMat);
+    const mound = new T.Mesh(_buildOrganicMoundGeo(rx, ry, rz, rn, 2, 8), soilMat);
     mound.position.set(0, -0.004, 0);
     mound.castShadow = false;
     mound.receiveShadow = true;
     parent.add(mound);
 
-    const subCount = Math.min(2, opts.subMounds != null ? opts.subMounds : 2);
+    const subCount = Math.min(1, opts.subMounds != null ? opts.subMounds : 2);
     for (let i = 0; i < subCount; i++) {
       const a = (i / Math.max(1, subCount)) * TAU + rn() * 1.4;
       const dist = rx * (0.35 + rn() * 0.35);
-      const sm = new T.Mesh(_buildOrganicMoundGeo(rx * (0.42 + rn() * 0.22), ry * (0.65 + rn() * 0.3), rz * (0.40 + rn() * 0.22), rn, 2, 8), soilMat);
+      const sm = new T.Mesh(_buildOrganicMoundGeo(rx * (0.42 + rn() * 0.22), ry * (0.65 + rn() * 0.3), rz * (0.40 + rn() * 0.22), rn, 2, 6), soilMat);
       sm.position.set(Math.cos(a) * dist, -0.004, Math.sin(a) * dist * (rz / Math.max(0.01, rx)));
       sm.receiveShadow = true;
       parent.add(sm);
@@ -2347,18 +2349,18 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
       const mossCol = new T.Color(0x689a4c).lerp(new T.Color(0x92a054), weathering);
       const rawMossMat = toon(mossCol.getHex(), { noSnow });
       const mossMat = noSnow ? rawMossMat : _getVineStemWindMat(rawMossMat);
-      const patches = Math.min(2, Math.max(1, Math.round((2 + Math.floor(rn() * 2)) * mossRatio)));
+      const patches = Math.min(1, Math.max(1, Math.round((1 + Math.floor(rn() * 2)) * mossRatio)));
       for (let i = 0; i < patches; i++) {
         const a = rn() * TAU;
         const d = rx * (0.18 + rn() * 0.45);
-        const mp = new T.Mesh(_buildOrganicMoundGeo(rx * (0.24 + rn() * 0.16) * mossRatio, 0.014 + rn() * 0.012, rz * (0.22 + rn() * 0.16) * mossRatio, rn, 2, 6), mossMat);
+        const mp = new T.Mesh(_buildOrganicMoundGeo(rx * (0.24 + rn() * 0.16) * mossRatio, 0.014 + rn() * 0.012, rz * (0.22 + rn() * 0.16) * mossRatio, rn, 1, 6), mossMat);
         mp.position.set(Math.cos(a) * d, ry * 0.32, Math.sin(a) * d * (rz / Math.max(0.01, rx)));
         mp.receiveShadow = true;
         parent.add(mp);
       }
     }
 
-    const pebbles = Math.min(3, opts.pebbles != null ? opts.pebbles : (2 + Math.floor(rn() * 2)));
+    const pebbles = Math.min(1, opts.pebbles != null ? opts.pebbles : 1);
     for (let i = 0; i < pebbles; i++) {
       const a = rn() * TAU;
       const d = rx * (0.32 + rn() * 0.58);
@@ -2401,7 +2403,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
         const a = (i / rockCount) * TAU + rn() * 1.1;
         const d = baseRx * (0.28 + rn() * 0.34);
         const rr = 0.055 + rn() * 0.042;
-        const rg = new T.DodecahedronGeometry(rr, 1);
+        const rg = new T.DodecahedronGeometry(rr, 0);
         const posArr = rg.attributes.position;
         for (let vi = 0; vi < posArr.count; vi++) {
           const vx = posArr.getX(vi), vy = posArr.getY(vi), vz = posArr.getZ(vi);
@@ -2444,10 +2446,10 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
       };
 
       const mossAnchors = [];
-      pushMossPatch(0, 0.008, 0, baseRx * 0.86 * mossScale, mossThick, baseRz * 0.84 * mossScale, 6, 18);
+      pushMossPatch(0, 0.008, 0, baseRx * 0.86 * mossScale, mossThick, baseRz * 0.84 * mossScale, 3, 10);
       mossAnchors.push({ x: 0, y: 0.008 + mossThick * 0.82, z: 0, r: baseRx * 0.55 * mossScale });
 
-      const subPatches = 5 + Math.floor(rn() * 4);
+      const subPatches = 3 + Math.floor(rn() * 3);
       for (let i = 0; i < subPatches; i++) {
         const a = (i / subPatches) * TAU + (rn() - 0.5) * 0.7;
         const d = baseRx * (0.28 + rn() * 0.42) * mossScale;
@@ -2455,7 +2457,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
         const prx = (0.10 + rn() * 0.13) * mossScale;
         const prz = (0.09 + rn() * 0.12) * mossScale;
         const pry = mossThick * (0.55 + rn() * 0.52);
-        pushMossPatch(px, 0.004, pz, prx, pry, prz, 4, 12);
+        pushMossPatch(px, 0.004, pz, prx, pry, prz, 2, 8);
         if (rn() < 0.75) mossAnchors.push({ x: px, y: 0.004 + pry * 0.8, z: pz, r: prx * 0.6 });
       }
 
@@ -2470,7 +2472,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
       foliageG.add(mossMesh);
 
       // 纤细苔藓孢子体（红褐细柄 + 顶生微垂孢子蒴，微风轻摇）
-      const sporoCount = Math.max(3, Math.round((16 + Math.floor(rn() * 10)) * (1.0 - weathering * 0.72)));
+      const sporoCount = Math.max(3, Math.round((11 + Math.floor(rn() * 6)) * (1.0 - weathering * 0.72)));
       const setaeAcc = { pos: [], norm: [], uv: [], sway: [], idx: [] };
       const capAcc = { pos: [], col: [], sway: [], pivot: [], idx: [] };
       const setaeMat = _getVineStemWindMat(toon(weathering > 0.65 ? 0x6b5638 : 0x7e4c2a));
@@ -2491,7 +2493,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
           V(sx + Math.cos(leanA) * lean, sy + h, sz + Math.sin(leanA) * lean),
           V(sx + Math.cos(leanA) * (lean + 0.008), sy + h - 0.005, sz + Math.sin(leanA) * (lean + 0.008)),
         ]);
-        _pushTaperedTube(setaeAcc, c3, 5, 4, u => 0.0018 * (1 - u * 0.35), u => u * u * 0.42, 1.5, false);
+        _pushTaperedTube(setaeAcc, c3, 4, 3, u => 0.0018 * (1 - u * 0.35), u => u * u * 0.42, 1.5, false);
         const tip = c3.getPoint(1);
         const capHex = weathering > 0.6 ? 0x8b6a38 : (rn() < 0.5 ? 0xc8a448 : 0xa9be4e);
         _pushVineBerry(capAcc, tip, tip, 0.0052 + rn() * 0.0022, capHex, 0.42, _calcWaveCoord(tip));
@@ -2506,7 +2508,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
       const rhizHex = soilMode === 'none' ? 0x5c7c48 : 0x5a4a36;
       const rhizMat = _getVineStemWindMat(HKP.makeWeatheredMat(rhizHex, { seed: seed + 19, weathering, style: 'wood' }));
       const rhizR = soilMode === 'none' ? 0.075 : 0.105;
-      const rhizMesh = new T.Mesh(_buildOrganicMoundGeo(rhizR, soilMode === 'none' ? 0.036 : 0.062, rhizR, rn, 4, 10), rhizMat);
+      const rhizMesh = new T.Mesh(_buildOrganicMoundGeo(rhizR, soilMode === 'none' ? 0.036 : 0.062, rhizR, rn, 2, 6), rhizMat);
       rhizMesh.position.set(0, 0.010, 0);
       rhizMesh.castShadow = false; rhizMesh.receiveShadow = true;
       stemsG.add(rhizMesh);
@@ -2515,7 +2517,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
       const frondAcc = { pos: [], uv: [], col: [], sway: [], idx: [] };
       const rachisMat = _getVineStemWindMat(toon(new T.Color(0x5a8440).lerp(new T.Color(0x7c7448), weathering).getHex()));
 
-      const totalFronds = Math.max(6, Math.round((14 + Math.floor(rn() * 3)) * (1.0 - weathering * 0.46)));
+      const totalFronds = Math.max(6, Math.round((8.2 + Math.floor(rn() * 2)) * (1.0 - weathering * 0.46)));
       const innerCount = Math.max(3, Math.round(totalFronds * 0.38));
 
       for (let f = 0; f < totalFronds; f++) {
@@ -2536,11 +2538,11 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
           V(dx * len, droopY, dz * len),
         ]);
         const swayMul = isInner ? 0.85 : 1.05;
-        _pushTaperedTube(rachisAcc, c3, 4, 3, u => 0.0068 * (1 - u * 0.72), u => u * u * swayMul, 2.0, false);
+        _pushTaperedTube(rachisAcc, c3, 2, 3, u => 0.0068 * (1 - u * 0.72), u => u * u * swayMul, 2.0, false);
 
         // 3 段弧形 3D 羽状复叶网格（视觉无损降面 ~40%，与叶轴 100% 共享曲线与 swayMul）
-        const segs = 3;
-        const maxW = (isInner ? 0.125 : 0.165) * (0.9 + rn() * 0.22);
+        const segs = 2;
+        const maxW = (isInner ? 0.135 : 0.178) * (0.9 + rn() * 0.22);
         const isScorched = (!isInner && rn() < weathering * 0.55) || (isInner && rn() < weathering * 0.28);
         const baseCol = isScorched
           ? new T.Color(0x9ca452).lerp(new T.Color(0x846c44), weathering)
@@ -2589,7 +2591,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
       _buildGroundFloraLeafMesh(frondAcc, foliageG, _getGroundFloraBendMat(), _getGroundFloraBendDepthMat(), true);
 
       // 中心螺旋卷曲嫩蕨芽（精简次像素细分并关闭微部件投影，保留标志轮廓）
-      const crozierCount = Math.max(1, Math.round((2 + Math.floor(rn() * 2)) * (1.0 - weathering * 0.55)));
+      const crozierCount = Math.max(1, Math.round((1.5 + Math.floor(rn() * 2)) * (1.0 - weathering * 0.55)));
       const crozAcc = { pos: [], norm: [], uv: [], sway: [], idx: [] };
       const crozMat = _getVineStemWindMat(toon(new T.Color(0x94c454).lerp(new T.Color(0x7c6a42), weathering).getHex()));
       for (let k = 0; k < crozierCount; k++) {
@@ -2610,7 +2612,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
           pts.push(V(cx + dx * fwd, cy + up - 0.016 * (i / 5), cz + dz * fwd));
         }
         const c3 = new T.CatmullRomCurve3(pts);
-        _pushTaperedTube(crozAcc, c3, 6, 3, u => 0.0072 * (1 - u * 0.58), u => u * u * 0.52, 2.0, false);
+        _pushTaperedTube(crozAcc, c3, 4, 3, u => 0.0072 * (1 - u * 0.58), u => u * u * 0.52, 2.0, false);
       }
       _buildTubeAccMesh(crozAcc, crozMat, blossomsG, false);
 
@@ -2623,7 +2625,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
       const bladeAcc = { pos: [], col: [], sway: [], idx: [] };
 
       const pushGrassBlade = (acc, ox, oz, dirA, height, lean, baseW, cRoot, cMid, cTip, swayMul, allowSnow = 1.0) => {
-        const segs = 4;
+        const segs = 2;
         const dx = Math.cos(dirA), dz = Math.sin(dirA);
         const sx = -dz, sz = dx;
         const base = acc.pos.length / 3;
@@ -2669,7 +2671,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
       };
 
       // 枯草根茬
-      const thatchN = 14 + Math.floor(rn() * 8);
+      const thatchN = 9 + Math.floor(rn() * 4);
       for (let i = 0; i < thatchN; i++) {
         const a = (i / thatchN) * TAU + (rn() - 0.5) * 0.4;
         const r = 0.04 + rn() * 0.14;
@@ -2688,7 +2690,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
       stemsG.add(thatchM);
 
       // 24–32 根饱满主草叶（加宽叶幅保持茂密层次，同时大幅减半三角面与阴影开销）
-      const bladeCount = 24 + Math.floor(rn() * 8);
+      const bladeCount = 17 + Math.floor(rn() * 5);
       const dryProb = 0.08 + weathering * 0.82;
       for (let b = 0; b < bladeCount; b++) {
         const layer = b < bladeCount * 0.35 ? 0 : (b < bladeCount * 0.72 ? 1 : 2);
@@ -2701,7 +2703,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
         const cRoot = isDry ? new T.Color(0x6c5938) : new T.Color(0x2c4e24);
         const cMid = isDry ? new T.Color(0xa88f52) : new T.Color(0x4f8434).lerp(new T.Color(0x7c8c3d), weathering * 0.5);
         const cTip = isDry ? new T.Color(0xcab678) : new T.Color(0x8db648).lerp(new T.Color(0xb89c52), weathering * 0.75);
-        pushGrassBlade(bladeAcc, ox, oz, a + (rn() - 0.5) * 0.45, h, lean, 0.015 + rn() * 0.008, cRoot, cMid, cTip, 0.85 + layer * 0.15);
+        pushGrassBlade(bladeAcc, ox, oz, a + (rn() - 0.5) * 0.45, h, lean, 0.017 + rn() * 0.008, cRoot, cMid, cTip, 0.85 + layer * 0.15);
       }
       const bladeGeo = new T.BufferGeometry();
       bladeGeo.setAttribute('position', new T.Float32BufferAttribute(bladeAcc.pos, 3));
@@ -2714,7 +2716,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
       foliageG.add(bladeM);
 
       // 狗尾草 / 野生芒草穗（blossomsG）
-      const earCount = 3 + Math.floor(rn() * 3);
+      const earCount = 2 + Math.floor(rn() * 3);
       const culmAcc = { pos: [], norm: [], uv: [], sway: [], idx: [] };
       const earAcc = { pos: [], col: [], sway: [], idx: [] };
       const culmMat = _getVineStemWindMat(toon(new T.Color(0x6d8e44).lerp(new T.Color(0x9e8850), weathering).getHex()));
@@ -2735,10 +2737,10 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
           V(ox + dx * lean * 1.15, h * 0.88, oz + dz * lean * 1.15),
         ]);
         const swMul = 1.25;
-        _pushTaperedTube(culmAcc, c3, 7, 4, u => 0.0028 * (1 - u * 0.45), u => u * u * swMul, 2.0, false);
+        _pushTaperedTube(culmAcc, c3, 4, 3, u => 0.0028 * (1 - u * 0.45), u => u * u * swMul, 2.0, false);
 
         // 在花茎末端 0.72..1.0 生成毛茸狗尾草穗（多层锥状芒刺）
-        const segs = 7;
+        const segs = 4;
         for (let k = 0; k < segs; k++) {
           const u = 0.70 + (k / (segs - 1)) * 0.30;
           const pt = c3.getPoint(u);
@@ -2748,7 +2750,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
           const env = Math.sin((k / (segs - 1)) * Math.PI * 0.85 + 0.25);
           const rad = 0.011 + env * 0.011;
           const c = earBaseCol.clone().lerp(earTipCol, k / (segs - 1));
-          const bristles = 5;
+          const bristles = 4;
           for (let j = 0; j < bristles; j++) {
             const ba = (j / bristles) * TAU + k * 0.65;
             const side = new T.Vector3(Math.cos(ba), 0.25, Math.sin(ba)).normalize();
@@ -2789,7 +2791,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
       const pappusAcc = { pos: [], col: [], sway: [], pivot: [], drop: [], idx: [] };
 
       const stalkMat = _getVineStemWindMat(toon(new T.Color(0x5e883c).lerp(new T.Color(0x886c40), Math.pow(weathering, 0.85)).getHex()));
-      const plants = Math.max(3, Math.round(6.2 - weathering * 2.4 + (rn() - 0.5) * 1.2));
+      const plants = Math.max(3, Math.round(4.8 - weathering * 2.0 + (rn() - 0.5) * 1.0));
 
       for (let i = 0; i < plants; i++) {
         const pa = (i / plants) * TAU + (rn() - 0.5) * 0.5;
@@ -2798,10 +2800,10 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
         const basePt = V(ox, 0.018, oz);
 
         // 每株底端贴地莲座叶：随风化从 7–9 片肥绿叶萎缩稀疏为 3–4 片枯黄蜷缩叶
-        const leafN = Math.max(3, Math.round((8.0 - weathering * 4.5) + (rn() - 0.5) * 1.6));
+        const leafN = Math.max(3, Math.round((4.3 - weathering * 2.2) + (rn() - 0.5) * 1.0));
         for (let b = 0; b < leafN; b++) {
           const la = (b / leafN) * TAU + i * 0.8 + (rn() - 0.5) * 0.38;
-          const lSize = (0.102 + rn() * 0.048) * (1.0 - weathering * 0.34);
+          const lSize = (0.126 + rn() * 0.058) * (1.0 - weathering * 0.34);
           const liftY = Math.max(0.08, (0.28 - weathering * 0.16) + rn() * 0.18);
           const outDir = V(Math.cos(la), liftY, Math.sin(la)).normalize();
           const isDry = rn() < Math.min(0.95, weathering * 1.05);
@@ -2823,7 +2825,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
         ]);
         const stemSw = 1.10;
         const stemR = 0.0058 * (1.0 - weathering * 0.28);
-        _pushTaperedTube(stalkAcc, c3, 7, 5, u => stemR * (1 - u * 0.26), u => u * u * stemSw, 2.0, false);
+        _pushTaperedTube(stalkAcc, c3, 3, 3, u => stemR * (1 - u * 0.26), u => u * u * stemSw, 2.0, false);
 
         const tip = c3.getPoint(1);
         const tipTan = c3.getTangent(1).normalize();
@@ -2846,9 +2848,9 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
           const bx = new T.Vector3().crossVectors(refU, tipTan).normalize();
           const bz = new T.Vector3().crossVectors(tipTan, bx).normalize();
           const layers = [
-            { n: 10, rad: 0.032, lift: 0.14, w: 0.0072, hex: 0xeeb926 },
-            { n: 8,  rad: 0.024, lift: 0.42, w: 0.0062, hex: 0xf7cf3a },
-            { n: 5,  rad: 0.014, lift: 0.76, w: 0.0052, hex: 0xd9961c },
+            { n: 5, rad: 0.032, lift: 0.14, w: 0.0072, hex: 0xeeb926 },
+            { n: 4,  rad: 0.024, lift: 0.42, w: 0.0062, hex: 0xf7cf3a },
+            { n: 3,  rad: 0.014, lift: 0.76, w: 0.0052, hex: 0xd9961c },
           ];
           for (let li = 0; li < layers.length; li++) {
             const L = layers[li];
@@ -2880,7 +2882,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
           const corePos = tip.clone().addScaledVector(tipTan, 0.011);
           _pushVineBerry(flowerAcc, tip, corePos, 0.0095, 0x5c4732, stemSw, tipWc);
 
-          const tuftN = Math.max(14, Math.round(38 - Math.max(0, weathering - 0.45) * 44));
+          const tuftN = Math.max(8, Math.round(14 - Math.max(0, weathering - 0.45) * 18));
           const goldenAngle = Math.PI * (3 - Math.sqrt(5));
           for (let k = 0; k < tuftN; k++) {
             const y = 1 - (k / (tuftN - 1)) * 1.62; // 上半球到赤道下方
@@ -2961,7 +2963,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
       const flowerAcc = { pos: [], col: [], sway: [], pivot: [], idx: [] };
 
       const leafKeep = Math.max(0.24, 1.0 - weathering * 0.65);
-      const rosetteN = Math.round((12 + Math.floor(rn() * 5)) * leafKeep);
+      const rosetteN = Math.round((8 + Math.floor(rn() * 3)) * leafKeep);
       for (let i = 0; i < rosetteN; i++) {
         const a = (i / Math.max(1, rosetteN)) * TAU + (rn() - 0.5) * 0.42;
         const rOff = spreadR * (0.12 + rn() * 0.42);
@@ -2969,7 +2971,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
         const dir = V(Math.cos(a) * (0.72 + rn() * 0.28), 0.36 + rn() * 0.45, Math.sin(a) * (0.72 + rn() * 0.28)).normalize();
         const isDry = rn() < weathering * 0.72;
         const col = _pickVineLeafColor(rn, weathering, 0.45, isDry);
-        _pushCurvedAtlasLeaf(leafAcc, orig, dir, UP, (0.11 + rn() * 0.065) * (spreadR / 0.34), col, isDry ? 3 : 0, 0.26 + weathering * 0.22, 0.14 + rn() * 0.12, _calcWaveCoord(orig), [0, 0, 0]);
+        _pushCurvedAtlasLeaf(leafAcc, orig, dir, UP, (0.124 + rn() * 0.073) * (spreadR / 0.34), col, isDry ? 3 : 0, 0.26 + weathering * 0.22, 0.14 + rn() * 0.12, _calcWaveCoord(orig), [0, 0, 0]);
       }
 
       const palMode = opts.palette || 'mixed'; // mixed | daisy | pink | gold
@@ -2980,7 +2982,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
         mixed: [0xfaf7ee, 0xea7894, 0xf6da62, 0xf5a2b6, 0xf4efe0],
       };
       const pCols = palMap[palMode] || palMap.mixed;
-      const stemCount = Math.max(4, Math.round((11 + Math.floor(rn() * 5)) * (1.0 - weathering * 0.52)));
+      const stemCount = Math.max(4, Math.round((5.4 + Math.floor(rn() * 3)) * (1.0 - weathering * 0.52)));
       for (let i = 0; i < stemCount; i++) {
         const a = (i / stemCount) * TAU + (rn() - 0.5) * 0.55;
         const rBase = spreadR * (0.08 + rn() * 0.46);
@@ -2991,11 +2993,11 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
         const p2 = V(Math.cos(a) * (rBase + reach), h, Math.sin(a) * (rBase + reach));
         const sCrv = new T.CatmullRomCurve3([p0, p1, p2]);
         const sSway = (u) => Math.pow(u, 1.35) * 0.42;
-        _pushTaperedTube(stemAcc, sCrv, 4, 3, (u) => mix(0.0065, 0.0028, u), sSway, 1.8, false);
+        _pushTaperedTube(stemAcc, sCrv, 3, 3, (u) => mix(0.0065, 0.0028, u), sSway, 1.8, false);
         const tip = sCrv.getPoint(1.0);
         const nDir = V(Math.cos(a) * 0.28, 0.94, Math.sin(a) * 0.28).normalize();
         const fHex = pCols[(i + seed) % pCols.length];
-        const fSize = (0.036 + rn() * 0.018) * (spreadR / 0.34);
+        const fSize = (0.039 + rn() * 0.019) * (spreadR / 0.34);
         _pushVineFlower(flowerAcc, p1, tip, nDir, fSize, fHex, sSway(1.0), _calcWaveCoord(tip), rn() < 0.22);
       }
 
@@ -3034,7 +3036,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
               .normalize();
             const isDry = rn() < (weathering * 0.78);
             const tileIdx = isDry ? 3 : 0; // Tile 0 灌木锯齿叶 / Tile 3 风化缺刻残叶
-            const sz = baseSize * (0.88 + (1 - u) * 0.36) * (0.85 + rn() * 0.32);
+            const sz = baseSize * 1.20 * (0.88 + (1 - u) * 0.36) * (0.85 + rn() * 0.32);
             const col = _pickVineLeafColor(rn, weathering, u, isDry);
             const willDrop = rn() < (0.20 + weathering * 0.34);
             _pushCurvedAtlasLeaf(leafAcc, pt, outDir, UP, sz, col, tileIdx, 0.24 + weathering * 0.26, swayFn(u), _calcWaveCoord(pt), [willDrop ? (0.48 + rn() * 0.40) : 0, 13.5 + rn() * 14.0, rn()]);
@@ -3059,7 +3061,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
         ]);
         const rBase = 0.018 + rn() * 0.006;
         const mainSway = u => Math.pow(u, 1.65) * 0.62;
-        _pushTaperedTube(stemAcc, mainCurve, 9, 6, u => rBase * (1 - u * 0.74), mainSway, 2.2, true);
+        _pushTaperedTube(stemAcc, mainCurve, 4, 3, u => rBase * (1 - u * 0.74), mainSway, 2.2, true);
 
         // 主干一体板根（从 u=0.06..0.12 直接分叉入土，零断裂！）
         const flareN = 2 + Math.floor(rn() * 2);
@@ -3073,14 +3075,14 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
             V(fStart.x + Math.cos(fAng) * fLen * 0.48, Math.max(0.018, fStart.y * 0.45), fStart.z + Math.sin(fAng) * fLen * 0.48),
             V(fStart.x + Math.cos(fAng) * fLen, -0.012, fStart.z + Math.sin(fAng) * fLen),
           ]);
-          _pushTaperedTube(stemAcc, fCurve, 5, 5, u => rBase * (0.62 - u * 0.46), () => 0, 1.4, false);
+          _pushTaperedTube(stemAcc, fCurve, 2, 3, u => rBase * (0.62 - u * 0.46), () => 0, 1.4, false);
         }
 
         // 主枝中后段叶片
-        populateTwigLeaves(mainCurve, 0.34, 6 + Math.floor(rn() * 3), 0.105, mainSway, 0.05);
+        populateTwigLeaves(mainCurve, 0.34, 3 + Math.floor(rn() * 2), 0.105, mainSway, 0.05);
 
         // 二级分叉枝条
-        const forks = 3 + Math.floor(rn() * 2);
+        const forks = 2 + Math.floor(rn() * 2);
         for (let fk = 0; fk < forks; fk++) {
           const uFork = 0.30 + (fk / forks) * 0.45 + rn() * 0.08;
           const fOrig = mainCurve.getPoint(uFork);
@@ -3096,26 +3098,26 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
           const parentSw = mainSway(uFork);
           const forkSway = u => parentSw + u * u * 0.34;
           const rFork = rBase * (0.58 - uFork * 0.25);
-          _pushTaperedTube(stemAcc, forkCurve, 6, 5, u => rFork * (1 - u * 0.70), forkSway, 2.0, true);
+          _pushTaperedTube(stemAcc, forkCurve, 3, 3, u => rFork * (1 - u * 0.70), forkSway, 2.0, true);
 
           // 二级枝紧贴叶片
-          populateTwigLeaves(forkCurve, 0.20, 5 + Math.floor(rn() * 3), 0.088, forkSway, 0.08);
+          populateTwigLeaves(forkCurve, 0.20, 2 + Math.floor(rn() * 2), 0.088, forkSway, 0.08);
 
           // 枝梢野花 / 浆果（随 weathering 减少并由白花转为暗红干果）
           const tip = forkCurve.getPoint(0.96);
           const tipSw = forkSway(0.96);
           const tipWc = _calcWaveCoord(tip);
-          if (rn() < (0.72 - weathering * 0.45)) {
+          if (rn() < (0.50 - weathering * 0.32)) {
             if (weathering > 0.58 && rn() < 0.65) {
               // 暗红野果簇
-              for (let bi = 0; bi < 3; bi++) {
+              for (let bi = 0; bi < 2; bi++) {
                 const off = V((rn() - 0.5) * 0.022, (rn() - 0.5) * 0.018, (rn() - 0.5) * 0.022);
-                _pushVineBerry(blossomAcc, tip, tip.clone().add(off), 0.0085 + rn() * 0.003, weathering > 0.8 ? 0x6b2824 : 0xa83630, tipSw, tipWc);
+                _pushVineBerry(blossomAcc, tip, tip.clone().add(off), 0.010 + rn() * 0.003, weathering > 0.8 ? 0x6b2824 : 0xa83630, tipSw, tipWc);
               }
             } else {
               const petalHex = rn() < 0.65 ? 0xf6f0de : 0xf4d8d2;
               const nDir = V(Math.cos(fAng) * 0.35, 0.9, Math.sin(fAng) * 0.35).normalize();
-              _pushVineFlower(blossomAcc, tip, tip.clone().addScaledVector(nDir, 0.008), nDir, 0.028 + rn() * 0.010, petalHex, tipSw, tipWc, rn() < 0.22);
+              _pushVineFlower(blossomAcc, tip, tip.clone().addScaledVector(nDir, 0.008), nDir, 0.033 + rn() * 0.012, petalHex, tipSw, tipWc, rn() < 0.22);
             }
           }
         }
@@ -3505,11 +3507,10 @@ void main() {
 
     if (style === 'bracket') {
       // 扇形层叠壁缝多孔菌（沿 +fwd 伸展，厚实波浪裙边 + 底面菌孔）
-      const segU = 14;
+      const segU = 6;
       const rings = [
         { r: 0.08, yt: 0.18, yb: -0.16, t: 0.0 },
-        { r: 0.42, yt: 0.22, yb: -0.12, t: 0.38 },
-        { r: 0.78, yt: 0.14, yb: -0.05, t: 0.75 },
+        { r: 0.62, yt: 0.18, yb: -0.08, t: 0.62 },
         { r: 1.00, yt: 0.02, yb: -0.01, t: 1.0 },
       ];
       const topGrid = [];
@@ -3561,10 +3562,9 @@ void main() {
 
     if (style === 'morel') {
       // 蜂窝羊肚菌：卵圆锥形纵向蜂窝褶皱菌盖（合批进 capAcc，无多余 Draw Call）
-      const segU = 14;
+      const segU = 6;
       const rings = [
         { r: 0.00, y: 1.00, t: 0.00 },
-        { r: 0.42, y: 0.84, t: 0.22 },
         { r: 0.82, y: 0.56, t: 0.48 },
         { r: 0.98, y: 0.26, t: 0.74 },
         { r: 0.78, y: 0.00, t: 0.94 },
@@ -3615,7 +3615,6 @@ void main() {
       // 漏斗喇叭波浪形：中心下凹，外缘高扬卷浪
       profile = [
         { r: 0.00, y: 0.18, t: 0.00 },
-        { r: 0.34, y: 0.34, t: 0.28 },
         { r: 0.68, y: 0.68, t: 0.62 },
         { r: 0.96, y: 0.96 - wiltDroop * 0.22, t: 0.88 },
         { r: 1.00, y: 0.84 - wiltDroop * 0.38, t: 1.00 },
@@ -3624,7 +3623,6 @@ void main() {
       // 厚实圆面包状牛肝菌伞盖
       profile = [
         { r: 0.00, y: 1.00, t: 0.00 },
-        { r: 0.44, y: 0.94, t: 0.28 },
         { r: 0.84, y: 0.66, t: 0.60 },
         { r: 1.02, y: 0.22 - wiltDroop * 0.14, t: 0.86 },
         { r: 0.92, y: -0.04 - wiltDroop * 0.22, t: 1.00 },
@@ -3633,7 +3631,6 @@ void main() {
       // 饱满圆拱毒蝇伞
       profile = [
         { r: 0.00, y: 1.00, t: 0.00 },
-        { r: 0.40, y: 0.90, t: 0.28 },
         { r: 0.78, y: 0.56, t: 0.60 },
         { r: 0.98, y: 0.16 - wiltDroop * 0.18, t: 0.86 },
         { r: 0.98, y: 0.02 - wiltDroop * 0.32, t: 1.00 },
@@ -3642,7 +3639,6 @@ void main() {
       // 高挑卵钟形鬼伞（边缘略向外翻并带墨色渐层）
       profile = [
         { r: 0.00, y: 1.00, t: 0.00 },
-        { r: 0.36, y: 0.90, t: 0.25 },
         { r: 0.64, y: 0.54, t: 0.55 },
         { r: 0.82, y: 0.14, t: 0.82 },
         { r: 1.02, y: -0.14 - wiltDroop * 0.24, t: 1.00 },
@@ -3650,7 +3646,6 @@ void main() {
     } else if (isBell) {
       profile = [
         { r: 0.00, y: 1.00, t: 0.00 },
-        { r: 0.28, y: 0.92, t: 0.25 },
         { r: 0.62, y: 0.56, t: 0.55 },
         { r: 0.90, y: 0.14, t: 0.82 },
         { r: 1.00, y: -0.10 - wiltDroop * 0.28, t: 1.00 },
@@ -3658,7 +3653,6 @@ void main() {
     } else {
       profile = [
         { r: 0.00, y: 1.00, t: 0.00 },
-        { r: 0.36, y: 0.86, t: 0.28 },
         { r: 0.72, y: 0.50, t: 0.62 },
         { r: 0.96, y: 0.12 + cupLift * 0.45 - wiltDroop * 0.25, t: 0.88 },
         { r: 1.00, y: 0.02 + cupLift - wiltDroop * 0.45, t: 1.00 },
@@ -3754,7 +3748,7 @@ void main() {
     }
 
     if (!isPorcini) {
-      const gillCount = (isBell || isInkcap) ? 10 : 14;
+      const gillCount = 5;
       const gillDepth = Math.max(0.007, height * (isChanterelle ? 0.16 : 0.24));
       for (let gi = 0; gi < gillCount; gi++) {
         const ang = (gi / gillCount) * TAU;
@@ -3908,7 +3902,7 @@ void main() {
           }
         }
         const c3 = new T.CatmullRomCurve3(pts);
-        _pushBioTube(stemAcc, c3, 5, 4, u => 0.0036 * (1 - u * 0.72), () => 0, cMycelium, cStemBot, 0.0, 0, allowSnow);
+        _pushBioTube(stemAcc, c3, 4, 3, u => 0.0036 * (1 - u * 0.72), () => 0, cMycelium, cStemBot, 0.0, 0, allowSnow);
       }
     };
 
@@ -3969,7 +3963,7 @@ void main() {
       const phase = rn() * TAU;
 
       _pushBioTube(
-        stemAcc, c3, 8, 6,
+        stemAcc, c3, 3, 3,
         u => {
           const bulb = u < 0.18 ? 1.0 + (1.0 - u / 0.18) * (style === 'amanita' ? 0.68 : 0.42) : 1.0;
           const barrel = style === 'porcini' ? (1.0 + Math.sin(u * Math.PI) * 0.42) : 1.0;
@@ -4016,21 +4010,21 @@ void main() {
       // ==================== 2) 壁缝层叠多孔菌（带层叠防穿模排斥） ====================
       const mossPadCol = new T.Color(0x456b3b).lerp(new T.Color(0x635c44), weathering * 0.72).getHex();
       const mossPadMat = HKP.makeWeatheredMat(mossPadCol, { seed: seed + 11, weathering, style: 'concrete', noSnow: isBio });
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < 3; i++) {
         const mx = (rn() - 0.5) * 0.34;
         const my = 0.20 + i * 0.13 + (rn() - 0.5) * 0.05;
-        const gPad = _buildOrganicMoundGeo(0.11 + rn() * 0.07, 0.022 + rn() * 0.012, 0.08 + rn() * 0.05, rn, 5, 10);
+        const gPad = _buildOrganicMoundGeo(0.11 + rn() * 0.07, 0.022 + rn() * 0.012, 0.08 + rn() * 0.05, rn, 2, 6);
         gPad.rotateX(Math.PI * 0.5);
         const mPad = new T.Mesh(gPad, mossPadMat);
         mPad.position.set(mx, my, 0.002);
-        mPad.castShadow = true;
+        mPad.castShadow = false;
         mPad.receiveShadow = true;
         mossG.add(mPad);
       }
-      addMyceliumStrands(0, 0.38, 0.002, 10, 0.24, true);
+      addMyceliumStrands(0, 0.38, 0.002, 4, 0.24, true);
 
       const placedShelves = [];
-      const tierCount = 8 + Math.floor(rn() * 4);
+      const tierCount = 6 + Math.floor(rn() * 3);
       for (let i = 0; i < tierCount; i++) {
         const t = i / Math.max(1, tierCount - 1);
         const sizeMul = 1.0 - Math.abs(t - 0.42) * 0.65;
@@ -4055,7 +4049,7 @@ void main() {
           V(sx, sy + 0.004, sz + 0.016),
           V(sx, sy + 0.008, sz + 0.036),
         ]);
-        _pushBioTube(stemAcc, rootCurve, 4, 5, u => capR * 0.24 * (1 - u * 0.25), () => 0.04, cStemBot, cStemTop, isBio ? alive * 0.35 : 0.0, phase, allowSnow);
+        _pushBioTube(stemAcc, rootCurve, 3, 3, u => capR * 0.24 * (1 - u * 0.25), () => 0.04, cStemBot, cStemTop, isBio ? alive * 0.35 : 0.0, phase, allowSnow);
 
         const yaw = (rn() - 0.5) * 0.48;
         const fwd = V(Math.sin(yaw), (rn() - 0.5) * 0.12 - weathering * 0.15, Math.cos(yaw)).normalize();
@@ -4092,9 +4086,9 @@ void main() {
     } else if (variant === 'bellLantern') {
       // ==================== 3) 吊钟小菇群（纤细弧柄 + 钟形/鬼伞小菇，防穿模散射） ====================
       _addGroundSoilBase(mossG, rn, weathering, 0.28, 0.036, 0.26, seed, { subMounds: 2, pebbles: 4, pebbleScale: 0.022, withMoss: true, noSnow: isBio });
-      addMyceliumStrands(0, 0.032, 0, 8, 0.18, false);
+      addMyceliumStrands(0, 0.032, 0, 3, 0.18, false);
 
-      const count = 11 + Math.floor(rn() * 4);
+      const count = 8 + Math.floor(rn() * 3);
       for (let i = 0; i < count; i++) {
         const a = (i / count) * TAU + (rn() - 0.5) * 0.35;
         const ring = i < 3 ? (0.03 + i * 0.025) : (0.08 + rn() * 0.12);
@@ -4120,7 +4114,7 @@ void main() {
       ]);
       const logAcc = { pos: [], norm: [], uv: [], sway: [], idx: [] };
       _pushTaperedTube(
-        logAcc, logCurve, 14, 10,
+        logAcc, logCurve, 8, 6,
         u => (0.088 - u * 0.016) * (0.94 + Math.sin(u * 24.0 + seed) * 0.06),
         () => 0, 2.5, true
       );
@@ -4130,26 +4124,26 @@ void main() {
         lGeo.setAttribute('normal', new T.Float32BufferAttribute(logAcc.norm, 3));
         lGeo.setAttribute('uv', new T.Float32BufferAttribute(logAcc.uv, 2));
         lGeo.setIndex(logAcc.idx);
-        mesh(lGeo, logMat, mossG, true, true);
+        mesh(lGeo, logMat, mossG, false, true);
       } else {
-        _buildTubeAccMesh(logAcc, logMat, mossG, true);
+        _buildTubeAccMesh(logAcc, logMat, mossG, false);
       }
 
       const mossPatchCol = new T.Color(0x4a743d).lerp(new T.Color(0x6b6043), weathering * 0.72).getHex();
       const mossPatchMat = HKP.makeWeatheredMat(mossPatchCol, { seed: seed + 31, weathering, style: 'concrete', noSnow: isBio });
-      for (let i = 0; i < 4; i++) {
-        const u = 0.16 + i * 0.22 + (rn() - 0.5) * 0.08;
+      for (let i = 0; i < 3; i++) {
+        const u = 0.16 + i * 0.28 + (rn() - 0.5) * 0.08;
         const lp = logCurve.getPoint(u);
-        const mp = new T.Mesh(_buildOrganicMoundGeo(0.085 + rn() * 0.04, 0.018, 0.065 + rn() * 0.03, rn, 5, 10), mossPatchMat);
+        const mp = new T.Mesh(_buildOrganicMoundGeo(0.085 + rn() * 0.04, 0.018, 0.065 + rn() * 0.03, rn, 2, 6), mossPatchMat);
         mp.position.set(lp.x, lp.y + 0.064, lp.z + (rn() - 0.5) * 0.02);
         mp.receiveShadow = true;
         mossG.add(mp);
       }
-      addMyceliumStrands(-0.14, 0.022, 0.03, 5, 0.14, false);
-      addMyceliumStrands(0.14, 0.022, -0.02, 5, 0.14, false);
+      addMyceliumStrands(-0.14, 0.022, 0.03, 2, 0.14, false);
+      addMyceliumStrands(0.14, 0.022, -0.02, 2, 0.14, false);
 
       // 先放 2 株高挑主菇，再沿朽木错落放子菇（全部走 3D 防穿模）
-      const logMushCount = 9 + Math.floor(rn() * 4);
+      const logMushCount = 7 + Math.floor(rn() * 3);
       const uSlots = [0.34, 0.64, 0.14, 0.24, 0.46, 0.55, 0.75, 0.84, 0.20, 0.42, 0.60, 0.78, 0.90];
       for (let i = 0; i < logMushCount; i++) {
         const u = Math.max(0.10, Math.min(0.90, (uSlots[i % uSlots.length] || rn()) + (rn() - 0.5) * 0.05));
@@ -4169,9 +4163,9 @@ void main() {
     } else {
       // ==================== 1) cluster（默认）：潮湿地衣菌菇主丛（先主菇后子菇 + 3D 防穿模） ====================
       _addGroundSoilBase(mossG, rn, weathering, 0.32, 0.042, 0.30, seed, { subMounds: 3, pebbles: 5, pebbleScale: 0.024, withMoss: true, noSnow: isBio });
-      addMyceliumStrands(0, 0.038, 0, 10, 0.22, false);
+      addMyceliumStrands(0, 0.038, 0, 4, 0.22, false);
 
-      const count = 8 + Math.floor(rn() * 4);
+      const count = 6 + Math.floor(rn() * 3);
       for (let i = 0; i < count; i++) {
         const isHero = i < 2;
         const a = isHero ? (i * Math.PI + rn() * 0.7) : (((i - 2) / Math.max(1, count - 2)) * TAU + (rn() - 0.5) * 0.42);
@@ -4188,7 +4182,7 @@ void main() {
     // 统一生成飘浮微光孢子（仅荧光态）
     const sporeDensity = variant === 'sporeLog' ? 1.55 : (variant === 'bellLantern' ? 1.15 : 1.0);
     const activeFactor = Math.max(0.08, 1.0 - Math.max(0, weathering - 0.35) * 1.45);
-    const totalSpores = Math.max(4, Math.round(36 * sporeDensity * activeFactor));
+    const totalSpores = Math.max(4, Math.round(22 * sporeDensity * activeFactor));
     if (isBio && sporeAnchors.length > 0 && totalSpores > 0) {
       for (let i = 0; i < totalSpores; i++) {
         const anc = sporeAnchors[i % sporeAnchors.length];
@@ -4216,7 +4210,8 @@ void main() {
       stemGeo.setAttribute('aStemGlow', new T.Float32BufferAttribute(stemAcc.glow, 2));
       stemGeo.setIndex(stemAcc.idx);
       const stemMesh = new T.Mesh(stemGeo, _getBioStemMat());
-      stemMesh.castShadow = true;
+      // 微缩发光菌菇不投射太阳硬阴影（仅保留自发光与地面柔光，省去数万阴影三角）
+      stemMesh.castShadow = false;
       stemMesh.receiveShadow = true;
       stemsG.add(stemMesh);
     }
@@ -4230,7 +4225,7 @@ void main() {
       capGeo.setIndex(capAcc.idx);
       capGeo.computeVertexNormals();
       const capMesh = new T.Mesh(capGeo, _getBioCapMat());
-      capMesh.castShadow = true;
+      capMesh.castShadow = false;
       capMesh.receiveShadow = true;
       capsG.add(capMesh);
     }
@@ -4315,7 +4310,7 @@ void main() {
         side: T.DoubleSide,
       });
       const bounceR = (variant === 'sporeLog' ? 0.96 : 0.84) * Math.max(0.90, Number(opts.scale) || 1.0);
-      const bounceMesh = new T.Mesh(new T.CircleGeometry(bounceR, 20), bounceMat);
+      const bounceMesh = new T.Mesh(new T.CircleGeometry(bounceR, 10), bounceMat);
       bounceMesh.rotation.x = -Math.PI * 0.5;
       bounceMesh.position.set(0, 0.022, 0);
       bounceMesh.renderOrder = 6;
@@ -4664,7 +4659,8 @@ float hkCanopyNoise(vec3 p) {
   }
 
   // 共享非索引 20 面体细分源（与主场景同源的立体切面手绘笔触感）
-  const _heroIcoSrc = new T.IcosahedronGeometry(1, 2).attributes.position;
+  // 共享树冠核球基底：detail=0（20 三角/子团）替代高密细分球，由外缘 3D 叶片与切面云团保持蓬松轮廓
+  const _heroIcoSrc = new T.IcosahedronGeometry(1, 0).attributes.position;
 
   function _pushFacetTri(acc, a, b, c, color, brightness, branchW, waveCoord, pivot, dropParams, tiltK) {
     const abx = b.x - a.x, aby = b.y - a.y, abz = b.z - a.z;
@@ -4891,7 +4887,7 @@ float hkCanopyNoise(vec3 p) {
       .add(new T.Vector3((rn() - 0.5) * 0.06, 0.04 + rn() * 0.06, (rn() - 0.5) * 0.06));
     const tCrv = new T.CatmullRomCurve3([origin, mid, end]);
     const tSwayFn = u => baseSway + u * 0.14;
-    _pushTaperedTube(stemAcc, tCrv, 5, 4, u => Math.max(0.004, baseR * (1 - u * 0.68)), tSwayFn, 1.5, true);
+    _pushTaperedTube(stemAcc, tCrv, 3, 3, u => Math.max(0.004, baseR * (1 - u * 0.68)), tSwayFn, 1.5, true);
 
     const upWorld = new T.Vector3(0, 1, 0);
     for (let k = 0; k < leafCount; k++) {
@@ -4932,7 +4928,7 @@ float hkCanopyNoise(vec3 p) {
         bp0.clone().addScaledVector(btan0, fLen * 0.48),
         bp0.clone().add(new T.Vector3(Math.cos(fa) * fLen, btan0.y * fLen + 0.04 + rn() * 0.05, Math.sin(fa) * fLen)),
       ]);
-      _pushTaperedTube(stemAcc, fCrv, 5, 5, u => Math.max(0.004, forkR0 * Math.pow(1 - u, 0.80)), u => bSwayFn(0.82) + u * 0.10, 1.4, true);
+      _pushTaperedTube(stemAcc, fCrv, 3, 3, u => Math.max(0.004, forkR0 * Math.pow(1 - u, 0.80)), u => bSwayFn(0.82) + u * 0.10, 1.4, true);
     }
 
     // 2) 沿主枯枝生出 3 根扭曲二级枯枝 + 每根再分出 2~3 根三级细枯梢
@@ -4952,7 +4948,7 @@ float hkCanopyNoise(vec3 p) {
       ]);
       const sSwayFn = u => bSwayFn(su) + u * 0.14;
       const rSFn = u => Math.max(0.006, rBFn(su) * 0.58 * Math.pow(1 - u, 0.78));
-      _pushTaperedTube(stemAcc, sCrv, 7, 5, rSFn, sSwayFn, 1.8, true);
+      _pushTaperedTube(stemAcc, sCrv, 4, 4, rSFn, sSwayFn, 1.8, true);
 
       // 3) 三级细枯梢（2~3 根曲折细杈，赋予废土枯枝真实骨感剪影）
       const twigN = 2 + (rn() > 0.45 ? 1 : 0);
@@ -4967,7 +4963,7 @@ float hkCanopyNoise(vec3 p) {
           new T.Vector3(tp0.x + Math.cos(ta) * tLen * 0.55, tp0.y + tRise * 0.5, tp0.z + Math.sin(ta) * tLen * 0.55),
           new T.Vector3(tp0.x + Math.cos(ta - 0.18) * tLen, tp0.y + tRise, tp0.z + Math.sin(ta - 0.18) * tLen),
         ]);
-        _pushTaperedTube(stemAcc, tCrv, 5, 4, u => Math.max(0.003, rSFn(tu) * 0.62 * (1 - u * 0.72)), u => sSwayFn(tu) + u * 0.10, 1.4, true);
+        _pushTaperedTube(stemAcc, tCrv, 3, 3, u => Math.max(0.003, rSFn(tu) * 0.62 * (1 - u * 0.72)), u => sSwayFn(tu) + u * 0.10, 1.4, true);
 
         // 偶见 1 簇残留枯叶牢牢长在细梢末端
         if (keepWitheredTuft && s === 1 && t === 0 && leafAcc && palette) {
@@ -4985,6 +4981,8 @@ float hkCanopyNoise(vec3 p) {
   // 主场景同源多子团蓬松冠 + 精确嵌合表面的精细纯3D外缘叶（零悬空、零独立浮环！）
   function _pushHeroCanopyCluster(coreAcc, leafAcc, cx, cy, cz, rx, ry, rz, shade, palette, opts) {
     const { rn, species, branchW, lobeCount, leafPerLobe, leafSizeMin, leafSizeMax, pickDropFn, isDryProb, stemAcc, sproutTwigs = 0 } = opts;
+    // 三渲二减面：冗余重叠叶簇精简，由外缘单叶 +16% 宽幅与核心切面云团补偿蓬松度
+    const leafPerLobeFinal = Math.max(4, Math.round((leafPerLobe || 0) * 0.55));
     const phase = rn() * TAU;
     const upWorld = new T.Vector3(0, 1, 0);
     const nLobes = lobeCount || 6;
@@ -5021,7 +5019,7 @@ float hkCanopyNoise(vec3 p) {
       }
 
       // Layer B: 主场景同源精致纯 3D 外缘叶（按精确曲面 def * (0.78..0.90) 深插子云团内部，数学上 100% 零悬空！）
-      for (let i = 0; i < leafPerLobe; i++) {
+      for (let i = 0; i < leafPerLobeFinal; i++) {
         const vertical = species === 'pine' ? (-0.36 + rn() * 1.34) : (-0.72 + rn() * 1.70);
         const a = rn() * TAU;
         const outward = Math.sqrt(Math.max(0.01, 1 - vertical * vertical));
@@ -5033,7 +5031,7 @@ float hkCanopyNoise(vec3 p) {
         const dir = new T.Vector3(Math.cos(dirA), (rn() - 0.42) * 0.72, Math.sin(dirA)).normalize();
         const face = new T.Vector3(radX, radY, radZ).lerp(upWorld, 0.48)
           .add(new T.Vector3((rn() - 0.5) * 0.30, 0, (rn() - 0.5) * 0.30)).normalize();
-        const sz = (leafSizeMin + rn() * (leafSizeMax - leafSizeMin)) * (i % 7 === 0 ? 1.20 : 0.94);
+        const sz = (leafSizeMin + rn() * (leafSizeMax - leafSizeMin)) * 1.16 * (i % 7 === 0 ? 1.20 : 0.94);
         const hueIdx = clamp(shade + (vertical > 0.36 ? 1 : vertical < -0.46 ? -2 : 0) + (i % 7 === 0 ? 1 : 0), 0, palette.length - 1);
         const col = palette[hueIdx].clone().multiplyScalar(0.88 + rn() * 0.22);
         const isDry = rn() < (isDryProb || 0);
@@ -5070,7 +5068,7 @@ float hkCanopyNoise(vec3 p) {
     return m;
   }
 
-  function _buildHero3DLeafMesh(leafAcc, species, parentG) {
+  function _buildHero3DLeafMesh(leafAcc, species, parentG, castShadow = true) {
     if (!leafAcc.pos.length) return null;
     const geo = new T.BufferGeometry();
     geo.setAttribute('position', new T.Float32BufferAttribute(leafAcc.pos, 3));
@@ -5080,7 +5078,7 @@ float hkCanopyNoise(vec3 p) {
     geo.setAttribute('aPivot', new T.Float32BufferAttribute(leafAcc.pivot, 3));
     geo.setAttribute('aDrop', new T.Float32BufferAttribute(leafAcc.drop, 3));
     const bundle = _getHero3DLeafMats(species);
-    const m = mesh(geo, bundle.mat, parentG, true, true);
+    const m = mesh(geo, bundle.mat, parentG, castShadow, true);
     m.customDepthMaterial = bundle.depthMat;
     return m;
   }
@@ -5172,7 +5170,7 @@ float hkCanopyNoise(vec3 p) {
   }
 
   function makeGroundedCobble(parentG, mat, cx, cz, rx, ry, rz, yaw, seedK = 1) {
-    const g = new T.IcosahedronGeometry(1, 2);
+    const g = new T.IcosahedronGeometry(1, 1);
     const p = g.attributes.position;
     for (let i = 0; i < p.count; i++) {
       const vx = p.getX(i), vy = p.getY(i), vz = p.getZ(i);
@@ -5258,13 +5256,13 @@ float hkCanopyNoise(vec3 p) {
         roughness: 0.96, metalness: 0, rustWeight: 0, mossWeight: isDead ? 0.15 : 0.35, stainWeight: 0.1, seed: seed + 9
       });
       // 高分段柔缓低矮腐殖土丘（24 环向分段平滑贴地，彻底告别低模八边形硬边土饼！）
-      const moundG = _buildOrganicMoundGeo(rBase * 2.15, rBase * 0.18, rBase * 2.08, rn, 7, 24);
+      const moundG = _buildOrganicMoundGeo(rBase * 2.15, rBase * 0.18, rBase * 2.08, rn, 3, 10);
       mesh(moundG, soilMat, detailG, false, true);
       if (tier >= 1 && !isDead) {
         const mossMoundMat = _wMat('mat_tree_moss_mound', 0x54783a, weathering * 0.5, {
           roughness: 0.92, metalness: 0, rustWeight: 0, mossWeight: 0.4, stainWeight: 0.05, seed: seed + 15
         });
-        const mmG = _buildOrganicMoundGeo(rBase * 1.35, rBase * 0.11, rBase * 1.28, rn, 5, 18);
+        const mmG = _buildOrganicMoundGeo(rBase * 1.35, rBase * 0.11, rBase * 1.28, rn, 2, 8);
         const mm = mesh(mmG, mossMoundMat, detailG, false, true);
         mm.position.set(rBase * 0.48, 0.003, -rBase * 0.32);
       }
@@ -5285,7 +5283,7 @@ float hkCanopyNoise(vec3 p) {
           new T.Vector3(Math.cos(midA) * len * 0.62, rBase * 0.12, Math.sin(midA) * len * 0.62),
           new T.Vector3(Math.cos(endA) * len, 0.010, Math.sin(endA) * len),
         ]);
-        _pushTaperedTube(stemAcc, crv, 9, 7, u => rRad0 * Math.pow(1 - u, 0.72) + 0.016, () => 0, 2.2, true);
+        _pushTaperedTube(stemAcc, crv, 6, 4, u => rRad0 * Math.pow(1 - u, 0.72) + 0.016, () => 0, 2.2, true);
       }
     };
 
@@ -5418,7 +5416,7 @@ float hkCanopyNoise(vec3 p) {
       ]);
       const rTrunkFn = u => rBase * (0.28 * Math.pow(1 - u, 2.5) + 0.86 * (1 - u * 0.34));
       const trunkSwayFn = u => u * u * 0.07;
-      _pushTaperedTube(stemAcc, trunkCrv, 14, 10, rTrunkFn, trunkSwayFn, 2.6, true);
+      _pushTaperedTube(stemAcc, trunkCrv, 10, 8, rTrunkFn, trunkSwayFn, 2.6, true);
       recordCurveColliders(trunkCrv, rTrunkFn, 4, 'trunk');
       pushButtressRootsToAcc(stemAcc, rBase, 5);
       buildTreeRootMound(rBase, false);
@@ -5471,7 +5469,7 @@ float hkCanopyNoise(vec3 p) {
         ]);
         const bSwayFn = u => baseSway + u * 0.22;
         const rBFn = u => rStart * Math.pow(1 - u, 0.76) + (isBrokenDead && tier >= 3 ? 0.036 : 0.022);
-        _pushTaperedTube(stemAcc, bCrv, 11, 7, rBFn, bSwayFn, 2.4, true);
+        _pushTaperedTube(stemAcc, bCrv, 8, 5, rBFn, bSwayFn, 2.4, true);
         recordCurveColliders(bCrv, rBFn, 3, 'bough');
 
         if (isBrokenDead && tier >= 2) {
@@ -5506,7 +5504,7 @@ float hkCanopyNoise(vec3 p) {
           ]);
           const sSwayFn = u => sBaseSway + u * 0.24;
           const rSFn = u => rBFn(su) * 0.64 * Math.pow(1 - u, 0.78) + 0.011;
-          _pushTaperedTube(stemAcc, sCrv, 8, 6, rSFn, sSwayFn, 2.2, true);
+          _pushTaperedTube(stemAcc, sCrv, 5, 4, rSFn, sSwayFn, 2.2, true);
           recordCurveColliders(sCrv, rSFn, 2, 'branch');
 
           for (let t = 0; t < 2; t++) {
@@ -5517,7 +5515,7 @@ float hkCanopyNoise(vec3 p) {
               tp0,
               new T.Vector3(tp0.x + Math.cos(ta) * 0.26, tp0.y + 0.15, tp0.z + Math.sin(ta) * 0.26),
             ]);
-            _pushTaperedTube(stemAcc, tCrv, 4, 4, u => 0.013 * (1 - u * 0.6), u => sSwayFn(tu) + u * 0.18, 1.6, true);
+            _pushTaperedTube(stemAcc, tCrv, 3, 3, u => 0.013 * (1 - u * 0.6), u => sSwayFn(tu) + u * 0.18, 1.6, true);
           }
 
           if (!isBrokenDead && !(tier >= 3 && s % 2 === 1)) {
@@ -5601,7 +5599,7 @@ float hkCanopyNoise(vec3 p) {
       ]);
       const rTrunkFn = u => rBase * (0.28 * Math.pow(1 - u, 2.5) + 0.86 * (1 - u * 0.66));
       const trunkSwayFn = u => u * u * 0.07;
-      _pushTaperedTube(stemAcc, trunkCrv, 16, 10, rTrunkFn, trunkSwayFn, 2.8, true);
+      _pushTaperedTube(stemAcc, trunkCrv, 10, 8, rTrunkFn, trunkSwayFn, 2.8, true);
       recordCurveColliders(trunkCrv, rTrunkFn, 5, 'trunk');
       pushButtressRootsToAcc(stemAcc, rBase, 5);
       buildTreeRootMound(rBase, false);
@@ -5609,7 +5607,7 @@ float hkCanopyNoise(vec3 p) {
       const coneMat = _wMat('mat_pinecone', 0x6b4328, weathering, {
         roughness: 0.86, metalness: 0, rustWeight: 0, mossWeight: 0, stainWeight: 0.1, seed: seed + 33
       });
-      const coneGeo = new T.SphereGeometry(0.036, 7, 6);
+      const coneGeo = new T.SphereGeometry(0.036, 6, 4);
       coneGeo.scale(0.85, 1.45, 0.85);
 
       // 7 阶苍松同源色板（深翠松绿 -> 暖阳苔绿，核心与 3D 松针簇完全统一！）
@@ -5657,7 +5655,7 @@ float hkCanopyNoise(vec3 p) {
         ]);
         const bSwayFn = bu => baseSway + bu * 0.22;
         const rBFn = bu => rStart * Math.pow(1 - bu, 0.76) + 0.016;
-        _pushTaperedTube(stemAcc, bCrv, 10, 7, rBFn, bSwayFn, 2.4, true);
+        _pushTaperedTube(stemAcc, bCrv, 8, 5, rBFn, bSwayFn, 2.4, true);
         recordCurveColliders(bCrv, rBFn, 2, 'bough');
 
         if (isDeadSnag) {
@@ -5686,7 +5684,7 @@ float hkCanopyNoise(vec3 p) {
           ]);
           const sSwayFn = u2 => sBaseSway + u2 * 0.24;
           const rSFn = u2 => rBFn(su) * 0.62 * (1 - u2 * 0.65) + 0.009;
-          _pushTaperedTube(stemAcc, sCrv, 7, 5, rSFn, sSwayFn, 2.0, true);
+          _pushTaperedTube(stemAcc, sCrv, 5, 4, rSFn, sSwayFn, 2.0, true);
           recordCurveColliders(sCrv, rSFn, 1, 'branch');
 
           if (rn() < 0.65) {
@@ -5762,7 +5760,7 @@ float hkCanopyNoise(vec3 p) {
       const rTrunkFn = u => rBase * (0.34 * Math.pow(1 - u, 2.6) + 0.78 * (1 - u * 0.34));
       const trunkTopR = rTrunkFn(1.0);
       const trunkSwayFn = u => u * u * 0.045;
-      _pushTaperedTube(stemAcc, trunkCrv, 14, 10, rTrunkFn, trunkSwayFn, 2.6, true);
+      _pushTaperedTube(stemAcc, trunkCrv, 10, 8, rTrunkFn, trunkSwayFn, 2.6, true);
       recordCurveColliders(trunkCrv, rTrunkFn, 4, 'trunk');
       pushButtressRootsToAcc(stemAcc, rBase, 6);
       buildTreeRootMound(rBase, false);
@@ -5817,7 +5815,7 @@ float hkCanopyNoise(vec3 p) {
         const bCrv = new T.CatmullRomCurve3([p0, p1, p2, p3]);
         const bSwayFn = u => baseSway + u * 0.20;
         const rBFn = u => trunkTopR * cfg.rRatio * Math.pow(1 - u, 0.72) + 0.015;
-        _pushTaperedTube(stemAcc, bCrv, 12, 8, rBFn, bSwayFn, 2.4, true);
+        _pushTaperedTube(stemAcc, bCrv, 8, 5, rBFn, bSwayFn, 2.4, true);
         recordCurveColliders(bCrv, rBFn, 3, 'bough');
 
         if (isBrokenDead && tier >= 2) {
@@ -5841,7 +5839,7 @@ float hkCanopyNoise(vec3 p) {
           const sCrv = new T.CatmullRomCurve3([sp0, sp1, sp2]);
           const sSway = u => bSwayFn(su) + u * 0.16;
           const rSFn = u => rBFn(su) * 0.66 * (1 - u * 0.65) + 0.008;
-          _pushTaperedTube(stemAcc, sCrv, 7, 5, rSFn, sSway, 1.8, true);
+          _pushTaperedTube(stemAcc, sCrv, 5, 4, rSFn, sSway, 1.8, true);
           recordCurveColliders(sCrv, rSFn, 2, 'branch');
 
           // L3: 每根 L2 次枝再分叉出 2 根纤细三级花梢（彻底告别光秃秃大粗棍！）
@@ -5854,7 +5852,7 @@ float hkCanopyNoise(vec3 p) {
             const tp2 = tp0.clone().add(new T.Vector3(Math.cos(tAng) * tLen, 0.04 + rn() * 0.12, Math.sin(tAng) * tLen));
             const tCrv = new T.CatmullRomCurve3([tp0, tp1, tp2]);
             const tSway = u => sSway(tu) + u * 0.12;
-            _pushTaperedTube(stemAcc, tCrv, 5, 4, u => Math.max(0.003, rSFn(tu) * 0.58 * (1 - u * 0.65)), tSway, 1.2, true);
+            _pushTaperedTube(stemAcc, tCrv, 3, 3, u => Math.max(0.003, rSFn(tu) * 0.58 * (1 - u * 0.65)), tSway, 1.2, true);
 
             // 每一簇花朵都严格挂载在真实 L3 细梢末端！
             const tip = tCrv.getPoint(0.95);
@@ -5965,7 +5963,7 @@ float hkCanopyNoise(vec3 p) {
         ]);
         const rTFn = u => rBase * tc.rMul * (0.34 * Math.pow(1 - u, 2.4) + 0.80 * (1 - u * 0.66)) + 0.011;
         const tSwayFn = u => u * u * 0.09;
-        _pushTaperedTube(stemAcc, tCrv, 16, 8, rTFn, tSwayFn, 2.2, true);
+        _pushTaperedTube(stemAcc, tCrv, 10, 6, rTFn, tSwayFn, 2.2, true);
         recordCurveColliders(tCrv, rTFn, 4, 'trunk');
 
         for (let r = 0; r < 2; r++) {
@@ -5976,7 +5974,7 @@ float hkCanopyNoise(vec3 p) {
             new T.Vector3(Math.cos(ra) * rLen * 0.55, 0.04, Math.sin(ra) * rLen * 0.55),
             new T.Vector3(Math.cos(ra) * rLen, -0.04, Math.sin(ra) * rLen),
           ]);
-          _pushTaperedTube(stemAcc, rCrv, 6, 5, u => rBase * tc.rMul * 0.48 * (1 - u * 0.72), () => 0, 1.5, true);
+          _pushTaperedTube(stemAcc, rCrv, 3, 3, u => rBase * tc.rMul * 0.48 * (1 - u * 0.72), () => 0, 1.5, true);
         }
 
         if (tc.isDead) {
@@ -6002,7 +6000,7 @@ float hkCanopyNoise(vec3 p) {
           const bCrv = new T.CatmullRomCurve3([lp0, bp1, bp2, bp3]);
           const bSwayFn = u => tSwayFn(lu) + u * 0.22;
           const rBFn = u => Math.max(0.018, rTFn(lu) * 0.70 * (1 - u * 0.52) + 0.010);
-          _pushTaperedTube(stemAcc, bCrv, 9, 6, rBFn, bSwayFn, 2.0, true);
+          _pushTaperedTube(stemAcc, bCrv, 6, 5, rBFn, bSwayFn, 2.0, true);
           recordCurveColliders(bCrv, rBFn, 2, 'bough');
 
           // L2: 每根 L1 主枝分出 2 根清晰可见的粗实二次侧枝（r >= 15mm, 5 边），叶簇全部实锚在可见枝干上，彻底根除亚像素断枝悬空！
@@ -6018,7 +6016,7 @@ float hkCanopyNoise(vec3 p) {
             ]);
             const subSway = u => bSwayFn(su) + u * 0.14;
             const rSFn = u => Math.max(0.015, rBFn(su) * 0.72 * (1 - u * 0.42));
-            _pushTaperedTube(stemAcc, subCrv, 6, 5, rSFn, subSway, 1.4, true);
+            _pushTaperedTube(stemAcc, subCrv, 4, 4, rSFn, subSway, 1.4, true);
             recordCurveColliders(subCrv, rSFn, 1, 'branch');
 
             if (tier < 3 || (lv + sb) % 2 === 0) {
@@ -6040,7 +6038,7 @@ float hkCanopyNoise(vec3 p) {
             topP0.clone().add(new T.Vector3(Math.cos(tAng) * tLen * 0.52, tLen * 0.46, Math.sin(tAng) * tLen * 0.52)),
             topP0.clone().add(new T.Vector3(Math.cos(tAng) * tLen, tLen * 0.52, Math.sin(tAng) * tLen)),
           ]);
-          _pushTaperedTube(stemAcc, topCrv, 6, 5, u => Math.max(0.016, rTFn(0.94) * 0.72 * (1 - u * 0.40)), u => tSwayFn(0.94) + u * 0.14, 1.4, true);
+          _pushTaperedTube(stemAcc, topCrv, 4, 4, u => Math.max(0.016, rTFn(0.94) * 0.72 * (1 - u * 0.40)), u => tSwayFn(0.94) + u * 0.14, 1.4, true);
           emitMapleTuft(topCrv.getPoint(0.76), (ti === 0 ? 0.48 : 0.38), (ti === 0 ? 0.44 : 0.34), ti === 0 ? 4 : 3, tSwayFn(0.85) + 0.12, 3, 26);
         }
       }
@@ -6103,7 +6101,7 @@ float hkCanopyNoise(vec3 p) {
         [leanX * 0.32, mainH * 0.32, leanZ * 0.28],
         [leanX * 0.78 + 0.08, mainH * 0.68, leanZ * 0.75 - 0.06],
         [leanX, mainH, leanZ],
-      ], u => rBase * (0.34 * Math.pow(1 - u, 2.6) + 0.84 * (1 - u * 0.52)), 0.08, 18, 12, {
+      ], u => rBase * (0.34 * Math.pow(1 - u, 2.6) + 0.84 * (1 - u * 0.52)), 0.08, 8, 6, {
         fluteCount: 6, fluteAmp: 0.15, fluteRange: 0.52, twist: 1.45, knotAmp: 0.05, knotPhase: seed * 0.7, capEnd: true
       });
       recordCurveColliders(trunkObj.curve, trunkObj.rFn, 4, 'trunk');
@@ -6120,7 +6118,7 @@ float hkCanopyNoise(vec3 p) {
           [Math.cos(a) * rBase * 0.88, rBase * 0.28, Math.sin(a) * rBase * 0.88],
           [Math.cos(midA) * len * 0.62, rBase * 0.12, Math.sin(midA) * len * 0.62],
           [Math.cos(endA) * len, 0.012, Math.sin(endA) * len],
-        ], u => rRad0 * Math.pow(1 - u, 0.72) + 0.016, 0.016, 10, 7);
+        ], u => rRad0 * Math.pow(1 - u, 0.72) + 0.016, 0.016, 4, 3);
       }
       buildTreeRootMound(rBase, true);
 
@@ -6137,7 +6135,7 @@ float hkCanopyNoise(vec3 p) {
           [splitBase.x + dx * topR * 0.18, splitBase.y, splitBase.z + dz * topR * 0.18],
           [splitBase.x + dx * pk.lean * 0.55, splitBase.y + pk.h * 0.54, splitBase.z + dz * pk.lean * 0.55],
           [splitBase.x + dx * pk.lean, splitBase.y + pk.h, splitBase.z + dz * pk.lean],
-        ], topR * pk.rMul, 0.014, 8, 7, { knotAmp: 0.07, knotPhase: pk.ang * 2.0, capStart: true, capEnd: true });
+        ], topR * pk.rMul, 0.014, 4, 3, { knotAmp: 0.07, knotPhase: pk.ang * 2.0, capStart: true, capEnd: true });
       }
 
       const hU = 0.36 + rn() * 0.10;
@@ -6146,9 +6144,9 @@ float hkCanopyNoise(vec3 p) {
       const hAng = 0.45 + rn() * 0.4;
       const hGroup = group(detailG, hPt.x + Math.cos(hAng) * (hTr * 0.88), hPt.y, hPt.z + Math.sin(hAng) * (hTr * 0.88));
       hGroup.lookAt(hPt.x + Math.cos(hAng) * 3, hPt.y, hPt.z + Math.sin(hAng) * 3);
-      const rim = mesh(new T.TorusGeometry(0.068, 0.022, 7, 12), darkBarkMat, hGroup, true, true);
+      const rim = mesh(new T.TorusGeometry(0.068, 0.022, 5, 10), darkBarkMat, hGroup, true, true);
       rim.scale.set(0.76, 1.38, 0.85);
-      const holeIn = mesh(new T.SphereGeometry(0.062, 8, 8), hollowDarkMat, hGroup, false, true);
+      const holeIn = mesh(new T.SphereGeometry(0.062, 6, 5), hollowDarkMat, hGroup, false, true);
       holeIn.scale.set(0.68, 1.24, 0.55);
       holeIn.position.z = -0.015;
 
@@ -6166,7 +6164,7 @@ float hkCanopyNoise(vec3 p) {
         const p1 = new T.Vector3(p0.x + Math.cos(sp.a) * sp.len * 0.36, p0.y + sp.rise * 0.30, p0.z + Math.sin(sp.a) * sp.len * 0.36);
         const p2 = new T.Vector3(p0.x + Math.cos(sp.a + bend * 0.6) * sp.len * 0.72, p0.y + sp.rise * 0.72, p0.z + Math.sin(sp.a + bend * 0.6) * sp.len * 0.72);
         const p3 = new T.Vector3(p0.x + Math.cos(sp.a + bend) * sp.len, p0.y + sp.rise, p0.z + Math.sin(sp.a + bend) * sp.len);
-        const bObj = buildOrganicTube(trunkG, heartwoodMat, [p0, p1, p2, p3], trunkObj.rFn(sp.u) * sp.rMul, 0.016, 12, 7);
+        const bObj = buildOrganicTube(trunkG, heartwoodMat, [p0, p1, p2, p3], trunkObj.rFn(sp.u) * sp.rMul, 0.016, 6, 4);
         recordCurveColliders(bObj.curve, bObj.rFn, 3, 'bough');
 
         const subN = bi < 3 ? 3 : 2;
@@ -6180,7 +6178,7 @@ float hkCanopyNoise(vec3 p) {
             sp0,
             new T.Vector3(sp0.x + Math.cos(sa) * sl * 0.52, sp0.y + sr * 0.45, sp0.z + Math.sin(sa) * sl * 0.52),
             new T.Vector3(sp0.x + Math.cos(sa + 0.18) * sl, sp0.y + sr, sp0.z + Math.sin(sa + 0.18) * sl),
-          ], bObj.rFn(su) * 0.65, 0.008, 8, 6);
+          ], bObj.rFn(su) * 0.65, 0.008, 3, 3);
           recordCurveColliders(sObj.curve, sObj.rFn, 2, 'branch');
 
           const twN = tier >= 3 ? 2 : 3;
@@ -6194,7 +6192,7 @@ float hkCanopyNoise(vec3 p) {
               tp0,
               new T.Vector3(tp0.x + Math.cos(ta) * tl * 0.55, tp0.y + tr * 0.5, tp0.z + Math.sin(ta) * tl * 0.55),
               new T.Vector3(tp0.x + Math.cos(ta) * tl, tp0.y + tr, tp0.z + Math.sin(ta) * tl),
-            ], sObj.rFn(Math.min(0.92, tu)) * 0.68, 0.003, 5, 4);
+            ], sObj.rFn(Math.min(0.92, tu)) * 0.68, 0.003, 2, 3);
           }
         }
       }
@@ -6211,9 +6209,9 @@ float hkCanopyNoise(vec3 p) {
           const rad = 0.058 - lv * 0.011;
           const fg = group(detailG, fpt.x + Math.cos(fa) * (ftr * 0.92), fpt.y + lv * 0.036, fpt.z + Math.sin(fa) * (ftr * 0.92));
           fg.rotation.y = -fa + Math.PI / 2;
-          const cap = mesh(new T.CylinderGeometry(rad, rad * 0.82, 0.014, 8, 1, false, 0, Math.PI), fungiTopMat, fg, true, true);
+          const cap = mesh(new T.CylinderGeometry(rad, rad * 0.82, 0.014, 5, 1, false, 0, Math.PI), fungiTopMat, fg, true, true);
           cap.scale.set(1.2, 1, 0.95);
-          const rimF = mesh(new T.TorusGeometry(rad * 0.95, 0.005, 5, 8, Math.PI), fungiRimMat, fg, false, true);
+          const rimF = mesh(new T.TorusGeometry(rad * 0.95, 0.005, 4, 5, Math.PI), fungiRimMat, fg, false, true);
           rimF.rotation.x = Math.PI / 2;
         }
       }
@@ -6227,7 +6225,7 @@ float hkCanopyNoise(vec3 p) {
           const va = v * 0.78 + seed;
           vinePts.push([vpt.x + Math.cos(va) * vtr, vpt.y, vpt.z + Math.sin(va) * vtr]);
         }
-        buildOrganicTube(detailG, darkBarkMat, vinePts, 0.014, 0.005, 16, 5);
+        buildOrganicTube(detailG, darkBarkMat, vinePts, 0.014, 0.005, 6, 3);
       }
       const stoneMat = _wMat('mat_root_stone', 0x868178, weathering, { roughness: 0.9, metalness: 0, rustWeight: 0, mossWeight: 0.25, stainWeight: 0.15, seed: seed + 51 });
       for (let st = 0; st < 3; st++) {
@@ -6244,12 +6242,12 @@ float hkCanopyNoise(vec3 p) {
           [bx, 0.020, bz],
           [bx + Math.cos(bdir) * 0.32, 0.024, bz + Math.sin(bdir) * 0.32],
           [bx + Math.cos(bdir + 0.18) * 0.64, 0.012, bz + Math.sin(bdir + 0.18) * 0.64],
-        ], 0.020, 0.006, 7, 5);
+        ], 0.020, 0.006, 3, 3);
         const fp = fallObj.curve.getPointAt(0.45);
         buildOrganicTube(detailG, heartwoodMat, [
           fp,
           [fp.x + Math.cos(bdir - 0.65) * 0.24, 0.018, fp.z + Math.sin(bdir - 0.65) * 0.24],
-        ], 0.011, 0.004, 4, 4);
+        ], 0.011, 0.004, 2, 3);
       }
       const chipGeo = new T.BoxGeometry(0.024, 0.010, 0.055);
       for (let f = 0; f < 10; f++) {
@@ -6438,7 +6436,7 @@ float hkCanopyNoise(vec3 p) {
         [-L * 0.16, rMainFn(0.32) * 0.96, -bendZ * 0.36],
         [ L * 0.16, rMainFn(0.66) * 0.94,  bendZ * 0.26],
         [ L * 0.50, rMainFn(1.0) * 0.95, -bendZ * 0.14],
-      ], rMainFn, r1, 18, 12, {
+      ], rMainFn, r1, 10, 7, {
         fluteCount: 5, fluteAmp: 0.14, fluteRange: 0.58, twist: 1.5, knotAmp: 0.06, knotPhase: seed * 0.5, capStart: true, capEnd: true
       });
       recDwCol(mainLog.curve, mainLog.rFn, 5, 'trunk');
@@ -6469,7 +6467,7 @@ float hkCanopyNoise(vec3 p) {
           Math.max(0.022, pMid.y * 0.68 + rc.elev * 0.35),
           pMid.z + edz * rc.len * 0.52
         );
-        const rObj = buildOrganicTube(bodyG, woodMat, [pStart, pNeck, pMid, pEnd], r0 * rc.rMul, 0.022 + rn() * 0.010, 10, 7, {
+        const rObj = buildOrganicTube(bodyG, woodMat, [pStart, pNeck, pMid, pEnd], r0 * rc.rMul, 0.022 + rn() * 0.010, 6, 4, {
           knotAmp: 0.08, knotPhase: rc.yaw * 3.0
         });
         recDwCol(rObj.curve, rObj.rFn, 2, 'bough');
@@ -6485,7 +6483,7 @@ float hkCanopyNoise(vec3 p) {
             sp0,
             new T.Vector3(sp0.x + sdx * sLen * 0.55, Math.max(0.020, sp0.y * 0.85), sp0.z + sdz * sLen * 0.55),
             new T.Vector3(sp0.x + sdx * sLen, Math.max(0.016, sp0.y * 0.65), sp0.z + sdz * sLen),
-          ], 0.028, 0.012, 6, 5);
+          ], 0.028, 0.012, 4, 3);
         }
       }
 
@@ -6500,7 +6498,7 @@ float hkCanopyNoise(vec3 p) {
         tipBase,
         tipBase.clone().addScaledVector(tipTan, fLen * 0.42),
         new T.Vector3(tipBase.x + fdx * fLen, Math.max(0.018, tipBase.y * 0.85), tipBase.z + fdz * fLen),
-      ], rMainFn(0.80) * 0.68, 0.010, 6, 5, { capStart: true, capEnd: true });
+      ], rMainFn(0.80) * 0.68, 0.010, 4, 3, { capStart: true, capEnd: true });
       recDwCol(tipObj.curve, tipObj.rFn, 1, 'branch');
 
       // 顺纹斜向上自然断枝杈
@@ -6519,13 +6517,13 @@ float hkCanopyNoise(vec3 p) {
           p0,
           new T.Vector3(p0.x + fx * fLen * 0.55, p0.y + fRise * 0.55, p0.z + fz * fLen * 0.55),
           new T.Vector3(p0.x + fx * fLen, p0.y + fRise, p0.z + fz * fLen),
-        ], rMainFn(u) * 0.44, 0.010, 8, 6);
+        ], rMainFn(u) * 0.44, 0.010, 5, 4);
         recDwCol(fObj.curve, fObj.rFn, 2, 'bough');
         const fp = fObj.curve.getPointAt(0.55);
         buildOrganicTube(bodyG, woodMat, [
           fp,
           [fp.x + fx * 0.14 - sideSign * fz * 0.12, fp.y + 0.09, fp.z + fz * 0.14 + sideSign * fx * 0.12],
-        ], 0.014, 0.005, 4, 4);
+        ], 0.014, 0.005, 3, 3);
       }
 
       // 贴合圆木弧度的毛边绒苔贴片
@@ -6536,7 +6534,7 @@ float hkCanopyNoise(vec3 p) {
         const mr = rMainFn(mu);
         const mw = 0.22 + rn() * 0.18;
         const mh = 0.18 + rn() * 0.15;
-        const mGeo = new T.PlaneGeometry(mw, mh, 4, 3);
+        const mGeo = new T.PlaneGeometry(mw, mh, 2, 2);
         const mpAttr = mGeo.attributes.position;
         for (let vi = 0; vi < mpAttr.count; vi++) {
           const lx = mpAttr.getX(vi), ly = mpAttr.getY(vi);
@@ -6581,7 +6579,7 @@ float hkCanopyNoise(vec3 p) {
           [gx, 0.004, gz],
           [gx + (rn() - 0.5) * 0.08, gh * 0.65, gz + side * 0.06],
           [gx + (rn() - 0.5) * 0.16, gh * 0.85, gz + side * 0.14],
-        ], 0.005, 0.001, 5, 4);
+        ], 0.005, 0.001, 3, 3);
       }
 
       HKP.bindColliders(root, dwColliders);
@@ -6622,7 +6620,7 @@ float hkCanopyNoise(vec3 p) {
 
       // 湿润水岸淤泥苔藓土丘 + 河滩卵石
       const mudMat = _wMat('mat_reed_mud', 0x4e483c, weathering, { roughness: 0.94, metalness: 0, rustWeight: 0, mossWeight: 0.46, stainWeight: 0.12, seed: seed + 13 });
-      mesh(_buildOrganicMoundGeo(0.56, 0.068, 0.52, rn, 4, 12), mudMat, detailG, false, true);
+      mesh(_buildOrganicMoundGeo(0.56, 0.068, 0.52, rn, 2, 8), mudMat, detailG, false, true);
       const stoneMat = _wMat('mat_reed_stone', 0x7c7a72, weathering, { roughness: 0.88, metalness: 0, rustWeight: 0, mossWeight: 0.28, stainWeight: 0.15, seed: seed + 37 });
       for (let st = 0; st < 3; st++) {
         const sa = st * 2.08 + rn() * 0.45, sd = 0.24 + rn() * 0.34;
@@ -6647,7 +6645,7 @@ float hkCanopyNoise(vec3 p) {
 
       // 辅助：推入一条真 3D 拱弯双折面披针苇叶（带自然弧度与叶尖下垂，零僵硬平面条！）
       const pushCurvedReedLeaf = (basePt, dirX, dirZ, len, wBase, swayBase, colBase, colTip) => {
-        const segs = 5;
+        const segs = 3;
         const px = -dirZ, pz = dirX;
         const wC = _calcWaveCoord(basePt);
         const rings = [];
@@ -6696,10 +6694,10 @@ float hkCanopyNoise(vec3 p) {
       // 辅助：推入一束真实羽状蓬松芦苇圆锥花序（8~10 根弧形分叉羽毛小穗顺风飘逸展开，彻底告别圆锥雪糕！）
       const pushFeatheryReedPlume = (tipPt, tang, windX, windZ, pLen, swayVal) => {
         const wC = _calcWaveCoord(tipPt);
-        const frondN = 9;
+        const frondN = 5;
         // 主花序中轴细梗
         const axisEnd = tipPt.clone().addScaledVector(tang, pLen * 0.85).add(new T.Vector3(windX * pLen * 0.35, pLen * 0.15, windZ * pLen * 0.35));
-        _pushTaperedTube(stemAcc, new T.CatmullRomCurve3([tipPt, tipPt.clone().lerp(axisEnd, 0.5), axisEnd]), 4, 3, u => 0.0038 * (1 - u * 0.6), u => swayVal + u * 0.10, 1.0, true);
+        _pushTaperedTube(stemAcc, new T.CatmullRomCurve3([tipPt, tipPt.clone().lerp(axisEnd, 0.5), axisEnd]), 3, 3, u => 0.0038 * (1 - u * 0.6), u => swayVal + u * 0.10, 1.0, true);
 
         const pushPlumeRibbon = (p0, p1, p2, wMax, c0, c1) => {
           const side = new T.Vector3().subVectors(p2, p0).cross(new T.Vector3(0, 1, 0));
@@ -6745,7 +6743,7 @@ float hkCanopyNoise(vec3 p) {
 
       const windDir = rn() * TAU;
       const windX = Math.cos(windDir), windZ = Math.sin(windDir);
-      const count = tier >= 3 ? 20 : 26;
+      const count = tier >= 3 ? 14 : 18;
 
       for (let i = 0; i < count; i++) {
         const isOuterLow = i >= Math.floor(count * 0.72); // 外圈 28% 低矮拱弯苇丛裙摆
@@ -6776,7 +6774,7 @@ float hkCanopyNoise(vec3 p) {
 
         const sSwayFn = u => Math.pow(u, 1.35) * (isOuterLow ? 0.24 : 0.42);
         const rBaseS = isOuterLow ? 0.0065 : (0.0095 + rn() * 0.003);
-        _pushTaperedTube(stemAcc, sCrv, 7, 4, u => Math.max(0.0025, rBaseS * (1 - u * 0.65)), sSwayFn, 1.6, true);
+        _pushTaperedTube(stemAcc, sCrv, 3, 3, u => Math.max(0.0025, rBaseS * (1 - u * 0.65)), sSwayFn, 1.6, true);
 
         // 顶生羽状蓬松苇穗（非外圈矮枝且未折断时 78% 抽穗）
         if (!isOuterLow && !isBroken && rn() < 0.78) {
@@ -6787,7 +6785,7 @@ float hkCanopyNoise(vec3 p) {
         }
 
         // 每株沿苇秆节间生长 3~5 片真 3D 拱弯披针苇叶（形成饱满自然的水岸苇丛体量）
-        const bladeN = isOuterLow ? 3 : (tier >= 3 ? 3 : 4 + (rn() > 0.5 ? 1 : 0));
+        const bladeN = isOuterLow ? 2 : (tier >= 3 ? 2 : 3);
         for (let b = 0; b < bladeN; b++) {
           const bu = 0.14 + (b / Math.max(1, bladeN)) * 0.66 + rn() * 0.05;
           const bp = sCrv.getPoint(clamp(bu, 0.12, 0.84));
@@ -6795,11 +6793,12 @@ float hkCanopyNoise(vec3 p) {
           const bl = (0.30 + rn() * 0.22) * (1.0 - bu * 0.22);
           const c0 = bladePal[clamp(Math.floor(rn() * 2), 0, bladePal.length - 1)];
           const c1 = bladePal[clamp(2 + Math.floor(rn() * 2), 0, bladePal.length - 1)];
-          pushCurvedReedLeaf(bp, Math.cos(ba), Math.sin(ba), bl, 0.016 + rn() * 0.006, sSwayFn(bu), c0, c1);
+          pushCurvedReedLeaf(bp, Math.cos(ba), Math.sin(ba), bl, 0.018 + rn() * 0.007, sSwayFn(bu), c0, c1);
         }
       }
 
-      _buildTubeAccMesh(stemAcc, stalkMat, bodyG, true);
+      // 细小芦苇秆/叶不投影（保留岸石投影轮廓，省去 30 万级阴影面）
+      _buildTubeAccMesh(stemAcc, stalkMat, bodyG, false);
       if (bladeAcc.pos.length > 0) {
         const bg = new T.BufferGeometry();
         bg.setAttribute('position', new T.Float32BufferAttribute(bladeAcc.pos, 3));
@@ -6808,7 +6807,7 @@ float hkCanopyNoise(vec3 p) {
         bg.setAttribute('aSway', new T.Float32BufferAttribute(bladeAcc.sway, 2));
         bg.setAttribute('aPivot', new T.Float32BufferAttribute(bladeAcc.pivot, 3));
         bg.setAttribute('aDrop', new T.Float32BufferAttribute(bladeAcc.drop, 3));
-        mesh(bg, leafMat, bodyG, true, true);
+        mesh(bg, leafMat, bodyG, false, true);
       }
       if (plumeAcc.pos.length > 0) {
         const pg = new T.BufferGeometry();
@@ -6848,7 +6847,7 @@ float hkCanopyNoise(vec3 p) {
 
       // 底部高分段柔缓河岸土丘 + 贴地自然卵石
       const soilMat = _wMat('mat_susuki_soil', 0x5c5244, weathering, { roughness: 0.96, metalness: 0, rustWeight: 0, mossWeight: 0.30, stainWeight: 0.08, seed: seed + 13 });
-      mesh(_buildOrganicMoundGeo(0.46, 0.075, 0.44, rn, 4, 12), soilMat, detailG, false, true);
+      mesh(_buildOrganicMoundGeo(0.46, 0.075, 0.44, rn, 2, 8), soilMat, detailG, false, true);
       const stoneMat = _wMat('mat_susuki_stone', 0x7c7a72, weathering, { roughness: 0.88, metalness: 0, rustWeight: 0, mossWeight: 0.22, stainWeight: 0.14, seed: seed + 29 });
       for (let st = 0; st < 2; st++) {
         const sa = st * 3.1 + rn() * 0.5, sd = 0.22 + rn() * 0.26;
@@ -6859,7 +6858,7 @@ float hkCanopyNoise(vec3 p) {
       const plumeCols = (tier === 0 ? [0xebe6d6, 0xf6f2e6, 0xdfd8c4] : tier === 1 ? [0xe8d9b8, 0xf5ebd2, 0xd8c69e] : tier === 2 ? [0xd6c4a0, 0xe4d4b4, 0xc0ac88] : [0xb4a282, 0xc4b494, 0x9c8c70]).map(c => new T.Color(c));
 
       const windA = rn() * TAU;
-      const stalkN = tier >= 3 ? 10 : 14;
+      const stalkN = tier >= 3 ? 7 : 9;
       const upWorld = new T.Vector3(0, 1, 0);
 
       for (let i = 0; i < stalkN; i++) {
@@ -6884,10 +6883,10 @@ float hkCanopyNoise(vec3 p) {
               new T.Vector3(sx + Math.cos(la) * lean, h, sz + Math.sin(la) * lean),
             ]);
         const sSwayFn = u => Math.pow(u, 1.35) * 0.58;
-        _pushTaperedTube(stemAcc, crv, 8, 5, u => (0.009 + rn() * 0.003) * (1 - u * 0.65), sSwayFn, 1.8, true);
+        _pushTaperedTube(stemAcc, crv, 4, 3, u => (0.009 + rn() * 0.003) * (1 - u * 0.65), sSwayFn, 1.8, true);
 
         // 沿芒秆生出 2~3 条细长拱形 3D 折叶（实锚在芒秆上，随风同步摇曳！）
-        const bladeN = 2 + (rn() > 0.4 ? 1 : 0);
+        const bladeN = 2 + (rn() > 0.65 ? 1 : 0);
         for (let b = 0; b < bladeN; b++) {
           const bu = 0.14 + b * 0.19 + rn() * 0.06;
           const bp = crv.getPoint(bu);
@@ -6919,12 +6918,12 @@ float hkCanopyNoise(vec3 p) {
           const sideA = new T.Vector3().crossVectors(upWorld, tipTan);
           if (sideA.lengthSq() < 1e-4) sideA.set(1, 0, 0); else sideA.normalize();
           const sideB = new T.Vector3().crossVectors(tipTan, sideA).normalize();
-          for (let fr = 0; fr < 5; fr++) {
-            const fa = (fr / 5) * TAU + i * 0.7;
+          for (let fr = 0; fr < 3; fr++) {
+            const fa = (fr / 3) * TAU + i * 0.7;
             const spread = 0.22 + (fr % 2) * 0.14;
             const fDir = tipTan.clone().addScaledVector(sideA, Math.cos(fa) * spread).addScaledVector(sideB, Math.sin(fa) * spread).normalize();
             const fLen = (0.20 + rn() * 0.12) * (fr === 0 ? 1.15 : 0.92);
-            const fW = 0.024 + rn() * 0.010;
+            const fW = 0.030 + rn() * 0.012;
             const fSide = new T.Vector3().crossVectors(fDir, upWorld);
             if (fSide.lengthSq() < 1e-4) fSide.set(1, 0, 0); else fSide.normalize();
             const fMid = tip.clone().addScaledVector(fDir, fLen * 0.45);
@@ -6936,8 +6935,9 @@ float hkCanopyNoise(vec3 p) {
         }
       }
 
-      _buildTubeAccMesh(stemAcc, stalkMat, bodyG, true);
-      _buildHero3DLeafMesh(leafAcc, 'ginkgo', bodyG);
+      // 细小芦苇秆/叶不投影（保留岸石投影轮廓，省去 30 万级阴影面）
+      _buildTubeAccMesh(stemAcc, stalkMat, bodyG, false);
+      _buildHero3DLeafMesh(leafAcc, 'ginkgo', bodyG, false);
 
       root.userData.colliders = [HKP.colliderCylinder('susuki_trigger', [0, 0, 0], [0, 1.35, 0], 0.56, { kind: 'trigger' })];
       HKP.attachElectronicFX(root, {
@@ -6968,7 +6968,7 @@ float hkCanopyNoise(vec3 p) {
 
       // 柔和贴地腐殖苔藓土床 + 河岸卵石
       const soilMat = _wMat('mat_rose_soil', 0x564c3e, weathering, { roughness: 0.96, metalness: 0, rustWeight: 0, mossWeight: 0.42, stainWeight: 0.08, seed: seed + 19 });
-      mesh(_buildOrganicMoundGeo(0.48, 0.075, 0.45, rn, 7, 24), soilMat, detailG, false, true);
+      mesh(_buildOrganicMoundGeo(0.48, 0.075, 0.45, rn, 3, 10), soilMat, detailG, false, true);
       const stoneMat = _wMat('mat_rose_stone', 0x807c74, weathering, { roughness: 0.88, metalness: 0, rustWeight: 0, mossWeight: 0.25, stainWeight: 0.14, seed: seed + 31 });
       for (let st = 0; st < 4; st++) {
         const sa = st * 1.58 + rn() * 0.45, sd = 0.28 + rn() * 0.24;
@@ -6996,7 +6996,7 @@ float hkCanopyNoise(vec3 p) {
         return [0, 0, 0];
       };
 
-      const caneN = tier >= 3 ? 11 : 15;
+      const caneN = tier >= 3 ? 8 : 10;
       const upWorld = new T.Vector3(0, 1, 0);
 
       for (let i = 0; i < caneN; i++) {
@@ -7017,7 +7017,7 @@ float hkCanopyNoise(vec3 p) {
         ]);
         const cSwayFn = u => Math.pow(u, 1.25) * 0.32;
         const rCFn = u => (isInner ? 0.013 : 0.011) * (1 - u * 0.68) + 0.003;
-        _pushTaperedTube(stemAcc, cCrv, 9, 5, rCFn, cSwayFn, 1.8, true);
+        _pushTaperedTube(stemAcc, cCrv, 5, 3, rCFn, cSwayFn, 1.8, true);
 
         if (isDeadCane) {
           _pushDeadSnagBranchTree(stemAcc, leafAcc, cCrv, rCFn, cSwayFn, roseLeafPal, {
@@ -7027,7 +7027,7 @@ float hkCanopyNoise(vec3 p) {
         }
 
         // 沿整条拱形蔷薇蔓从基部起密生 9~11 组纯 3D 三出羽状复叶（彻底消除底部光杆！）
-        const leafNodes = tier >= 3 ? 5 : tier === 2 ? 7 : 10;
+        const leafNodes = tier >= 3 ? 4 : tier === 2 ? 5 : 7;
         for (let k = 0; k < leafNodes; k++) {
           const u = 0.09 + (k / Math.max(1, leafNodes - 1)) * 0.87;
           const pt = cCrv.getPoint(clamp(u, 0.08, 0.96));
@@ -7037,11 +7037,11 @@ float hkCanopyNoise(vec3 p) {
           const sideSign = k % 2 === 0 ? 1 : -1;
           const lDir = tang.clone().multiplyScalar(0.42).addScaledVector(side, sideSign * 0.84).add(new T.Vector3(0, 0.22 + (rn() - 0.5) * 0.25, 0)).normalize();
           const face = upWorld.clone().lerp(lDir, 0.28).normalize();
-          const sz = (0.125 + rn() * 0.06) * (1.10 - u * 0.24);
+          const sz = (0.140 + rn() * 0.067) * (1.10 - u * 0.24);
           const col = roseLeafPal[clamp(Math.floor(u * 2.5 + rn() * 2.5), 0, roseLeafPal.length - 1)].clone().multiplyScalar(0.88 + rn() * 0.18);
           _push3DRoseCompoundLeaf(leafAcc, pt, lDir, sz, col, face, cSwayFn(u), _calcWaveCoord(pt), roseDropFn(tier >= 3), 0.92);
           // 下中段及偶数节对侧补生复叶，形成饱满丰厚的灌木质感
-          if ((u < 0.62 || k % 2 === 1) && tier < 3) {
+          if ((u < 0.48 && k % 2 === 0) && tier < 3) {
             const lDir2 = tang.clone().multiplyScalar(0.32).addScaledVector(side, -sideSign * 0.80).add(new T.Vector3(0, 0.30, 0)).normalize();
             _push3DRoseCompoundLeaf(leafAcc, pt, lDir2, sz * 0.86, col.clone().multiplyScalar(0.90), face, cSwayFn(u), _calcWaveCoord(pt), [0, 0, 0], 0.85);
           }
@@ -7054,12 +7054,12 @@ float hkCanopyNoise(vec3 p) {
           const su = sp === 0 ? (0.58 + rn() * 0.14) : (0.86 + rn() * 0.10);
           const sp0 = cCrv.getPoint(clamp(su, 0.52, 0.98));
           const bW = cSwayFn(su);
-          const subFlowers = tier <= 1 ? (2 + (rn() > 0.5 ? 1 : 0)) : 1;
+          const subFlowers = tier <= 1 ? (1 + (rn() > 0.55 ? 1 : 0)) : 1;
           for (let f = 0; f < subFlowers; f++) {
             const fa = a + (f - 1) * 1.15 + rn() * 0.5;
             const sLen = 0.055 + rn() * 0.045;
             const fPos = sp0.clone().add(new T.Vector3(Math.cos(fa) * sLen, 0.045 + rn() * 0.045, Math.sin(fa) * sLen));
-            _pushTaperedTube(stemAcc, new T.CatmullRomCurve3([sp0, fPos]), 4, 4, u => 0.004 * (1 - u * 0.35), () => bW + 0.04, 1.0, true);
+            _pushTaperedTube(stemAcc, new T.CatmullRomCurve3([sp0, fPos]), 3, 3, u => 0.004 * (1 - u * 0.35), () => bW + 0.04, 1.0, true);
             const fNorm = new T.Vector3(Math.cos(fa) * 0.38, 0.88, Math.sin(fa) * 0.38).normalize();
             const pCol = rosePetalCols[(i + sp + f + seed) % rosePetalCols.length].clone().multiplyScalar(tier >= 3 ? 0.74 : 1.0);
             _push3DWildRoseBlossom(leafAcc, fPos, fNorm, 0.046 + rn() * 0.018, pCol, stamenCol, bW + 0.04, _calcWaveCoord(fPos), roseDropFn(tier >= 3), 0.95);
@@ -7073,7 +7073,7 @@ float hkCanopyNoise(vec3 p) {
       }
 
       // 贴地低矮外扩基生嫩枝裙摆（8 条贴近土丘向外拱展的短枝，彻底包覆根部形成真正蓬松的野生灌木丛！）
-      const skirtN = tier >= 3 ? 5 : 8;
+      const skirtN = tier >= 3 ? 4 : 6;
       for (let sk = 0; sk < skirtN; sk++) {
         const sa = (sk / skirtN) * TAU + 0.31 + (rn() - 0.5) * 0.35;
         const sReach = 0.38 + rn() * 0.24;
@@ -7085,8 +7085,8 @@ float hkCanopyNoise(vec3 p) {
           new T.Vector3(sca * sReach, 0.08 + rn() * 0.08, ssa * sReach),
         ]);
         const sSway = u => Math.pow(u, 1.3) * 0.22;
-        _pushTaperedTube(stemAcc, sCrv, 6, 4, u => 0.008 * (1 - u * 0.65) + 0.0025, sSway, 1.2, true);
-        const sLeaves = tier >= 3 ? 2 : 5;
+        _pushTaperedTube(stemAcc, sCrv, 4, 3, u => 0.008 * (1 - u * 0.65) + 0.0025, sSway, 1.2, true);
+        const sLeaves = tier >= 3 ? 2 : 4;
         for (let k = 0; k < sLeaves; k++) {
           const u = 0.18 + (k / Math.max(1, sLeaves - 1)) * 0.78;
           const pt = sCrv.getPoint(clamp(u, 0.15, 0.96));
@@ -7095,7 +7095,7 @@ float hkCanopyNoise(vec3 p) {
           if (side.lengthSq() < 1e-4) side.set(1, 0, 0); else side.normalize();
           const lDir = tang.clone().multiplyScalar(0.35).addScaledVector(side, (k % 2 === 0 ? 1 : -1) * 0.85).add(new T.Vector3(0, 0.28, 0)).normalize();
           const face = upWorld.clone().lerp(lDir, 0.25).normalize();
-          const sz = (0.12 + rn() * 0.05) * (1.05 - u * 0.20);
+          const sz = (0.135 + rn() * 0.055) * (1.05 - u * 0.20);
           const col = roseLeafPal[clamp(Math.floor(rn() * 3), 0, roseLeafPal.length - 1)].clone().multiplyScalar(0.84 + rn() * 0.16);
           _push3DRoseCompoundLeaf(leafAcc, pt, lDir, sz, col, face, sSway(u), _calcWaveCoord(pt), [0, 0, 0], 0.90);
         }
@@ -7129,7 +7129,7 @@ float hkCanopyNoise(vec3 p) {
       const cRim    = new T.Color(tier >= 3 ? 0x8e7c44 : (tier === 2 ? 0x889444 : 0x6ea84c));
 
       const pushSculptedPad = (cx, cy, cz, rad, notchAng) => {
-        const segU = 20, segR = 3;
+        const segU = 12, segR = 2;
         const span = TAU - (tier >= 3 ? 0.95 : 0.42);
         const startA = notchAng + (TAU - span) * 0.5;
         const baseIdx = padAcc.pos.length / 3;
@@ -7196,7 +7196,7 @@ float hkCanopyNoise(vec3 p) {
             padAcc.idx.push(pBase, pBase + 1, pBase + 2, pBase, pBase + 2, pBase + 3);
           }
         }
-        const stamen = mesh(new T.SphereGeometry(fRad * 0.22, 8, 6), HKP.makeToonMat({ color: coreCol.getHex(), gradientMap: toonRamp, noSnow: true }), detailG, false, true);
+        const stamen = mesh(new T.SphereGeometry(fRad * 0.22, 6, 4), HKP.makeToonMat({ color: coreCol.getHex(), gradientMap: toonRamp, noSnow: true }), detailG, false, true);
         stamen.position.set(cx, cy + 0.022, cz);
         stamen.scale.set(1, 0.75, 1);
       };
@@ -7214,7 +7214,7 @@ float hkCanopyNoise(vec3 p) {
           V(px * 0.82 + (rn() - 0.5) * 0.05, -0.10, pz * 0.82 + (rn() - 0.5) * 0.05),
           V(px * 0.55, -0.24, pz * 0.55),
         ]);
-        _pushTaperedTube(stemAcc, sCrv, 6, 4, () => 0.007, () => 0, 1.0, false);
+        _pushTaperedTube(stemAcc, sCrv, 4, 3, () => 0.007, () => 0, 1.0, false);
         if (tier <= 2 && (p === 0 || (p === 1 && tier <= 1 && r > 0.14))) {
           pushLotusFlower(px + (rn() - 0.5) * r * 0.22, py + 0.006, pz + (rn() - 0.5) * r * 0.22, r * 0.44);
         }
