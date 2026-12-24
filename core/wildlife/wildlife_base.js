@@ -3599,13 +3599,13 @@
       float glint = (crest1 + crest2) * (0.42 + 0.58 * organicBreak);
       float shadow = trough1 * (0.35 + 0.45 * organicBreak);
 
-      // 阳光水纹高光 + 轻微波谷暗折射对比
-      vec3 crestCol = vec3(0.88, 0.98, 0.99);
-      vec3 troughCol = vec3(0.14, 0.44, 0.52);
+      // 极轻柔和自然尾波（取消刺眼白色靶心圆环！）
+      vec3 crestCol = vec3(0.54, 0.74, 0.78);
+      vec3 troughCol = vec3(0.12, 0.32, 0.40);
       vec3 col = mix(troughCol, crestCol, clamp(glint / max(0.001, glint + shadow * 0.65), 0.0, 1.0));
-      float alpha = (glint * 0.46 + shadow * 0.16) * lifeFade * edgeFade * uStrength;
+      float alpha = (glint * 0.14 + shadow * 0.06) * lifeFade * edgeFade * uStrength;
       if (alpha < 0.008) discard;
-      gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.52));
+      gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.14));
     }
   `;
 

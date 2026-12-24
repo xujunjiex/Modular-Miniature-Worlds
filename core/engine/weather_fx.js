@@ -504,8 +504,9 @@
     _root.userData.isWeatherFx = true;
 
     _buildRainCurtain(T);
-    _buildSplashRings(T);
-    _root.add(_rainMesh, _splashMesh);
+    // [P0] Remove white hollow-O splash ring stickers on asphalt (keep sleek slanted rain streaks only!)
+    _splashMesh = null;
+    _root.add(_rainMesh);
     host.add(_root);
 
     _initialized = true;
@@ -527,13 +528,8 @@
     const vol = _computeActiveVolume();
     const tier = _getQualityTier();
     const streakCap = tier === 'low' ? 380 : (tier === 'high' ? MAX_STREAKS : 720);
-    const splashCap = tier === 'low' ? 55 : (tier === 'high' ? MAX_SPLASHES : 145);
-
     const activeStreaks = Math.max(80, Math.min(streakCap, Math.round(streakCap * (0.38 + 0.62 * rainLvl))));
-    const activeSplashes = Math.max(24, Math.min(splashCap, Math.round(splashCap * (0.35 + 0.65 * rainLvl))));
-
     _rainMesh.geometry.instanceCount = activeStreaks;
-    _splashMesh.geometry.instanceCount = activeSplashes;
 
     if (_rainMat && _rainMat.uniforms) {
       _rainMat.uniforms.uRainVolume.value.set(vol.cx, vol.cz, vol.sx, vol.sz);
@@ -543,32 +539,6 @@
       if (lu) {
         _rainMat.uniforms.uLightPos = lu.uWaterLightPos;
         _rainMat.uniforms.uLightCol = lu.uWaterLightCol;
-      }
-    }
-    if (_splashMat && _splashMat.uniforms) {
-      const lu = _getLightUniforms();
-      if (lu) {
-        _splashMat.uniforms.uLightPos = lu.uWaterLightPos;
-        _splashMat.uniforms.uLightCol = lu.uWaterLightCol;
-      }
-    }
-
-    // Reposition splashes whose life cycle rolled over (throttled ~30Hz for tiny CPU cost)
-    _splashTickAccum += Math.max(0.001, dt || 0.016);
-    if (_splashTickAccum >= 0.032) {
-      _splashTickAccum = 0;
-      let dirtyPos = false;
-      for (let i = 0; i < activeSplashes; i++) {
-        const s = _splashSeeds[i];
-        const cyc = Math.floor(s.phase0 + (time || 0) / s.period);
-        if (cyc !== s.cycleIdx) {
-          s.cycleIdx = cyc;
-          _placeSplash(i, vol);
-          dirtyPos = true;
-        }
-      }
-      if (dirtyPos && _splashAttrPos) {
-        _splashAttrPos.needsUpdate = true;
       }
     }
   }

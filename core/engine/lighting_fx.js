@@ -1757,8 +1757,6 @@
   // ===========================================================================
   let _depthMode = 'prepass'; // 'prepass' | 'msaa_rt'
   let _depthPrepassRT = null;
-  let _refractedFboTex = null;
-  let _refractedHdrRT = null;
   let _msaaRT = null;
   let _drawBufSize = null;
   let _blitScene = null;
@@ -1947,132 +1945,19 @@
         }
       }
     }
-    const hasWaterDepthConsumer = !!(global.HKWaterSystem && typeof global.HKWaterSystem.getMaterialCount === 'function' && global.HKWaterSystem.getMaterialCount() > 0);
     const qCfg = _qualityCfg();
-    const wantWaterRefract = hasWaterDepthConsumer && _quality !== 'off' && qCfg.volumetricDepthPass !== false
-      && THREE_REF && THREE_REF.FramebufferTexture && typeof renderer.copyFramebufferToTexture === 'function';
-
-    // Helper: render main scene with zero-pass GPU capture for crystal-clear full-res tRefracted!
-    // Supports BOTH direct-screen sRGB (copyFramebufferToTexture) AND Bloom 4x-MSAA HalfFloat HDR (_sceneRT via WebGL2 gl.blitFramebuffer)!
-    const _renderSceneWithWaterRefraction = (depthTexForWater, fullW, fullH) => {
-      const wMeshes = (wantWaterRefract && global.HKWaterSystem && typeof global.HKWaterSystem.getWaterMeshes === 'function')
-        ? global.HKWaterSystem.getWaterMeshes()
-        : null;
-      if (!wMeshes || !wMeshes.length) {
-        if (global.HKWaterSystem && typeof global.HKWaterSystem.syncOpaque === 'function') {
-          global.HKWaterSystem.syncOpaque(null, depthTexForWater, fullW, fullH, cam, false);
-        }
-        renderer.render(scene, cam);
-        return;
-      }
-      const curRT = (typeof renderer.getRenderTarget === 'function') ? renderer.getRenderTarget() : null;
-      const useHdrBlit = !!(curRT && renderer.capabilities && renderer.capabilities.isWebGL2
-        && renderer.properties && typeof renderer.properties.get === 'function');
-      const rtW = (curRT && curRT.width) ? curRT.width : fullW;
-      const rtH = (curRT && curRT.height) ? curRT.height : fullH;
-      if (useHdrBlit && (!_refractedHdrRT || _refractedHdrRT.width !== rtW || _refractedHdrRT.height !== rtH)) {
-        if (_refractedHdrRT) { try { _refractedHdrRT.dispose(); } catch (_e) {} }
-        _refractedHdrRT = new THREE_REF.WebGLRenderTarget(rtW, rtH, {
-          minFilter: THREE_REF.LinearFilter,
-          magFilter: THREE_REF.LinearFilter,
-          format: THREE_REF.RGBAFormat,
-          type: THREE_REF.HalfFloatType || THREE_REF.UnsignedByteType,
-          depthBuffer: false,
-          stencilBuffer: false,
-          samples: 0,
-        });
-        _refractedHdrRT.texture.generateMipmaps = false;
-        // Initialize WebGL FBO handles once before opaque render, then restore curRT cleanly.
-        renderer.setRenderTarget(_refractedHdrRT);
-        renderer.setRenderTarget(curRT);
-      }
-
-      // 1) Hide only the 2-4 water meshes, render entire scene ONCE (zero duplicate shader compilation!)
-      const prevWVis = [];
-      for (let i = 0; i < wMeshes.length; i++) {
-        prevWVis.push(wMeshes[i].visible);
-        wMeshes[i].visible = false;
-      }
-      try {
-        renderer.render(scene, cam);
-      } finally {
-        for (let i = 0; i < wMeshes.length; i++) wMeshes[i].visible = prevWVis[i];
-      }
-
-      // 2) Hardware GPU capture (~0.08ms) into full-res tRefracted (auto-handling MSAA HalfFloat Bloom vs sRGB screen!)
-      let capturedTex = null;
-      let capturedLinear = false;
-      if (useHdrBlit && _refractedHdrRT) {
-        const gl = renderer.getContext ? renderer.getContext() : null;
-        const srcProps = renderer.properties.get(curRT);
-        const dstProps = renderer.properties.get(_refractedHdrRT);
-        const srcFbo = srcProps && (srcProps.__webglMultisampledFramebuffer || srcProps.__webglFramebuffer);
-        const dstFbo = dstProps && dstProps.__webglFramebuffer;
-        if (gl && typeof gl.blitFramebuffer === 'function' && srcFbo && dstFbo) {
-          const prevFbo = gl.getParameter(gl.FRAMEBUFFER_BINDING);
-          const prevScissor = gl.isEnabled(gl.SCISSOR_TEST);
-          try {
-            if (prevScissor) gl.disable(gl.SCISSOR_TEST);
-            gl.bindFramebuffer(gl.READ_FRAMEBUFFER, srcFbo);
-            gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, dstFbo);
-            gl.blitFramebuffer(0, 0, rtW, rtH, 0, 0, rtW, rtH, gl.COLOR_BUFFER_BIT, gl.NEAREST);
-            capturedTex = _refractedHdrRT.texture;
-            capturedLinear = true;
-          } catch (_e) {
-            capturedTex = null;
-          } finally {
-            gl.bindFramebuffer(gl.FRAMEBUFFER, prevFbo);
-            if (prevScissor) gl.enable(gl.SCISSOR_TEST);
-          }
-        }
-      } else if (!curRT) {
-        if (!_refractedFboTex || _refractedFboTex.image.width !== fullW || _refractedFboTex.image.height !== fullH) {
-          if (_refractedFboTex) { try { _refractedFboTex.dispose(); } catch (_e) {} }
-          _refractedFboTex = new THREE_REF.FramebufferTexture(fullW, fullH);
-          _refractedFboTex.minFilter = THREE_REF.LinearFilter;
-          _refractedFboTex.magFilter = THREE_REF.LinearFilter;
-          _refractedFboTex.generateMipmaps = false;
-        }
-        try {
-          renderer.copyFramebufferToTexture(_refractedFboTex);
-          capturedTex = _refractedFboTex;
-          capturedLinear = false;
-        } catch (_e) {
-          capturedTex = null;
-        }
-      }
-      if (global.HKWaterSystem && typeof global.HKWaterSystem.syncOpaque === 'function') {
-        global.HKWaterSystem.syncOpaque(capturedTex, depthTexForWater, rtW, rtH, cam, capturedLinear);
-      }
-
-      // 3) Draw ONLY the 2-4 water meshes on top via WATER_LAYER with autoClear=false (zero shadow/scene re-render!)
-      const prevAutoClear = renderer.autoClear;
-      const prevShadowAuto = renderer.shadowMap ? renderer.shadowMap.autoUpdate : false;
-      const prevMask = cam.layers.mask;
-      const waterLayer = (global.HKWaterSystem && global.HKWaterSystem.WATER_LAYER) || 3;
-      renderer.autoClear = false;
-      if (renderer.shadowMap) renderer.shadowMap.autoUpdate = false;
-      cam.layers.set(waterLayer);
-      try {
-        renderer.render(scene, cam);
-      } finally {
-        cam.layers.mask = prevMask;
-        renderer.autoClear = prevAutoClear;
-        if (renderer.shadowMap) renderer.shadowMap.autoUpdate = prevShadowAuto;
-      }
-    };
 
     if (!_drawBufSize) _drawBufSize = new THREE_REF.Vector2(1, 1);
     renderer.getDrawingBufferSize(_drawBufSize);
     const fullW = Math.max(1, Math.floor(_drawBufSize.x));
     const fullH = Math.max(1, Math.floor(_drawBufSize.y));
 
-    // Low tier / no active volumetric shafts (e.g. night!): skip depth prepass completely (-50% draw calls!)
-    // while still capturing full-res crystal-clear tRefracted via 0.08ms copyFramebufferToTexture!
+    // [P0 Speed Fix] Water is now native transparent PBR (MeshPhysicalMaterial) in the main pass:
+    // ZERO full-screen refraction copy/blit, ZERO extra water layer pass!
     if (!hasActiveVol || _quality === 'off' || qCfg.volumetricDepthPass === false ||
         !THREE_REF || !THREE_REF.DepthTexture || !THREE_REF.WebGLRenderTarget) {
       _bindDepthUniforms(null, 1, 1, cam);
-      _renderSceneWithWaterRefraction(null, fullW, fullH);
+      renderer.render(scene, cam);
       return;
     }
     _depthRenderFrame++;
@@ -2175,9 +2060,9 @@
       _markDepthPrepass(cam, w, h, prepassScale);
     }
 
-    // [Phase 1/3/R3] Always bind full drawingBuffer resolution (fullW, fullH) for uDepthRes!
+    // [Phase 1/P0] Always bind full drawingBuffer resolution (fullW, fullH) for uDepthRes!
     _bindDepthUniforms(depthRT.depthTexture, fullW, fullH, cam);
-    _renderSceneWithWaterRefraction(depthRT.depthTexture, fullW, fullH);
+    renderer.render(scene, cam);
   }
 
   function disposeEmittersUnder(root) {

@@ -127,7 +127,12 @@ if (!_isStudioBoot && window.HKWeatherFX && typeof window.HKWeatherFX.init === '
   try { window.HKWeatherFX.init((typeof effects !== 'undefined' && effects) ? effects : scene); } catch (err) { console.error('[HKRenderLoop] HKWeatherFX init error:', err); }
 }
 
+if (typeof renderer !== 'undefined' && renderer && renderer.info) {
+  renderer.info.autoReset = false;
+}
 let dirty = true;
+let _shadowFrustumFitted = false;
+let _shadowFittedZoom = NaN;
 let pixelRatio = 1;
 const _isStudioLoop = !!(window.HIKARI_STAGE_CONFIG && window.HIKARI_STAGE_CONFIG.kind === 'studio');
 const _isIntegratedGPU = (() => {
@@ -333,6 +338,9 @@ function frame(now) {
   const shouldRender = _isStudioLoop ? true : (dirty || moved || _timeFastFwd || !still);
   // Rule 101: Studio 与主场景统一 60fps vsync 帧步进（严禁对主场景做静默 30fps 节流导致 dt 分叉）
   if (shouldRender) {
+    if (typeof renderer !== 'undefined' && renderer && renderer.info && typeof renderer.info.reset === 'function') {
+      renderer.info.reset();
+    }
     window.__HIKARI_FRAME_ID = (window.__HIKARI_FRAME_ID || 0) + 1;
     const _rawFrameDt = lastRender > 0 ? Math.max(0.001, (now - lastRender) * 0.001) : 0.016;
     const _interactDt = Math.min(0.35, _rawFrameDt);
@@ -407,20 +415,26 @@ function frame(now) {
       viewScale.value = clamp(vh / 230, 1.9, 6.4) * pixelRatio * Math.sqrt(camera.zoom || 1);
     }
     const _activeRenderCam = _binoActive ? window.__hkBinoCamera : camera;
-    if (!_isStudioLoop && (moved || dirty) && RT && RT.envDirector && typeof RT.envDirector.syncShadowToCamera === 'function') {
-      try { RT.envDirector.syncShadowToCamera({ sun, world, camera: _activeRenderCam, controls, renderer }); } catch (err) { _recordLoopError('syncShadowToCamera', err); }
+    // [P0 Speed Fix] Decouple shadow frustum & shadowMap updates from camera orbit/pan!
+    // Never force a 2048^2/4096^2 shadow re-render at 60Hz while the user drags the camera.
+    // Only refit on first boot or once settled after a major zoom change (>0.45).
+    if (!_isStudioLoop && RT && RT.envDirector && typeof RT.envDirector.syncShadowToCamera === 'function') {
+      const curZ = Number(_activeRenderCam && _activeRenderCam.zoom) || 1;
+      const majorZoomSettled = !moved && (!Number.isFinite(_shadowFittedZoom) || Math.abs(curZ - _shadowFittedZoom) > 0.45);
+      if (!_shadowFrustumFitted || majorZoomSettled) {
+        try {
+          if (RT.envDirector.syncShadowToCamera({ sun, world, camera: _activeRenderCam, controls, renderer })) {
+            _shadowFrustumFitted = true;
+            _shadowFittedZoom = curZ;
+          }
+        } catch (err) { _recordLoopError('syncShadowToCamera', err); }
+      }
     }
-    // Dirty-driven shadow-map throttling: sun angle / camera pan-zoom / dynamic creatures.
-    // [Batch 3] Low tier disables real-time shadows entirely; on medium/high this interval is
-    // the single owner of creature-shadow cadence (med=4, high=2), while env_director only
-    // dirties the map when sun light position/world fit radius/direction actually changes.
+    // Decoupled shadow-map throttling (glass-town benchmark: sun change + 10-15Hz creature cadence, ZERO camera-move trigger!)
     if (renderer && renderer.shadowMap) {
       if (renderer.shadowMap.enabled === false) {
-        // Drop stale signatures so the next enable re-fits and uploads a fresh shadow map.
         _lastShadowSunX = _lastShadowSunY = _lastShadowSunZ = NaN;
-        _lastShadowCamX = _lastShadowCamY = _lastShadowCamZ = NaN;
-        _lastShadowTargetX = _lastShadowTargetY = _lastShadowTargetZ = NaN;
-        _lastShadowZoom = NaN;
+        _shadowFrustumFitted = false;
       } else {
         _shadowFrameCounter++;
         let shadowDirty = false;
@@ -433,27 +447,7 @@ function frame(now) {
             shadowDirty = true;
           }
         }
-        const _cam = _activeRenderCam || (typeof camera !== 'undefined' ? camera : null);
-        if (_cam && _cam.position) {
-          const cx = _cam.position.x, cy = _cam.position.y, cz = _cam.position.z;
-          const zoom = Number.isFinite(Number(_cam.zoom)) ? Number(_cam.zoom) : 1;
-          let camMoved = !Number.isFinite(_lastShadowCamX) ||
-            Math.hypot(cx - _lastShadowCamX, cy - _lastShadowCamY, cz - _lastShadowCamZ) > 0.05 ||
-            Math.abs(zoom - _lastShadowZoom) > 0.01;
-          if (typeof controls !== 'undefined' && controls && controls.target) {
-            const tx = controls.target.x, ty = controls.target.y, tz = controls.target.z;
-            if (!Number.isFinite(_lastShadowTargetX) ||
-                Math.hypot(tx - _lastShadowTargetX, ty - _lastShadowTargetY, tz - _lastShadowTargetZ) > 0.05) {
-              camMoved = true;
-            }
-            _lastShadowTargetX = tx; _lastShadowTargetY = ty; _lastShadowTargetZ = tz;
-          }
-          if (camMoved) {
-            _lastShadowCamX = cx; _lastShadowCamY = cy; _lastShadowCamZ = cz; _lastShadowZoom = zoom;
-            shadowDirty = true;
-          }
-        }
-        const _shadowInterval = Math.max(1, Number(_getQualityCfg().shadowInterval) || 4);
+        const _shadowInterval = Math.max(4, Number(_getQualityCfg().shadowInterval) || 6);
         if (_shadowFrameCounter % _shadowInterval === 0) shadowDirty = true;
         if (shadowDirty) renderer.shadowMap.needsUpdate = true;
       }

@@ -1720,13 +1720,10 @@
   // [v3] 旧手写低模绿头鸭群已彻底移除（高精绿头鸭/小鸭由 wildlife_engine.js 统一驱动）
   window.__legacyNorthAnimals = { riverBedY, getWaterY: () => curWaterY, bedY };
 
-  // 2E. [全新升级：吉卜力/三渲二自定义流动河水 Shader + 剔透微缩水切面 Shader！]
+  // 2E. [P0 统一水体内核] Zone 06 河道直接复用 HKWaterSystem 单一 MeshPhysicalMaterial PBR 程序
+  // 彻底移除旧版 240-sin/px 华夫格 fbm、Voronoi、96% 乳白塑料透明与 3 个硬编码椭圆！
   const ripPool = [];
   for (let i = 0; i < 12; i++) ripPool.push(new T.Vector4(0, -25, -99, 0));
-  const _hkWsShared = (window.HKWaterSystem && typeof window.HKWaterSystem.getSharedUniforms === 'function')
-    ? window.HKWaterSystem.getSharedUniforms() : null;
-  const _fallbackWLPos = Array.from({ length: 6 }, () => new T.Vector4(0, -999, 0, 1));
-  const _fallbackWLCol = Array.from({ length: 6 }, () => new T.Vector4(0, 0, 0, 0));
   const riverUniforms = {
     uTime:     { value: 0 },
     uWaterY:   { value: curWaterY },
@@ -1735,17 +1732,6 @@
     uSunDir:   globalSunDir,
     uSunCol:   globalSunCol,
     uSkyRefl:  globalSkyRefl,
-    uRainLevel: _hkWsShared ? _hkWsShared.uRainLevel : ((window.HKWeatherUniforms && window.HKWeatherUniforms.uRainLevel) || { value: 0 }),
-    uWaterLightPos: _hkWsShared ? _hkWsShared.uWaterLightPos : { value: _fallbackWLPos },
-    uWaterLightCol: _hkWsShared ? _hkWsShared.uWaterLightCol : { value: _fallbackWLCol },
-    uWaterReflMap: _hkWsShared ? _hkWsShared.uWaterReflMap : ((window.HKWeatherUniforms && window.HKWeatherUniforms.uWaterReflMap) || { value: null }),
-    uWaterReflMatrix: _hkWsShared ? _hkWsShared.uWaterReflMatrix : ((window.HKWeatherUniforms && window.HKWeatherUniforms.uWaterReflMatrix) || { value: new T.Matrix4() }),
-    uWaterReflReady: _hkWsShared ? _hkWsShared.uWaterReflReady : ((window.HKWeatherUniforms && window.HKWeatherUniforms.uWaterReflReady) || { value: 0 }),
-    uWaterReflY: _hkWsShared ? _hkWsShared.uWaterReflY : ((window.HKWeatherUniforms && window.HKWeatherUniforms.uWaterReflY) || { value: curWaterY }),
-    uRefractedMap: _hkWsShared ? _hkWsShared.uRefractedMap : { value: null },
-    uHasRefracted: _hkWsShared ? _hkWsShared.uHasRefracted : { value: 0 },
-    uRefractIsLinear: _hkWsShared ? _hkWsShared.uRefractIsLinear : { value: 0 },
-    uDepthRes: _hkWsShared ? _hkWsShared.uDepthRes : { value: new T.Vector2(1, 1) },
     uRip:      { value: ripPool },
   };
   let nextRipSlot = 0;
@@ -1754,217 +1740,21 @@
     nextRipSlot++;
   }
 
-  const riverTopMat = new T.ShaderMaterial({
-    transparent: true, depthWrite: false, side: T.DoubleSide,
-    uniforms: riverUniforms,
-    vertexShader: `
-      varying vec3 vW;
-      void main() {
-        vec4 wp = modelMatrix * vec4(position, 1.0);
-        vW = wp.xyz;
-        gl_Position = projectionMatrix * viewMatrix * wp;
-      }
-    `,
-    fragmentShader: `
-      uniform float uTime, uWaterY, uNightK, uSunsetK, uRainLevel, uWaterReflReady, uWaterReflY, uHasRefracted, uRefractIsLinear;
-      uniform vec3 uSunDir, uSunCol, uSkyRefl;
-      uniform sampler2D uWaterReflMap;
-      uniform mat4 uWaterReflMatrix;
-      uniform sampler2D uRefractedMap;
-      uniform vec2 uDepthRes;
-      uniform vec4 uWaterLightPos[6];
-      uniform vec4 uWaterLightCol[6];
-      uniform vec4 uRip[12];
-      varying vec3 vW;
-
-      vec2 hash2(vec2 p){
-        p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
-        return fract(sin(p) * 43758.5453);
-      }
-      float vnoise(vec2 p){
-        vec2 i = floor(p), f = fract(p);
-        vec2 u = f*f*(3.0-2.0*f);
-        float a = fract(sin(dot(i, vec2(127.1,311.7)))*43758.5453);
-        float b = fract(sin(dot(i+vec2(1.,0.), vec2(127.1,311.7)))*43758.5453);
-        float c = fract(sin(dot(i+vec2(0.,1.), vec2(127.1,311.7)))*43758.5453);
-        float d = fract(sin(dot(i+vec2(1.,1.), vec2(127.1,311.7)))*43758.5453);
-        return mix(mix(a,b,u.x), mix(c,d,u.x), u.y);
-      }
-      float fbm(vec2 p){
-        mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
-        float s = 0.0, a = 0.5;
-        for (int i = 0; i < 3; i++) {
-          s += a * vnoise(p);
-          p = rot * p * 2.05 + vec2(9.2, 5.7);
-          a *= 0.5;
-        }
-        return s;
-      }
-      float voronoiEdge(vec2 p){
-        vec2 n = floor(p), f = fract(p);
-        float md = 8.0, md2 = 8.0;
-        for (int j = -1; j <= 1; j++) {
-          for (int i = -1; i <= 1; i++) {
-            vec2 g = vec2(float(i), float(j));
-            vec2 o = 0.5 + 0.40 * sin(uTime * 0.78 + 6.2831 * hash2(n + g));
-            vec2 r = g + o - f;
-            float d = dot(r, r);
-            if (d < md) { md2 = md; md = d; } else if (d < md2) { md2 = d; }
-          }
-        }
-        return smoothstep(0.14, 0.03, sqrt(md2) - sqrt(md));
-      }
-
-      void main() {
-        vec2 p = vW.xz;
-        float dShoal = length(vec2((p.x + 0.8) / 3.4, (p.y + 29.1) / 2.2));
-        float shoalH = -3.65 + (1.0 - smoothstep(0.25, 1.08, dShoal)) * 1.70;
-        float westShallow = smoothstep(-6.5, -13.5, p.x) * smoothstep(-25.5, -18.5, p.y) * 1.65;
-        float bankShallow = smoothstep(-20.2, -16.8, p.y) * 0.95;
-        float approxBed = max(shoalH, -3.65 + westShallow + bankShallow);
-        float depth = clamp((uWaterY - approxBed) / 1.85, 0.0, 1.0);
-
-        // [纯正三渲二 2D 动画阶梯水色] 3 阶清晰手绘水深色块
-        float wWarp = fbm(p * 0.42 + vec2(uTime * 0.20, -uTime * 0.03));
-        float dStep = depth + (wWarp - 0.5) * 0.14;
-        vec3 cShallow = mix(vec3(0.49, 0.84, 0.80), vec3(0.16, 0.36, 0.44), uNightK);
-        vec3 cMid     = mix(vec3(0.29, 0.67, 0.69), vec3(0.10, 0.25, 0.34), uNightK);
-        vec3 cDeep    = mix(vec3(0.18, 0.49, 0.58), vec3(0.06, 0.16, 0.25), uNightK);
-        vec3 col = mix(cShallow, cMid, smoothstep(0.18, 0.26, dStep));
-        col = mix(col, cDeep, smoothstep(0.56, 0.64, dStep));
-
-        // 2D 动画手绘硬边焦散网
-        float cNet = voronoiEdge(p * 0.56 + vec2(uTime * 0.16, wWarp * 0.55));
-        float celCaustic = smoothstep(0.42, 0.56, cNet) * (1.0 - smoothstep(0.45, 0.85, depth));
-        col = mix(col, mix(vec3(0.76, 0.96, 0.94), uSunCol, 0.35), celCaustic * (0.32 - uNightK * 0.20));
-
-        // [随真实太阳/月亮方位联动的 2D 动画长条水波光斑（金波/银波）]
-        vec2 sunDir2 = normalize(uSunDir.xz + vec2(0.001));
-        vec2 sunPerp = vec2(-sunDir2.y, sunDir2.x);
-        float along = dot(p, sunDir2);
-        float across = dot(p, sunPerp);
-        float waveCell = fbm(vec2(along * 0.45 + uTime * 0.28, across * 1.45 - uTime * 0.10));
-        float bandMask = smoothstep(0.64 - uSunsetK * 0.14, 0.70 - uSunsetK * 0.14, waveCell);
-        float sparkle = smoothstep(0.79, 0.84, fbm(p * 2.1 + vec2(uTime * 0.35, -uTime * 0.15)));
-        vec3 reflTint = mix(uSkyRefl, uSunCol, 0.55 + uSunsetK * 0.42);
-        col = mix(col, reflTint, bandMask * (0.26 + uSunsetK * 0.42));
-        col = mix(col, mix(vec3(1.0, 0.99, 0.92), uSunCol, 0.5), sparkle * (0.58 - uNightK * 0.25));
-
-        // 2D 动画贴边断续手绘细泡沫线（彻底消除夜晚大白块，并随昼夜自动压暗！）
-        float fNoise = fbm(p * 2.15 + vec2(uTime * 0.20, -uTime * 0.05));
-        float breakMask = smoothstep(0.34, 0.66, fNoise);
-        float edgeLine = smoothstep(0.075, 0.020, depth + (fNoise - 0.5) * 0.045) * breakMask * 0.68;
-        float dPier  = length((p - vec2(16.90, -25.55)) * vec2(0.46, 0.84));
-        float dTruss = length((p - vec2(13.55, -29.85)) * vec2(0.50, 0.76));
-        float dStump = length((p - vec2(16.90, -33.85)) * vec2(0.46, 0.82));
-        float obsLine = (smoothstep(0.14, 0.02, abs(dPier  - 1.02 + (fNoise - 0.5) * 0.14))
-                       + smoothstep(0.13, 0.02, abs(dTruss - 0.96 + (fNoise - 0.5) * 0.14))
-                       + smoothstep(0.14, 0.02, abs(dStump - 1.00 + (fNoise - 0.5) * 0.14))) * breakMask * 0.62;
-
-        // 柔和自然的 2D 手绘断续水纹细弧（取代僵硬反复的白色同心大圈！）
-        float ripLines = 0.0;
-        for (int i = 0; i < 12; i++) {
-          vec4 rp = uRip[i];
-          float age = uTime - rp.z;
-          if (age > 0.0 && age < 1.55 && rp.w > 0.01) {
-            vec2 dv = p - rp.xy;
-            float d = length(dv);
-            float life = 1.0 - age / 1.55;
-            float fade = life * life;
-            float rad = 0.16 + age * 0.68;
-            float angNoise = fbm(dv * 2.8 + vec2(rp.x * 1.7 + uTime * 0.4, rp.y * 1.3));
-            float arcBreak = smoothstep(0.36, 0.68, angNoise);
-            float r1 = smoothstep(0.055, 0.014, abs(d - rad + (angNoise - 0.5) * 0.09)) * arcBreak;
-            float r2 = smoothstep(0.040, 0.012, abs(d - max(0.06, rad - 0.24))) * (1.0 - arcBreak * 0.5) * 0.35;
-            ripLines += (r1 + r2) * fade * clamp(rp.w, 0.0, 0.85);
-          }
-        }
-        vec3 foamDay   = mix(vec3(0.92, 0.98, 0.97), uSunCol, uSunsetK * 0.38);
-        vec3 foamNight = vec3(0.24, 0.44, 0.52);
-        vec3 foamCol   = mix(foamDay, foamNight, clamp(uNightK * 0.86, 0.0, 0.88));
-        vec3 ripCol    = mix(cShallow * 1.28 + vec3(0.08), foamCol, 0.45);
-        float foam2D   = clamp(edgeLine + obsLine, 0.0, 0.65);
-        col = mix(col, foamCol, foam2D);
-        col = mix(col, ripCol, clamp(ripLines * 0.34, 0.0, 0.42));
-
-        // [Step R3] 统一接入真平面倒影(uWaterReflMap) + 真折射(uRefractedMap) + 稀疏自然雨圈波前（根除旧版密集灰麻点与假橙块！）
-        vec3 rViewDir = normalize(cameraPosition - vW);
-        float wGx = fbm((p + vec2(0.08, 0.0)) * 1.35 + vec2(uTime * 0.24, -uTime * 0.05)) - fbm((p - vec2(0.08, 0.0)) * 1.35 + vec2(uTime * 0.24, -uTime * 0.05));
-        float wGz = fbm((p + vec2(0.0, 0.08)) * 1.35 + vec2(uTime * 0.24, -uTime * 0.05)) - fbm((p - vec2(0.0, 0.08)) * 1.35 + vec2(uTime * 0.24, -uTime * 0.05));
-        vec2 rGrad = vec2(wGx, wGz) * 1.45;
-        float sparseRing = 0.0;
-        if (uRainLevel > 0.02) {
-          // 稀疏自然占空比（32% 激活），波前直接扰动桥影/灯影，绝不铺满灰白泡泡！
-          vec2 rc = floor(p * 0.92), rf = fract(p * 0.92);
-          vec2 rh = hash2(rc);
-          float cyc = fract(uTime * (0.42 + rh.x * 0.34) + rh.y * 4.3);
-          if (cyc < 0.34) {
-            float nl = cyc / 0.34;
-            vec2 dv = rf - (0.24 + 0.52 * hash2(rc + 13.7));
-            float rd = length(dv);
-            float front = rd - 0.34 * nl;
-            float wave = exp(-front * front * 190.0) * (1.0 - nl) * smoothstep(0.0, 0.10, nl) * clamp(uRainLevel, 0.0, 1.0);
-            rGrad += (dv / max(0.01, rd)) * sin(front * 55.0) * wave * 0.75;
-            sparseRing = wave;
-          }
-        }
-        vec3 rNorm = normalize(vec3(-rGrad.x, 1.0, -rGrad.y));
-        float rFresnel = 0.08 + 0.74 * pow(1.0 - max(dot(rNorm, rViewDir), 0.0), 3.0);
-
-        // 真水下折射：兼容高画质 Bloom Linear HDR 与中画质 sRGB，清澈呈现河底鹅卵石与水草！
-        if (uHasRefracted > 0.5) {
-          vec2 sUv = clamp(gl_FragCoord.xy / max(uDepthRes, vec2(1.0)) + rGrad * 0.009, vec2(0.002), vec2(0.998));
-          vec3 underRiver = max(texture2D(uRefractedMap, sUv).rgb, vec3(0.0));
-          vec3 trans = exp(-depth * vec3(1.05, 0.52, 0.36));
-          col = mix(col, underRiver * trans + col * (1.0 - trans * 0.62), 0.70);
-        }
-
-        // [Plan A] 新海诚/吉卜力手绘天光微反光（无写实黑镜、无拖影；仅在显式 ?reflect=planar 时叠加实体倒影）
-        vec3 rReflDir = reflect(-rViewDir, rNorm);
-        float rSkyG = smoothstep(0.0, 0.60, 1.0 - rReflDir.y);
-        float rCelSky = mix(rSkyG, floor(rSkyG * 3.0 + 0.35) / 3.0, 0.32);
-        vec3 rDaySky   = mix(uSkyRefl * 0.90, mix(uSkyRefl, uSunCol, 0.28 + uSunsetK * 0.42), rCelSky);
-        vec3 rNightSky = mix(vec3(0.04, 0.09, 0.18), vec3(0.10, 0.18, 0.32), rCelSky);
-        vec3 rSkyWash  = mix(rDaySky, rNightSky, uNightK);
-        col = mix(col, rSkyWash, clamp(rFresnel * mix(0.26, 0.34, uNightK), 0.04, 0.34));
-        if (uWaterReflReady > 0.5) {
-          vec4 rClip = uWaterReflMatrix * vec4(vW.x + rGrad.x * 0.22, uWaterReflY, vW.z + rGrad.y * 0.22, 1.0);
-          vec2 uvR = rClip.xy / max(rClip.w, 1e-4);
-          float rBor = smoothstep(0.0, 0.04, uvR.x) * smoothstep(0.0, 0.04, 1.0 - uvR.x)
-                     * smoothstep(0.0, 0.04, uvR.y) * smoothstep(0.0, 0.04, 1.0 - uvR.y);
-          vec3 pRefl = texture2D(uWaterReflMap, clamp(uvR, vec2(0.002), vec2(0.998))).rgb;
-          col = mix(col, pRefl, clamp(rFresnel * 0.38, 0.08, 0.40) * rBor);
-        }
-
-        // 手绘风局部路灯光波碎金（柔和色阶光带 + 波纹切分，画风 100% 统一）
-        vec3 riverLocalRefl = vec3(0.0);
-        for (int li = 0; li < 6; li++) {
-          vec4 lp = uWaterLightPos[li];
-          vec4 lc = uWaterLightCol[li];
-          if (lc.w <= 0.01) continue;
-          vec3 toL = lp.xyz - vW;
-          float ld = length(toL);
-          float maxR = max(lp.w, 1.6) * 1.45;
-          if (ld > maxR) continue;
-          vec3 Ldir = toL / max(ld, 0.001);
-          float att = pow(clamp(1.0 - ld / maxR, 0.0, 1.0), 1.65);
-          vec3 H = normalize(Ldir + rViewDir);
-          float nh = max(dot(rNorm, H), 0.0);
-          float softRibbon = pow(nh, 16.0) * 0.36;
-          float goldGlint = smoothstep(0.32, 0.62, pow(nh, 52.0)) * 0.72;
-          float wBreak = 0.65 + 0.35 * sin(p.x * 8.0 + p.y * 10.0 - uTime * 2.2);
-          riverLocalRefl += lc.rgb * lc.w * att * (softRibbon + goldGlint) * wBreak * (0.42 + 0.58 * rFresnel);
-        }
-        col += riverLocalRefl / (vec3(1.0) + riverLocalRefl * 0.55);
-        col += mix(vec3(0.72, 0.88, 0.92), vec3(0.36, 0.62, 0.84), uNightK) * sparseRing * 0.16;
-
-        float alpha = (uHasRefracted > 0.5)
-          ? 0.96
-          : clamp(mix(0.42, 0.74, depth) + foam2D * 0.16 + bandMask * 0.06, 0.40, 0.88);
-        gl_FragColor = vec4(col, alpha);
-      }
-    `
-  });
+  const riverTopMat = (window.HKWaterSystem && typeof window.HKWaterSystem.createWaterMaterial === 'function')
+    ? window.HKWaterSystem.createWaterMaterial('river', {
+        useEdgeAttr: true,
+        flowVec: [0.42, 0.0],
+        shallowDay: 0x6ecac0,
+        deepDay: 0x145a6e,
+        shallowNight: 0x1f556e,
+        deepNight: 0x05213a,
+        alphaRange: [0.34, 0.68],
+      })
+    : new T.MeshPhysicalMaterial({
+        color: 0x2b7e86, roughness: 0.185, metalness: 0.0, ior: 1.33,
+        specularIntensity: 0.31, envMapIntensity: 0.52, transparent: true,
+        opacity: 0.56, depthWrite: false, side: T.DoubleSide, forceSinglePass: true,
+      });
 
   const riverSideMat = new T.ShaderMaterial({
     transparent: true, depthWrite: false, side: T.DoubleSide,
@@ -2001,9 +1791,20 @@
   const waterLen = 18.55, waterCZ = -25.475;
   const fullWaterX1 = 35.50, fullWaterW = fullWaterX1 - xMin, fullWaterCX = (xMin + fullWaterX1) * 0.5;
   sharedZone06.riverShared = { riverTopMat, riverSideMat, bedY, zNorth, waterLen, waterCZ, getWaterY: () => curWaterY };
-  // 统一合并为单张贯穿东西全河道的连续水面与北侧水断面，从根源消除 x=19.50 重影与接缝线！
-  const wPlane = mesh(new T.PlaneGeometry(fullWaterW - 0.04, waterLen), riverTopMat, northDynamic, false, false);
+  // 统一合并为单张贯穿东西全河道的连续水面与北侧水断面（原生 PBR 透明受影，从根源消除接缝与华夫格！）
+  const wPlaneGeo = new T.PlaneGeometry(fullWaterW - 0.04, waterLen, 24, 12);
+  if (window.HKWaterSystem && typeof window.HKWaterSystem.attachEdgeDistAttr === 'function') {
+    window.HKWaterSystem.attachEdgeDistAttr(T, wPlaneGeo, (vx, vy) => {
+      // PlaneGeometry 未旋转前本地 y 旋转 -PI/2 后对应世界 z = waterCZ - vy
+      const wz = waterCZ - vy;
+      const wx = fullWaterCX + vx;
+      const bed = riverBedY(wx, wz);
+      return Math.max(0.0, Math.min(1.0, (curWaterY - bed) / 1.55));
+    });
+  }
+  const wPlane = mesh(wPlaneGeo, riverTopMat, northDynamic, false, true);
   wPlane.rotation.x = -Math.PI / 2; wPlane.position.set(fullWaterCX, curWaterY, waterCZ);
+  wPlane.renderOrder = 2;
   wPlane.userData.__hkWater = true;
   if (window.HKWaterSystem && typeof window.HKWaterSystem.registerExternalWater === 'function') {
     window.HKWaterSystem.registerExternalWater(riverTopMat, wPlane);
