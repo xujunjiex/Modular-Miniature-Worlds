@@ -636,24 +636,44 @@
     }
   }
 
-  // [Batch 3] Wildlife ink lines / transparent overlays / sprites never cast AI shadows.
+  // [Batch 3 / P1] Wildlife ink lines / transparent overlays / sprites / sub-20cm insects & underwater koi never cast shadows,
+  // and static leaf siblings inside each articulated body-part Group merge cleanly (preserving 100% of wing/head/tail/leg pivots!).
   try {
-    wildlifeRoot.traverse((o) => {
-      if (!o) return;
-      if (o.isLine || o.isSprite || o.isPoints) {
-        o.castShadow = false;
-        if (o.isLineSegments) {
-          if (!o.userData) o.userData = {};
-          o.userData.__hkOutlineLine = true;
+    const _tinyBox = new T.Box3();
+    const _tinySz = new T.Vector3();
+    wildlifeRoot.updateMatrixWorld(true);
+    for (let ci = 0; ci < wildlifeRoot.children.length; ci++) {
+      const crit = wildlifeRoot.children[ci];
+      if (!crit || crit === debugGroup || crit === effects) continue;
+      let isTiny = /dragonfly|butterfly|fish|koi|bee|frog|insect/i.test(crit.name || '');
+      if (!isTiny) {
+        try {
+          _tinyBox.setFromObject(crit);
+          _tinyBox.getSize(_tinySz);
+          if (Math.max(_tinySz.x, _tinySz.y, _tinySz.z) < 0.24) isTiny = true;
+        } catch (_e) {}
+      }
+      crit.traverse((o) => {
+        if (!o) return;
+        if (o.isLine || o.isSprite || o.isPoints) {
+          o.castShadow = false;
+          if (o.isLineSegments) {
+            if (!o.userData) o.userData = {};
+            o.userData.__hkOutlineLine = true;
+          }
+          return;
         }
-        return;
-      }
-      if (!o.isMesh) return;
-      const mats = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
-      for (let i = 0; i < mats.length; i++) {
-        if (mats[i] && mats[i].transparent === true) { o.castShadow = false; break; }
-      }
-    });
+        if (!o.isMesh) return;
+        if (isTiny) o.castShadow = false;
+        const mats = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
+        for (let i = 0; i < mats.length; i++) {
+          if (mats[i] && mats[i].transparent === true) { o.castShadow = false; break; }
+        }
+      });
+    }
+    if (typeof window.__hkMergeSameParentLeaves === 'function') {
+      window.__hkMergeSameParentLeaves(wildlifeRoot, { skipNodes: [debugGroup, effects, ...(Array.isArray(hitMeshes) ? hitMeshes : [])] });
+    }
   } catch (_e) {}
 
   window.__HIKARI_WILDLIFE_V3__ = {

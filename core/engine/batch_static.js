@@ -172,16 +172,247 @@
 // hkPortable / interactive / buoyant props keep their authored hierarchy while
 // cutting dozens of duplicate draw calls. Static props still get full global
 // batching in batchStatic() afterwards.
+const _hkBakedMatCache = new Map();
+const _hkPropMovingRe = /pivot|hinge|door|lid|wheel|lever|fan|blade|needle|hand|shutter|drawer|flap|gate|arm|pendulum|swing|seat|rotor|spark|led|screen|bulb|glow|water|steam|handle|knob|switch|button|dial|coin|crank|pedal|bell|sign|lamp|light|neon/i;
+
+function __hkIsDefaultCompile(mat) {
+  if (!mat || !mat.onBeforeCompile) return true;
+  if (typeof T !== 'undefined' && T.Material && T.Material.prototype && mat.onBeforeCompile === T.Material.prototype.onBeforeCompile) return true;
+  const s = String(mat.onBeforeCompile);
+  return s.length < 48 && s.indexOf('shader') < 0;
+}
+
+function __hkCanBakeVertexColor(mat) {
+  if (!mat || mat.transparent || mat.alphaTest || mat.emissiveMap || mat.alphaMap) return false;
+  const emI = Number(mat.emissiveIntensity) || 0;
+  if (mat.emissive && emI > 0 && mat.emissive.getHex() !== 0) return false;
+  if (mat.userData && mat.userData.noColorBake) return false;
+  const pk = (typeof mat.customProgramCacheKey === 'function') ? mat.customProgramCacheKey() : '';
+  if (mat.isMeshToonMaterial) {
+    if (pk === 'paint_unified_v1' && mat.userData && mat.userData.__toonOpts) return true;
+    return __hkIsDefaultCompile(mat);
+  }
+  if (mat.isMeshStandardMaterial || mat.isMeshPhongMaterial || mat.isMeshLambertMaterial || mat.isMeshBasicMaterial) {
+    return __hkIsDefaultCompile(mat) || pk === '' || pk === 'hk_prop_pbr_v1';
+  }
+  return false;
+}
+
+function __hkMatDedupKey(mat) {
+  if (!mat) return 'null';
+  const pk = (typeof mat.customProgramCacheKey === 'function') ? mat.customProgramCacheKey() : '';
+  const emI = Number(mat.emissiveIntensity) || 0;
+  const emH = (mat.emissive && emI > 0) ? mat.emissive.getHex() : 0;
+  const noSn = (mat.userData && mat.userData.noSnow) ? 1 : 0;
+  const mapId = mat.map ? mat.map.uuid : '';
+  if (__hkCanBakeVertexColor(mat)) {
+    if (mat.isMeshToonMaterial && pk === 'paint_unified_v1' && mat.userData && mat.userData.__toonOpts) {
+      const o = mat.userData.__toonOpts;
+      return `vcol:toon:${mapId}|${o.paint}|${o.wind}|${o.side}|${o.noSnow ? 1 : 0}`;
+    }
+    const r = mat.roughness != null ? Math.round(Number(mat.roughness) * 100) : -1;
+    const mt = mat.metalness != null ? Math.round(Number(mat.metalness) * 100) : -1;
+    const sh = mat.shininess != null ? Math.round(Number(mat.shininess)) : -1;
+    const ev = mat.envMapIntensity != null ? Math.round(Number(mat.envMapIntensity) * 100) : -1;
+    const nmId = mat.normalMap ? mat.normalMap.uuid : '';
+    const rmId = mat.roughnessMap ? mat.roughnessMap.uuid : '';
+    const bmId = mat.bumpMap ? mat.bumpMap.uuid : '';
+    const fs = mat.flatShading ? 1 : 0;
+    return `vcol:${mat.type}:${pk}:${mapId}:${nmId}:${rmId}:${bmId}:${r}:${mt}:${sh}:${ev}:${mat.side}:${fs}:${noSn}`;
+  }
+  if ((mat.isMeshToonMaterial || mat.isMeshBasicMaterial || mat.isMeshStandardMaterial || mat.isMeshPhongMaterial || mat.isMeshLambertMaterial)
+      && !mat.emissiveMap && !mat.alphaMap && !mat.transparent && !mat.alphaTest && emH === 0) {
+    if (__hkIsDefaultCompile(mat) || pk === 'paint_unified_v1' || pk.startsWith('vine_wave_')) {
+      const col = mat.color ? mat.color.getHex() : 0xffffff;
+      const r = mat.roughness != null ? Math.round(Number(mat.roughness) * 100) : -1;
+      const mt = mat.metalness != null ? Math.round(Number(mat.metalness) * 100) : -1;
+      const nmId = mat.normalMap ? mat.normalMap.uuid : '';
+      const rmId = mat.roughnessMap ? mat.roughnessMap.uuid : '';
+      return `val:${mat.type}:${pk}:${mapId}:${nmId}:${rmId}:${col}:${r}:${mt}:${mat.side}:${mat.vertexColors ? 1 : 0}:${noSn}`;
+    }
+  }
+  return mat.uuid;
+}
+
+function __hkResolveBakedMaterial(mat, dedupKey) {
+  if (!mat || !__hkCanBakeVertexColor(mat)) return mat;
+  const cacheKey = dedupKey || __hkMatDedupKey(mat);
+  if (_hkBakedMatCache.has(cacheKey)) return _hkBakedMatCache.get(cacheKey);
+  const pk = (typeof mat.customProgramCacheKey === 'function') ? mat.customProgramCacheKey() : '';
+  let bakedMat = null;
+  if (mat.isMeshToonMaterial && !mat.map && pk === 'paint_unified_v1' && mat.userData && mat.userData.__toonOpts && typeof toon === 'function') {
+    const o = mat.userData.__toonOpts;
+    bakedMat = toon(0xffffff, { paint: o.paint, wind: o.wind, vertices: true, side: o.side, noSnow: o.noSnow });
+  } else {
+    bakedMat = mat.clone();
+    if (bakedMat.color && typeof bakedMat.color.setHex === 'function') bakedMat.color.setHex(0xffffff);
+    bakedMat.vertexColors = true;
+    bakedMat.userData = Object.assign({}, mat.userData || {}, { __hkSharedMat: true });
+    if (typeof mat.onBeforeCompile === 'function') bakedMat.onBeforeCompile = mat.onBeforeCompile;
+    if (typeof mat.customProgramCacheKey === 'function') bakedMat.customProgramCacheKey = mat.customProgramCacheKey;
+    bakedMat.needsUpdate = true;
+  }
+  _hkBakedMatCache.set(cacheKey, bakedMat);
+  return bakedMat;
+}
+
+function __hkBakeColorIntoGeometry(geo, mat) {
+  if (!geo || !geo.attributes || !geo.attributes.position) return;
+  const vc = geo.attributes.position.count;
+  const mc = (mat && mat.color) ? mat.color : { r: 1, g: 1, b: 1 };
+  const mr = mc.r, mg = mc.g, mb = mc.b;
+  const cAttr = geo.attributes.color;
+  const out = new Float32Array(vc * 3);
+  if (cAttr && mat && mat.vertexColors) {
+    for (let j = 0; j < vc; j++) {
+      const o = j * 3;
+      out[o] = cAttr.getX(j) * mr;
+      out[o + 1] = cAttr.getY(j) * mg;
+      out[o + 2] = cAttr.getZ(j) * mb;
+    }
+  } else {
+    for (let j = 0; j < vc; j++) {
+      const o = j * 3;
+      out[o] = mr;
+      out[o + 1] = mg;
+      out[o + 2] = mb;
+    }
+  }
+  geo.setAttribute('color', new T.BufferAttribute(out, 3));
+}
+
+function __hkSafeMergeMeshes(items, getMatrixFn, doBake) {
+  if (!items || items.length < 2 || typeof T === 'undefined') return null;
+  let allIndexed = true;
+  let anyUv = false;
+  let anyCol = doBake;
+  let colSize = doBake ? 3 : 0;
+  for (let i = 0; i < items.length; i++) {
+    const g = items[i].geometry;
+    if (!g || !g.attributes || !g.attributes.position) return null;
+    if (!g.index) allIndexed = false;
+    if (g.attributes.uv) anyUv = true;
+    if (!doBake && g.attributes.color) {
+      anyCol = true;
+      colSize = Math.max(colSize, g.attributes.color.itemSize || 3);
+    }
+  }
+  const useIndex = allIndexed;
+  let totalVerts = 0, totalIdx = 0;
+  const srcGeos = [];
+  for (let i = 0; i < items.length; i++) {
+    const raw = items[i].geometry;
+    const g = (!useIndex && raw.index) ? raw.toNonIndexed() : raw;
+    srcGeos.push({ g, owned: g !== raw, item: items[i] });
+    totalVerts += g.attributes.position.count;
+    if (useIndex) totalIdx += g.index.count;
+  }
+  if (totalVerts === 0) {
+    for (let i = 0; i < srcGeos.length; i++) if (srcGeos[i].owned) srcGeos[i].g.dispose();
+    return null;
+  }
+  const outPos = new Float32Array(totalVerts * 3);
+  const outNorm = new Float32Array(totalVerts * 3);
+  const outUv = anyUv ? new Float32Array(totalVerts * 2) : null;
+  const outCol = anyCol ? new Float32Array(totalVerts * colSize) : null;
+  const outIdx = useIndex ? (totalVerts > 65535 ? new Uint32Array(totalIdx) : new Uint16Array(totalIdx)) : null;
+  const nMat = new T.Matrix3();
+  let vOff = 0, iOff = 0;
+  for (let i = 0; i < srcGeos.length; i++) {
+    const { g, item } = srcGeos[i];
+    const mat4 = getMatrixFn(item);
+    const m = mat4.elements;
+    const m0 = m[0], m1 = m[1], m2 = m[2], m4 = m[4], m5 = m[5], m6 = m[6];
+    const m8 = m[8], m9 = m[9], m10 = m[10], m12 = m[12], m13 = m[13], m14 = m[14];
+    const pos = g.attributes.position;
+    const vc = pos.count;
+    for (let j = 0; j < vc; j++) {
+      const x = pos.getX(j), y = pos.getY(j), z = pos.getZ(j);
+      const o3 = (vOff + j) * 3;
+      outPos[o3] = m0 * x + m4 * y + m8 * z + m12;
+      outPos[o3 + 1] = m1 * x + m5 * y + m9 * z + m13;
+      outPos[o3 + 2] = m2 * x + m6 * y + m10 * z + m14;
+    }
+    if (!g.attributes.normal) g.computeVertexNormals();
+    const norm = g.attributes.normal;
+    nMat.getNormalMatrix(mat4);
+    const nm = nMat.elements;
+    for (let j = 0; j < vc; j++) {
+      const nx = norm ? norm.getX(j) : 0, ny = norm ? norm.getY(j) : 1, nz = norm ? norm.getZ(j) : 0;
+      const rx = nm[0] * nx + nm[3] * ny + nm[6] * nz;
+      const ry = nm[1] * nx + nm[4] * ny + nm[7] * nz;
+      const rz = nm[2] * nx + nm[5] * ny + nm[8] * nz;
+      const invL = 1 / (Math.hypot(rx, ry, rz) || 1);
+      const o3 = (vOff + j) * 3;
+      outNorm[o3] = rx * invL; outNorm[o3 + 1] = ry * invL; outNorm[o3 + 2] = rz * invL;
+    }
+    if (outUv && g.attributes.uv) {
+      const uv = g.attributes.uv;
+      for (let j = 0; j < vc; j++) {
+        const o2 = (vOff + j) * 2;
+        outUv[o2] = uv.getX(j); outUv[o2 + 1] = uv.getY(j);
+      }
+    }
+    if (outCol) {
+      const cAttr = g.attributes.color;
+      if (doBake) {
+        const mc = (item.material && item.material.color) ? item.material.color : { r: 1, g: 1, b: 1 };
+        const mr = mc.r, mg = mc.g, mb = mc.b;
+        if (cAttr && item.material && item.material.vertexColors) {
+          for (let j = 0; j < vc; j++) {
+            const oc = (vOff + j) * 3;
+            outCol[oc] = cAttr.getX(j) * mr; outCol[oc + 1] = cAttr.getY(j) * mg; outCol[oc + 2] = cAttr.getZ(j) * mb;
+          }
+        } else {
+          for (let j = 0; j < vc; j++) {
+            const oc = (vOff + j) * 3;
+            outCol[oc] = mr; outCol[oc + 1] = mg; outCol[oc + 2] = mb;
+          }
+        }
+      } else if (cAttr) {
+        for (let j = 0; j < vc; j++) {
+          const oc = (vOff + j) * colSize;
+          outCol[oc] = cAttr.getX(j); outCol[oc + 1] = cAttr.getY(j); outCol[oc + 2] = cAttr.getZ(j);
+          if (colSize === 4) outCol[oc + 3] = cAttr.itemSize >= 4 ? cAttr.getW(j) : 1;
+        }
+      } else {
+        for (let j = 0; j < vc; j++) {
+          const oc = (vOff + j) * colSize;
+          outCol[oc] = 1; outCol[oc + 1] = 1; outCol[oc + 2] = 1;
+          if (colSize === 4) outCol[oc + 3] = 1;
+        }
+      }
+    }
+    if (outIdx) {
+      const ia = g.index.array;
+      for (let j = 0; j < ia.length; j++) outIdx[iOff + j] = ia[j] + vOff;
+      iOff += ia.length;
+    }
+    vOff += vc;
+    if (srcGeos[i].owned) g.dispose();
+  }
+  const merged = new T.BufferGeometry();
+  merged.setAttribute('position', new T.BufferAttribute(outPos, 3));
+  merged.setAttribute('normal', new T.BufferAttribute(outNorm, 3));
+  if (outUv) merged.setAttribute('uv', new T.BufferAttribute(outUv, 2));
+  if (outCol) merged.setAttribute('color', new T.BufferAttribute(outCol, colSize));
+  if (outIdx) merged.setIndex(new T.BufferAttribute(outIdx, 1));
+  return merged;
+}
+
 function __hkMergePropStaticSiblings(root) {
   if (!root || !root.isObject3D || typeof T === 'undefined' || !T.Mesh || !T.BufferGeometry) return 0;
   const ud = root.userData || {};
   root.updateMatrixWorld(true);
-  // Physics-driven hierarchies stay fully authored. Animated/electronic roots
-  // only get conservative same-parent opaque merging (no cross-group flatten) so
-  // closure-animated child nodes are never moved or removed.
-  if (ud.__swingPhysics || ud.__vehiclePhysics || ud.__movableRigid || ud.__tabletopPhysics || ud.__containerPhysics) return 0;
+  // Rigid container crates (__containerPhysics) move as one root unit; their static planks outside
+  // pickupables/guardRoots CAN safely flatten into root! Swing/vehicle/movableRigid/tabletop stay conservative.
+  if (ud.__swingPhysics || ud.__vehiclePhysics || ud.__movableRigid || ud.__tabletopPhysics) return 0;
   const animatedRoot = (typeof ud.update === 'function' || typeof ud.__streetTick === 'function' ||
     typeof ud.__tabletopExtraTick === 'function' || !!ud.electronic || !!ud.electronicInteract);
+  // If root itself carries noBatch/dynamic/hkBuoyancy (e.g. setBuoyancy bulk-stamped children so batchStatic
+  // doesn't weld the crate to terrain), children inheriting those flags are still static relative to root!
+  const rootBulkNoBatch = !!(ud.noBatch || ud.hkBuoyancy);
+  const rootBulkDynamic = !!(ud.dynamic || ud.hkBuoyancy);
 
   const guardMeshes = new Set();
   const guardRoots = new Set();
@@ -192,6 +423,17 @@ function __hkMergePropStaticSiblings(root) {
       if (!it) continue;
       addGuardRoot(it.node); addGuardRoot(it.pivot); addGuardRoot(it.mesh); addGuardRoot(it.target);
     }
+  }
+  if (Array.isArray(ud.pickupables)) {
+    for (let i = 0; i < ud.pickupables.length; i++) {
+      const it = ud.pickupables[i];
+      if (!it) continue;
+      addGuardRoot(it.node); addGuardRoot(it.pivot); addGuardRoot(it.mesh); addGuardRoot(it.target);
+    }
+  }
+  const _elec = ud.electronic || ud.electronicInteract || ud.electronicFX || null;
+  if (_elec && Array.isArray(_elec.animatedNodes)) {
+    for (let i = 0; i < _elec.animatedNodes.length; i++) addGuardRoot(_elec.animatedNodes[i]);
   }
   if (Array.isArray(ud.colliders)) {
     for (let i = 0; i < ud.colliders.length; i++) {
@@ -220,11 +462,18 @@ function __hkMergePropStaticSiblings(root) {
     if (g.morphAttributes && Object.keys(g.morphAttributes).length) return null;
     if (mesh.isSkinnedMesh || mesh.isInstancedMesh || !_onlyOutlineChildren(mesh)) return null;
     if (Array.isArray(mesh.material) || !mesh.material || !mesh.material.isMaterial) return null;
+    const mud = mesh.userData || {};
+    if (mud.clickTarget) return null;
+    if ((mud.noBatch && !rootBulkNoBatch) || (mud.dynamic && !rootBulkDynamic)) return null;
+    if (animatedRoot && mesh.name && _hkPropMovingRe.test(mesh.name)) return null;
+    const emI = Number(mesh.material.emissiveIntensity) || 0;
+    if (mesh.material.emissive && emI > 0 && mesh.material.emissive.getHex() !== 0) return null;
     // Mirrored (negative determinant) meshes must keep their authored transform
     // so triangle winding / face culling is never inverted by geometry baking.
     if (mesh.matrixWorld && mesh.matrixWorld.determinant() <= 0) return null;
-    const attrs = Object.keys(g.attributes).sort().join(',');
-    return `${mesh.material.uuid}|${attrs}|${g.index ? 1 : 0}|${mesh.castShadow ? 1 : 0}|${mesh.receiveShadow ? 1 : 0}|${mesh.renderOrder || 0}`;
+    if (g.attributes.aSway || g.attributes.aPivot || g.attributes.aDrop) return null;
+    const mk = __hkMatDedupKey(mesh.material);
+    return `${mk}|${mesh.castShadow ? 1 : 0}|${mesh.receiveShadow ? 1 : 0}|${mesh.renderOrder || 0}`;
   };
   const canBake = (mesh) => {
     if (!mesh.isMesh || !mesh.visible) return false;
@@ -236,24 +485,33 @@ function __hkMergePropStaticSiblings(root) {
   const relRoot = root.userData && root.userData.propSource ? String(root.userData.propSource) : '';
   const keepHierarchy = /^(vehicles_mobility\/(bicycle|handTruck)|street_municipal\/streetLandmarks|industrial_infra\/wallUtilities)/.test(relRoot);
 
-  // Fast flatten for fully static roots: merge every safe leaf mesh across the
-  // root's static groups into same-material root batches. All groups and guarded
-  // interactable/collider subtrees stay in place; only draw calls collapse.
-  if (!animatedRoot && !keepHierarchy && !guardRoots.size) {
+  // Fast guarded flatten for non-animated roots (INCLUDING roots with guardRoots/pickupables like cratesAndBoxes!):
+  // walks only unguarded subtrees, leaving every guarded interactable/pickupable/collider subtree 100% intact!
+  if (!animatedRoot && !keepHierarchy) {
     root.updateMatrixWorld(true);
     const invRoot = new T.Matrix4().copy(root.matrixWorld).invert();
     const meshBuckets = new Map();
     const meshesToMerge = [];
-    root.traverse((m) => {
-      if (!m || !m.isMesh || m === root) return;
-      if (!canBake(m) || !m.visible) return;
-      if (m.material && (m.material.transparent || m.material.blending === T.AdditiveBlending || m.material.depthWrite === false)) return;
-      const key = _mergeKey(m);
-      if (!key) return;
-      meshesToMerge.push(m);
-      if (!meshBuckets.has(key)) meshBuckets.set(key, []);
-      meshBuckets.get(key).push(m);
-    });
+    const walkStatic = (node) => {
+      if (!node || !node.visible) return;
+      if (node !== root && guardRoots.has(node)) return;
+      const nud = node.userData || {};
+      if (node !== root && (nud.clickTarget || (nud.noBatch && !rootBulkNoBatch) || (nud.dynamic && !rootBulkDynamic))) return;
+      if (node.isMesh && node !== root) {
+        if (canBake(node) && node.material && !(node.material.transparent || node.material.blending === T.AdditiveBlending || node.material.depthWrite === false)) {
+          const key = _mergeKey(node);
+          if (key) {
+            meshesToMerge.push(node);
+            if (!meshBuckets.has(key)) meshBuckets.set(key, []);
+            meshBuckets.get(key).push(node);
+          }
+        }
+        return;
+      }
+      const ch = node.children;
+      for (let i = 0; i < ch.length; i++) walkStatic(ch[i]);
+    };
+    walkStatic(root);
     if (meshesToMerge.length >= 2) {
       // Detach outline lines with root-relative transforms before removing base meshes.
       for (let i = 0; i < meshesToMerge.length; i++) {
@@ -272,22 +530,14 @@ function __hkMergePropStaticSiblings(root) {
       meshBuckets.forEach((items) => {
         if (items.length < 2) return;
         const first = items[0];
-        const cloned = [];
-        for (let i = 0; i < items.length; i++) {
-          try {
-            items[i].updateMatrixWorld(true);
-            const rel = new T.Matrix4().multiplyMatrices(invRoot, items[i].matrixWorld);
-            const cg = items[i].geometry.clone();
-            cg.applyMatrix4(rel);
-            cloned.push(cg);
-          } catch (_e) { cloned.length = 0; break; }
-        }
-        if (cloned.length !== items.length) { cloned.forEach((g) => g.dispose()); return; }
-        let mergedGeo = null;
-        try { if (typeof mergeGeometries === 'function') mergedGeo = mergeGeometries(cloned, false); } catch (_e) { mergedGeo = null; }
-        cloned.forEach((g) => g.dispose());
+        const doBake = __hkCanBakeVertexColor(first.material);
+        const mergedGeo = __hkSafeMergeMeshes(items, (it) => {
+          it.updateMatrixWorld(true);
+          return new T.Matrix4().multiplyMatrices(invRoot, it.matrixWorld);
+        }, doBake);
         if (!mergedGeo) return;
-        const mergedMesh = new T.Mesh(mergedGeo, first.material);
+        const mergedMat = doBake ? __hkResolveBakedMaterial(first.material) : first.material;
+        const mergedMesh = new T.Mesh(mergedGeo, mergedMat);
         mergedMesh.castShadow = first.castShadow;
         mergedMesh.receiveShadow = first.receiveShadow;
         mergedMesh.renderOrder = first.renderOrder || 0;
@@ -348,13 +598,15 @@ function __hkMergePropStaticSiblings(root) {
   root.traverse((o) => { if (o && o.children && o.children.length > 1) parents.push(o); });
   for (let pi = 0; pi < parents.length; pi++) {
     const parent = parents[pi];
-    if (guardRoots.has(parent)) continue;
+    // Safe same-parent leaf merge: even inside a pivot group (e.g. fan_oscHead, stoolTilt, pendant_hangPivot),
+    // merging static direct-child leaf meshes STILL parented to that exact pivot keeps animation 100% intact!
     const buckets = new Map();
     for (let i = 0; i < parent.children.length; i++) {
       const ch = parent.children[i];
-      if (!canBake(ch)) continue;
-      if (!ch.visible) continue;
+      if (!ch || !ch.isMesh || !ch.visible) continue;
+      if (guardRoots.has(ch)) continue;
       // skip translucent / additive / special materials (safe opaque merge only)
+      if (!ch.material || Array.isArray(ch.material)) continue;
       if (ch.material.transparent || ch.material.blending === T.AdditiveBlending || ch.material.depthWrite === false) continue;
       const key = _mergeKey(ch);
       if (!key) continue;
@@ -364,35 +616,24 @@ function __hkMergePropStaticSiblings(root) {
     buckets.forEach((items) => {
       if (items.length < 2) return;
       const first = items[0];
-      const cloned = [];
+      const doBake = __hkCanBakeVertexColor(first.material);
       for (let i = 0; i < items.length; i++) {
-        try {
-          items[i].updateMatrix();
-          // Detach outline LineSegments to the parent (preserving world transform)
-          // so the base mesh can merge; outlines are merged below by material.
-          if (items[i].children.length) {
-            const kids = items[i].children.slice();
-            for (let k = 0; k < kids.length; k++) {
-              const ln = kids[k];
-              ln.updateMatrix();
-              const lm = new T.Matrix4().multiplyMatrices(items[i].matrix, ln.matrix);
-              lm.decompose(ln.position, ln.quaternion, ln.scale);
-              parent.add(ln);
-            }
+        items[i].updateMatrix();
+        if (items[i].children.length) {
+          const kids = items[i].children.slice();
+          for (let k = 0; k < kids.length; k++) {
+            const ln = kids[k];
+            ln.updateMatrix();
+            const lm = new T.Matrix4().multiplyMatrices(items[i].matrix, ln.matrix);
+            lm.decompose(ln.position, ln.quaternion, ln.scale);
+            parent.add(ln);
           }
-          const cg = items[i].geometry.clone();
-          cg.applyMatrix4(items[i].matrix);
-          cloned.push(cg);
-        } catch (_e) { cloned.length = 0; break; }
+        }
       }
-      if (cloned.length !== items.length) { cloned.forEach((g) => g.dispose()); return; }
-      let mergedGeo = null;
-      try {
-        if (typeof mergeGeometries === 'function') mergedGeo = mergeGeometries(cloned, false);
-      } catch (_e) { mergedGeo = null; }
-      cloned.forEach((g) => g.dispose());
+      const mergedGeo = __hkSafeMergeMeshes(items, (it) => { it.updateMatrix(); return it.matrix; }, doBake);
       if (!mergedGeo) return;
-      const mergedMesh = new T.Mesh(mergedGeo, first.material);
+      const mergedMat = doBake ? __hkResolveBakedMaterial(first.material) : first.material;
+      const mergedMesh = new T.Mesh(mergedGeo, mergedMat);
       mergedMesh.castShadow = first.castShadow;
       mergedMesh.receiveShadow = first.receiveShadow;
       mergedMesh.renderOrder = first.renderOrder || 0;
@@ -448,6 +689,64 @@ function __hkMergePropStaticSiblings(root) {
   }
   return removed;
 }
+
+// Conservative same-parent leaf-mesh merger for articulated hierarchies (e.g. wildlife critters).
+// NEVER flattens across Group pivots — every wing/head/tail/leg/fin pivot stays 100% intact!
+function __hkMergeSameParentLeaves(root, opts) {
+  if (!root || !root.isObject3D || typeof T === 'undefined') return 0;
+  const o = opts || {};
+  const skipSet = new Set(Array.isArray(o.skipNodes) ? o.skipNodes : []);
+  const parents = [];
+  root.traverse((n) => { if (n && n.children && n.children.length > 1) parents.push(n); });
+  let removed = 0;
+  for (let pi = 0; pi < parents.length; pi++) {
+    const parent = parents[pi];
+    if (skipSet.has(parent)) continue;
+    const buckets = new Map();
+    for (let i = 0; i < parent.children.length; i++) {
+      const ch = parent.children[i];
+      if (!ch || !ch.isMesh || !ch.visible || ch.isSkinnedMesh || ch.isInstancedMesh) continue;
+      if (ch.children.length > 0 || skipSet.has(ch)) continue;
+      if (!ch.material || Array.isArray(ch.material)) continue;
+      const m = ch.material;
+      if (m.transparent || m.alphaTest || m.blending === T.AdditiveBlending || m.depthWrite === false) continue;
+      const emI = Number(m.emissiveIntensity) || 0;
+      if (m.emissive && emI > 0 && m.emissive.getHex() !== 0) continue;
+      const mud = ch.userData || {};
+      if (mud.clickTarget || mud.noBatch || mud.dynamic || mud.hitTarget) continue;
+      if (ch.name && /wing|eye|pupil|lid|beak|tail|fin|leg|paw|ear|antenna|hit/i.test(ch.name)) continue;
+      const g = ch.geometry;
+      if (!g || !g.attributes || !g.attributes.position) continue;
+      if (g.attributes.aSway || g.attributes.aPivot || g.attributes.aDrop) continue;
+      ch.updateMatrix();
+      if (ch.matrix.determinant() <= 0) continue;
+      const mk = __hkMatDedupKey(m);
+      const key = `${mk}|${ch.castShadow ? 1 : 0}|${ch.receiveShadow ? 1 : 0}|${ch.renderOrder || 0}`;
+      if (!buckets.has(key)) buckets.set(key, []);
+      buckets.get(key).push(ch);
+    }
+    buckets.forEach((items) => {
+      if (items.length < 2) return;
+      const first = items[0];
+      const doBake = __hkCanBakeVertexColor(first.material);
+      const mergedGeo = __hkSafeMergeMeshes(items, (it) => { it.updateMatrix(); return it.matrix; }, doBake);
+      if (!mergedGeo) return;
+      const mergedMat = doBake ? __hkResolveBakedMaterial(first.material) : first.material;
+      const mergedMesh = new T.Mesh(mergedGeo, mergedMat);
+      mergedMesh.castShadow = first.castShadow;
+      mergedMesh.receiveShadow = first.receiveShadow;
+      mergedMesh.renderOrder = first.renderOrder || 0;
+      mergedMesh.name = 'wl_merged_leaf';
+      parent.add(mergedMesh);
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].parent) items[i].parent.remove(items[i]);
+        removed++;
+      }
+    });
+  }
+  return removed;
+}
+if (typeof window !== 'undefined') window.__hkMergeSameParentLeaves = __hkMergeSameParentLeaves;
 
 function batchStatic(roots) {
   const buckets = new Map();
@@ -532,49 +831,11 @@ function batchStatic(roots) {
   }
 
   function _isVertexColorBakeable(mat) {
-    if (!mat || !mat.isMeshToonMaterial || mat.map || mat.emissiveMap || mat.alphaMap || mat.transparent || mat.alphaTest) return false;
-    const emI = Number(mat.emissiveIntensity) || 0;
-    if (mat.emissive && emI > 0 && mat.emissive.getHex() !== 0) return false;
-    const pk = (typeof mat.customProgramCacheKey === 'function') ? mat.customProgramCacheKey() : '';
-    if (pk !== 'paint_unified_v1') return false;
-    return Boolean(mat.userData && mat.userData.__toonOpts && !mat.userData.noColorBake && typeof toon === 'function');
+    return __hkCanBakeVertexColor(mat);
   }
 
   function _matBatchKey(mat) {
-    if (!mat) return 'null';
-    if (_isVertexColorBakeable(mat)) {
-      const o = mat.userData.__toonOpts;
-      return `vcol:${o.paint}|${o.wind}|${o.side}|${o.noSnow ? 1 : 0}`;
-    }
-    // Deduplicate textured opaque non-emissive toon materials sharing the exact same CanvasTexture map
-    if (mat.isMeshToonMaterial && mat.map && !mat.emissiveMap && !mat.alphaMap && !mat.transparent && !mat.alphaTest) {
-      const emI = Number(mat.emissiveIntensity) || 0;
-      const emH = (mat.emissive && emI > 0) ? mat.emissive.getHex() : 0;
-      if (emH === 0) {
-        const pk = (typeof mat.customProgramCacheKey === 'function') ? mat.customProgramCacheKey() : '';
-        if (!mat.onBeforeCompile || pk === 'paint_unified_v1') {
-          const col = mat.color ? mat.color.getHex() : 0xffffff;
-          const noSn = (mat.userData && mat.userData.noSnow) ? 1 : 0;
-          const o = mat.userData && mat.userData.__toonOpts;
-          return `tex:${mat.map.uuid}:${pk}:${col}:${mat.side}:${mat.vertexColors ? 1 : 0}:${noSn}:${o ? o.paint : ''}:${o ? o.wind : 0}`;
-        }
-      }
-    }
-    // Deduplicate identical untextured non-emissive toon/basic materials created by different zones/props
-    if ((mat.isMeshToonMaterial || mat.isMeshBasicMaterial) && !mat.map && !mat.emissiveMap && !mat.alphaMap && !mat.transparent && !mat.alphaTest) {
-      const emI = Number(mat.emissiveIntensity) || 0;
-      const emH = (mat.emissive && emI > 0) ? mat.emissive.getHex() : 0;
-      if (emH === 0) {
-        const pk = (typeof mat.customProgramCacheKey === 'function') ? mat.customProgramCacheKey() : '';
-        const col = mat.color ? mat.color.getHex() : 0xffffff;
-        const noSn = (mat.userData && mat.userData.noSnow) ? 1 : 0;
-        const pMode = (mat.userData && mat.userData.paint) ? mat.userData.paint : '';
-        if (!mat.onBeforeCompile || pk === 'paint_unified_v1' || pk.startsWith('vine_wave_')) {
-          return `val:${mat.type}:${pk}:${col}:${mat.side}:${mat.vertexColors ? 1 : 0}:${noSn}:${pMode}`;
-        }
-      }
-    }
-    return mat.uuid;
+    return __hkMatDedupKey(mat);
   }
 
   function collectLocalSiblings(object, animNodes) {
@@ -625,7 +886,9 @@ function batchStatic(roots) {
   }
 
   const _localZoneSplit = !!window.HIKARI_LOCAL_DEV;
-  const _localPropSplit = Boolean(window.HIKARI_LOCAL_DEV && window.HIKARI_SPLIT_CONFIG && window.HIKARI_SPLIT_CONFIG.targetZoneId);
+  // [P1 Perf Fix] HKBatchProxy already tracks per-prop ranges inside multi-prop batches and supports detachProp();
+  // splitting every propSource into separate buckets in single-zone dev mode needlessly multiplied DrawCalls!
+  const _localPropSplit = false;
 
   function _resolveZoneId(obj) {
     let cur = obj;
@@ -704,18 +967,20 @@ function batchStatic(roots) {
       const g = object.geometry;
       const attrs = g && g.attributes;
       const posAttr = attrs && attrs.position;
-      if (posAttr && posAttr.count > 0 && posAttr.usage !== _dynUsage && !attrs.aPivot && !attrs.aDrop) {
+      if (posAttr && posAttr.count > 0 && posAttr.usage !== _dynUsage) {
         // Skip negative-scale mirrored meshes so triangle winding never inverts.
         if (object.matrixWorld.determinant() > 0) {
           const type = object.isMesh ? 'mesh' : 'line';
           const bakeCol = (type === 'mesh') && _isVertexColorBakeable(object.material);
           const colSize = bakeCol ? 3 : (attrs.color ? attrs.color.itemSize : 0);
           const swaySize = attrs.aSway ? attrs.aSway.itemSize : 0;
+          const pivSize = attrs.aPivot ? attrs.aPivot.itemSize : 0;
+          const dropSize = attrs.aDrop ? attrs.aDrop.itemSize : 0;
           const isIdx = Boolean(g.index);
           const depthId = object.customDepthMaterial ? object.customDepthMaterial.uuid : '';
           const zKey = _localZoneSplit ? _resolveZoneId(object) : '';
           const pKey = _localPropSplit ? _resolvePropSource(object) : '';
-          const key = [_matBatchKey(object.material), depthId, type, object.castShadow ? 1 : 0, object.receiveShadow ? 1 : 0, colSize, swaySize, isIdx ? 1 : 0, zKey, pKey].join('/');
+          const key = [_matBatchKey(object.material), depthId, type, object.castShadow ? 1 : 0, object.receiveShadow ? 1 : 0, colSize, swaySize, pivSize, dropSize, isIdx ? 1 : 0, zKey, pKey].join('/');
           if (!buckets.has(key)) buckets.set(key, []);
           buckets.get(key).push(object);
         }
@@ -747,6 +1012,8 @@ function batchStatic(roots) {
     const bakeCol = isMesh && _isVertexColorBakeable(first.material);
     const colSize = bakeCol ? 3 : ((firstG.attributes && firstG.attributes.color) ? firstG.attributes.color.itemSize : 0);
     const swaySize = (firstG.attributes && firstG.attributes.aSway) ? firstG.attributes.aSway.itemSize : 0;
+    const pivSize = (firstG.attributes && firstG.attributes.aPivot) ? firstG.attributes.aPivot.itemSize : 0;
+    const dropSize = (firstG.attributes && firstG.attributes.aDrop) ? firstG.attributes.aDrop.itemSize : 0;
     const isIdx = Boolean(firstG.index);
 
     let totalVerts = 0;
@@ -764,6 +1031,8 @@ function batchStatic(roots) {
     const outUv = isMesh ? new Float32Array(totalVerts * 2) : null;
     const outCol = colSize > 0 ? new Float32Array(totalVerts * colSize) : null;
     const outSway = swaySize > 0 ? new Float32Array(totalVerts * swaySize) : null;
+    const outPivot = pivSize === 3 ? new Float32Array(totalVerts * 3) : null;
+    const outDrop = dropSize > 0 ? new Float32Array(totalVerts * dropSize) : null;
     const outIdx = isIdx ? (totalVerts > 65535 ? new Uint32Array(totalIdx) : new Uint16Array(totalIdx)) : null;
 
     let vOff = 0;
@@ -893,6 +1162,33 @@ function batchStatic(roots) {
         }
       }
 
+      if (outPivot) {
+        const pAttr = g.attributes.aPivot;
+        if (pAttr) {
+          for (let j = 0; j < vc; j++) {
+            const px = pAttr.getX(j), py = pAttr.getY(j), pz = pAttr.getZ(j);
+            const o3 = (vOff + j) * 3;
+            outPivot[o3]     = m0 * px + m4 * py + m8  * pz + m12;
+            outPivot[o3 + 1] = m1 * px + m5 * py + m9  * pz + m13;
+            outPivot[o3 + 2] = m2 * px + m6 * py + m10 * pz + m14;
+          }
+        }
+      }
+
+      if (outDrop) {
+        const dAttr = g.attributes.aDrop;
+        if (dAttr && !dAttr.isInterleavedBufferAttribute && dAttr.itemSize === dropSize) {
+          outDrop.set(dAttr.array.subarray(0, vc * dropSize), vOff * dropSize);
+        } else if (dAttr) {
+          for (let j = 0; j < vc; j++) {
+            const od = (vOff + j) * dropSize;
+            outDrop[od] = dAttr.getX(j);
+            if (dropSize >= 2) outDrop[od + 1] = dAttr.getY(j);
+            if (dropSize >= 3) outDrop[od + 2] = dAttr.getZ(j);
+          }
+        }
+      }
+
       if (outIdx) {
         const ia = g.index.array;
         const ic = g.index.count;
@@ -915,12 +1211,13 @@ function batchStatic(roots) {
     if (outUv) merged.setAttribute('uv', new T.BufferAttribute(outUv, 2));
     if (outCol) merged.setAttribute('color', new T.BufferAttribute(outCol, colSize));
     if (outSway) merged.setAttribute('aSway', new T.BufferAttribute(outSway, swaySize));
+    if (outPivot) merged.setAttribute('aPivot', new T.BufferAttribute(outPivot, 3));
+    if (outDrop) merged.setAttribute('aDrop', new T.BufferAttribute(outDrop, dropSize));
     if (outIdx) merged.setIndex(new T.BufferAttribute(outIdx, 1));
 
     let batchMat = first.material;
-    if (bakeCol && first.material && first.material.userData && first.material.userData.__toonOpts && typeof toon === 'function') {
-      const o = first.material.userData.__toonOpts;
-      batchMat = toon(0xffffff, { paint: o.paint, wind: o.wind, vertices: true, side: o.side, noSnow: o.noSnow });
+    if (bakeCol && first.material) {
+      batchMat = __hkResolveBakedMaterial(first.material, _matBatchKey(first.material));
     }
     const batch = isMesh
       ? (typeof mesh === 'function'
