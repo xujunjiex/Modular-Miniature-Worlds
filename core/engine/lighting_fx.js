@@ -1927,12 +1927,16 @@
         }
       }
     }
+    const hasWaterDepthConsumer = !!(global.HKWaterSystem && typeof global.HKWaterSystem.getMaterialCount === 'function' && global.HKWaterSystem.getMaterialCount() > 0);
     const qCfg = _qualityCfg();
-    // Low tier (volumetricDepthPass === false) / no active volumetrics / off:
+    // Low tier (volumetricDepthPass === false) / no active volumetrics or water / off:
     // render ONCE with zero depth prepass (zero extra draw + zero shadow work).
-    if (!hasActiveVol || _quality === 'off' || qCfg.volumetricDepthPass === false ||
+    if ((!hasActiveVol && !hasWaterDepthConsumer) || _quality === 'off' || qCfg.volumetricDepthPass === false ||
         !THREE_REF || !THREE_REF.DepthTexture || !THREE_REF.WebGLRenderTarget) {
       _bindDepthUniforms(null, 1, 1, cam);
+      if (global.HKWaterSystem && typeof global.HKWaterSystem.syncDepth === 'function') {
+        global.HKWaterSystem.syncDepth(null, 1, 1, cam);
+      }
       renderer.render(scene, cam);
       return;
     }
@@ -2040,9 +2044,12 @@
       _markDepthPrepass(cam, w, h, prepassScale);
     }
 
-    // [Phase 1] CRITICAL: Always bind full drawingBuffer resolution (fullW, fullH) for uDepthRes!
+    // [Phase 1/3] CRITICAL: Always bind full drawingBuffer resolution (fullW, fullH) for uDepthRes!
     // gl_FragCoord.xy is in full-res pixels even when depthRT is half-res (0.5x).
     _bindDepthUniforms(depthRT.depthTexture, fullW, fullH, cam);
+    if (global.HKWaterSystem && typeof global.HKWaterSystem.syncDepth === 'function') {
+      global.HKWaterSystem.syncDepth(depthRT.depthTexture, fullW, fullH, cam);
+    }
     renderer.render(scene, cam);
   }
 

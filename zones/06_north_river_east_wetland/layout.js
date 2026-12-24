@@ -1723,6 +1723,10 @@
   // 2E. [全新升级：吉卜力/三渲二自定义流动河水 Shader + 剔透微缩水切面 Shader！]
   const ripPool = [];
   for (let i = 0; i < 12; i++) ripPool.push(new T.Vector4(0, -25, -99, 0));
+  const _hkWsShared = (window.HKWaterSystem && typeof window.HKWaterSystem.getSharedUniforms === 'function')
+    ? window.HKWaterSystem.getSharedUniforms() : null;
+  const _fallbackWLPos = [new T.Vector4(0, -999, 0, 1), new T.Vector4(0, -999, 0, 1), new T.Vector4(0, -999, 0, 1), new T.Vector4(0, -999, 0, 1)];
+  const _fallbackWLCol = [new T.Vector4(0, 0, 0, 0), new T.Vector4(0, 0, 0, 0), new T.Vector4(0, 0, 0, 0), new T.Vector4(0, 0, 0, 0)];
   const riverUniforms = {
     uTime:     { value: 0 },
     uWaterY:   { value: curWaterY },
@@ -1731,6 +1735,9 @@
     uSunDir:   globalSunDir,
     uSunCol:   globalSunCol,
     uSkyRefl:  globalSkyRefl,
+    uRainLevel: _hkWsShared ? _hkWsShared.uRainLevel : ((window.HKWeatherUniforms && window.HKWeatherUniforms.uRainLevel) || { value: 0 }),
+    uWaterLightPos: _hkWsShared ? _hkWsShared.uWaterLightPos : { value: _fallbackWLPos },
+    uWaterLightCol: _hkWsShared ? _hkWsShared.uWaterLightCol : { value: _fallbackWLCol },
     uRip:      { value: ripPool },
   };
   let nextRipSlot = 0;
@@ -1751,8 +1758,10 @@
       }
     `,
     fragmentShader: `
-      uniform float uTime, uWaterY, uNightK, uSunsetK;
+      uniform float uTime, uWaterY, uNightK, uSunsetK, uRainLevel;
       uniform vec3 uSunDir, uSunCol, uSkyRefl;
+      uniform vec4 uWaterLightPos[4];
+      uniform vec4 uWaterLightCol[4];
       uniform vec4 uRip[12];
       varying vec3 vW;
 
@@ -1866,8 +1875,40 @@
         col = mix(col, foamCol, foam2D);
         col = mix(col, ripCol, clamp(ripLines * 0.34, 0.0, 0.42));
 
-        float alpha = mix(0.46, 0.76, depth) + foam2D * 0.18 + bandMask * 0.08;
-        gl_FragColor = vec4(col, clamp(alpha, 0.44, 0.90));
+        // [Phase 3] 接入 HKWaterSystem 动态实光水面拉丝倒影 + 雨滴微涟漪（零硬编码坐标）
+        vec3 rViewDir = normalize(cameraPosition - vW);
+        float wGx = fbm((p + vec2(0.08, 0.0)) * 1.45 + vec2(uTime * 0.26, -uTime * 0.05)) - fbm((p - vec2(0.08, 0.0)) * 1.45 + vec2(uTime * 0.26, -uTime * 0.05));
+        float wGz = fbm((p + vec2(0.0, 0.08)) * 1.45 + vec2(uTime * 0.26, -uTime * 0.05)) - fbm((p - vec2(0.0, 0.08)) * 1.45 + vec2(uTime * 0.26, -uTime * 0.05));
+        vec3 rNorm = normalize(vec3(-wGx * 1.8, 1.0, -wGz * 1.8));
+        float rFresnel = 0.08 + 0.92 * pow(1.0 - max(dot(rNorm, rViewDir), 0.0), 3.2);
+        vec3 riverLocalRefl = vec3(0.0);
+        for (int li = 0; li < 4; li++) {
+          vec4 lp = uWaterLightPos[li];
+          vec4 lc = uWaterLightCol[li];
+          if (lc.w <= 0.005) continue;
+          vec3 toL = lp.xyz - vW;
+          float ld = length(toL);
+          float maxR = max(lp.w, 1.5) * 1.55;
+          if (ld > maxR) continue;
+          vec3 Ldir = toL / max(ld, 0.001);
+          float att = pow(clamp(1.0 - ld / maxR, 0.0, 1.0), 1.55);
+          vec3 H = normalize(Ldir + rViewDir);
+          float nh = max(dot(rNorm, H), 0.0);
+          float ribbon = pow(nh, 32.0) * 1.35 + pow(nh, 8.0) * 0.26;
+          riverLocalRefl += lc.rgb * lc.w * att * ribbon * (0.45 + 0.55 * rFresnel);
+        }
+        col += riverLocalRefl;
+        if (uRainLevel > 0.02) {
+          vec2 rc = floor(p * 1.65), rf = fract(p * 1.65);
+          vec2 rh = hash2(rc);
+          float rAge = fract(uTime / (0.85 + rh.x * 0.75) + rh.y);
+          float rDist = length(rf - (0.2 + 0.6 * hash2(rc + 13.7)));
+          float rRing = smoothstep(0.06, 0.0, abs(rDist - rAge * 0.44)) * (1.0 - smoothstep(0.3, 0.95, rAge)) * clamp(uRainLevel, 0.0, 1.0);
+          col += mix(vec3(0.75, 0.92, 0.95), vec3(0.42, 0.72, 0.92), uNightK) * rRing * 0.30;
+        }
+
+        float alpha = mix(0.46, 0.76, depth) + foam2D * 0.18 + bandMask * 0.08 + clamp(length(riverLocalRefl) * 0.22, 0.0, 0.22);
+        gl_FragColor = vec4(col, clamp(alpha, 0.44, 0.92));
       }
     `
   });

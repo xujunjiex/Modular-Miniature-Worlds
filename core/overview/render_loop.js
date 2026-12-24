@@ -431,6 +431,10 @@ function frame(now) {
     if (window.HKLightBudgetGovernor && typeof window.HKLightBudgetGovernor.tick === 'function') {
       try { window.HKLightBudgetGovernor.tick(frameDt, _activeRenderCam); } catch (err) { _recordLoopError('HKLightBudgetGovernor', err); }
     }
+    const _edSky = (window.HKRuntime && window.HKRuntime.envDirector) || window.EnvDirector;
+    if (_edSky && typeof _edSky.tickNightSky === 'function') {
+      try { _edSky.tickNightSky(elapsed); } catch (_e) {}
+    }
     const _tGov1 = performance.now();
     const _willShadow = !!(renderer && renderer.shadowMap && (renderer.shadowMap.autoUpdate || renderer.shadowMap.needsUpdate));
     if (_willShadow) _fpsShadowUpdates++;

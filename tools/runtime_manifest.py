@@ -29,6 +29,7 @@ CORE_ENGINE_FILES: List[str] = [
     "core/engine/lighting_profiles.js",
     "core/engine/quality_director.js",
     "core/engine/resource_pool.js",
+    "core/engine/water_system.js",
     "core/engine/scene_helpers.js",
     "core/engine/time_lighting_kernel.js",
     "core/engine/sky_ibl.js",

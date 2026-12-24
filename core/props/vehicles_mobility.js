@@ -1350,6 +1350,21 @@
       metalness: 0.08,
     });
     const carHeadlamps = [];
+    const carHeadlampHalos = [];
+    let hlHaloTex = null;
+    if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+      const hc = document.createElement('canvas'); hc.width = 64; hc.height = 64;
+      const hctx = hc.getContext && hc.getContext('2d');
+      if (hctx) {
+        const g = hctx.createRadialGradient(32, 32, 1, 32, 32, 32);
+        g.addColorStop(0, 'rgba(255,244,204,0.95)');
+        g.addColorStop(0.28, 'rgba(255,204,112,0.48)');
+        g.addColorStop(0.64, 'rgba(255,168,68,0.12)');
+        g.addColorStop(1, 'rgba(255,150,40,0)');
+        hctx.fillStyle = g; hctx.fillRect(0, 0, 64, 64);
+        hlHaloTex = new T.CanvasTexture(hc);
+      }
+    }
     for (const lz of [-0.46, 0.46]) {
       // 前圆灯镀铬灯圈 + 真内透大灯灯镜（位于完整齐平前脸上，零接缝切割，标 interactTag 供资产库/主世界直点）
       const hlBezel = cylinder(dtWrap, chromeMat, [1.595, 0.48, lz], [1.642, 0.48, lz], 0.098, 20);
@@ -1358,26 +1373,38 @@
       hlLens.userData.noMerge = true;
       hlLens.userData.interactTag = 'headlamps';
       carHeadlamps.push(hlLens);
+      if (hlHaloTex) {
+        const hm = new T.SpriteMaterial({ map: hlHaloTex, color: isWasteland ? 0xffc66e : 0xffe4a8, transparent: true, opacity: 0, depthWrite: false, blending: T.AdditiveBlending });
+        const hs = new T.Sprite(hm);
+        hs.position.set(1.69, 0.48, lz);
+        hs.scale.set(0.46, 0.46, 1);
+        dtWrap.add(hs);
+        carHeadlampHalos.push(hs);
+      }
       // 转向灯与圆角镀铬框尾灯
       rounded(dtWrap, amberMat, 1.615, 0.34, lz * 1.12, 0.032, 0.038, 0.11, 0.012);
       rounded(dtWrap, chromeMat, -1.615, 0.48, lz * 1.06, 0.036, 0.105, 0.24, 0.022);
       rounded(dtWrap, tailRed, -1.628, 0.48, lz * 1.00, 0.026, 0.080, 0.145, 0.016);
       rounded(dtWrap, amberMat, -1.628, 0.48, lz * 1.18, 0.026, 0.080, 0.065, 0.014);
     }
-    // 左右双前照灯 SpotLight（严格对齐左右灯碗 z = ±0.46，投射真实对称双光束，绝不出单光斑！）
+    // 左右双前照灯 SpotLight（严格对齐左右灯碗 z = ±0.46，分配开阔池槽防止中画质丢光，投射清晰双前照光束！）
     const headlampSpots = (typeof HKP.attachSpecSpotLight === 'function')
       ? [-0.46, 0.46].map((lz, idx) => {
           const sp = HKP.attachSpecSpotLight(dtWrap, {
             name: idx === 0 ? 'vc_headlamp_spot_L' : 'vc_headlamp_spot_R',
-            color: isWasteland ? 0xffc66e : 0xffe4a8,
+            color: isWasteland ? 0xffc466 : 0xffe4a8,
             pos: [1.68, 0.48, lz],
-            targetPos: [4.8, 0.0, lz * 1.25],
-            distance: 5.8,
-            angle: Math.PI * 0.20,
-            penumbra: 0.88,
-            maxIntensity: isWasteland ? 2.6 : 3.6,
+            targetPos: [5.4, 0.05, lz * 1.35],
+            distance: 8.6,
+            angle: Math.PI * 0.28,
+            penumbra: 0.85,
+            decay: 1.55,
+            maxIntensity: isWasteland ? 7.2 : 8.0,
           });
-          if (sp && sp.light) sp.light.userData.lightPriority = 10;
+          if (sp && sp.light) {
+            sp.light.userData.lightPriority = 11;
+            sp.light.userData.noShadowPool = true;
+          }
           return sp;
         }).filter(Boolean)
       : [];
@@ -1573,11 +1600,14 @@
     let lightMode = isWasteland ? 'off' : 'auto'; // 'auto' | 'on' | 'off'
     let blinkTimer = -1;
     let elapsedT = 0;
-    const maxEmissive = isWasteland ? 1.15 : 1.45;
+    const maxEmissive = isWasteland ? 1.42 : 1.45;
     const applyHeadlampPower = (p) => {
       const k = Math.max(0, Math.min(1, Number(p) || 0));
       headlampLensMat.emissiveIntensity = maxEmissive * k;
       for (const sp of headlampSpots) sp.setPower(k);
+      for (const hs of carHeadlampHalos) {
+        if (hs && hs.material) hs.material.opacity = k * 0.62;
+      }
     };
     if (typeof HKP.attachElectronicFX === 'function') {
       HKP.attachElectronicFX(root, {
@@ -1638,14 +1668,14 @@
           if (blinkTimer >= 0) {
             blinkTimer += step;
             if (isWasteland) {
-              // 废土旧车：余电双闪 + 衰减共 2.6 秒后自动彻底熄灭（白天/夜晚均不常亮）
-              if (blinkTimer < 0.16) applyHeadlampPower(0.95);
-              else if (blinkTimer < 0.30) applyHeadlampPower(0.08);
-              else if (blinkTimer < 0.52) applyHeadlampPower(0.85);
-              else if (blinkTimer < 0.68) applyHeadlampPower(0.14);
-              else if (blinkTimer < 2.60) {
-                const u = (blinkTimer - 0.68) / (2.60 - 0.68);
-                const decay = Math.pow(1 - u, 1.75) * (0.72 + 0.08 * Math.sin(blinkTimer * 26.0));
+              // 废土旧车：余电双闪 + 衰减共 3.2 秒后自动彻底熄灭（白天/夜晚均不常亮）
+              if (blinkTimer < 0.22) applyHeadlampPower(1.0);
+              else if (blinkTimer < 0.36) applyHeadlampPower(0.12);
+              else if (blinkTimer < 0.72) applyHeadlampPower(0.95);
+              else if (blinkTimer < 0.88) applyHeadlampPower(0.20);
+              else if (blinkTimer < 3.20) {
+                const u = (blinkTimer - 0.88) / (3.20 - 0.88);
+                const decay = Math.pow(1 - u, 1.55) * (0.88 + 0.10 * Math.sin(blinkTimer * 24.0));
                 applyHeadlampPower(Math.max(0, decay));
               } else {
                 blinkTimer = -1;

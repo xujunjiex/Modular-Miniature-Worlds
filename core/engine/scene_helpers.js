@@ -531,7 +531,15 @@ const rippleEvents=[
   { x:4.82,z:4.83,period:6.37,offset:2.13 },
   { x:2.34,z:5.78,period:6.89,offset:4.31 },
 ];
-function waterSurface(points,height,kind) {
+function waterSurface(points,height,kind,opts) {
+  if (typeof window !== 'undefined' && window.HKWaterSystem && typeof window.HKWaterSystem.createPolygonWater === 'function') {
+    const o = Object.assign({
+      ripples: rippleEvents.map(a => new T.Vector4(a.x, a.z, a.period, a.offset)),
+      parent: effects,
+    }, opts || {});
+    const built = window.HKWaterSystem.createPolygonWater(points, height, kind, o);
+    if (built) return built;
+  }
   const geometry=shapeGeometry(points);
   const attribute=geometry.attributes.position;
   if(kind==='stream') {

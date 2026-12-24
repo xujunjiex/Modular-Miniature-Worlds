@@ -126,78 +126,172 @@
     rimStrengthDay: 0.035, rimStrengthDusk: 0.14, rimStrengthNight: 0.16,
   };
 
-  // [Batch 5] Zero-WebGL-cost procedural starlit anime night sky backdrop (painted once on startup/resize).
-  let _nightSkyPaintedKey = '';
-  function _paintStarryNightSky(cv) {
-    if (!cv || typeof cv.getContext !== 'function') return;
-    const w = Math.max(640, Math.min(1920, (typeof window !== 'undefined' && window.innerWidth) || 1280));
-    const h = Math.max(400, Math.min(1200, (typeof window !== 'undefined' && window.innerHeight) || 720));
-    const key = `${w}x${h}`;
-    if (_nightSkyPaintedKey === key) return;
-    _nightSkyPaintedKey = key;
-    cv.width = w;
-    cv.height = h;
-    const ctx = cv.getContext('2d');
-    if (!ctx) return;
-    ctx.clearRect(0, 0, w, h);
+  // [Phase 3] Animated zero-WebGL-cost Makoto Shinkai / Ghibli starlit night sky:
+  // Pre-renders static Milky Way haze + fine dim background stars ONCE onto an offscreen buffer,
+  // then animates ~64 twinkling 4-point anime stars, gently drifting layered moonlit clouds,
+  // and occasional graceful shooting stars at ~20Hz only when nightK > 0.25 (< 0.15ms CPU).
+  let _nightSkyKey = '';
+  let _nightSkyBaseCanvas = null;
+  let _twinkleStars = [];
+  let _cloudLayers = [];
+  let _nightSkyOpacity = 0;
+  let _nightSkyLastDrawMs = 0;
 
-    // 1) Soft lavender-indigo moonlit horizon haze (matching v3 anime night depth)
-    const haze = ctx.createRadialGradient(w * 0.48, h * 0.44, h * 0.08, w * 0.48, h * 0.50, Math.max(w, h) * 0.68);
-    haze.addColorStop(0.0, 'rgba(98, 138, 198, 0.20)');
-    haze.addColorStop(0.42, 'rgba(72, 92, 152, 0.14)');
-    haze.addColorStop(0.78, 'rgba(26, 40, 78, 0.06)');
+  function _initStarrySkyCache(w, h) {
+    const key = `${w}x${h}`;
+    if (_nightSkyKey === key && _nightSkyBaseCanvas) return;
+    _nightSkyKey = key;
+    if (typeof document === 'undefined' || typeof document.createElement !== 'function') return;
+    const base = document.createElement('canvas');
+    base.width = w;
+    base.height = h;
+    const ctx = base.getContext && base.getContext('2d');
+    if (!ctx) return;
+
+    // 1) Translucent indigo-lavender horizon glow + subtle diagonal Milky Way nebula band
+    const haze = ctx.createRadialGradient(w * 0.48, h * 0.45, h * 0.06, w * 0.48, h * 0.52, Math.max(w, h) * 0.70);
+    haze.addColorStop(0.0, 'rgba(98, 142, 206, 0.22)');
+    haze.addColorStop(0.40, 'rgba(72, 94, 158, 0.14)');
+    haze.addColorStop(0.78, 'rgba(26, 40, 78, 0.05)');
     haze.addColorStop(1.0, 'rgba(10, 18, 36, 0.0)');
     ctx.fillStyle = haze;
     ctx.fillRect(0, 0, w, h);
 
-    // 2) Deterministic PRNG for delicate anime starfield & soft moonlit cloud wisps
+    ctx.save();
+    ctx.translate(w * 0.52, h * 0.26);
+    ctx.rotate(-0.28);
+    ctx.scale(w * 0.65, h * 0.14);
+    const mw = ctx.createRadialGradient(0, 0, 0.05, 0, 0, 1.0);
+    mw.addColorStop(0.0, 'rgba(148, 184, 240, 0.12)');
+    mw.addColorStop(0.55, 'rgba(102, 134, 198, 0.06)');
+    mw.addColorStop(1.0, 'rgba(40, 62, 118, 0.0)');
+    ctx.fillStyle = mw;
+    ctx.beginPath(); ctx.arc(0, 0, 1.0, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+
     let s = 20261224;
     const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
 
-    // Soft moonlit cloud wisps in upper-mid sky (left and right flanks framing the diorama)
-    const cloudSpecs = [
-      [0.14, 0.34, 0.16, 0.055, 0.11], [0.22, 0.39, 0.12, 0.042, 0.08],
-      [0.82, 0.28, 0.18, 0.062, 0.10], [0.90, 0.35, 0.13, 0.046, 0.09],
-      [0.74, 0.44, 0.14, 0.038, 0.06], [0.10, 0.50, 0.14, 0.040, 0.06],
-    ];
-    for (let i = 0; i < cloudSpecs.length; i++) {
-      const [cx, cy, rx, ry, a] = cloudSpecs[i];
-      ctx.save();
-      ctx.translate(cx * w, cy * h);
-      ctx.scale(rx * w, ry * h);
-      const cg = ctx.createRadialGradient(0, 0, 0.05, 0, 0, 1.0);
-      cg.addColorStop(0, `rgba(176, 206, 246, ${a})`);
-      cg.addColorStop(0.55, `rgba(122, 154, 208, ${a * 0.45})`);
-      cg.addColorStop(1, 'rgba(80, 110, 168, 0)');
-      ctx.fillStyle = cg;
-      ctx.beginPath();
-      ctx.arc(0, 0, 1.0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+    // 2) 180 faint static background stars (deep cosmos depth)
+    for (let i = 0; i < 180; i++) {
+      const x = rnd() * w;
+      const y = Math.pow(rnd(), 1.30) * h * 0.70;
+      const r = 0.38 + rnd() * 0.62;
+      const fadeY = 1.0 - Math.max(0, (y / (h * 0.70) - 0.52) / 0.48);
+      const a = (0.18 + rnd() * 0.40) * fadeY;
+      const tint = rnd() < 0.22 ? '255,238,210' : (rnd() < 0.65 ? '215,234,255' : '255,255,255');
+      ctx.fillStyle = `rgba(${tint},${a.toFixed(3)})`;
+      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
     }
 
-    // 190 crisp fine stars concentrated in the upper 62% of the sky
-    for (let i = 0; i < 190; i++) {
+    // 3) 64 animated twinkling hero stars (with delicate 4-point cross sparkles on brightest 16)
+    _twinkleStars = [];
+    for (let i = 0; i < 64; i++) {
       const x = rnd() * w;
-      const y = Math.pow(rnd(), 1.35) * h * 0.64;
-      const r = rnd() < 0.12 ? (1.15 + rnd() * 0.75) : (0.45 + rnd() * 0.75);
-      const fadeY = 1.0 - Math.max(0, (y / (h * 0.64) - 0.55) / 0.45);
-      const alpha = (0.28 + rnd() * 0.62) * fadeY;
-      const tintPick = rnd();
-      const rgb = tintPick < 0.2 ? '255,238,210' : (tintPick < 0.6 ? '220,238,255' : '255,255,255');
-      ctx.fillStyle = `rgba(${rgb},${alpha.toFixed(3)})`;
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.fill();
-      if (r > 1.45) {
-        const sg = ctx.createRadialGradient(x, y, 0, x, y, r * 3.8);
-        sg.addColorStop(0, `rgba(${rgb},${(alpha * 0.55).toFixed(3)})`);
-        sg.addColorStop(1, `rgba(${rgb},0)`);
-        ctx.fillStyle = sg;
-        ctx.beginPath();
-        ctx.arc(x, y, r * 3.8, 0, Math.PI * 2);
-        ctx.fill();
+      const y = Math.pow(rnd(), 1.38) * h * 0.62;
+      const fadeY = 1.0 - Math.max(0, (y / (h * 0.62) - 0.56) / 0.44);
+      const isHero = i < 18;
+      _twinkleStars.push({
+        x, y,
+        r: isHero ? (1.05 + rnd() * 0.85) : (0.55 + rnd() * 0.65),
+        baseA: (isHero ? 0.55 : 0.34) * fadeY,
+        freq: 0.9 + rnd() * 2.4,
+        phase: rnd() * Math.PI * 2,
+        hero: isHero,
+        rgb: rnd() < 0.25 ? '255,240,214' : (rnd() < 0.68 ? '210,235,255' : '255,255,255'),
+      });
+    }
+
+    // 4) Soft multi-puff drifting moonlit anime cloud wisps
+    _cloudLayers = [
+      { x: 0.14, y: 0.30, rx: 0.14, ry: 0.036, spd: 0.0042, a: 0.095, puffs: [[-0.45, 0.12, 0.68], [0, 0, 1.0], [0.48, 0.14, 0.72]] },
+      { x: 0.82, y: 0.25, rx: 0.16, ry: 0.042, spd: 0.0034, a: 0.090, puffs: [[-0.50, 0.10, 0.65], [0, 0, 1.0], [0.45, 0.16, 0.70]] },
+      { x: 0.58, y: 0.42, rx: 0.15, ry: 0.032, spd: 0.0026, a: 0.060, puffs: [[-0.40, 0.08, 0.75], [0.15, -0.04, 0.95], [0.55, 0.10, 0.62]] },
+      { x: 0.22, y: 0.47, rx: 0.13, ry: 0.030, spd: 0.0029, a: 0.055, puffs: [[-0.35, 0.05, 0.72], [0.10, 0, 1.0], [0.50, 0.08, 0.64]] },
+    ];
+    _nightSkyBaseCanvas = base;
+  }
+
+  function _drawAnimatedStarrySky(cv, elapsedSec, forceNow) {
+    if (!cv || typeof cv.getContext !== 'function') return;
+    const nowMs = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    if (!forceNow && nowMs - _nightSkyLastDrawMs < 46) return; // ~21Hz smooth & ultra-cheap
+    _nightSkyLastDrawMs = nowMs;
+
+    const w = Math.max(640, Math.min(1920, (typeof window !== 'undefined' && window.innerWidth) || 1280));
+    const h = Math.max(400, Math.min(1200, (typeof window !== 'undefined' && window.innerHeight) || 720));
+    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+    _initStarrySkyCache(w, h);
+    const ctx = cv.getContext('2d');
+    if (!ctx || !_nightSkyBaseCanvas) return;
+
+    ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(_nightSkyBaseCanvas, 0, 0);
+
+    const t = Number.isFinite(elapsedSec) ? elapsedSec : 0;
+
+    // 1) Gently drifting layered moonlit anime clouds
+    for (let i = 0; i < _cloudLayers.length; i++) {
+      const cl = _cloudLayers[i];
+      const cx = (((cl.x + t * cl.spd) % 1.36) - 0.18) * w;
+      const cy = cl.y * h;
+      for (let p = 0; p < cl.puffs.length; p++) {
+        const [ox, oy, sc] = cl.puffs[p];
+        const px = cx + ox * cl.rx * w;
+        const py = cy + oy * cl.ry * h;
+        const rx = cl.rx * w * sc;
+        const ry = cl.ry * h * sc;
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.scale(rx, ry);
+        const cg = ctx.createRadialGradient(0, -0.15, 0.05, 0, 0, 1.0);
+        cg.addColorStop(0.0, `rgba(182, 212, 250, ${cl.a})`);
+        cg.addColorStop(0.50, `rgba(120, 154, 212, ${(cl.a * 0.46).toFixed(4)})`);
+        cg.addColorStop(1.0, 'rgba(60, 86, 146, 0)');
+        ctx.fillStyle = cg;
+        ctx.beginPath(); ctx.arc(0, 0, 1.0, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
       }
+    }
+
+    // 2) Twinkling stars & delicate 4-point cross glints
+    for (let i = 0; i < _twinkleStars.length; i++) {
+      const st = _twinkleStars[i];
+      const tw = 0.42 + 0.58 * (0.5 + 0.5 * Math.sin(t * st.freq + st.phase));
+      const a = Math.min(0.96, st.baseA * (0.65 + 0.75 * tw));
+      if (a < 0.03) continue;
+      ctx.fillStyle = `rgba(${st.rgb},${a.toFixed(3)})`;
+      ctx.beginPath(); ctx.arc(st.x, st.y, st.r * (0.85 + 0.25 * tw), 0, Math.PI * 2); ctx.fill();
+      if (st.hero && tw > 0.52) {
+        const arm = st.r * (2.6 + 3.4 * tw);
+        ctx.strokeStyle = `rgba(${st.rgb},${(a * 0.52).toFixed(3)})`;
+        ctx.lineWidth = 0.85;
+        ctx.beginPath();
+        ctx.moveTo(st.x - arm, st.y); ctx.lineTo(st.x + arm, st.y);
+        ctx.moveTo(st.x, st.y - arm); ctx.lineTo(st.x, st.y + arm);
+        ctx.stroke();
+      }
+    }
+
+    // 3) Rare delicate Makoto Shinkai shooting star (every 11.5s, 0.72s graceful glide)
+    const cycle = t % 11.5;
+    if (cycle > 1.2 && cycle < 1.92) {
+      const u = (cycle - 1.2) / 0.72;
+      const seedIdx = Math.floor(t / 11.5);
+      const sx0 = (0.18 + ((seedIdx * 37) % 62) * 0.01) * w;
+      const sy0 = (0.08 + ((seedIdx * 19) % 24) * 0.01) * h;
+      const dx = 0.16 * w, dy = 0.095 * h;
+      const hx = sx0 + dx * u, hy = sy0 + dy * u;
+      const tailLen = 0.34 * (1.0 - Math.abs(u - 0.5) * 1.4);
+      const tx = hx - dx * Math.max(0.05, tailLen), ty = hy - dy * Math.max(0.05, tailLen);
+      const env = Math.sin(u * Math.PI);
+      const lg = ctx.createLinearGradient(hx, hy, tx, ty);
+      lg.addColorStop(0.0, `rgba(255,250,235,${(0.90 * env).toFixed(3)})`);
+      lg.addColorStop(0.35, `rgba(175,222,255,${(0.42 * env).toFixed(3)})`);
+      lg.addColorStop(1.0, 'rgba(130,180,245,0)');
+      ctx.strokeStyle = lg;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(tx, ty); ctx.stroke();
     }
   }
 
@@ -209,8 +303,20 @@
     const nk = Math.max(0, Math.min(1, Number(nightK) || 0));
     const u = Math.max(0, Math.min(1, (nk - 0.28) / 0.57));
     const op = u * u * (3 - 2 * u);
-    if (op > 0.01) _paintStarryNightSky(cv);
+    const wasOff = _nightSkyOpacity <= 0.01;
+    _nightSkyOpacity = op;
+    if (op > 0.01) {
+      const elapsed = (typeof clockUniform !== 'undefined' && clockUniform) ? Number(clockUniform.value) || 0 : 0;
+      _drawAnimatedStarrySky(cv, elapsed, wasOff);
+    }
     cv.style.opacity = op.toFixed(3);
+  }
+
+  function tickNightSky(elapsedSec) {
+    if (_nightSkyOpacity <= 0.01) return;
+    if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return;
+    const cv = document.getElementById('hkNightSkyBackdrop');
+    if (cv) _drawAnimatedStarrySky(cv, elapsedSec, false);
   }
 
   function _applyMoodUniforms(nightK, sunsetK, kernel) {
@@ -727,6 +833,7 @@
     applyMoonlightClamp,
     applyStudioPreset,
     applyTimeLighting,
+    tickNightSky,
     syncShadowToCamera,
     publishFrame,
     getState,
@@ -1188,6 +1295,23 @@
         while (sIdx < pool.spots.length) pool.spots[sIdx++].intensity = 0;
         while (osIdx < openPool.length) openPool[osIdx++].intensity = 0;
         poolAssignedActive = assignedCount;
+
+        // [Phase 3] Feed top 4 active visible local lights into HKWaterSystem for real dynamic reflections!
+        if (global.HKWaterSystem && typeof global.HKWaterSystem.syncLights === 'function') {
+          const waterLights = [];
+          for (let i = 0; i < poolOrder.length && waterLights.length < 4; i++) {
+            const rec = poolOrder[i];
+            if (!rec || !rec.light || rec.lastApplied <= 0.01) continue;
+            const c = rec.light.color;
+            waterLights.push({
+              x: rec.pos.x, y: rec.pos.y, z: rec.pos.z,
+              distance: rec.light.distance || 6.0,
+              r: c ? c.r : 1.0, g: c ? c.g : 0.85, b: c ? c.b : 0.6,
+              intensity: rec.lastApplied,
+            });
+          }
+          global.HKWaterSystem.syncLights(waterLights);
+        }
       }
     }
     if (stats.mode === 'world' && _activeScene) {
