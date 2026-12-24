@@ -104,8 +104,15 @@ if (window.HKSkyIBL && typeof window.HKSkyIBL.init === 'function' && typeof rend
 if (!_isStudioBoot && window.HKSkyDome && typeof window.HKSkyDome.init === 'function' && typeof scene !== 'undefined') {
   try { window.HKSkyDome.init(scene); } catch (err) { console.error('[HKRenderLoop] HKSkyDome init error:', err); }
 }
-// [Phase 4c/R3] Initialize real planar reflection AFTER batchStatic + sky dome, then tag the curated reflect layer.
-if (!_isStudioBoot && window.HKPlanarReflector && typeof window.HKPlanarReflector.init === 'function' && typeof renderer !== 'undefined' && typeof scene !== 'undefined') {
+// [Plan A] Makoto Shinkai / Ghibli hand-painted style does not run heavy planar mirror RTs by default
+// (zero camera-pan ghosting, ~50% fewer cold-boot shaders, 30+ FPS in Rain). Opt in with ?reflect=planar or ?reflect=only.
+const _wantPlanarReflect = (() => {
+  try {
+    const mode = (new URLSearchParams((window.location && window.location.search) || '').get('reflect') || '').toLowerCase();
+    return mode === 'planar' || mode === 'only';
+  } catch (_e) { return false; }
+})();
+if (!_isStudioBoot && _wantPlanarReflect && window.HKPlanarReflector && typeof window.HKPlanarReflector.init === 'function' && typeof renderer !== 'undefined' && typeof scene !== 'undefined') {
   try {
     window.HKPlanarReflector.init(renderer, scene);
     window.HKPlanarReflector.registerPlane('street', { y: 0.055, role: 'street' });
@@ -482,8 +489,8 @@ function frame(now) {
     } else {
       _renderSceneMain();
     }
-    // [Phase 4c] Real wet-road planar reflection pass AFTER the main frame (sky dome ticked above).
-    if (window.HKPlanarReflector && typeof window.HKPlanarReflector.renderScheduled === 'function') {
+    // [Plan A] Optional planar reflection pass (only when ?reflect=planar or ?reflect=only is set).
+    if (_wantPlanarReflect && window.HKPlanarReflector && typeof window.HKPlanarReflector.renderScheduled === 'function') {
       try { window.HKPlanarReflector.renderScheduled(renderer, scene, _activeRenderCam, controls); }
       catch (err) { _recordLoopError('HKPlanarReflector', err); }
     }

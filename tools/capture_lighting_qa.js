@@ -64,11 +64,13 @@ const WANT_CLOSEUPS = process.env.HK_QA_CLOSEUPS === '1' || process.env.HK_QA_CL
 const DEVIL_CLOSEUPS_Z01 = [
   { key: 'closeup_signal_night',      hour: 22.0, tier: 'medium', weather: 'clear', pos: [6.5, 6.2, 11.4],  target: [6.0, 1.35, 2.8],  zoom: 2.9 },
   { key: 'closeup_signal_rain_night', hour: 22.0, tier: 'medium', weather: 'rain',  pos: [6.5, 6.2, 11.4],  target: [6.0, 1.35, 2.8],  zoom: 2.7 },
-  { key: 'closeup_pond_day',          hour: 13.5, tier: 'medium', weather: 'clear', pos: [2.8, 5.4, 11.8],  target: [2.8, 0.20, 4.2],  zoom: 3.3 },
-  { key: 'closeup_trunk_day',         hour: 13.5, tier: 'medium', weather: 'clear', pos: [-2.1, 5.8, 7.6],  target: [-2.4, 3.55, -1.2], zoom: 3.1 },
-  { key: 'closeup_trunk_night',       hour: 22.0, tier: 'medium', weather: 'clear', pos: [-2.1, 5.8, 7.6],  target: [-2.4, 3.55, -1.2], zoom: 3.1 },
-  { key: 'closeup_pond_rain_night',   hour: 22.0, tier: 'medium', weather: 'rain',  pos: [1.8, 5.6, 12.2],  target: [1.4, 0.45, 3.8],  zoom: 2.6 },
-  { key: 'closeup_pond_low_night',    hour: 22.0, tier: 'medium', weather: 'clear', pos: [2.2, 2.9, 10.6],  target: [2.1, 0.35, 3.0],  zoom: 3.1 },
+  { key: 'closeup_pond_day',           hour: 13.5, tier: 'medium', weather: 'clear', pos: [2.8, 5.4, 11.8],  target: [2.8, 0.20, 4.2],  zoom: 3.3 },
+  { key: 'closeup_pond_day_high',      hour: 13.5, tier: 'high',   bloom: true, weather: 'clear', pos: [2.8, 5.4, 11.8],  target: [2.8, 0.20, 4.2],  zoom: 3.3 },
+  { key: 'closeup_trunk_day',          hour: 13.5, tier: 'medium', weather: 'clear', pos: [-2.1, 5.8, 7.6],  target: [-2.4, 3.55, -1.2], zoom: 3.1 },
+  { key: 'closeup_trunk_night',        hour: 22.0, tier: 'medium', weather: 'clear', pos: [-2.1, 5.8, 7.6],  target: [-2.4, 3.55, -1.2], zoom: 3.1 },
+  { key: 'closeup_pond_rain_night',    hour: 22.0, tier: 'medium', weather: 'rain',  pos: [1.8, 5.6, 12.2],  target: [1.4, 0.45, 3.8],  zoom: 2.6 },
+  { key: 'closeup_pond_rain_night_high', hour: 22.0, tier: 'high', bloom: true, weather: 'rain',  pos: [1.8, 5.6, 12.2],  target: [1.4, 0.45, 3.8],  zoom: 2.6 },
+  { key: 'closeup_pond_low_night',     hour: 22.0, tier: 'medium', weather: 'clear', pos: [2.2, 2.9, 10.6],  target: [2.1, 0.35, 3.0],  zoom: 3.1 },
   { key: 'closeup_shop_rain_night',   hour: 22.0, tier: 'medium', weather: 'rain',  pos: [-1.8, 5.2, 11.5], target: [-2.2, 1.65, 1.2], zoom: 2.3 },
 ];
 

@@ -70,6 +70,7 @@
       uHasSceneDepth: { value: 0.0 },
       uRefractedMap: { value: dummyTex },
       uHasRefracted: { value: 0.0 },
+      uRefractIsLinear: { value: 0.0 },
       uWaterReflMap: wx.uWaterReflMap || { value: dummyTex },
       uWaterReflMatrix: wx.uWaterReflMatrix || { value: (T && T.Matrix4) ? new T.Matrix4() : null },
       uWaterReflReady: wx.uWaterReflReady || { value: 0.0 },
@@ -93,7 +94,7 @@
       uniform float uTime, uDeep, uFlow, uIndoor, uNightK, uSunsetK, uRainLevel, uLowQuality;
       uniform vec2 uFlowVec;
       uniform vec3 uSunDir, uSunCol, uSkyRefl, uCamForward;
-      uniform float uIsOrtho, uCamNear, uCamFar, uHasSceneDepth, uHasRefracted, uWaterReflReady, uWaterReflY;
+      uniform float uIsOrtho, uCamNear, uCamFar, uHasSceneDepth, uHasRefracted, uRefractIsLinear, uWaterReflReady, uWaterReflY;
       uniform sampler2D uSceneDepth;
       uniform sampler2D uRefractedMap;
       uniform sampler2D uWaterReflMap;
@@ -249,114 +250,124 @@
         float fresnel = 0.05 + 0.72 * pow(1.0 - NdotV, 3.2);
 
         // 3. True Underwater Refraction (tRefracted) + Stylized Anime Beer-Lambert Depth Absorption & Caustics
+        // Plan A (Makoto Shinkai / Ghibli hand-painted crystal water):
+        // - Outdoor pond: vibrant turquoise-emerald (day) / midnight sapphire (night) with razor-sharp koi & pebbles
+        // - Indoor tree-base puddle (uIndoor=1): ultra-clear thin shadowed rainwater over wet stone tiles (zero milky cyan / zero cow-spots!)
         float outdoor = 1.0 - uIndoor;
-        vec3 dayShallow   = vec3(0.22, 0.62, 0.54);
-        vec3 dayDeep      = vec3(0.05, 0.30, 0.36);
-        vec3 nightShallow = vec3(0.04, 0.16, 0.24);
-        vec3 nightDeep    = vec3(0.015, 0.06, 0.13);
+        vec3 dayShallow   = mix(vec3(0.20, 0.56, 0.50), vec3(0.08, 0.13, 0.14), uIndoor);
+        vec3 dayDeep      = mix(vec3(0.04, 0.26, 0.34), vec3(0.05, 0.09, 0.10), uIndoor);
+        vec3 nightShallow = mix(vec3(0.032, 0.12, 0.20), vec3(0.010, 0.022, 0.036), uIndoor);
+        vec3 nightDeep    = mix(vec3(0.012, 0.048, 0.11), vec3(0.006, 0.014, 0.024), uIndoor);
         vec3 depthTint    = mix(mix(dayShallow, dayDeep, deep), mix(nightShallow, nightDeep, deep), uNightK);
 
-        // Underwater caustics projected softly onto submerged pebbles & koi
-        float cWarp = hkNoise2(p * 3.4 + vec2(uTime * 0.32, -uTime * 0.24) - uFlowVec * uTime * 1.4);
-        float cWarp2 = hkNoise2(p * 5.2 - vec2(uTime * 0.24, uTime * 0.36));
-        float caustic = pow(clamp(cWarp * cWarp2 * 2.15, 0.0, 1.0), 4.0) * (1.0 - deep * 0.55) * smoothstep(0.02, 0.15, edge);
-        vec3 caustCol = mix(vec3(0.62, 0.92, 0.78), vec3(0.28, 0.62, 0.82), uNightK);
+        // Soft underwater caustics on sunlit/moonlit outdoor pond pebbles ONLY (suppressed 92% inside shaded tree-base puddle!)
+        float cWarp = hkNoise2(p * 3.1 + vec2(uTime * 0.28, -uTime * 0.20) - uFlowVec * uTime * 1.2);
+        float cWarp2 = hkNoise2(p * 4.8 - vec2(uTime * 0.20, uTime * 0.32));
+        float caustic = pow(clamp(cWarp * cWarp2 * 2.05, 0.0, 1.0), 4.2)
+                      * (1.0 - deep * 0.52) * smoothstep(0.03, 0.18, edge) * (1.0 - uIndoor * 0.92);
+        vec3 caustCol = mix(vec3(0.58, 0.90, 0.78), vec3(0.24, 0.54, 0.76), uNightK);
 
         vec3 waterBody = depthTint;
         bool hasTrueRefract = (uHasRefracted > 0.5 && uLowQuality < 0.5);
         if (hasTrueRefract) {
           vec2 screenUv = gl_FragCoord.xy / max(uDepthRes, vec2(1.0));
-          // Depth-scaled normal refraction offset (clamped smoothly to 0 at shoreline so dry stones never bleed in!)
-          float refrAmp = (0.008 + 0.014 * depthFactor) * smoothstep(0.02, 0.20, edge);
+          // Depth-scaled gentle refraction offset (clamped smoothly to 0 at shoreline so dry stones never bleed in!)
+          float refrAmp = (0.005 + 0.011 * depthFactor) * smoothstep(0.02, 0.20, edge) * mix(1.0, 0.42, uIndoor);
           vec2 refrUv = clamp(screenUv + grad * refrAmp, vec2(0.002), vec2(0.998));
           vec3 underRaw = texture2D(uRefractedMap, refrUv).rgb;
-          // FramebufferTexture stores sRGB display pixels -> decode to linear cleanly before Beer-Lambert & output colorspace!
-          vec3 underCol = pow(max(underRaw, vec3(0.0)), vec3(2.2));
-          // Beer-Lambert stylized absorption: preserves crystal-clear koi & pebbles without milky grey veil!
-          float absorbD = clamp(physDepth * 1.10 + depthFactor * 0.24, 0.0, 1.35);
-          vec3 transmittance = exp(-absorbD * mix(vec3(0.72, 0.30, 0.22), vec3(0.60, 0.32, 0.20), uNightK));
-          waterBody = underCol * transmittance + depthTint * (1.0 - transmittance) * mix(0.58, 0.48, uNightK);
-          waterBody += caustCol * caustic * mix(0.26, 0.14, uNightK);
+          // Auto-match color space: Bloom HDR blit is already Linear; direct-screen FramebufferTexture is sRGB -> decode to Linear!
+          vec3 underCol = (uRefractIsLinear > 0.5) ? max(underRaw, vec3(0.0)) : pow(max(underRaw, vec3(0.0)), vec3(2.2));
+          // Beer-Lambert stylized absorption: indoor puddle stays thin & transparent over dark tiles; pond gets rich jewel depth!
+          float absorbD = clamp(physDepth * 0.95 + depthFactor * 0.22, 0.0, 1.25) * mix(1.0, 0.18, uIndoor);
+          vec3 transmittance = exp(-absorbD * mix(vec3(0.68, 0.28, 0.20), vec3(0.56, 0.30, 0.18), uNightK));
+          // Slightly dampen wet tiles beneath indoor puddle so it reads naturally moist instead of milky-bright
+          vec3 wetUnder = underCol * mix(1.0, mix(0.76, 0.68, uNightK), uIndoor * smoothstep(0.01, 0.14, edge));
+          waterBody = wetUnder * transmittance + depthTint * (1.0 - transmittance) * mix(0.52, 0.44, uNightK);
+          waterBody += caustCol * caustic * mix(0.20, 0.10, uNightK);
         } else {
           waterBody = mix(depthTint * mix(1.0, 0.35, uNightK), depthTint, uNightK * 0.7);
-          waterBody += caustCol * caustic * mix(0.24, 0.12, uNightK);
+          waterBody += caustCol * caustic * mix(0.18, 0.09, uNightK);
         }
 
-        // 4. Real Planar Water Reflection (vending machine, shop sign, trees, bridge, sky!) + Celestial Glint
+        // 4. Makoto Shinkai / Ghibli Stylized Sky Wash + Celestial Glint (ZERO harsh photoreal black-glass mirror!)
         vec3 sunDirN = normalize(uSunDir);
         vec3 reflDir = reflect(-viewDir, N);
         float skyGrad = clamp(reflDir.y * 0.85 + 0.15, 0.0, 1.0);
-        vec3 daySkyMirror = mix(uSkyRefl, mix(uSkyRefl, uSunCol, 0.38 + uSunsetK * 0.42), 1.0 - skyGrad * 0.55);
-        vec3 nightSkyMirror = mix(vec3(0.10, 0.19, 0.34), vec3(0.04, 0.08, 0.17), skyGrad);
-        vec3 reflCol = mix(daySkyMirror, nightSkyMirror, uNightK);
+        // Subtle 2-band hand-painted anime sky wash (soft cel zenith/horizon transition)
+        float celSky = mix(skyGrad, floor(skyGrad * 3.0 + 0.35) / 3.0, 0.35);
+        vec3 daySkyMirror = mix(uSkyRefl * 0.92, mix(uSkyRefl, uSunCol, 0.30 + uSunsetK * 0.44), 1.0 - celSky * 0.58);
+        vec3 nightSkyMirror = mix(vec3(0.08, 0.16, 0.30), vec3(0.03, 0.065, 0.14), celSky);
+        vec3 indoorShadeMirror = mix(vec3(0.09, 0.14, 0.15), vec3(0.012, 0.024, 0.040), uNightK);
+        vec3 reflCol = mix(mix(daySkyMirror, nightSkyMirror, uNightK), indoorShadeMirror, uIndoor);
         vec3 emissiveReflBoost = vec3(0.0);
 
+        // Optional planar reflection only when explicitly enabled via ?reflect=planar / ?reflect=only
         if (uWaterReflReady > 0.5 && uIndoor < 0.5) {
-          // Metric XZ wave + raindrop perturbation into mirrored ortho/perspective planar reflection RT
-          vec2 wOff = grad * 0.22;
+          vec2 wOff = grad * 0.18;
           vec4 rClip = uWaterReflMatrix * vec4(vSite.x + wOff.x, uWaterReflY, vSite.z + wOff.y, 1.0);
           vec2 uvR = rClip.xy / max(rClip.w, 1e-4);
           float rBorder = smoothstep(0.0, 0.04, uvR.x) * smoothstep(0.0, 0.04, 1.0 - uvR.x)
                         * smoothstep(0.0, 0.04, uvR.y) * smoothstep(0.0, 0.04, 1.0 - uvR.y);
           vec2 uvC = clamp(uvR, vec2(0.002), vec2(0.998));
-          vec3 pRefl = texture2D(uWaterReflMap, uvC).rgb * 0.56
-            + texture2D(uWaterReflMap, clamp(uvC + vec2(0.0, 0.004), vec2(0.002), vec2(0.998))).rgb * 0.22
-            + texture2D(uWaterReflMap, clamp(uvC - vec2(0.0, 0.004), vec2(0.002), vec2(0.998))).rgb * 0.22;
-          reflCol = mix(reflCol, pRefl, rBorder);
-          // Extract vivid luminous vending-window / shop-sign / lamp highlights via luminance (never tints blue sky!)
+          vec3 pRefl = texture2D(uWaterReflMap, uvC).rgb;
+          reflCol = mix(reflCol, pRefl, rBorder * 0.42);
           float pReflLum = dot(pRefl, vec3(0.299, 0.587, 0.114));
-          emissiveReflBoost = pRefl * smoothstep(0.36, 0.74, pReflLum) * rBorder * mix(0.45, 1.15, uNightK);
+          emissiveReflBoost = pRefl * smoothstep(0.38, 0.74, pReflLum) * rBorder * mix(0.35, 0.85, uNightK);
         }
 
         // Crisp sun / moon specular glints on perturbed ripples
         vec3 sunHalf = normalize(sunDirN + viewDir);
-        float sunSpec = pow(max(dot(N, sunHalf), 0.0), mix(64.0, 108.0, uNightK));
-        float celGlint = smoothstep(0.26, 0.55, sunSpec) * 0.55 + sunSpec * 0.45;
-        vec3 celestialCol = mix(uSunCol, vec3(0.64, 0.86, 1.0), uNightK);
-        vec3 reflContrib = reflCol + celestialCol * celGlint * outdoor * mix(0.48, 0.30, uNightK);
+        float sunSpec = pow(max(dot(N, sunHalf), 0.0), mix(68.0, 112.0, uNightK));
+        float celGlint = smoothstep(0.28, 0.56, sunSpec) * 0.55 + sunSpec * 0.45;
+        vec3 celestialCol = mix(uSunCol, vec3(0.62, 0.84, 1.0), uNightK);
+        vec3 reflContrib = reflCol + celestialCol * celGlint * outdoor * mix(0.42, 0.24, uNightK);
 
-        // Stream whitewater streaks along flow
+        // Soft anime stream whitewater glints along flow (never harsh opaque white stripes!)
         float streamFoam = 0.0;
         if (uFlow > 0.5) {
-          float flowLine = hkNoise2(vec2(p.x * 6.5, p.y * 1.9 - uTime * 2.2));
-          streamFoam = smoothstep(0.58, 0.82, flowLine) * 0.42 * (1.0 - uNightK * 0.55);
+          float flowLine = hkNoise2(vec2(p.x * 6.0, p.y * 1.9 - uTime * 2.1));
+          streamFoam = smoothstep(0.64, 0.88, flowLine) * mix(0.24, 0.08, uNightK);
         }
 
-        // 5. Restrained real-light specular sparkle on water ripples (secondary accent; planar reflection owns object mirror!)
+        // 5. Makoto Shinkai Painterly Light-Source Reflections on Water Ripples (zero lag, zero ghosting!)
         vec3 localRefl = vec3(0.0);
         for (int i = 0; i < ${MAX_WATER_LIGHTS}; i++) {
           vec4 lp = uWaterLightPos[i];
           vec4 lc = uWaterLightCol[i];
-          if (lc.w <= 0.005) continue;
+          if (lc.w <= 0.01) continue;
           vec3 toL = lp.xyz - vSite;
           float dist = length(toL);
-          float maxR = max(lp.w, 1.0);
-          if (dist > maxR * 1.35) continue;
+          float maxR = max(lp.w, 1.2) * 1.35;
+          if (dist > maxR) continue;
           vec3 Ldir = toL / max(dist, 0.001);
-          float atten = pow(clamp(1.0 - dist / (maxR * 1.35), 0.0, 1.0), 1.8);
+          float atten = pow(clamp(1.0 - dist / maxR, 0.0, 1.0), 1.65);
+          // Stretched water-wave specular ribbon aligned strictly with real 3D light direction!
           vec3 H = normalize(Ldir + viewDir);
           float NdotH = max(dot(N, H), 0.0);
-          float specSparkle = pow(NdotH, 72.0) * 0.52;
-          localRefl += lc.rgb * lc.w * atten * mix(1.0, 0.30, uIndoor) * specSparkle * (0.45 + 0.55 * fresnel);
+          float softBand = pow(NdotH, 16.0) * 0.34;
+          float crispGlint = smoothstep(0.32, 0.62, pow(NdotH, 52.0)) * 0.65;
+          float waveBreak = 0.65 + 0.35 * sin(p.x * 11.0 + p.y * 7.5 + uTime * 2.4);
+          localRefl += lc.rgb * lc.w * atten * (softBand + crispGlint) * waveBreak
+                     * mix(1.0, 0.24, uIndoor) * (0.38 + 0.62 * fresnel);
         }
 
-        // 6. Delicate shoreline & rock-contact foam (clean anime edge, zero glowing night rims!)
+        // 6. Delicate shoreline & rock-contact foam (suppressed on still indoor tree-base puddle!)
         float foamNoise = hkNoise2(p * 5.8 + vec2(uTime * 0.24, -uTime * 0.18) - uFlowVec * uTime * 1.1);
-        float shoreLine = (1.0 - smoothstep(0.010, 0.085, edge + (foamNoise - 0.5) * 0.04))
-                        * smoothstep(0.36, 0.72, foamNoise);
+        float shoreLine = (1.0 - smoothstep(0.010, 0.075, edge + (foamNoise - 0.5) * 0.035))
+                        * smoothstep(0.40, 0.74, foamNoise);
         float obsFoam = (uHasSceneDepth > 0.5 && uLowQuality < 0.5)
-                        ? (1.0 - smoothstep(0.012, 0.095, physDepth + (foamNoise - 0.5) * 0.035)) * smoothstep(0.40, 0.76, foamNoise) * 0.62
+                        ? (1.0 - smoothstep(0.012, 0.085, physDepth + (foamNoise - 0.5) * 0.030)) * smoothstep(0.42, 0.78, foamNoise) * 0.52
                         : 0.0;
-        float totalFoam = clamp(shoreLine * 0.52 + obsFoam * 0.48 + streamFoam, 0.0, 0.65) * mix(1.0, 0.55, uNightK);
-        vec3 foamCol = mix(mix(vec3(0.88, 0.96, 0.95), uSunCol, uSunsetK * 0.30), vec3(0.28, 0.48, 0.64), uNightK);
+        float totalFoam = clamp((shoreLine * 0.44 + obsFoam * 0.40) * (1.0 - uIndoor * 0.94) + streamFoam, 0.0, 0.52) * mix(1.0, 0.46, uNightK);
+        vec3 foamCol = mix(mix(vec3(0.88, 0.96, 0.95), uSunCol, uSunsetK * 0.30), vec3(0.24, 0.42, 0.58), uNightK);
 
-        // Compose stylized anime crystal water: real refracted underwater + real planar reflection + luminous bounce
-        float reflWeight = clamp(fresnel * mix(0.62, 0.72, uNightK) * (0.28 + 0.72 * outdoor), 0.06, 0.68);
+        // Compose stylized anime crystal water: crystal-clear underwater + restrained sky wash + painterly lamp glints
+        float reflWeight = clamp(fresnel * mix(0.36, 0.44, uNightK) * mix(1.0, 0.22, uIndoor), 0.03, 0.44);
         vec3 col = mix(waterBody, reflContrib, reflWeight);
         col += emissiveReflBoost * (0.35 + 0.65 * fresnel) + localRefl;
         col = mix(col, foamCol, totalFoam);
-        vec3 ripTint = mix(vec3(0.76, 0.92, 0.94), vec3(0.44, 0.74, 0.92), uNightK);
-        col += ripTint * (rings * 0.26 + rainRip.z * 0.18) * mix(0.82, 0.48, uNightK);
+        vec3 ripTint = mix(vec3(0.74, 0.90, 0.92), vec3(0.38, 0.66, 0.84), uNightK);
+        col += ripTint * (rings * 0.22 * mix(1.0, 0.35, uIndoor) + rainRip.z * 0.16 * outdoor) * mix(0.78, 0.44, uNightK);
 
         // When tRefracted is active, water surface already contains refracted pebbles/koi -> clean full opacity inside shore!
         // On Low tier fallback (no tRefracted), use crisp translucent alpha so pebbles remain visible.
@@ -428,6 +439,7 @@
         uHasSceneDepth: shared.uHasSceneDepth,
         uRefractedMap: shared.uRefractedMap,
         uHasRefracted: shared.uHasRefracted,
+        uRefractIsLinear: shared.uRefractIsLinear,
         uWaterReflMap: shared.uWaterReflMap,
         uWaterReflMatrix: shared.uWaterReflMatrix,
         uWaterReflReady: shared.uWaterReflReady,
@@ -481,12 +493,13 @@
     syncOpaque(null, depthTex, fullW, fullH, cam);
   }
 
-  function syncOpaque(colorTex, depthTex, fullW, fullH, cam) {
+  function syncOpaque(colorTex, depthTex, fullW, fullH, cam, isLinear) {
     const shared = _ensureSharedUniforms();
     shared.uSceneDepth.value = depthTex || null;
     shared.uHasSceneDepth.value = depthTex ? 1.0 : 0.0;
     if (shared.uRefractedMap && colorTex) shared.uRefractedMap.value = colorTex;
     if (shared.uHasRefracted) shared.uHasRefracted.value = colorTex ? 1.0 : 0.0;
+    if (shared.uRefractIsLinear) shared.uRefractIsLinear.value = isLinear ? 1.0 : 0.0;
     const wx = global.HKWeatherUniforms;
     if (wx) {
       if (wx.uWaterReflMap && shared.uWaterReflMap) shared.uWaterReflMap.value = wx.uWaterReflMap.value;
@@ -541,7 +554,7 @@
 
   const api = {
     __hkWaterSystem: true,
-    version: '2.1.0',
+    version: '2.2.0',
     MAX_WATER_LIGHTS,
     WATER_LAYER,
     createPolygonWater,

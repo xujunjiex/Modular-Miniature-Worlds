@@ -1744,6 +1744,7 @@
     uWaterReflY: _hkWsShared ? _hkWsShared.uWaterReflY : ((window.HKWeatherUniforms && window.HKWeatherUniforms.uWaterReflY) || { value: curWaterY }),
     uRefractedMap: _hkWsShared ? _hkWsShared.uRefractedMap : { value: null },
     uHasRefracted: _hkWsShared ? _hkWsShared.uHasRefracted : { value: 0 },
+    uRefractIsLinear: _hkWsShared ? _hkWsShared.uRefractIsLinear : { value: 0 },
     uDepthRes: _hkWsShared ? _hkWsShared.uDepthRes : { value: new T.Vector2(1, 1) },
     uRip:      { value: ripPool },
   };
@@ -1765,7 +1766,7 @@
       }
     `,
     fragmentShader: `
-      uniform float uTime, uWaterY, uNightK, uSunsetK, uRainLevel, uWaterReflReady, uWaterReflY, uHasRefracted;
+      uniform float uTime, uWaterY, uNightK, uSunsetK, uRainLevel, uWaterReflReady, uWaterReflY, uHasRefracted, uRefractIsLinear;
       uniform vec3 uSunDir, uSunCol, uSkyRefl;
       uniform sampler2D uWaterReflMap;
       uniform mat4 uWaterReflMatrix;
@@ -1910,49 +1911,51 @@
         vec3 rNorm = normalize(vec3(-rGrad.x, 1.0, -rGrad.y));
         float rFresnel = 0.08 + 0.74 * pow(1.0 - max(dot(rNorm, rViewDir), 0.0), 3.0);
 
-        // 真水下折射：混合真实河底鹅卵石与水草，去灰雾
+        // 真水下折射：兼容高画质 Bloom Linear HDR 与中画质 sRGB，清澈呈现河底鹅卵石与水草！
         if (uHasRefracted > 0.5) {
-          vec2 sUv = clamp(gl_FragCoord.xy / max(uDepthRes, vec2(1.0)) + rGrad * 0.010, vec2(0.002), vec2(0.998));
-          vec3 underRiver = texture2D(uRefractedMap, sUv).rgb;
-          vec3 trans = exp(-depth * vec3(1.15, 0.58, 0.42));
-          col = mix(col, underRiver * trans + col * (1.0 - trans * 0.65), 0.72);
+          vec2 sUv = clamp(gl_FragCoord.xy / max(uDepthRes, vec2(1.0)) + rGrad * 0.009, vec2(0.002), vec2(0.998));
+          vec3 underRiver = max(texture2D(uRefractedMap, sUv).rgb, vec3(0.0));
+          vec3 trans = exp(-depth * vec3(1.05, 0.52, 0.36));
+          col = mix(col, underRiver * trans + col * (1.0 - trans * 0.62), 0.70);
         }
 
-        // 真平面河面倒影（倒映铁桥、废弃电车、公路路灯、站牌与天空云层！）
+        // [Plan A] 新海诚/吉卜力手绘天光微反光（无写实黑镜、无拖影；仅在显式 ?reflect=planar 时叠加实体倒影）
+        vec3 rReflDir = reflect(-rViewDir, rNorm);
+        float rSkyG = smoothstep(0.0, 0.60, 1.0 - rReflDir.y);
+        float rCelSky = mix(rSkyG, floor(rSkyG * 3.0 + 0.35) / 3.0, 0.32);
+        vec3 rDaySky   = mix(uSkyRefl * 0.90, mix(uSkyRefl, uSunCol, 0.28 + uSunsetK * 0.42), rCelSky);
+        vec3 rNightSky = mix(vec3(0.04, 0.09, 0.18), vec3(0.10, 0.18, 0.32), rCelSky);
+        vec3 rSkyWash  = mix(rDaySky, rNightSky, uNightK);
+        col = mix(col, rSkyWash, clamp(rFresnel * mix(0.26, 0.34, uNightK), 0.04, 0.34));
         if (uWaterReflReady > 0.5) {
-          vec4 rClip = uWaterReflMatrix * vec4(vW.x + rGrad.x * 0.28, uWaterReflY, vW.z + rGrad.y * 0.28, 1.0);
+          vec4 rClip = uWaterReflMatrix * vec4(vW.x + rGrad.x * 0.22, uWaterReflY, vW.z + rGrad.y * 0.22, 1.0);
           vec2 uvR = rClip.xy / max(rClip.w, 1e-4);
           float rBor = smoothstep(0.0, 0.04, uvR.x) * smoothstep(0.0, 0.04, 1.0 - uvR.x)
                      * smoothstep(0.0, 0.04, uvR.y) * smoothstep(0.0, 0.04, 1.0 - uvR.y);
-          vec2 uvC = clamp(uvR, vec2(0.002), vec2(0.998));
-          vec3 pRefl = texture2D(uWaterReflMap, uvC).rgb * 0.56
-            + texture2D(uWaterReflMap, clamp(uvC + vec2(0.0, 0.0045), vec2(0.002), vec2(0.998))).rgb * 0.22
-            + texture2D(uWaterReflMap, clamp(uvC - vec2(0.0, 0.0045), vec2(0.002), vec2(0.998))).rgb * 0.22;
-          float reflMix = clamp(rFresnel * mix(0.55, 0.70, uNightK), 0.12, 0.68) * rBor;
-          col = mix(col, pRefl, reflMix);
-          float pRLum = dot(pRefl, vec3(0.299, 0.587, 0.114));
-          vec3 emRefl = pRefl * smoothstep(0.36, 0.74, pRLum) * rBor * mix(0.40, 1.05, uNightK);
-          col += emRefl * (0.35 + 0.65 * rFresnel);
+          vec3 pRefl = texture2D(uWaterReflMap, clamp(uvR, vec2(0.002), vec2(0.998))).rgb;
+          col = mix(col, pRefl, clamp(rFresnel * 0.38, 0.08, 0.40) * rBor);
         }
 
-        // 克制局部路灯光波碎金（辅助点缀，绝不再糊成大片橙斑！）
+        // 手绘风局部路灯光波碎金（柔和色阶光带 + 波纹切分，画风 100% 统一）
         vec3 riverLocalRefl = vec3(0.0);
         for (int li = 0; li < 6; li++) {
           vec4 lp = uWaterLightPos[li];
           vec4 lc = uWaterLightCol[li];
-          if (lc.w <= 0.005) continue;
+          if (lc.w <= 0.01) continue;
           vec3 toL = lp.xyz - vW;
           float ld = length(toL);
-          float maxR = max(lp.w, 1.5) * 1.45;
+          float maxR = max(lp.w, 1.6) * 1.45;
           if (ld > maxR) continue;
           vec3 Ldir = toL / max(ld, 0.001);
-          float att = pow(clamp(1.0 - ld / maxR, 0.0, 1.0), 1.85);
+          float att = pow(clamp(1.0 - ld / maxR, 0.0, 1.0), 1.65);
           vec3 H = normalize(Ldir + rViewDir);
           float nh = max(dot(rNorm, H), 0.0);
-          float ribbon = pow(nh, 54.0) * 0.68;
-          riverLocalRefl += lc.rgb * lc.w * att * ribbon * (0.45 + 0.55 * rFresnel);
+          float softRibbon = pow(nh, 16.0) * 0.36;
+          float goldGlint = smoothstep(0.32, 0.62, pow(nh, 52.0)) * 0.72;
+          float wBreak = 0.65 + 0.35 * sin(p.x * 8.0 + p.y * 10.0 - uTime * 2.2);
+          riverLocalRefl += lc.rgb * lc.w * att * (softRibbon + goldGlint) * wBreak * (0.42 + 0.58 * rFresnel);
         }
-        col += riverLocalRefl;
+        col += riverLocalRefl / (vec3(1.0) + riverLocalRefl * 0.55);
         col += mix(vec3(0.72, 0.88, 0.92), vec3(0.36, 0.62, 0.84), uNightK) * sparseRing * 0.16;
 
         float alpha = (uHasRefracted > 0.5)

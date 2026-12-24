@@ -611,54 +611,61 @@ function toon(color, options = {}) {
           // Protect bright painted zebra stripes & yellow road markings from being erased by dark reflection
           float roadPaintMask = smoothstep(0.30, 0.56, dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)));
 
-          if (uStreetReflReady > 0.5 && (uWetness > 0.015 || uReflectDebug > 0.5)) {
-            vec2 reflOffset = roadRip.xy * (0.16 * uRainLevel * (0.35 + 0.65 * puddleMask))
-              + vec2(microRough - 0.5) * mix(0.06, 0.012, puddleMask);
+          if (uStreetReflReady > 0.5 && uReflectDebug > 0.5) {
+            vec2 reflOffset = roadRip.xy * (0.14 * uRainLevel * (0.35 + 0.65 * puddleMask));
             vec3 reflProbe = vec3(vSite.x + reflOffset.x, uStreetReflY, vSite.z + reflOffset.y);
             vec4 reflClip = uStreetReflMatrix * vec4(reflProbe, 1.0);
             vec2 uvR = reflClip.xy / max(reflClip.w, 1e-4);
             float border = smoothstep(0.0, 0.045, uvR.x) * smoothstep(0.0, 0.045, 1.0 - uvR.x)
                          * smoothstep(0.0, 0.045, uvR.y) * smoothstep(0.0, 0.045, 1.0 - uvR.y);
-            float rough = mix(0.46, 0.06, puddleMask);
-            // Zero-mipmap roughness-spread 4-tap kernel (eliminates Intel D3D11 gl.generateMipmap flush stall!)
-            float spreadY = 0.002 + rough * 0.016;
-            float spreadX = 0.001 + rough * 0.006;
-            vec2 uvC = clamp(uvR, vec2(0.002), vec2(0.998));
-            vec3 reflCrisp = texture2D(uStreetReflMap, uvC).rgb;
-            vec3 reflBlur  = reflCrisp * 0.34
-              + texture2D(uStreetReflMap, clamp(uvC + vec2(0.0, spreadY), vec2(0.002), vec2(0.998))).rgb * 0.24
-              + texture2D(uStreetReflMap, clamp(uvC - vec2(0.0, spreadY), vec2(0.002), vec2(0.998))).rgb * 0.24
-              + texture2D(uStreetReflMap, clamp(uvC + vec2(spreadX, spreadY * 0.5), vec2(0.002), vec2(0.998))).rgb * 0.09
-              + texture2D(uStreetReflMap, clamp(uvC - vec2(spreadX, spreadY * 0.5), vec2(0.002), vec2(0.998))).rgb * 0.09;
-            vec3 reflCol = mix(reflBlur, reflCrisp, puddleMask * 0.82);
-            if (uReflectDebug > 0.5) {
-              hkReflDebugCol = reflCol * border;
-              hkReflDebug = true;
-            } else {
-              // 1) Cohesive stylized anime mirror blend (never muddies zebra stripes or erases cel-shading!)
-              float dampSheen = smoothstep(0.0, 0.45, uWetness);
-              float fresnel = mix(0.08, 0.30, puddleMask) + mix(0.32, 0.48, puddleMask) * pow(1.0 - NdotV, 2.8);
-              float reflK = clamp(openSky * dampSheen * fresnel * mix(1.0, 0.30, roadPaintMask), 0.0, 0.58) * border;
-              outgoingLight = mix(outgoingLight, reflCol, reflK);
-              // 2) Vivid real-geometry lamp & emissive reflections extracted via LUMINANCE threshold
-              //    (prevents dark blue night sky from turning neon-blue while boosting true glowing lamps & signs!)
-              float lumCrisp = dot(reflCrisp, vec3(0.299, 0.587, 0.114));
-              float lumBlur  = dot(reflBlur,  vec3(0.299, 0.587, 0.114));
-              vec3 emCrisp = reflCrisp * smoothstep(0.36, 0.72, lumCrisp);
-              vec3 emBlur  = reflBlur  * smoothstep(0.30, 0.66, lumBlur);
-              vec3 lampMirror = emCrisp * (0.55 + 1.15 * puddleMask) + emBlur * (0.45 + 0.75 * puddleMask);
-              lampMirror = lampMirror / (vec3(1.0) + lampMirror * 0.45);
-              outgoingLight += lampMirror * openSky * dampSheen * border * (0.34 + 0.66 * wetF) * mix(0.35, 1.15, uNightMix);
-            }
+            hkReflDebugCol = texture2D(uStreetReflMap, clamp(uvR, vec2(0.002), vec2(0.998))).rgb * border;
+            hkReflDebug = true;
           } else {
-            // Low-tier / dry-dew fallback: clean soft sky sheen (zero heavy RT cost)
+            // [Plan A] Makoto Shinkai / Ghibli hand-painted anime wet street (ZERO realistic black-glass mirror, ZERO camera lag/ghosting!)
+            float dampSheen = smoothstep(0.0, 0.48, uWetness) * openSky;
+            float celPuddle = smoothstep(0.18, 0.56, puddleMask);
+            // 1) Cohesive hand-painted watercolor sky wash in wet puddles (gentle cel-stepped sky tone, protects zebra paint!)
             vec3 reflDir = reflect(-wViewDir, wetN);
-            vec3 dayMirror   = mix(vec3(0.42, 0.58, 0.74), vec3(0.76, 0.86, 0.94), smoothstep(0.0, 0.45, 1.0 - reflDir.y));
-            vec3 duskMirror  = mix(vec3(0.34, 0.30, 0.52), vec3(0.86, 0.56, 0.46), smoothstep(0.0, 0.55, 1.0 - reflDir.y));
-            vec3 nightMirror = mix(vec3(0.07, 0.14, 0.30), vec3(0.18, 0.30, 0.52), smoothstep(0.0, 0.55, 1.0 - reflDir.y));
-            vec3 skyMirror = mix(mix(dayMirror, duskMirror, uSunsetK), nightMirror, uNightMix);
-            float skyReflK = wetMask * wetF * (0.08 + 0.38 * puddleMask * uWetness) * mix(1.0, 0.35, roadPaintMask);
-            outgoingLight = mix(outgoingLight, outgoingLight * (1.0 - 0.25 * puddleMask * uWetness) + skyMirror * 0.68, clamp(skyReflK, 0.0, 0.45));
+            float skyG = smoothstep(0.0, 0.55, 1.0 - reflDir.y);
+            float celSkyG = mix(skyG, floor(skyG * 3.0 + 0.35) / 3.0, 0.30);
+            vec3 dayWash   = mix(vec3(0.46, 0.60, 0.72), vec3(0.74, 0.84, 0.90), celSkyG);
+            vec3 duskWash  = mix(vec3(0.32, 0.28, 0.48), vec3(0.78, 0.52, 0.44), celSkyG);
+            vec3 nightWash = mix(vec3(0.055, 0.11, 0.22), vec3(0.11, 0.19, 0.34), celSkyG);
+            vec3 skyWash = mix(mix(dayWash, duskWash, uSunsetK), nightWash, uNightMix);
+            float washK = clamp(dampSheen * (0.04 + 0.28 * celPuddle) * (0.35 + 0.65 * wetF) * mix(1.0, 0.24, roadPaintMask), 0.0, 0.34);
+            // Subtle painterly puddle rim highlight where water meets damp asphalt
+            float puddleEdge = smoothstep(0.14, 0.30, puddleMask) * (1.0 - smoothstep(0.36, 0.54, puddleMask));
+            outgoingLight = mix(outgoingLight, outgoingLight * 0.78 + skyWash * 0.56, washK);
+            outgoingLight += skyWash * puddleEdge * dampSheen * 0.07 * mix(1.0, 0.35, roadPaintMask);
+
+            // 2) Stylized anime light-source specular ribbons ONLY from real active lamps/signs/signals
+            //    Uses true 3D directional reflection (R · L) so light ribbons align with camera angle and NEVER paint blobs under unlit props!
+            if (dampSheen > 0.02) {
+              vec3 lampRibbon = vec3(0.0);
+              for (int li = 0; li < 6; li++) {
+                vec4 lp = uSceneLightPos[li];
+                vec4 lc = uSceneLightCol[li];
+                if (lc.w <= 0.08) continue;
+                float lh = lp.y - vSite.y;
+                if (lh < 0.25) continue;
+                vec3 toL = lp.xyz - vSite;
+                float dist = length(toL);
+                float maxR = max(lp.w, 1.5) * 1.15;
+                if (dist > maxR) continue;
+                vec3 Ldir = toL / max(dist, 0.001);
+                float atten = pow(clamp(1.0 - dist / maxR, 0.0, 1.0), 1.85);
+                vec3 H = normalize(Ldir + wViewDir);
+                float NdotH = max(dot(wetN, H), 0.0);
+                // Soft cel-quantized painterly sheen in puddles + gentle damp satin glint
+                float broadGlint = pow(NdotH, mix(14.0, 26.0, celPuddle)) * (0.28 + 0.44 * celPuddle);
+                float crispGlint = smoothstep(0.35, 0.66, pow(NdotH, mix(42.0, 68.0, celPuddle))) * (0.22 + 0.58 * celPuddle);
+                float brushBreak = 0.72 + 0.28 * hkPaintNoise(vSite * vec3(2.8, 0.5, 2.8) + vec3(0.0, 0.0, uTime * 0.15));
+                lampRibbon += lc.rgb * lc.w * atten * (broadGlint + crispGlint) * brushBreak;
+              }
+              // Soft Reinhard knee prevents neon blowouts while keeping warm amber/red/vending-cream cel glow
+              lampRibbon = lampRibbon / (vec3(1.0) + lampRibbon * 0.65);
+              outgoingLight += lampRibbon * dampSheen * (0.28 + 0.72 * wetF) * mix(0.28, 1.05, uNightMix) * mix(1.0, 0.35, roadPaintMask);
+            }
           }
 
           // Delicate raindrop concentric ring specular glints inside formed wet puddles
