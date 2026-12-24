@@ -1368,6 +1368,23 @@ if (window.HKLightingFX && typeof window.HKLightingFX.addCanopyShafts === 'funct
   hRing.position.set(0, 10, -4);
   hRing.renderOrder = -2;
   scene.add(hRing);
+  // [Phase 2] 24h smooth fade & tint for distant horizon cylinder: fades out cleanly into starry night sky
+  // so low-angle night close-ups never hit an unlit pale grey wall.
+  if (typeof animators !== 'undefined' && Array.isArray(animators)) {
+    const _hDay = new T.Color(0xffffff);
+    const _hDusk = new T.Color(0xf4c2a2);
+    const _hNight = new T.Color(0x283e66);
+    animators.push(() => {
+      const nk = (typeof globalNightK !== 'undefined' && globalNightK) ? Math.max(0, Math.min(1, Number(globalNightK.value) || 0)) : 0;
+      const sk = (typeof globalSunsetK !== 'undefined' && globalSunsetK) ? Math.max(0, Math.min(1, Number(globalSunsetK.value) || 0)) : 0;
+      const u = Math.max(0, Math.min(1, (nk - 0.12) / 0.52));
+      const nightFade = 1.0 - u * u * (3 - 2 * u);
+      const op = 0.88 * nightFade;
+      hMat.opacity = op;
+      hMat.color.copy(_hDay).lerp(_hDusk, sk * 0.72).lerp(_hNight, nk * 0.85);
+      hRing.visible = op > 0.015;
+    });
+  }
 })();
 
 const dustPositions=[], dustSeed=[], dustShaftMeta=[];

@@ -4903,6 +4903,7 @@
     lampG.add(sparkTarget);
     sparkLight.target = sparkTarget;
     sparkLight.userData.lightPriority = 10;
+    sparkLight.userData.noShadowPool = true;
     lampG.add(sparkLight);
     // 湿润夜空气柔光晕贴片（严格位于遮阳罩开口前方 z=0.22，绝不穿罩；零悬空地面假贴片）
     let signalHaloSprite = null;

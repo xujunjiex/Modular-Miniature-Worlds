@@ -310,13 +310,32 @@ float hkPaintNoise(vec3 p) {
 }
 `;
 
-// 方向光保留 6 阶 toonRamp 三渲二色阶；局部 PointLight/SpotLight 改用平滑连续漫反射，彻底消除平地同心圆光斑
+// 方向光保留 32 纹素平滑肩部 toonRamp 三渲二色阶；局部 PointLight/SpotLight 使用平滑漫反射 + [Phase 2] 真实湿润路面高光反射（硬件深度与几何边界严格裁剪，0 悬空 0 穿模）
 const _RE_DIRECT_LOCAL_SMOOTH_PARS = `#include <lights_toon_pars_fragment>
 void RE_Direct_LocalSmooth( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in ToonMaterial material, inout ReflectedLight reflectedLight ) {
   float dotNL = dot( geometryNormal, directLight.direction );
   float softWrap = smoothstep( -0.18, 0.92, dotNL );
   vec3 irradiance = vec3( softWrap * 0.90 ) * directLight.color;
   reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );
+  if ( vWorldN.y > 0.60 && uPaintMode > 0.5 && uPaintMode < 3.5 && uSnowCover < 0.35 ) {
+    float frontLit = smoothstep( 0.0, 0.22, dotNL );
+    float roadBias = ( uPaintMode > 2.5 ) ? 1.0 : 0.68;
+    float dewWet = uNightMix * 0.38 * roadBias;
+    float puddle = ( uWetness > 0.02 )
+      ? smoothstep( 0.30, 0.72, hkPaintNoise( vSite * vec3( 0.45, 0.08, 0.45 ) + 1.9 ) )
+      : 0.0;
+    float wetK = max( uWetness * ( 0.46 + 0.54 * puddle ) * roadBias, dewWet );
+    if ( wetK > 0.01 && frontLit > 0.001 ) {
+      vec3 halfVec = normalize( directLight.direction + geometryViewDir );
+      float NdotH = max( dot( geometryNormal, halfVec ), 0.0 );
+      float NdotV = max( dot( geometryNormal, geometryViewDir ), 0.0 );
+      float fresnel = 0.22 + 0.78 * pow( 1.0 - NdotV, 3.0 );
+      float broadSpec = pow( NdotH, mix( 12.0, 24.0, wetK ) ) * 0.38;
+      float sharpSpec = pow( NdotH, mix( 44.0, 128.0, clamp( uWetness * puddle, 0.0, 1.0 ) ) ) * ( 0.22 + 0.95 * uWetness * puddle );
+      float specEnergy = ( broadSpec + sharpSpec ) * wetK * fresnel * frontLit;
+      reflectedLight.directDiffuse += directLight.color * min( specEnergy, 1.45 );
+    }
+  }
 }`;
 const _SMOOTH_LOCAL_LIGHTS_BEGIN = (() => {
   const src = (T.ShaderChunk && T.ShaderChunk.lights_fragment_begin) || '';

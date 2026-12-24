@@ -1052,7 +1052,9 @@
     } else if (underCands.length === 0) {
       for (let k = 0; k < Math.min(remainSlots, surfaceCands.length); k++) chosen.add(surfaceCands[k]);
     } else {
-      const targetUnder = focusUnderground ? Math.min(10, remainSlots) : Math.min(8, remainSlots);
+      const targetUnder = focusUnderground
+        ? Math.min(Math.max(2, Math.ceil(remainSlots * 0.65)), remainSlots)
+        : Math.min(2, Math.floor(remainSlots * 0.35));
       const takeUnder = Math.min(targetUnder, underCands.length);
       const takeSurf = Math.min(remainSlots - takeUnder, surfaceCands.length);
       for (let k = 0; k < takeUnder; k++) chosen.add(underCands[k]);
@@ -1129,12 +1131,15 @@
         let osIdx = 0;
         let assignedCount = 0;
         const openPool = Array.isArray(pool.openSpots) ? pool.openSpots : [];
+        const maxPts = Math.min(pool.points.length, _visiblePoints);
+        const maxShadowSpots = Math.min(pool.spots.length, _visibleShadowSpots, _shadowSpotLimit);
+        const maxOpenSpots = Math.min(openPool.length, _visibleOpenSpots);
         for (let i = 0; i < poolOrder.length; i++) {
           const rec = poolOrder[i];
           const L = rec.light;
           const isActive = rec.lastApplied > 0.001;
           if (L.isPointLight) {
-            if (pIdx < pool.points.length) {
+            if (pIdx < maxPts) {
               const slot = pool.points[pIdx++];
               slot.position.set(rec.pos.x, rec.pos.y, rec.pos.z);
               slot.color.copy(L.color);
@@ -1146,13 +1151,14 @@
           } else if (L.isSpotLight) {
             const preferOpen = !!(L.userData && L.userData.noShadowPool);
             let slot = null;
-            const shadowAllowed = _shadowSpotLimit > 0 && sIdx < pool.spots.length && sIdx < _shadowSpotLimit;
+            const shadowAllowed = sIdx < maxShadowSpots;
+            const openAllowed = osIdx < maxOpenSpots;
             if (preferOpen) {
-              if (osIdx < openPool.length) slot = openPool[osIdx++];
+              if (openAllowed) slot = openPool[osIdx++];
               else if (shadowAllowed) slot = pool.spots[sIdx++];
             } else {
               if (shadowAllowed) slot = pool.spots[sIdx++];
-              else if (osIdx < openPool.length) slot = openPool[osIdx++];
+              else if (openAllowed) slot = openPool[osIdx++];
             }
             if (slot) {
               slot.position.set(rec.pos.x, rec.pos.y, rec.pos.z);
