@@ -54,6 +54,20 @@
     return null;
   }
 
+  function _getActiveCameraZoom() {
+    let cam = null;
+    try {
+      if (window.__hkBinocularActive && window.__hkBinoCamera) cam = window.__hkBinoCamera;
+    } catch (_e) {}
+    if (!cam) {
+      try { if (typeof camera !== 'undefined' && camera) cam = camera; } catch (_e) {}
+    }
+    if (!cam && window.HKOverviewCamera && window.HKOverviewCamera.camera) cam = window.HKOverviewCamera.camera;
+    if (!cam && window.__hkStudio && window.__hkStudio.camera) cam = window.__hkStudio.camera;
+    const z = cam && Number.isFinite(Number(cam.zoom)) ? Number(cam.zoom) : 1.0;
+    return Math.max(0.38, Math.min(1.0, 1.0 / Math.sqrt(Math.max(0.7, z))));
+  }
+
   function _computeActiveVolume() {
     let cx = 0, cz = 0, sx = 24, sz = 24;
     const sm = window.HKShelterMap;
@@ -171,6 +185,7 @@
         uHasShelterMap: wu.uHasShelterMap || { value: 0.0 },
         uLightPos: lu ? lu.uWaterLightPos : { value: dummyLightPos },
         uLightCol: lu ? lu.uWaterLightCol : { value: dummyLightCol },
+        uZoomScale: { value: 1.0 },
       },
       vertexShader: `
         attribute vec4 aSeed;
@@ -180,6 +195,7 @@
         uniform vec2 uWindDir;
         uniform float uWindStrength;
         uniform vec4 uRainVolume;
+        uniform float uZoomScale;
         varying vec2 vUv;
         varying vec3 vWorldPos;
         varying float vAlphaMul;
@@ -213,7 +229,7 @@
           float sLen = length(sideAxis);
           sideAxis = (sLen > 0.001) ? (sideAxis / sLen) : vec3(1.0, 0.0, 0.0);
 
-          float w = aStyle.x * (0.88 + 0.25 * uRainLevel);
+          float w = aStyle.x * (0.88 + 0.25 * uRainLevel) * uZoomScale * 0.72;
           float h = aStyle.y * (0.78 + 0.36 * uRainLevel);
 
           // PlaneGeometry position.x in [-0.5..0.5], position.y in [-0.5..0.5]
@@ -246,7 +262,7 @@
 
           // Soft tapered teardrop profile: crisp glowing droplet head near vUv.y=0.14, airy fading tail upward
           float xDist = abs(vUv.x - 0.5) * 2.0;
-          float across = exp(-xDist * xDist * 3.8);
+          float across = exp(-xDist * xDist * 5.6);
           float headFade = smoothstep(0.0, 0.16, vUv.y);
           float tailFade = pow(clamp(1.0 - vUv.y, 0.0, 1.0), 1.35);
           float shape = across * headFade * (0.32 + 0.95 * tailFade);
@@ -296,7 +312,7 @@
 
           vec3 finalCol = baseCol + localGlow * mix(0.35, 1.15, uNightMix);
           float baseAlpha = mix(0.36, 0.33, uNightMix) * vAlphaMul * (0.48 + 0.52 * uRainLevel);
-          float finalAlpha = clamp((baseAlpha + localBoost * mix(0.10, 0.36, uNightMix)) * shape * shelterVis, 0.0, 0.86);
+          float finalAlpha = clamp((baseAlpha + localBoost * mix(0.10, 0.36, uNightMix)) * shape * shelterVis, 0.0, 0.58);
           if (finalAlpha < 0.01) discard;
 
           gl_FragColor = vec4(finalCol, finalAlpha);
@@ -522,6 +538,7 @@
     if (_rainMat && _rainMat.uniforms) {
       _rainMat.uniforms.uRainVolume.value.set(vol.cx, vol.cz, vol.sx, vol.sz);
       _rainMat.uniforms.uStormFlash.value = (state && state.stormFlash) ? Number(state.stormFlash) : 0;
+      _rainMat.uniforms.uZoomScale.value = _getActiveCameraZoom();
       const lu = _getLightUniforms();
       if (lu) {
         _rainMat.uniforms.uLightPos = lu.uWaterLightPos;

@@ -104,6 +104,14 @@ if (window.HKSkyIBL && typeof window.HKSkyIBL.init === 'function' && typeof rend
 if (!_isStudioBoot && window.HKSkyDome && typeof window.HKSkyDome.init === 'function' && typeof scene !== 'undefined') {
   try { window.HKSkyDome.init(scene); } catch (err) { console.error('[HKRenderLoop] HKSkyDome init error:', err); }
 }
+// [Phase 4c] Initialize real planar reflection AFTER batchStatic + sky dome, then tag the curated reflect layer.
+if (window.HKPlanarReflector && typeof window.HKPlanarReflector.init === 'function' && typeof renderer !== 'undefined' && typeof scene !== 'undefined') {
+  try {
+    window.HKPlanarReflector.init(renderer, scene);
+    window.HKPlanarReflector.registerPlane('street', { y: 0.055, role: 'street' });
+    window.HKPlanarReflector.tagReflectable(scene);
+  } catch (err) { console.error('[HKRenderLoop] HKPlanarReflector init error:', err); }
+}
 // [Phase 4] Initialize multi-layer lit slanted rain curtain & ground/roof splash rings.
 if (!_isStudioBoot && window.HKWeatherFX && typeof window.HKWeatherFX.init === 'function') {
   try { window.HKWeatherFX.init((typeof effects !== 'undefined' && effects) ? effects : scene); } catch (err) { console.error('[HKRenderLoop] HKWeatherFX init error:', err); }
@@ -470,6 +478,11 @@ function frame(now) {
       }
     } else {
       _renderSceneMain();
+    }
+    // [Phase 4c] Real wet-road planar reflection pass AFTER the main frame (sky dome ticked above).
+    if (window.HKPlanarReflector && typeof window.HKPlanarReflector.renderScheduled === 'function') {
+      try { window.HKPlanarReflector.renderScheduled(renderer, scene, _activeRenderCam, controls); }
+      catch (err) { _recordLoopError('HKPlanarReflector', err); }
     }
     const _tRen1 = performance.now();
     _perfEnvSum += (_tEnv1 - _tFrame0);
