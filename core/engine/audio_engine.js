@@ -642,7 +642,7 @@
       WorldState.snowLevel = WorldState.snowLevel + ((wt.snow != null ? wt.snow : 0) - WorldState.snowLevel) * k;
       // Gradual physical wetting (~4.5-6s rain soak, ~8-10s dry evaporation) so puddles grow & recede organically
       const wetGoal = (wt.wet != null ? wt.wet : 0);
-      const wetRate = wetGoal > WorldState.wetness ? 0.24 : 0.14;
+      const wetRate = wetGoal > WorldState.wetness ? 0.55 : 0.25;
       WorldState.wetness = WorldState.wetness + (wetGoal - WorldState.wetness) * Math.min(1, cdt * wetRate);
       const sgGoal = (wt.snowGround != null ? wt.snowGround : 0);
       WorldState.snowDepth = WorldState.snowDepth + (sgGoal - WorldState.snowDepth) * Math.min(1, cdt * 0.9);
