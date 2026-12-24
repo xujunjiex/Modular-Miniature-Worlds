@@ -7617,12 +7617,25 @@ float hkCanopyNoise(vec3 p) {
       }
       const wx = (typeof window !== 'undefined') ? window.HKWeatherUniforms : null;
       const nMix = (wx && wx.uNightMix) ? (Number(wx.uNightMix.value) || 0) : 0;
+      const rainLvl = (wx && wx.uRainLevel) ? (Number(wx.uRainLevel.value) || 0) : 0;
       const wMode = (typeof window !== 'undefined' && window.WorldState && window.WorldState._weatherMode) || 'clear';
       const isSnow = (wMode === 'snow' || wMode === 'snowAfter');
-      const rainDim = isSnow ? 0.0 : (wMode === 'storm' ? Math.min(rainDimVal, 0.12) : (wMode === 'rain' ? rainDimVal : 1.0));
+      const isCaveSpore = (variant === 'caveSpores');
+      // 真实生态规律：雨天/暴雨/雪天室外萤火虫完全躲藏消失（地下溶洞发光孢子不受雨影响）
+      let rainDim = 1.0;
+      if (!isCaveSpore) {
+        if (isSnow || wMode === 'rain' || wMode === 'storm') rainDim = 0.0;
+        else if (rainLvl > 0.03) rainDim = Math.max(0.0, 1.0 - rainLvl * 3.5);
+      }
       const isStudio = (typeof window !== 'undefined') && !!(window.__HK_STUDIO_MODE || window.__hkStudio);
       let target = nMix > 0.22 ? Math.min(1.0, (nMix - 0.22) / 0.52) * 0.94 * rainDim : 0.0;
       if (isStudio && target < 0.65) target = 0.65;
+      if (target <= 0.001 && rainDim === 0.0) {
+        mat.uniforms.uOpacity.value = 0.0;
+        pts.visible = false;
+        return;
+      }
+      pts.visible = true;
       opacityUni.value += (target - opacityUni.value) * 0.10;
     };
 

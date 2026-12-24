@@ -545,9 +545,16 @@
     }
 
     const isSnow = (env.wMode === 'snow' || env.wMode === 'snowAfter');
+    const wxU = global.HKWeatherUniforms;
+    const rainLvl = (wxU && wxU.uRainLevel) ? (Number(wxU.uRainLevel.value) || 0) : 0;
     let weatherK = 1.0;
     if (rec.profile === 'bio_firefly') {
-      weatherK = isSnow ? 0.0 : (env.wMode === 'storm' ? Math.min(prof.rainDim, 0.12) : (env.wMode === 'rain' ? prof.rainDim : 1.0));
+      const isCaveSpore = (rec.baseY < -0.35);
+      if (isCaveSpore) {
+        weatherK = isSnow ? 0.5 : 1.0;
+      } else if (isSnow || env.wMode === 'rain' || env.wMode === 'storm' || rainLvl > 0.04) {
+        weatherK = (env.wMode === 'rain' || env.wMode === 'storm' || isSnow) ? 0.0 : Math.max(0.0, 1.0 - rainLvl * 3.5);
+      }
     } else if (prof.rainDim < 1.0) {
       weatherK = (env.wMode === 'storm') ? Math.min(prof.rainDim, 0.15) : (env.wMode === 'rain' ? prof.rainDim : 1.0);
     }

@@ -32,7 +32,7 @@
     minMul: 0.45,
     drift: 0.28,
     floorClearance: 0.58,
-    rainDim: 0.28,
+    rainDim: 0.0,
     penumbra: 0.90,
     spotPenumbra: 0.90,
   });

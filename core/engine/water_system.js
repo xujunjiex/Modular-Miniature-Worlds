@@ -25,7 +25,7 @@
     return global.THREE || (global.DioramaThree && global.DioramaThree.THREE) || null;
   }
 
-  const MAX_WATER_LIGHTS = 4;
+  const MAX_WATER_LIGHTS = 6;
   const _materials = [];
   let _sharedUniforms = null;
 
@@ -44,6 +44,8 @@
     }
 
     const wx = global.HKWeatherUniforms || {};
+    if (wx.uSceneLightPos) wx.uSceneLightPos.value = lightPos;
+    if (wx.uSceneLightCol) wx.uSceneLightCol.value = lightCol;
     _sharedUniforms = {
       uTime: (typeof clockUniform !== 'undefined' && clockUniform) ? clockUniform : { value: 0 },
       uSunDir: (typeof globalSunDir !== 'undefined' && globalSunDir) ? globalSunDir : { value: mkV3(0.42, 0.82, 0.38) },
@@ -442,12 +444,17 @@
     for (let i = 0; i < MAX_WATER_LIGHTS; i++) {
       const it = list[i];
       if (it && it.intensity > 0.01) {
-        posArr[i].set(it.x, it.y, it.z, Math.max(1.0, it.distance || 5.0));
-        colArr[i].set(it.r, it.g, it.b, Math.min(1.65, it.intensity * 0.22));
+        posArr[i].set(it.x, it.y, it.z, Math.max(1.2, it.distance || 5.0));
+        colArr[i].set(it.r, it.g, it.b, Math.min(2.2, it.intensity * 0.26));
       } else {
         posArr[i].set(0, -999, 0, 1.0);
         colArr[i].set(0, 0, 0, 0);
       }
+    }
+    const wx = global.HKWeatherUniforms;
+    if (wx) {
+      if (wx.uSceneLightPos && wx.uSceneLightPos.value !== posArr) wx.uSceneLightPos.value = posArr;
+      if (wx.uSceneLightCol && wx.uSceneLightCol.value !== colArr) wx.uSceneLightCol.value = colArr;
     }
   }
 

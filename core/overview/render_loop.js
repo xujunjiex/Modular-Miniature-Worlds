@@ -100,6 +100,10 @@ if (!_isStudioBoot && window.HKLightBudgetGovernor && typeof window.HKLightBudge
 if (window.HKSkyIBL && typeof window.HKSkyIBL.init === 'function' && typeof renderer !== 'undefined' && typeof scene !== 'undefined') {
   try { window.HKSkyIBL.init(renderer, scene); } catch (err) { console.error('[HKRenderLoop] sky IBL init error:', err); }
 }
+// [Phase 4b] Initialize real 3D world-space Sky Dome (replaces flat 2D screen-space backdrop).
+if (!_isStudioBoot && window.HKSkyDome && typeof window.HKSkyDome.init === 'function' && typeof scene !== 'undefined') {
+  try { window.HKSkyDome.init(scene); } catch (err) { console.error('[HKRenderLoop] HKSkyDome init error:', err); }
+}
 // [Phase 4] Initialize multi-layer lit slanted rain curtain & ground/roof splash rings.
 if (!_isStudioBoot && window.HKWeatherFX && typeof window.HKWeatherFX.init === 'function') {
   try { window.HKWeatherFX.init((typeof effects !== 'undefined' && effects) ? effects : scene); } catch (err) { console.error('[HKRenderLoop] HKWeatherFX init error:', err); }
@@ -438,6 +442,9 @@ function frame(now) {
     }
     if (window.HKLightBudgetGovernor && typeof window.HKLightBudgetGovernor.tick === 'function') {
       try { window.HKLightBudgetGovernor.tick(frameDt, _activeRenderCam); } catch (err) { _recordLoopError('HKLightBudgetGovernor', err); }
+    }
+    if (window.HKSkyDome && typeof window.HKSkyDome.tick === 'function') {
+      try { window.HKSkyDome.tick(_activeRenderCam); } catch (err) { _recordLoopError('HKSkyDome', err); }
     }
     const _edSky = (window.HKRuntime && window.HKRuntime.envDirector) || window.EnvDirector;
     if (_edSky && typeof _edSky.tickNightSky === 'function') {

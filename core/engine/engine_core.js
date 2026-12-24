@@ -165,6 +165,9 @@ const globalWeatherUniforms = {
   uShelterMap:    { value: _defaultShelterTex },
   uShelterBounds: { value: new T.Vector4(-20, -20, 0.025, 0.025) },
   uHasShelterMap: { value: 0.0 },
+  // [Phase 4b] 实时 6 盏动态场景光源反射数组（与 HKWaterSystem 同源同步，驱动雨夜湿路水洼各向异性拉丝倒影）
+  uSceneLightPos: { value: Array.from({ length: 6 }, () => new T.Vector4(0, -999, 0, 1)) },
+  uSceneLightCol: { value: Array.from({ length: 6 }, () => new T.Vector4(0, 0, 0, 0)) },
 };
 window.HKWeatherUniforms = globalWeatherUniforms;
 const HK_SNOW_SOLID_PARAMS   = { value: new T.Vector3(0.24, 0.96, 0.20) };
@@ -366,7 +369,7 @@ vec3 hkRoadRainRipple(vec2 xz, float t) {
 }
 `;
 
-// 方向光保留 32 纹素平滑肩部 toonRamp 三渲二色阶；局部 PointLight/SpotLight 使用平滑漫反射 + [Phase 2/4] 真实湿润路面高光与雨滴涟漪扰动（硬件深度与遮蔽图严格裁剪）
+// 方向光保留 32 纹素平滑肩部 toonRamp 三渲二色阶；局部 PointLight/SpotLight 使用平滑漫反射 + [Phase 2/4b] 湿润路面各向异性拉丝高光反射
 const _RE_DIRECT_LOCAL_SMOOTH_PARS = `#include <lights_toon_pars_fragment>
 void RE_Direct_LocalSmooth( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in ToonMaterial material, inout ReflectedLight reflectedLight ) {
   float dotNL = dot( geometryNormal, directLight.direction );
@@ -375,27 +378,35 @@ void RE_Direct_LocalSmooth( const in IncidentLight directLight, const in vec3 ge
   reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );
   if ( vWorldN.y > 0.60 && uPaintMode > 0.5 && uPaintMode < 3.5 && uSnowCover < 0.35 ) {
     float openSky = hkSampleShelter( vSite ).x;
-    float frontLit = smoothstep( 0.0, 0.22, dotNL );
-    float roadBias = ( uPaintMode > 2.5 ) ? 1.0 : 0.68;
-    float dewWet = uNightMix * 0.36 * roadBias * ( 0.22 + 0.78 * openSky );
+    float frontLit = smoothstep( 0.0, 0.18, dotNL );
+    float roadBias = ( uPaintMode > 2.5 ) ? 1.0 : 0.74;
+    float dewWet = uNightMix * 0.34 * roadBias * ( 0.18 + 0.82 * openSky );
+    float pN1 = hkPaintNoise( vSite * vec3( 0.34, 0.08, 0.34 ) + 1.9 );
+    float pN2 = hkPaintNoise( vSite * vec3( 1.08, 0.08, 1.08 ) - 2.3 );
     float puddle = ( uWetness > 0.02 && openSky > 0.05 )
-      ? smoothstep( 0.30, 0.72, hkPaintNoise( vSite * vec3( 0.45, 0.08, 0.45 ) + 1.9 ) ) * openSky
+      ? smoothstep( 0.36, 0.58, pN1 * 0.72 + pN2 * 0.28 ) * openSky
       : 0.0;
-    float wetK = max( uWetness * openSky * ( 0.46 + 0.54 * puddle ) * roadBias, dewWet );
+    float wetK = max( uWetness * openSky * ( 0.42 + 0.58 * puddle ) * roadBias, dewWet );
     if ( wetK > 0.01 && frontLit > 0.001 ) {
       vec3 specN = geometryNormal;
-      if ( uLowQuality < 0.5 && uRainLevel > 0.03 && puddle > 0.12 ) {
+      if ( uLowQuality < 0.5 && uRainLevel > 0.03 && puddle > 0.10 ) {
         vec3 rip = hkRoadRainRipple( vSite.xz, uTime );
-        specN = normalize( geometryNormal + vec3( rip.x, 0.0, rip.y ) * ( 0.13 * puddle * uRainLevel ) );
+        specN = normalize( geometryNormal + vec3( rip.x, 0.0, rip.y ) * ( 0.18 * puddle * uRainLevel ) );
       }
+      // Anisotropic wet-asphalt specular: compresses roughness along view-light streak so oblique lamps stretch richly across wet roads
       vec3 halfVec = normalize( directLight.direction + geometryViewDir );
       float NdotH = max( dot( specN, halfVec ), 0.0 );
       float NdotV = max( dot( specN, geometryViewDir ), 0.0 );
-      float fresnel = 0.22 + 0.78 * pow( 1.0 - NdotV, 3.0 );
-      float broadSpec = pow( NdotH, mix( 12.0, 24.0, wetK ) ) * 0.38;
-      float sharpSpec = pow( NdotH, mix( 44.0, 128.0, clamp( uWetness * puddle, 0.0, 1.0 ) ) ) * ( 0.22 + 0.95 * uWetness * puddle );
+      vec3 viewTang = normalize( geometryViewDir - specN * dot( geometryViewDir, specN ) + vec3( 0.0001 ) );
+      vec3 viewBitan = normalize( cross( specN, viewTang ) );
+      float hLon = dot( halfVec, viewTang );
+      float hLat = dot( halfVec, viewBitan );
+      float anisoG = exp( -( hLat * hLat * mix( 22.0, 72.0, puddle ) + hLon * hLon * mix( 4.2, 11.0, puddle ) ) );
+      float fresnel = 0.24 + 0.76 * pow( 1.0 - NdotV, 2.8 );
+      float broadSpec = anisoG * ( 0.48 + 0.75 * puddle );
+      float sharpSpec = pow( NdotH, mix( 36.0, 110.0, clamp( uWetness * puddle, 0.0, 1.0 ) ) ) * ( 0.28 + 1.10 * uWetness * puddle );
       float specEnergy = ( broadSpec + sharpSpec ) * wetK * fresnel * frontLit;
-      reflectedLight.directDiffuse += directLight.color * min( specEnergy, 1.45 );
+      reflectedLight.directDiffuse += directLight.color * min( specEnergy, 1.85 );
     }
   }
 }`;
@@ -456,6 +467,8 @@ function toon(color, options = {}) {
     program.uniforms.uShelterMap = globalWeatherUniforms.uShelterMap;
     program.uniforms.uShelterBounds = globalWeatherUniforms.uShelterBounds;
     program.uniforms.uHasShelterMap = globalWeatherUniforms.uHasShelterMap;
+    program.uniforms.uSceneLightPos = globalWeatherUniforms.uSceneLightPos;
+    program.uniforms.uSceneLightCol = globalWeatherUniforms.uSceneLightCol;
     program.vertexShader = program.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vSite;\nvarying vec3 vWorldN;\nuniform float uTime;\nuniform float uWindAmp;\nuniform vec2 uWindDir;\nuniform float uWindStrength;')
       .replace('#include <begin_vertex>', `
@@ -541,7 +554,11 @@ function toon(color, options = {}) {
           ? smoothstep(0.08, 0.65, vWorldN.y + 0.34 + (sNoise - 0.5) * 0.25) * 0.76
           : smoothstep(0.18, 0.50, vWorldN.y + (sNoise - 0.5) * 0.16);
         float snowAmt    = clamp(uSnowCover * 1.18 * sUp * sAbove * sShelter * sCanopyMul, 0.0, 1.0);
-        diffuseColor.rgb *= mix(1.0, 0.76, uWetness * sAbove * sShelter * (1.0 - snowAmt));
+        // Deep glossy wet darkening inside outdoor puddles for high-contrast mirror reflections
+        float wetPudDark = (uWetness > 0.02 && vWorldN.y > 0.62 && uPaintMode > 1.5 && uPaintMode < 3.5)
+          ? smoothstep(0.36, 0.58, hkPaintNoise(vSite * vec3(0.34, 0.08, 0.34) + 1.9) * 0.72 + hkPaintNoise(vSite * vec3(1.08, 0.08, 1.08) - 2.3) * 0.28)
+          : 0.0;
+        diffuseColor.rgb *= mix(1.0, mix(0.76, 0.46, wetPudDark), uWetness * sAbove * sShelter * (1.0 - snowAmt));
         diffuseColor.rgb  = mix(diffuseColor.rgb, vec3(0.95, 0.97, 1.00), snowAmt);
       }
     `;
@@ -563,20 +580,80 @@ function toon(color, options = {}) {
         vec3 nightLeafRim = (diffuseColor.rgb * 0.68 + vec3(.04,.13,.20)) * (0.035 + rim * 0.22) * translucent;
         outgoingLight += mix(dayLeafRim, nightLeafTop * 0.44 + nightLeafRim, uNightMix);
       }
-      // 干净克制湿滑雨夜 & 晴夜夜露路面/地砖微反光 + [Phase 4] 屋檐遮蔽裁剪与露天积水雨滴同心涟漪
-      float hkDewK = max(uWetness, uNightMix * 0.46);
+      // [Phase 4b] 真实雨夜湿滑路面水洼天光镜面 + 各向异性拉丝灯光倒影（硬件屋檐遮蔽裁剪 + 稀疏雨滴涟漪扰动）
+      float hkDewK = max(uWetness, uNightMix * 0.42);
       if (hkDewK > 0.02 && uSnowCover < 0.35 && vWorldN.y > 0.65 && (uPaintMode > 1.5 && uPaintMode < 3.5)) {
         float openSky = hkSampleShelter(vSite).x;
-        float wetMask = max(uWetness * openSky, uNightMix * 0.42 * (0.20 + 0.80 * openSky));
+        float wetMask = max(uWetness * openSky, uNightMix * 0.34 * (0.18 + 0.82 * openSky));
         if (wetMask > 0.015) {
-          float wetF = pow(1.0 - clamp(abs(dot(normalize(vViewPosition), normalize(normal))), 0.0, 1.0), 2.6);
-          float puddleMask = smoothstep(0.32, 0.72, hkPaintNoise(vSite * vec3(0.42, 0.08, 0.42) + 1.9)) * openSky;
-          vec3 skySheen = mix(vec3(0.28, 0.38, 0.48), vec3(0.16, 0.32, 0.54), uNightMix);
-          outgoingLight += skySheen * wetMask * (0.028 + wetF * (0.19 + 0.24 * uNightMix) * (0.38 + 0.62 * puddleMask));
-          if (uLowQuality < 0.5 && uRainLevel > 0.03 && puddleMask > 0.24) {
-            vec3 roadRip = hkRoadRainRipple(vSite.xz, uTime);
-            vec3 ripTint = mix(vec3(0.55, 0.68, 0.82), vec3(0.32, 0.52, 0.80), uNightMix);
-            outgoingLight += ripTint * roadRip.z * puddleMask * uRainLevel * (0.032 + 0.068 * wetF);
+          float pN1 = hkPaintNoise(vSite * vec3(0.32, 0.08, 0.32) + 1.9);
+          float pN2 = hkPaintNoise(vSite * vec3(0.95, 0.08, 0.95) - 2.3);
+          float puddleMask = smoothstep(0.32, 0.62, pN1 * 0.74 + pN2 * 0.26) * openSky;
+          float microRough = hkPaintNoise(vSite * vec3(4.8, 0.5, 4.8));
+          vec3 roadRip = (uLowQuality < 0.5 && uRainLevel > 0.03 && puddleMask > 0.08)
+            ? hkRoadRainRipple(vSite.xz, uTime)
+            : vec3(0.0);
+
+          // World-space view vector & rippled puddle reflection ray (exact for both Ortho & Perspective)
+          vec3 wViewDir = normalize((vec4(vViewPosition, 0.0) * viewMatrix).xyz);
+          vec3 wetN = normalize(vec3(
+            roadRip.x * 0.20 * uRainLevel + (microRough - 0.5) * mix(0.10, 0.025, puddleMask),
+            1.0,
+            roadRip.y * 0.20 * uRainLevel + (microRough - 0.5) * mix(0.10, 0.025, puddleMask)
+          ));
+          float NdotV = clamp(dot(wetN, wViewDir), 0.0, 1.0);
+          float wetF = 0.14 + 0.86 * pow(1.0 - NdotV, 2.8);
+          vec3 reflDir = reflect(-wViewDir, wetN);
+
+          // 1) Crisp Sky & Horizon Puddle Mirror Reflection (luminous indigo-lavender horizon sheen inside puddles)
+          vec3 dayMirror   = mix(vec3(0.42, 0.58, 0.74), vec3(0.76, 0.86, 0.94), smoothstep(0.0, 0.45, 1.0 - reflDir.y));
+          vec3 duskMirror  = mix(vec3(0.34, 0.30, 0.52), vec3(0.86, 0.56, 0.46), smoothstep(0.0, 0.55, 1.0 - reflDir.y));
+          vec3 nightMirror = mix(vec3(0.07, 0.14, 0.30), vec3(0.20, 0.34, 0.58), smoothstep(0.0, 0.55, 1.0 - reflDir.y));
+          vec3 skyMirror = mix(mix(dayMirror, duskMirror, uSunsetK), nightMirror, uNightMix);
+          float skyReflK = wetMask * wetF * (0.12 + 0.64 * puddleMask * uWetness);
+          outgoingLight = mix(outgoingLight, outgoingLight * (1.0 - 0.36 * puddleMask * uWetness) + skyMirror * 0.78, clamp(skyReflK, 0.0, 0.66));
+
+          // 2) Anisotropic Stretched Wet-Road Lamp Reflections from all 6 active scene lights!
+          if (uWetness > 0.04 && openSky > 0.05) {
+            vec2 viewXZ = normalize(vec2(wViewDir.x, wViewDir.z) + vec2(0.0001));
+            vec2 perpXZ = vec2(-viewXZ.y, viewXZ.x);
+            vec3 lampReflSum = vec3(0.0);
+            for (int li = 0; li < 6; li++) {
+              vec4 lp = uSceneLightPos[li];
+              vec4 lc = uSceneLightCol[li];
+              if (lc.w > 0.01 && lp.y > vSite.y - 0.15) {
+                vec3 toL = lp.xyz - vSite;
+                float distXZ2 = toL.x * toL.x + toL.z * toL.z;
+                float range = max(3.0, lp.w * 1.10);
+                if (distXZ2 < range * range * 2.2) {
+                  float h = max(0.35, lp.y - vSite.y);
+                  vec2 toLXZ = toL.xz;
+                  // Silky ripple & subtle asphalt grain perturbation (zero leopard-blotch noise!)
+                  toLXZ += vec2(roadRip.x, roadRip.y) * (0.26 * uRainLevel) + vec2(microRough - 0.5) * mix(0.14, 0.04, puddleMask);
+                  float latDist = dot(toLXZ, perpXZ);
+                  float lonDist = dot(toLXZ, viewXZ);
+                  float streakShift = lonDist + h * 0.48;
+                  float latWidth = mix(0.78, 0.36, puddleMask) + h * 0.10;
+                  float lonLen   = mix(1.85, 2.85, puddleMask) + h * 0.55;
+                  float pillar = exp(-(latDist * latDist) / (latWidth * latWidth) - (streakShift * streakShift) / (lonLen * lonLen));
+                  float specCore = pow(max(dot(reflDir, normalize(toL)), 0.0), mix(16.0, 52.0, puddleMask));
+                  float distAtt = exp(-distXZ2 / (range * range * 0.85));
+                  // Sleek longitudinal liquid shimmer across wet road grooves
+                  float shimmer = 0.82 + 0.18 * sin(dot(vSite.xz, viewXZ) * 16.0 - uTime * 3.2 + microRough * 2.4);
+                  float reflAmt = (pillar * (0.34 + 0.78 * puddleMask) + specCore * (0.42 + 1.05 * puddleMask)) * distAtt * shimmer;
+                  lampReflSum += lc.rgb * (lc.w * reflAmt);
+                }
+              }
+            }
+            // Soft Reinhard highlight rolloff so golden reflections stay richly saturated and never clip white
+            lampReflSum = lampReflSum / (vec3(1.0) + lampReflSum * 0.55);
+            outgoingLight += lampReflSum * uWetness * openSky * (0.26 + 0.74 * wetF) * mix(0.40, 0.88, uNightMix);
+          }
+
+          // 3) Subtle raindrop concentric ring specular glints inside wet puddles
+          if (uLowQuality < 0.5 && uRainLevel > 0.03 && puddleMask > 0.22) {
+            vec3 ripTint = mix(vec3(0.58, 0.72, 0.86), vec3(0.38, 0.60, 0.90), uNightMix);
+            outgoingLight += ripTint * roadRip.z * puddleMask * uRainLevel * (0.04 + 0.09 * wetF);
           }
         }
       }
@@ -603,7 +680,7 @@ function toon(color, options = {}) {
       outgoingLight += hkRimCol * hkRimK;
     `;
     program.fragmentShader = program.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldN;\nuniform float uSnowCover;\nuniform float uWetness;\nuniform float uNightMix;\nuniform float uLowQuality;\nuniform float uRainLevel;\nuniform float uPaintMode;\nuniform float uNoSnow;\nuniform float uUseWorldShelters;\nuniform vec3 uShadowTint;\nuniform vec3 uRimColor;\nuniform float uRimStrength;\nuniform float uSunsetK;\nuniform sampler2D uShelterMap;\nuniform vec4 uShelterBounds;\nuniform float uHasShelterMap;\n' + paintFunctions)
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldN;\nuniform float uSnowCover;\nuniform float uWetness;\nuniform float uNightMix;\nuniform float uLowQuality;\nuniform float uRainLevel;\nuniform float uPaintMode;\nuniform float uNoSnow;\nuniform float uUseWorldShelters;\nuniform vec3 uShadowTint;\nuniform vec3 uRimColor;\nuniform float uRimStrength;\nuniform float uSunsetK;\nuniform sampler2D uShelterMap;\nuniform vec4 uShelterBounds;\nuniform float uHasShelterMap;\nuniform vec4 uSceneLightPos[6];\nuniform vec4 uSceneLightCol[6];\n' + paintFunctions)
       .replace('#include <lights_toon_pars_fragment>', _RE_DIRECT_LOCAL_SMOOTH_PARS)
       .replace('#include <lights_fragment_begin>', _SMOOTH_LOCAL_LIGHTS_BEGIN)
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + unifiedTreatment + unifiedSnow)

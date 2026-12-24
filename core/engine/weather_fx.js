@@ -42,8 +42,14 @@
   }
 
   function _getLightUniforms() {
-    if (window.HKWaterSystem && typeof window.HKWaterSystem.getLightUniforms === 'function') {
-      return window.HKWaterSystem.getLightUniforms();
+    if (window.HKWaterSystem && typeof window.HKWaterSystem.getSharedUniforms === 'function') {
+      return window.HKWaterSystem.getSharedUniforms();
+    }
+    if (window.HKWeatherUniforms && window.HKWeatherUniforms.uSceneLightPos && window.HKWeatherUniforms.uSceneLightCol) {
+      return {
+        uWaterLightPos: window.HKWeatherUniforms.uSceneLightPos,
+        uWaterLightCol: window.HKWeatherUniforms.uSceneLightCol,
+      };
     }
     return null;
   }
@@ -134,18 +140,12 @@
 
     const wu = window.HKWeatherUniforms || {};
     const lu = _getLightUniforms();
-    const dummyLightPos = [
-      new T.Vector4(0, -999, 0, 0),
-      new T.Vector4(0, -999, 0, 0),
-      new T.Vector4(0, -999, 0, 0),
-      new T.Vector4(0, -999, 0, 0),
-    ];
-    const dummyLightCol = [
-      new T.Color(0x000000),
-      new T.Color(0x000000),
-      new T.Color(0x000000),
-      new T.Color(0x000000),
-    ];
+    const dummyLightPos = [];
+    const dummyLightCol = [];
+    for (let li = 0; li < 6; li++) {
+      dummyLightPos.push(new T.Vector4(0, -999, 0, 1));
+      dummyLightCol.push(new T.Vector4(0, 0, 0, 0));
+    }
 
     const fallbackTex = wu.uShelterMap ? wu.uShelterMap.value : new T.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, T.RGBAFormat);
 
@@ -234,8 +234,8 @@
         uniform sampler2D uShelterMap;
         uniform vec4 uShelterBounds;
         uniform float uHasShelterMap;
-        uniform vec4 uLightPos[4];
-        uniform vec3 uLightCol[4];
+        uniform vec4 uLightPos[6];
+        uniform vec4 uLightCol[6];
         varying vec2 vUv;
         varying vec3 vWorldPos;
         varying float vAlphaMul;
@@ -279,24 +279,24 @@
           vec3 baseCol = mix(mix(dayCol, duskCol, uSunsetK), nightCol, uNightMix);
           baseCol += vec3(0.45, 0.52, 0.65) * uStormFlash;
 
-          // Local lamp scattering: rain streaks catch warm golden/amber glow passing near signals, lamps & shop signs!
+          // Local lamp scattering: rain streaks catch warm golden/amber/crimson glow passing near signals, lamps & shop signs!
           vec3 localGlow = vec3(0.0);
           float localBoost = 0.0;
-          for (int i = 0; i < 4; i++) {
-            float lW = uLightPos[i].w;
-            if (lW > 0.01) {
+          for (int i = 0; i < 6; i++) {
+            float lInt = uLightCol[i].w;
+            if (lInt > 0.01) {
               vec3 d = vWorldPos - uLightPos[i].xyz;
-              // Wider soft scattering halo so slanted streaks around hanging signals & vending machines glow warmly
-              float d2 = d.x * d.x + d.z * d.z + d.y * d.y * 0.48;
-              float att = exp(-d2 * 0.085) * lW;
-              localGlow += uLightCol[i] * att;
+              float range = max(2.2, uLightPos[i].w);
+              float d2 = d.x * d.x + d.z * d.z + d.y * d.y * 0.42;
+              float att = exp(-d2 / (range * range * 0.36)) * lInt;
+              localGlow += uLightCol[i].rgb * att;
               localBoost += att;
             }
           }
 
-          vec3 finalCol = baseCol + localGlow * mix(0.45, 1.75, uNightMix);
+          vec3 finalCol = baseCol + localGlow * mix(0.35, 1.15, uNightMix);
           float baseAlpha = mix(0.36, 0.33, uNightMix) * vAlphaMul * (0.48 + 0.52 * uRainLevel);
-          float finalAlpha = clamp((baseAlpha + localBoost * mix(0.14, 0.46, uNightMix)) * shape * shelterVis, 0.0, 0.84);
+          float finalAlpha = clamp((baseAlpha + localBoost * mix(0.10, 0.36, uNightMix)) * shape * shelterVis, 0.0, 0.86);
           if (finalAlpha < 0.01) discard;
 
           gl_FragColor = vec4(finalCol, finalAlpha);
@@ -350,18 +350,12 @@
 
     const wu = window.HKWeatherUniforms || {};
     const lu = _getLightUniforms();
-    const dummyLightPos = [
-      new T.Vector4(0, -999, 0, 0),
-      new T.Vector4(0, -999, 0, 0),
-      new T.Vector4(0, -999, 0, 0),
-      new T.Vector4(0, -999, 0, 0),
-    ];
-    const dummyLightCol = [
-      new T.Color(0x000000),
-      new T.Color(0x000000),
-      new T.Color(0x000000),
-      new T.Color(0x000000),
-    ];
+    const dummyLightPos = [];
+    const dummyLightCol = [];
+    for (let li = 0; li < 6; li++) {
+      dummyLightPos.push(new T.Vector4(0, -999, 0, 1));
+      dummyLightCol.push(new T.Vector4(0, 0, 0, 0));
+    }
 
     _splashMat = new T.ShaderMaterial({
       transparent: true,
@@ -400,8 +394,8 @@
         uniform float uRainLevel;
         uniform float uNightMix;
         uniform vec3 uSkyRefl;
-        uniform vec4 uLightPos[4];
-        uniform vec3 uLightCol[4];
+        uniform vec4 uLightPos[6];
+        uniform vec4 uLightCol[6];
         varying vec2 vUv;
         varying float vAge;
         varying vec3 vWorldPos;
@@ -424,17 +418,18 @@
           vec3 baseCol = mix(mix(vec3(0.84, 0.91, 0.98), uSkyRefl * 1.15, 0.4), vec3(0.58, 0.76, 0.96), uNightMix);
           vec3 localGlow = vec3(0.0);
           float localBoost = 0.0;
-          for (int i = 0; i < 4; i++) {
-            float lW = uLightPos[i].w;
-            if (lW > 0.01) {
+          for (int i = 0; i < 6; i++) {
+            float lInt = uLightCol[i].w;
+            if (lInt > 0.01) {
               vec3 d = vWorldPos - uLightPos[i].xyz;
-              float att = exp(-dot(d, d) * 0.18) * lW;
-              localGlow += uLightCol[i] * att;
+              float range = max(2.2, uLightPos[i].w);
+              float att = exp(-dot(d, d) / (range * range * 0.42)) * lInt;
+              localGlow += uLightCol[i].rgb * att;
               localBoost += att;
             }
           }
-          vec3 col = baseCol + localGlow * mix(0.35, 1.45, uNightMix);
-          float alpha = clamp((mix(0.38, 0.30, uNightMix) + localBoost * 0.32) * shape * (0.45 + 0.55 * uRainLevel), 0.0, 0.82);
+          vec3 col = baseCol + localGlow * mix(0.35, 1.35, uNightMix);
+          float alpha = clamp((mix(0.40, 0.32, uNightMix) + localBoost * 0.34) * shape * (0.45 + 0.55 * uRainLevel), 0.0, 0.86);
           if (alpha < 0.01) discard;
           gl_FragColor = vec4(col, alpha);
         }

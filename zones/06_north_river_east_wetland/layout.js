@@ -1725,8 +1725,8 @@
   for (let i = 0; i < 12; i++) ripPool.push(new T.Vector4(0, -25, -99, 0));
   const _hkWsShared = (window.HKWaterSystem && typeof window.HKWaterSystem.getSharedUniforms === 'function')
     ? window.HKWaterSystem.getSharedUniforms() : null;
-  const _fallbackWLPos = [new T.Vector4(0, -999, 0, 1), new T.Vector4(0, -999, 0, 1), new T.Vector4(0, -999, 0, 1), new T.Vector4(0, -999, 0, 1)];
-  const _fallbackWLCol = [new T.Vector4(0, 0, 0, 0), new T.Vector4(0, 0, 0, 0), new T.Vector4(0, 0, 0, 0), new T.Vector4(0, 0, 0, 0)];
+  const _fallbackWLPos = Array.from({ length: 6 }, () => new T.Vector4(0, -999, 0, 1));
+  const _fallbackWLCol = Array.from({ length: 6 }, () => new T.Vector4(0, 0, 0, 0));
   const riverUniforms = {
     uTime:     { value: 0 },
     uWaterY:   { value: curWaterY },
@@ -1760,8 +1760,8 @@
     fragmentShader: `
       uniform float uTime, uWaterY, uNightK, uSunsetK, uRainLevel;
       uniform vec3 uSunDir, uSunCol, uSkyRefl;
-      uniform vec4 uWaterLightPos[4];
-      uniform vec4 uWaterLightCol[4];
+      uniform vec4 uWaterLightPos[6];
+      uniform vec4 uWaterLightCol[6];
       uniform vec4 uRip[12];
       varying vec3 vW;
 
@@ -1882,7 +1882,7 @@
         vec3 rNorm = normalize(vec3(-wGx * 1.8, 1.0, -wGz * 1.8));
         float rFresnel = 0.08 + 0.92 * pow(1.0 - max(dot(rNorm, rViewDir), 0.0), 3.2);
         vec3 riverLocalRefl = vec3(0.0);
-        for (int li = 0; li < 4; li++) {
+        for (int li = 0; li < 6; li++) {
           vec4 lp = uWaterLightPos[li];
           vec4 lc = uWaterLightCol[li];
           if (lc.w <= 0.005) continue;

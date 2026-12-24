@@ -322,6 +322,13 @@
     if (global.HIKARI_STAGE_CONFIG && global.HIKARI_STAGE_CONFIG.kind === 'studio') return;
     const cv = document.getElementById('hkNightSkyBackdrop');
     if (!cv || !cv.style) return;
+    // When true 3D HKSkyDome is active, retire the legacy 2D screen-space canvas backdrop completely.
+    if (global.HKSkyDome && typeof global.HKSkyDome.isActive === 'function' && global.HKSkyDome.isActive()) {
+      cv.style.display = 'none';
+      cv.style.opacity = '0';
+      _nightSkyOpacity = 0;
+      return;
+    }
     const nk = Math.max(0, Math.min(1, Number(nightK) || 0));
     const u = Math.max(0, Math.min(1, (nk - 0.28) / 0.57));
     const op = u * u * (3 - 2 * u);
@@ -1318,20 +1325,25 @@
         while (osIdx < openPool.length) openPool[osIdx++].intensity = 0;
         poolAssignedActive = assignedCount;
 
-        // [Phase 3] Feed top 4 active visible local lights into HKWaterSystem for real dynamic reflections!
+        // [Phase 3/4] Feed top 6 active visible local lights into HKWaterSystem / wet-road & rain shaders!
+        // Prioritize above-ground outdoor/surface lights first so underground cave lights never starve street reflections.
         if (global.HKWaterSystem && typeof global.HKWaterSystem.syncLights === 'function') {
-          const waterLights = [];
-          for (let i = 0; i < poolOrder.length && waterLights.length < 4; i++) {
+          const surfaceLights = [];
+          const otherLights = [];
+          for (let i = 0; i < poolOrder.length; i++) {
             const rec = poolOrder[i];
             if (!rec || !rec.light || rec.lastApplied <= 0.01) continue;
             const c = rec.light.color;
-            waterLights.push({
+            const item = {
               x: rec.pos.x, y: rec.pos.y, z: rec.pos.z,
               distance: rec.light.distance || 6.0,
               r: c ? c.r : 1.0, g: c ? c.g : 0.85, b: c ? c.b : 0.6,
               intensity: rec.lastApplied,
-            });
+            };
+            if (rec.pos.y > -0.35) surfaceLights.push(item);
+            else otherLights.push(item);
           }
+          const waterLights = surfaceLights.concat(otherLights).slice(0, 6);
           global.HKWaterSystem.syncLights(waterLights);
         }
       }

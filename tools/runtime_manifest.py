@@ -34,6 +34,7 @@ CORE_ENGINE_FILES: List[str] = [
     "core/engine/scene_helpers.js",
     "core/engine/time_lighting_kernel.js",
     "core/engine/sky_ibl.js",
+    "core/engine/sky_dome.js",
     "core/engine/env_director.js",
     "core/engine/uniform_bus.js",
     "core/engine/lighting_fx.js",
