@@ -1383,6 +1383,26 @@ window.HKRuntime.zoneAssembly.registerZoneLight(baseG, basementCulvertGlow, { zo
    shape: 'softbox', power: 0.90, dayScale: 0.62, nightScale: 0.0,
 */
 
+// 2C-2. 咖啡店/书店 3F & 2F 真窗框穿窗柔光（废弃锯齿体积盒的干净替代）：
+// 严格锚定在北墙 z=-6.08 真实窗洞内侧（3F 窗 y=4.57..5.79、2F 窗 y=2.84..4.06，均远低于屋顶椽条 y>=6.10），
+// 斜落于 3F/2F 室内地板（y=4.38 / y=2.48），彻底杜绝锯齿三角块与屋顶穿出。
+if (window.HKLightingFX && typeof window.HKLightingFX.addCanopyShafts === 'function') {
+  window.HKLightingFX.addCanopyShafts({
+    id: 'zone02_cafe_2f_window_shafts',
+    parent: effects,
+    dayScale: 1.05,
+    nightScale: 0.58,
+    maxSwingDeg: 8,
+    angleWindow: { minElevDeg: 4, maxElevDeg: 78 },
+    shafts: [
+      { top: [9.15, 5.72, -5.92], low: [9.85, 4.38, -3.45], r: [0.22, 0.56], power: 0.42 },
+      { top: [9.68, 5.68, -5.92], low: [10.42, 4.38, -3.20], r: [0.16, 0.44], power: 0.34 },
+      { top: [12.05, 5.66, -5.92], low: [12.55, 4.38, -3.55], r: [0.18, 0.46], power: 0.34 },
+      { top: [9.25, 3.98, -5.92], low: [10.05, 2.48, -3.35], r: [0.20, 0.52], power: 0.38 },
+    ],
+  });
+}
+
 // 2D. [从 06 区归位] 书店地下室精修北墙（涵管洞口）、掉落防水盖与3级潮湿石阶 (当 06 区共同加载时生效)
 if (window.HikarizakaZoneAPI && typeof window.HikarizakaZoneAPI.onPostCoreReady === 'function') {
   window.HikarizakaZoneAPI.onPostCoreReady('02_east_shops', () => {

@@ -1301,16 +1301,14 @@ if (window.HKLightingFX && typeof window.HKLightingFX.addCanopyShafts === 'funct
     id: 'zone01_banyan_shafts',
     parent: effects,
     shafts: lightVolumes,
-    // 夜晚/雨雪完全关闭，仅在晴朗清晨与黄昏以柔光羽化出现
-    nightAtten: 0.0,
-    nightScale: 0.0,
+    // 清晨/黄昏柔美可见，晴夜保留极淡月光穿透树冠的空灵层次；
+    // 时段窗走 DEFAULT_TIME_WINDOWS（清晨 06:15–10:15 / 黄昏 15:45–18:45 / 晴夜 20:00–28:30），
+    // 仅雨/雷暴/雪时由 weatherFade 平滑归零。
+    dayScale: 0.92,
+    nightScale: 0.45,
     maxSwingDeg: 15,
     maxX: 1.28,
-    angleWindow: { minElevDeg: 16, maxElevDeg: 72 },
-    timeWindows: [
-      { start: 6.5, end: 9.5, feather: 0.55, weight: 1.0 },
-      { start: 16.0, end: 18.25, feather: 0.6, weight: 0.92 },
-    ],
+    angleWindow: { minElevDeg: 4, maxElevDeg: 72 },
   });
 }
 

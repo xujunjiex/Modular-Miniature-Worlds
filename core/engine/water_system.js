@@ -341,7 +341,6 @@
         .replace('#include <opaque_fragment>', `
           vec3 hkViewW = normalize(cameraPosition - vWaterWorld);
           float hkNdotV = clamp(dot(hkWaveWorldN, hkViewW), 0.0, 1.0);
-          float hkBioAlpha = 0.0;
           {
             // [Real Planar Water Reflection] 3-tap 1.5-texel liquid-normal distortion (zero ghosting,
             // hand-painted watercolor feel) fused with physical grazing-angle Fresnel. Top-down stays
@@ -370,33 +369,35 @@
               hkEmRefl = hkEmRefl / (vec3(1.0) + hkEmRefl * 0.6);
               outgoingLight += hkEmRefl * hkBorder * (0.10 + 0.42 * hkFresnel) * mix(0.40, 1.0, uNightK);
             }
-            // [Underwater Bio Lights] True subsurface water-volume glow + upwelling wave caustic:
-            // broad volume scatter exp(-d^2 / r^2) modulated by the live 3-layer wave normal, so the
-            // whole water sheet shimmers jade-cyan / amber as waves pass over glowing weeds and fish.
+            // [Underwater Bio Lights] Tight pinpoint bioluminescence + wave-crest caustic shimmer:
+            // each slot radius is already pre-scaled by 0.48 (see registerBioLight), broad milky
+            // volume scatter is kept at 18% of the old level, and the highlight energy moves
+            // into razor-tight jade/amber caustic threads that twinkle with the 3-layer wave
+            // crests — dark, clear indigo river water instead of 4 white flashlight discs.
             vec3 hkBioAcc = vec3(0.0);
-            float hkBioSum = 0.0;
             if (uIndoor < 0.5) {
+              float hkCrest = pow(clamp(length(hkWaveWorldN.xz) * 7.5, 0.0, 1.0), 1.8);
               for (int i = 0; i < ${MAX_BIO_LIGHTS}; i++) {
                 vec4 hkBp = uSubBioPos[i];
                 vec4 hkBc = uSubBioCol[i];
                 if (hkBc.w > 0.001) {
                   vec2 hkDxz = vWaterWorld.xz - hkBp.xz;
-                  float hkR2 = hkBp.w * hkBp.w;
-                  float hkVol = exp(-dot(hkDxz, hkDxz) / max(0.25, hkR2 * 0.42));
-                  float hkWaveFocus = 0.78 + 0.36 * clamp(dot(normalize(hkDxz + 1e-4), hkWaveWorldN.xz * 4.5) + 0.5, 0.0, 1.0);
-                  float hkAtt = hkVol * hkWaveFocus * hkBc.w;
+                  float hkD2 = dot(hkDxz, hkDxz);
+                  float hkR2 = max(0.02, hkBp.w * hkBp.w);
+                  float hkVol = exp(-hkD2 / (hkR2 * 0.42));
+                  float hkCrestVol = exp(-hkD2 / (hkR2 * 0.24)) * hkCrest;
+                  float hkAtt = (hkVol * 0.18 + hkCrestVol * 1.35) * hkBc.w;
                   hkBioAcc += hkBc.rgb * hkAtt;
-                  hkBioSum += hkAtt;
                 }
               }
-              float hkBioNight = mix(0.16, 1.0, clamp(uNightK + uSunsetK * 0.35, 0.0, 1.0));
+              // Only true night / late dusk wakes the scatter (uNightMix < 0.25 stays near zero).
+              float hkBioNight = mix(0.035, 1.0, smoothstep(0.20, 0.88, uNightK));
               vec3 hkBioGlow = hkBioAcc * hkBioNight;
-              hkBioGlow = hkBioGlow / (vec3(1.0) + hkBioGlow * 0.85);
+              hkBioGlow = hkBioGlow / (vec3(1.0) + hkBioGlow * 1.35);
               outgoingLight += hkBioGlow * 0.82;
-              hkBioAlpha = clamp(hkBioSum * hkBioNight, 0.0, 1.0);
             }
           }
-          diffuseColor.a = clamp(diffuseColor.a + dot(reflectedLight.directSpecular + reflectedLight.indirectSpecular, vec3(0.3333)) * 0.9 + hkRainCrest * 0.22 + hkBioAlpha * 0.10, 0.0, 0.94);
+          diffuseColor.a = clamp(diffuseColor.a + dot(reflectedLight.directSpecular + reflectedLight.indirectSpecular, vec3(0.3333)) * 0.9 + hkRainCrest * 0.22, 0.0, 0.94);
           #include <opaque_fragment>`);
     };
     material.onBeforeRender = _onWaterBeforeRender;
@@ -511,6 +512,9 @@
   // ===========================================================================
   // HKUnderwaterBioLights — global 8-slot underwater bioluminescence pool
   // ===========================================================================
+  // Effective water-volume radius multiplier: keeps weeds ~0.9-1.25m, lilies
+  // ~0.55-0.75m and glow fish ~0.45-0.60m across the scene (see registrations).
+  const BIO_EFFECTIVE_RADIUS_SCALE = 0.48;
   function _setBioColor(entry, color) {
     let r = 0.36, g = 0.95, b = 0.82;
     if (Array.isArray(color) && color.length >= 3) {
@@ -568,7 +572,7 @@
     entry.getter = (typeof objOrGetter === 'function')
       ? objOrGetter
       : (typeof o.getPos === 'function' ? o.getPos : null);
-    entry.radius = Math.max(0.2, Number(o.radius) || 2.2);
+    entry.radius = Math.max(0.1, (Number(o.radius) || 2.2) * BIO_EFFECTIVE_RADIUS_SCALE);
     entry.intensity = (o.intensity != null && Number.isFinite(Number(o.intensity))) ? Number(o.intensity) : 1.0;
     entry.maxDistance = (o.maxDistance != null && Number.isFinite(Number(o.maxDistance))) ? Number(o.maxDistance) : 60;
     entry.enabled = o.enabled !== false;

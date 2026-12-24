@@ -562,7 +562,7 @@ function toon(color, options = {}) {
         float snowAmt    = clamp(uSnowCover * 1.18 * sUp * sAbove * sShelter * sCanopyMul, 0.0, 1.0);
         // [Stylized Wetness] Clean -28% wet darkening on open-sky asphalt/tile (preserves hand-painted grain!);
         // road_paint (mode 9, zebra stripes & yellow lines) darkens only 8% so markings stay crisp!
-        float dampDark = smoothstep(0.0, 0.55, uWetness);
+        float dampDark = smoothstep(0.04, 0.65, uWetness);
         float wetStr = (uPaintMode > 8.5) ? 0.08 : ((uPaintMode > 1.5 && uPaintMode < 3.5) ? 0.28 : 0.20);
         diffuseColor.rgb *= 1.0 - wetStr * dampDark * sAbove * sShelter * (1.0 - snowAmt);
         diffuseColor.rgb  = mix(diffuseColor.rgb, vec3(0.95, 0.97, 1.00), snowAmt);
@@ -597,7 +597,7 @@ function toon(color, options = {}) {
       if ((uWetness > 0.015 || uReflectDebug > 0.5) && uSnowCover < 0.35 && vWorldN.y > 0.68 && (uPaintMode > 1.5 && uPaintMode < 3.5)) {
         float openSky = hkSampleShelter(vSite).x;
         if (uStreetReflReady > 0.5 && (openSky > 0.02 || uReflectDebug > 0.5)) {
-          float wetAmt = smoothstep(0.0, 0.55, uWetness) * openSky;
+          float wetAmt = smoothstep(0.22, 0.94, uWetness) * openSky;
           float brushN = hkPaintNoise(vSite * vec3(3.4, 0.5, 3.4) + 1.3);
           float dampVar = 0.74 + 0.26 * smoothstep(0.20, 0.80, hkPaintNoise(vSite * vec3(0.45, 0.08, 0.45) - 1.7));
           vec3 roadRip = (uLowQuality < 0.5 && uRainLevel > 0.03)
@@ -643,16 +643,18 @@ function toon(color, options = {}) {
           }
         } else if (openSky > 0.05 && uWetness > 0.015) {
           // Low-tier fallback (planar RT off): subtle clean satin wet sheen, ZERO fake grey cloud blobs!
-          float wetAmt = smoothstep(0.0, 0.55, uWetness) * openSky;
+          float wetAmt = smoothstep(0.22, 0.94, uWetness) * openSky;
           vec3 wViewDir = normalize((vec4(vViewPosition, 0.0) * viewMatrix).xyz);
           float NdotV = clamp(wViewDir.y, 0.0, 1.0);
           float wetF = 0.06 + 0.36 * pow(1.0 - NdotV, 2.8);
           vec3 sheenCol = mix(vec3(0.38, 0.48, 0.56), vec3(0.05, 0.09, 0.18), uNightMix);
           outgoingLight += sheenCol * wetAmt * wetF * 0.24;
         }
-        // [Phase 5] 雨夜湿路真实灯光倒影柱：各向异性 GGX 垂直拉丝高光 + 灯下湿沥青暖晕（6 盏同步局部动态灯）
+        // [Phase 5] 雨夜湿路真实灯光倒影柱：各向异性 GGX 垂直拉丝高光 + 有机积水洼遮罩（6 盏同步局部动态灯）
+        // 无宽幅橙色漫反射地毯；只有成片水洼内才显影细窄（0.4–0.6m）的垂直灯影丝。
         if (openSky > 0.05 && uWetness > 0.015) {
-          float lWetAmt = smoothstep(0.0, 0.55, uWetness) * openSky;
+          float lWetAmt = smoothstep(0.22, 0.94, uWetness) * openSky;
+          float lPuddle = smoothstep(0.36, 0.72, hkPaintNoise(vSite * vec3(0.38, 0.08, 0.38) - 1.7));
           float lDampVar = 0.74 + 0.26 * smoothstep(0.20, 0.80, hkPaintNoise(vSite * vec3(0.45, 0.08, 0.45) - 1.7));
           vec3 lRip = (uLowQuality < 0.5 && uRainLevel > 0.03)
             ? hkRoadRainRipple(vSite.xz, uTime)
@@ -678,7 +680,9 @@ function toon(color, options = {}) {
               float lRange = max(lp.w, 0.5);
               vec3 toL = lPos - vSite;
               float d2 = dot(toL, toL);
-              float distAtt = 1.0 / (1.0 + d2 / (lRange * lRange * 0.42));
+              float lRangeC = min(lRange, 6.5);
+              float distAtt = 1.0 / (1.0 + d2 / (lRangeC * lRangeC * 0.22));
+              distAtt *= 1.0 - smoothstep(lRangeC * 0.72, lRangeC, sqrt(d2));
               vec3 L = toL * inversesqrt(max(d2, 0.0001));
               vec3 Hsum = lViewDir + L;
               vec3 H = Hsum * inversesqrt(max(dot(Hsum, Hsum), 0.0001));
@@ -686,23 +690,18 @@ function toon(color, options = {}) {
               float NdotH = max(dot(lWetN, H), 0.0);
               float TdotH = dot(lT, H);
               float BdotH = dot(lB, H);
-              // 沿视线方向粗糙度大幅拉长(0.62) -> 垂直拉丝光柱；横向收紧(0.085) -> 细窄光柱
-              float ax = 0.085;
-              float ay = 0.62;
-              float denom = TdotH * TdotH / (ax * ax) + BdotH * BdotH / (ay * ay) + NdotH * NdotH;
-              float D = 1.0 / (3.14159265 * ax * ay * denom * denom + 0.0001);
+              // 沿视线方向适度拉丝(aView=0.24) + 横向极细窄收紧(aSide=0.052) => 0.4–0.6m 垂直灯影丝
+              float aView = 0.24;
+              float aSide = 0.052;
+              float denom = (TdotH * TdotH) / (aView * aView) + (BdotH * BdotH) / (aSide * aSide) + NdotH * NdotH;
+              float D = 1.0 / (3.14159265 * aView * aSide * denom * denom + 0.0001);
               float spec = D * NdotL * lFres * distAtt * 0.16;
               vec3 lightCol = lc.rgb * min(lInt * 2.6, 3.0);
-              // 灯正下方湿沥青柔和漫反射暖晕
-              vec2 poolD = lPos.xz - vSite.xz;
-              float poolR = lRange * 0.40;
-              float poolK = exp(-dot(poolD, poolD) / (poolR * poolR * 0.55 + 0.001));
-              float poolH = smoothstep(-0.15, 0.55, lPos.y - vSite.y);
-              float pool = poolK * poolH * distAtt * (0.55 + 0.45 * NdotL) * 0.085;
-              lAccum += lightCol * (spec * lFlicker + pool);
+              // 旧版 lRange*0.40 超宽橙色漫反射地毯已彻底删除，仅保留水洼内的窄丝高光
+              lAccum += lightCol * (spec * lFlicker);
             }
           }
-          float lWeight = lWetAmt * lDampVar * mix(0.32, 1.0, uNightMix);
+          float lWeight = lWetAmt * lDampVar * lPuddle * mix(0.32, 1.0, uNightMix);
           vec3 lAdd = lAccum * lWeight;
           lAdd = lAdd / (vec3(1.0) + lAdd * 0.72);
           outgoingLight += lAdd;

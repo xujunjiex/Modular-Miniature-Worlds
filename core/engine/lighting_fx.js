@@ -95,11 +95,13 @@
     electric_spark: 'spark_arc',
   });
 
-  // 默认丁达尔有效时段窗（24 小时制）：仅晴朗清晨 06:30–09:30 与黄昏 16:00–18:15。
-  // 夜间窗口已彻底移除，夜晚与阴雨/暴雪由 _tickVolumetrics 另行平滑归零。
+  // 默认丁达尔有效时段窗（24 小时制）：晴朗清晨 06:15–10:15（金暖晨光）、
+  // 黄昏 15:45–18:45（琥珀斜阳）与晴夜 20:00–28:30（清透冷蓝月光斜束，强度由各系统 nightScale 单独控制，避免二次叠加衰减）。
+  // 雨/雷暴/雪由 _tickVolumetrics 的 weatherFade 平滑归零。
   const DEFAULT_TIME_WINDOWS = Object.freeze([
-    { start: 6.5, end: 9.5, feather: 0.55, weight: 1.00 },
-    { start: 16.0, end: 18.25, feather: 0.6, weight: 0.92 },
+    { start: 6.25, end: 10.25, feather: 0.55, weight: 1.00 },
+    { start: 15.75, end: 18.75, feather: 0.6, weight: 0.95 },
+    { start: 20.0, end: 28.5, feather: 0.55, weight: 0.85 },
   ]);
 
   const _emitters = [];
@@ -254,9 +256,9 @@
 
   function _evalAngleWindow(elevDeg, angleWin) {
     const aw = angleWin || {};
-    const minE = Number.isFinite(aw.minElevDeg) ? Number(aw.minElevDeg) : 20.0;
+    const minE = Number.isFinite(aw.minElevDeg) ? Number(aw.minElevDeg) : 5.0;
     const maxE = Number.isFinite(aw.maxElevDeg) ? Number(aw.maxElevDeg) : 70.0;
-    const lowK = _smoothstep(minE - 6.0, minE + 5.0, elevDeg);
+    const lowK = _smoothstep(minE - 4.0, minE + 5.0, elevDeg);
     const highK = 1.0 - _smoothstep(maxE - 6.0, maxE + 8.0, elevDeg);
     return lowK * highK;
   }
@@ -1492,15 +1494,15 @@
       // Single-sided smooth radial & axial view falloff (zero hollow-cylinder edge creases)
       vec3 viewDirW = uIsOrtho > 0.5 ? normalize(-uCamForward) : normalize(cameraPosition - vWorldPos);
       float axialFade = 1.0 - smoothstep(0.62, 0.92, abs(dot(viewDirW, normalize(vAxisW))));
-      // 宽幅轴向羽化（顶部前 38% 渐入、底部末 36% 渐出）+ 柔和径向 pow(1.8)，
+      // 宽幅轴向羽化（顶部前 38% 渐入、底部末 38% 渐出）+ 柔和径向 pow(2.0)，
       // 让圆锥上端隐入树冠/雨棚内部、下端消散于地面，杜绝平头硬切与半空截断。
-      float crossSection = pow(max(0.0, normalize(vNormal).z), 1.8);
-      float fades = smoothstep(0.0, 0.38, vUv.y) * (1.0 - smoothstep(0.64, 1.0, vUv.y));
+      float crossSection = pow(max(0.0, normalize(vNormal).z), 2.0);
+      float fades = smoothstep(0.0, 0.38, vUv.y) * (1.0 - smoothstep(0.62, 1.0, vUv.y));
       float pollen = 0.88 + 0.12 * sin(vUv.y * 13.0 + uTime * 0.52 + uPhase);
       float brightness = 0.82 + 0.18 * sin(uTime * 0.41 + uPhase);
 
       vec3 dayCol = mix(vec3(0.99, 0.87, 0.56), vec3(1.0, 0.64, 0.36), uSunsetK * 0.72);
-      vec3 moonCol = vec3(0.56, 0.78, 0.98);
+      vec3 moonCol = vec3(0.62, 0.78, 0.98);
       vec3 beamCol = mix(dayCol, moonCol, uNightK);
       float nightAtten = mix(1.0, uNightAtten, uNightK);
 
@@ -1530,7 +1532,7 @@
     const parent = spec.parent || ((typeof effects !== 'undefined' && effects) ? effects : ((typeof scene !== 'undefined' && scene) ? scene : null));
     if (parent && typeof parent.add === 'function') parent.add(root);
 
-    const nightAtten = Number.isFinite(spec.nightAtten) ? Number(spec.nightAtten) : 0.58;
+    const nightAtten = Number.isFinite(spec.nightAtten) ? Number(spec.nightAtten) : 1.0;
     const maxSwingRad = (Number.isFinite(spec.maxSwingDeg) ? Number(spec.maxSwingDeg) : 15) * (Math.PI / 180);
     const maxX = Number.isFinite(spec.maxX) ? Number(spec.maxX) : Infinity;
     const upAxis = new THREE_REF.Vector3(0, 1, 0);
@@ -1601,7 +1603,7 @@
       timeWindows: Array.isArray(spec.timeWindows) ? spec.timeWindows : null,
       angleWindow: spec.angleWindow || null,
       dayScale: Number.isFinite(Number(spec.dayScale)) ? Number(spec.dayScale) : 1.0,
-      nightScale: Number.isFinite(Number(spec.nightScale)) ? Number(spec.nightScale) : 0.0,
+      nightScale: Number.isFinite(Number(spec.nightScale)) ? Number(spec.nightScale) : 0.45,
       dispose() {
         const idx = _canopyShaftSystems.indexOf(rec);
         if (idx >= 0) _canopyShaftSystems.splice(idx, 1);
@@ -1655,8 +1657,8 @@
       _tmpTint.lerp(_tmpNightTint, Math.min(1.0, env.nMix * 0.92));
     }
 
-    // 夜晚与阴雨/暴风雪完全关闭丁达尔：夜晚由 nightVis 在 nMix 0.15→0.42 间平滑归零，
-    // 雨/暴风雨/雪（或雨量 uRainLevel > 0.12）同样平滑归零，只保留晴朗清晨与黄昏的柔光。
+    // 体积盒/破口光丝仍在夜晚平滑收束；树冠/穿窗 addCanopyShafts 另按各自 nightScale 保留晴夜月光。
+    // 雨/暴风雨/雪（或雨量 uRainLevel > 0.12）对所有体积光统一平滑归零。
     const nightVis = 1.0 - _smoothstep(0.15, 0.42, env.nMix);
     const _wxU = global.HKWeatherUniforms;
     const _rainLvl = (_wxU && _wxU.uRainLevel) ? (Number(_wxU.uRainLevel.value) || 0) : 0;
@@ -1701,10 +1703,15 @@
       for (let i = 0; i < _canopyShaftSystems.length; i++) {
         const sys = _canopyShaftSystems[i];
         const timeK = _evalTimeWindow(env.hour, sys.timeWindows);
-        const angleK = _evalAngleWindow(elevDeg, sys.angleWindow);
         const nightWeight = _smoothstep(0.15, 0.85, env.nMix);
+        // 晴夜月光不再被白昼太阳高度角窗口误杀：夜晚平滑释放 angleK，确保 20:00–28:30
+        // 的极淡月光斜束在整段晴夜都只受 timeWindows 与 weatherFade 控制。
+        const dayAngleK = _evalAngleWindow(elevDeg, sys.angleWindow);
+        const angleK = dayAngleK + (1.0 - dayAngleK) * _smoothstep(0.55, 0.92, env.nMix);
+        // 亮度完全由 dayScale(晨昏) -> nightScale(晴夜月光) 插值；不再叠加 nightVis 双重衰减，
+        // 只有雨/雷暴/雪 (weatherFade) 会把光束平滑归零。
         const dayNightScale = sys.dayScale + (sys.nightScale - sys.dayScale) * nightWeight;
-        const zoneMul = (_quality === 'off') ? 0.0 : (weatherFade * timeK * angleK * nightVis * dayNightScale);
+        const zoneMul = (_quality === 'off') ? 0.0 : (weatherFade * timeK * angleK * dayNightScale);
         if (zoneMul > maxZoneMul) maxZoneMul = zoneMul;
         sys.root.visible = zoneMul > 0.01;
         if (!sys.root.visible) continue;

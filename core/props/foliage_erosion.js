@@ -7720,9 +7720,9 @@ float hkCanopyNoise(vec3 p) {
     // 2) 多株 3D V脊波浪水草叶带（白天深青绿，夜晚叶脉与叶梢亮起冷青蓝自发光）
     const bladeCount = opts.count != null ? Math.max(5, Math.min(20, Number(opts.count))) : (variant === 'driftingCurtain' ? 13 : (variant === 'fanFrond' ? 11 : 12));
     const maxH = (opts.height != null ? Number(opts.height) : (variant === 'driftingCurtain' ? 1.18 : 0.92)) * sc;
-    const cRoot = new T.Color(0x103a36);
-    const cMid = new T.Color(0x1f6d64);
-    const cTip = new T.Color(0x4fe8c8);
+    const cRoot = new T.Color(0x0a2825);
+    const cMid = new T.Color(0x155048);
+    const cTip = new T.Color(0x54f0d2);
     const bPos = [], bCol = [], bUv = [], bIdx = [];
 
     const pushRibbonBlade = (ox, oz, yaw, len, halfW, leanDist, waveFreq, waveAmp, phase) => {
@@ -7791,26 +7791,29 @@ float hkCanopyNoise(vec3 p) {
     bladeGeo.setIndex(bIdx);
     bladeGeo.computeVertexNormals();
 
-    // 垂直自发光渐变贴图：叶根深沉青墨 → 叶尖柔和翡翠微光（Canvas 顶部对应 uv.y=1 叶尖）
+    // 垂直自发光渐变贴图：严格 pow(v, 3.2) 的叶尖集中曲线 —— 底部 60% 几乎不发光，
+    // 仅最后 25% 叶尖呈宝石般清透翡翠微亮（Canvas 顶部对应 uv.y=1 叶尖）。
     let weedGradTex = null;
     if (typeof document !== 'undefined') {
-      if (!window.__hkBioWeedGradTex) {
+      if (!window.__hkBioWeedGradTexV2) {
         const gcv = document.createElement('canvas'); gcv.width = 8; gcv.height = 128;
         const gctx = gcv.getContext('2d');
         if (gctx) {
           const gg = gctx.createLinearGradient(0, 0, 0, 128);
-          gg.addColorStop(0.0, 'rgb(255,255,255)');
-          gg.addColorStop(0.55, 'rgb(128,128,128)');
-          gg.addColorStop(1.0, 'rgb(14,14,14)');
+          for (let s = 0; s <= 8; s++) {
+            const v = 1 - s / 8;
+            const c = Math.round(255 * Math.pow(v, 3.2));
+            gg.addColorStop(s / 8, `rgb(${c},${c},${c})`);
+          }
           gctx.fillStyle = gg; gctx.fillRect(0, 0, 8, 128);
           const gt = new T.CanvasTexture(gcv);
           gt.colorSpace = T.SRGBColorSpace;
           gt.wrapS = T.ClampToEdgeWrapping;
           gt.wrapT = T.ClampToEdgeWrapping;
-          window.__hkBioWeedGradTex = gt;
+          window.__hkBioWeedGradTexV2 = gt;
         }
       }
-      weedGradTex = window.__hkBioWeedGradTex || null;
+      weedGradTex = window.__hkBioWeedGradTexV2 || null;
     }
 
     const bladeMat = new T.MeshStandardMaterial({
@@ -7856,7 +7859,7 @@ float hkCanopyNoise(vec3 p) {
           map: bounceTex,
           color: 0x2fe0c8,
           transparent: true,
-          opacity: 0.18,
+          opacity: 0.03,
           blending: T.AdditiveBlending,
           depthWrite: false,
           side: T.DoubleSide,
@@ -7865,7 +7868,7 @@ float hkCanopyNoise(vec3 p) {
           polygonOffsetFactor: -1,
           polygonOffsetUnits: -1,
         });
-        const bedDisc = new T.Mesh(new T.CircleGeometry(2.2 * sc, 28), bedGlowMat);
+        const bedDisc = new T.Mesh(new T.CircleGeometry(0.75 * sc, 28), bedGlowMat);
         bedDisc.rotation.x = -Math.PI * 0.5;
         bedDisc.position.set(0, 0.045, 0);
         bedDisc.renderOrder = 5;
@@ -7888,9 +7891,9 @@ float hkCanopyNoise(vec3 p) {
       try {
         window.HKUnderwaterBioLights.register(bioLightId, root, {
           color: [0.14, 0.88, 0.84],
-          radius: 2.4 * sc,
+          radius: 1.35 * sc,
           intensity: 1.0,
-          getIntensity: () => 0.62 * bioNight * bioPulse,
+          getIntensity: () => 0.36 * bioNight * bioPulse,
           maxDistance: 48,
         });
       } catch (_e) {}
@@ -7912,7 +7915,7 @@ float hkCanopyNoise(vec3 p) {
 
       bladeMat.emissiveIntensity = (0.04 + 0.34 * nMix) * pulse;
       bubbleMat.opacity = (0.08 + 0.42 * nMix) * pulse;
-      if (bedGlowMat) bedGlowMat.opacity = (0.01 + 0.17 * nMix) * pulse;
+      if (bedGlowMat) bedGlowMat.opacity = Math.min(0.07, 0.004 + 0.066 * nMix) * pulse;
       registerBioWaterLight();
 
       for (let i = 0; i < bubbles.length; i++) {
@@ -8086,7 +8089,7 @@ float hkCanopyNoise(vec3 p) {
           map: bounceTex,
           color: isAmber ? 0xffc464 : 0x3adcd4,
           transparent: true,
-          opacity: 0.13,
+          opacity: 0.03,
           blending: T.AdditiveBlending,
           depthWrite: false,
           side: T.DoubleSide,
@@ -8095,7 +8098,7 @@ float hkCanopyNoise(vec3 p) {
           polygonOffsetFactor: -1,
           polygonOffsetUnits: -1,
         });
-        const disc = new T.Mesh(new T.CircleGeometry(baseR * 2.6, 28), waterGlowMat);
+        const disc = new T.Mesh(new T.CircleGeometry(baseR * 1.45, 28), waterGlowMat);
         disc.rotation.x = -Math.PI * 0.5;
         disc.position.set(0, 0.016, 0);
         disc.renderOrder = 6;
@@ -8117,9 +8120,9 @@ float hkCanopyNoise(vec3 p) {
       try {
         window.HKUnderwaterBioLights.register(bioLightId, root, {
           color: isAmber ? [1.0, 0.72, 0.28] : [0.42, 0.86, 1.0],
-          radius: 2.1 * sc,
+          radius: 0.85 * sc,
           intensity: 1.0,
-          getIntensity: () => 0.55 * bioNight * bioPulse,
+          getIntensity: () => 0.30 * bioNight * bioPulse,
           maxDistance: 48,
         });
       } catch (_e) {}
@@ -8136,7 +8139,7 @@ float hkCanopyNoise(vec3 p) {
       bioPulse = pulse;
       petalMat.emissiveIntensity = (0.04 + 0.34 * nMix) * pulse;
       stamenMat.emissiveIntensity = (0.04 + 0.34 * nMix) * pulse;
-      if (waterGlowMat) waterGlowMat.opacity = (0.01 + 0.12 * nMix) * pulse;
+      if (waterGlowMat) waterGlowMat.opacity = Math.min(0.06, 0.004 + 0.056 * nMix) * pulse;
       registerBioLilyLight();
     };
 
