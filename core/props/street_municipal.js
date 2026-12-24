@@ -6,6 +6,33 @@
   'use strict';
   const HKP = window.HKProps;
   if (!HKP) return;
+
+  // ==================== 光晕遮挡衰减模块级 scratch（零每帧 GC） ====================
+  // 交通信号灯 / 公路路灯均用同一套灯口朝向 + 俯角衰减：相机在遮阳罩/金属灯盖上方或背面时
+  // 主动压暗 Sprite 光晕，绝不让 2D 光晕从黑色铁皮罩体里「穿模」溢出。
+  const _smCamPos = new T.Vector3();
+  const _smHaloPos = new T.Vector3();
+  const _smFwdDir = new T.Vector3();
+  const _smQuat = new T.Quaternion();
+  function _smSmoothstep(e0, e1, x) {
+    const t = clamp((x - e0) / (e1 - e0), 0, 1);
+    return t * t * (3 - 2 * t);
+  }
+  function _smReadCameraPos(out) {
+    try {
+      if (window.__hkBinocularActive && window.__hkBinoCamera) {
+        return out.setFromMatrixPosition(window.__hkBinoCamera.matrixWorld);
+      }
+    } catch (_e) {}
+    try {
+      const wr = window.__hkWorldRuntime;
+      const cam = (wr && wr.camera) || (typeof camera !== 'undefined' ? camera : null)
+        || (window.HKOverviewCamera && window.HKOverviewCamera.camera)
+        || (window.__hkStudio && window.__hkStudio.camera);
+      if (cam) return out.setFromMatrixPosition(cam.matrixWorld);
+    } catch (_e) {}
+    return out.set(0, 40, 60);
+  }
   const _memoTex = (window._HKPackHelpers && window._HKPackHelpers._memoTex) || null;
   if (typeof _memoTex === 'function') {
     _makeSignalPoleTex = _memoTex('smSigPole', _makeSignalPoleTex);
@@ -4921,17 +4948,34 @@
         const hTex = new T.CanvasTexture(hc);
         const hMat = new T.SpriteMaterial({ map: hTex, color: 0xffc654, transparent: true, opacity: 0, depthWrite: false, blending: T.AdditiveBlending });
         signalHaloSprite = new T.Sprite(hMat);
-        signalHaloSprite.position.set(HEAD_X, HEAD_Y, 0.22);
-        signalHaloSprite.scale.set(0.54, 0.54, 1);
+        signalHaloSprite.position.set(HEAD_X, HEAD_Y - 0.032, 0.145);
+        signalHaloSprite.scale.set(0.28, 0.24, 1);
         lampG.add(signalHaloSprite);
 
         const pMat = new T.SpriteMaterial({ map: hTex, color: 0xff5a36, transparent: true, opacity: 0, depthWrite: false, blending: T.AdditiveBlending });
         pedHaloSprite = new T.Sprite(pMat);
-        pedHaloSprite.position.set(0, 1.88, 0.28);
-        pedHaloSprite.scale.set(0.40, 0.40, 1);
+        pedHaloSprite.position.set(0, 1.86, 0.21);
+        pedHaloSprite.scale.set(0.24, 0.22, 1);
         lampG.add(pedHaloSprite);
       }
     }
+
+    // 灯口朝向 + 俯角遮挡衰减：灯头世界前向 +Z 与「灯口 → 相机」方向点积为 facing；
+    // 相机高于灯罩越陡（dy/dist 越大）或偏离灯口正面时，光晕柔滑收敛进黑色遮阳罩内侧。
+    const haloFacingVis = (sprite) => {
+      if (!sprite) return 0;
+      _smReadCameraPos(_smCamPos);
+      sprite.getWorldPosition(_smHaloPos);
+      const dx = _smCamPos.x - _smHaloPos.x;
+      const dy = _smCamPos.y - _smHaloPos.y;
+      const dz = _smCamPos.z - _smHaloPos.z;
+      const dist = Math.hypot(dx, dy, dz) || 1e-4;
+      lampG.getWorldQuaternion(_smQuat);
+      _smFwdDir.set(0, 0, 1).applyQuaternion(_smQuat);
+      const facing = (_smFwdDir.x * dx + _smFwdDir.y * dy + _smFwdDir.z * dz) / dist;
+      return _smSmoothstep(0.10, 0.55, facing)
+        * _smSmoothstep(0.92, 0.42, clamp(dy / dist, 0, 1));
+    };
 
     const ctrlSparkLight = HKProps.createManagedPointLight(0x7ad7ff, 0, 1.5, 2.0);
     ctrlSparkLight.position.set(0.24, 1.04, 0.22);
@@ -5043,6 +5087,8 @@
       onUpdate(dt, api) {
         const d = Math.min(dt || 0.016, 0.05);
         phaseTimer += d;
+        const sigHaloVis = haloFacingVis(signalHaloSprite);
+        const pedHaloVis = haloFacingVis(pedHaloSprite);
 
         // 同步 T3 掉落遮阳罩残片与 head 部件的显隐
         if (fallenVisor) fallenVisor.visible = headG.visible;
@@ -5144,11 +5190,11 @@
           sparkLight.intensity = (3.2 + 6.8 * uNightSig) * pulse;
           if (signalHaloSprite && signalHaloSprite.material) {
             signalHaloSprite.material.color.setHex(0xffbe48);
-            signalHaloSprite.material.opacity = (0.28 + 0.44 * uNightSig) * pulse;
+            signalHaloSprite.material.opacity = (0.28 + 0.44 * uNightSig) * pulse * sigHaloVis;
           }
           if (pedHaloSprite && pedHaloSprite.material) {
             pedHaloSprite.material.color.setHex(0xff5232);
-            pedHaloSprite.material.opacity = (0.18 + 0.38 * uNightSig) * pedWave;
+            pedHaloSprite.material.opacity = (0.18 + 0.38 * uNightSig) * pedWave * pedHaloVis;
           }
           return;
         }
@@ -5219,7 +5265,7 @@
         else             { sparkLight.color.setHex(0xff4a3b); sparkLight.intensity = 0.75 + 2.4 * uNightCyc; }
         if (signalHaloSprite && signalHaloSprite.material) {
           signalHaloSprite.material.color.copy(sparkLight.color);
-          signalHaloSprite.material.opacity = (0.14 + 0.34 * uNightCyc) * flicker;
+          signalHaloSprite.material.opacity = (0.14 + 0.34 * uNightCyc) * flicker * sigHaloVis;
         }
       }
     });
@@ -5857,6 +5903,7 @@
 
     // 空气柔光晕精灵（复古暖橙高压钠灯灯晕，不计入碰撞体）
     let haloMat = null;
+    let haloSp = null;
     if (typeof document !== 'undefined') {
       if (!window.__hkHighwayLampHaloTex) {
         const hc = document.createElement('canvas'); hc.width = 128; hc.height = 128;
@@ -5879,9 +5926,9 @@
         depthWrite: false,
         toneMapped: false,
       });
-      const haloSp = new T.Sprite(haloMat);
-      haloSp.position.set(0.08, -0.10, 0);
-      haloSp.scale.set(2.15, 1.55, 1);
+      haloSp = new T.Sprite(haloMat);
+      haloSp.position.set(0.08, -0.15, 0);
+      haloSp.scale.set(1.35, 0.92, 1);
       haloSp.renderOrder = 7;
       haloSp.userData.noCollider = true;
       haloSp.userData.ignoreBounds = true;
@@ -6007,7 +6054,21 @@
         innerBowlMat.emissive.setHex(0xffa43c);
         innerBowlMat.emissiveIntensity = hlCur * 0.88;
         bulbMat.color.setHex(hlCur > 0.08 ? 0xffd982 : 0x5c574d);
-        if (haloMat) haloMat.opacity = Math.min(0.86, hlCur * 0.72);
+        if (haloMat) {
+          // 上方金属灯盖遮挡衰减：相机越过灯壳顶面俯视过陡时，柔光晕平滑收敛进灯碗开口下沿，
+          // 绝不从压铸上盖背面穿出（灯碗内真实 SpotLight 照明不受影响）。
+          let haloShade = 1;
+          if (haloSp) {
+            _smReadCameraPos(_smCamPos);
+            haloSp.getWorldPosition(_smHaloPos);
+            const hdx = _smCamPos.x - _smHaloPos.x;
+            const hdy = _smCamPos.y - _smHaloPos.y;
+            const hdz = _smCamPos.z - _smHaloPos.z;
+            const hdist = Math.hypot(hdx, hdy, hdz) || 1e-4;
+            haloShade = _smSmoothstep(0.92, 0.42, clamp(hdy / hdist, 0, 1));
+          }
+          haloMat.opacity = Math.min(0.86, hlCur * 0.72) * haloShade;
+        }
         if (hlSpot) hlSpot.intensity = hlCur * (isAbandoned ? 28.0 : 34.0);
       },
     });

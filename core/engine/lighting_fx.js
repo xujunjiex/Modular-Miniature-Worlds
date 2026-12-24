@@ -2086,6 +2086,357 @@
     renderer.render(scene, cam);
   }
 
+  // ===========================================================================
+  // [Phase 5] 第二层 AO：1-DrawCall 自动接地接触阴影池 HKContactShadows
+  // ===========================================================================
+  let _contactShadowBuilt = false;
+  const _contactShadowState = {
+    built: false,
+    scene: null,
+    mesh: null,
+    mat: null,
+    geo: null,
+    tex: null,
+    count: 0,
+    opacity: 0.34,
+    targetOpacity: 0.34,
+    entries: [],
+  };
+
+  function _csEnsureUniformArrays() {
+    const road = global.HKRoadLightUniforms;
+    if (!road) return null;
+    const T = _getTHREE();
+    const mkV4 = (x, y, z, w) => (T && T.Vector4 ? new T.Vector4(x, y, z, w) : { x, y, z, w, set(a, b, c, d) { this.x = a; this.y = b; this.z = c; this.w = d; } });
+    const ensure = (key, fill) => {
+      if (!road[key] || !Array.isArray(road[key].value) || road[key].value.length < 6) {
+        const arr = [];
+        for (let i = 0; i < 6; i++) arr.push(fill(i));
+        road[key] = { value: arr };
+      }
+      return road[key].value;
+    };
+    const pos = ensure('uRoadLightPos', () => mkV4(0, -999, 0, 1));
+    const col = ensure('uRoadLightCol', () => mkV4(0, 0, 0, 0));
+    return { pos, col, T };
+  }
+
+  // 每帧把 HKWaterSystem / HKWeatherUniforms 同步的 6 盏局部动态灯原样拷贝给湿路 shader
+  function _syncRoadLightUniforms() {
+    const dst = _csEnsureUniformArrays();
+    if (!dst) return;
+    let srcPos = null;
+    let srcCol = null;
+    try {
+      const ws = global.HKWaterSystem;
+      if (ws && typeof ws.getSharedUniforms === 'function') {
+        const su = ws.getSharedUniforms();
+        if (su && su.uWaterLightPos && Array.isArray(su.uWaterLightPos.value)) {
+          srcPos = su.uWaterLightPos.value;
+          srcCol = (su.uWaterLightCol && Array.isArray(su.uWaterLightCol.value)) ? su.uWaterLightCol.value : null;
+        }
+      }
+    } catch (_e) {}
+    if (!srcPos) {
+      const wx = global.HKWeatherUniforms;
+      if (wx && wx.uSceneLightPos && Array.isArray(wx.uSceneLightPos.value)) {
+        srcPos = wx.uSceneLightPos.value;
+        srcCol = (wx.uSceneLightCol && Array.isArray(wx.uSceneLightCol.value)) ? wx.uSceneLightCol.value : null;
+      }
+    }
+    if (!srcPos) return;
+    for (let i = 0; i < 6; i++) {
+      const sp = srcPos[i];
+      const dp = dst.pos[i];
+      if (dp && dp.set) {
+        if (sp) dp.set(Number(sp.x) || 0, Number(sp.y) || 0, Number(sp.z) || 0, Number(sp.w) || 1);
+        else dp.set(0, -999, 0, 1);
+      }
+      const sc = srcCol ? srcCol[i] : null;
+      const dc = dst.col[i];
+      if (dc && dc.set) {
+        if (sc) dc.set(Number(sc.x) || 0, Number(sc.y) || 0, Number(sc.z) || 0, Number(sc.w) || 0);
+        else dc.set(0, 0, 0, 0);
+      }
+    }
+  }
+
+  function _csCreateTexture(THREE_REF) {
+    const S = 64;
+    const data = new Uint8Array(S * S * 4);
+    for (let y = 0; y < S; y++) {
+      for (let x = 0; x < S; x++) {
+        const dx = ((x + 0.5) / S) * 2.0 - 1.0;
+        const dy = ((y + 0.5) / S) * 2.0 - 1.0;
+        const r = Math.min(1.0, Math.sqrt(dx * dx + dy * dy));
+        // 柔和径向渐变：中心饱满、边缘平滑归零，绝无硬圈
+        const t = Math.max(0.0, 1.0 - r);
+        const a = Math.round(255 * t * t * (3.0 - 2.0 * t));
+        const idx = (y * S + x) * 4;
+        data[idx] = 255; data[idx + 1] = 255; data[idx + 2] = 255; data[idx + 3] = a;
+      }
+    }
+    const tex = new THREE_REF.DataTexture(data, S, S, THREE_REF.RGBAFormat, THREE_REF.UnsignedByteType);
+    tex.minFilter = THREE_REF.LinearFilter;
+    tex.magFilter = THREE_REF.LinearFilter;
+    if (THREE_REF.ClampToEdgeWrapping != null) {
+      tex.wrapS = THREE_REF.ClampToEdgeWrapping;
+      tex.wrapT = THREE_REF.ClampToEdgeWrapping;
+    }
+    tex.generateMipmaps = false;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  function _csIsExcludedProp(obj, ud) {
+    const src = String(ud.propSource || '').toLowerCase();
+    if (!src) return true;
+    if (/(^|[_\/\-])(sky|water|particle|rain|snow|vine|ivy|climber|wall|ceiling|hanging|suspended|aerial|overhead|backdrop)([_\/\-]|$)/.test(src)) return true;
+    if (/climber|hanging|suspended|aerial|overhead/.test(src)) return true;
+    const mt = String(ud.mountType || '').toLowerCase();
+    if (mt === 'wall' || mt === 'ceiling' || mt === 'hanging') return true;
+    const nm = String(obj.name || '').toLowerCase();
+    if (/sky|water|particle|rain|snow|vine|ivy|climber|ceiling|hanging|backdrop/.test(nm)) return true;
+    return false;
+  }
+
+  const _contactShadowsApi = (function () {
+    function build(scene, opts) {
+      const T = _getTHREE();
+      const sc = scene || ((typeof scene !== 'undefined' && scene) ? scene : null) || global.scene || null;
+      if (!T || !sc || typeof sc.traverse !== 'function') return _contactShadowsApi.getStats();
+      const force = !!(opts && opts.force);
+      if (!force && _contactShadowState.built && _contactShadowState.scene === sc) {
+        if (!_contactShadowState.mesh || _contactShadowState.mesh.parent === sc) {
+          return _contactShadowsApi.getStats();
+        }
+      }
+      _contactShadowsApi.dispose();
+      try { sc.updateMatrixWorld(true); } catch (_e) {}
+      const box = new T.Box3();
+      const size = new T.Vector3();
+      const entries = [];
+      const hasAncestorProp = (obj) => {
+        let p = obj.parent;
+        while (p) {
+          if (p.userData && p.userData.propSource) return true;
+          p = p.parent;
+        }
+        return false;
+      };
+      sc.traverse((obj) => {
+        if (!obj || !obj.isObject3D) return;
+        if (obj === sc) return;
+        if (obj.isSprite || obj.isPoints || obj.isLine) return;
+        if (obj.visible === false) return;
+        const ud = obj.userData || {};
+        if (!ud.propSource) return;
+        if (hasAncestorProp(obj)) return;
+        if (obj.name === 'hk_contact_shadows_pool' || ud.hkContactShadowPool) return;
+        if (ud.noContactShadow || ud.ignoreContactShadow || ud.hkContactShadowSkip) return;
+        if (_csIsExcludedProp(obj, ud)) return;
+        try {
+          box.setFromObject(obj);
+          if (box.isEmpty && box.isEmpty()) return;
+          box.getSize(size);
+          const minY = Number(box.min.y);
+          const sx0 = Math.abs(Number(size.x));
+          const sy0 = Math.abs(Number(size.y));
+          const sz0 = Math.abs(Number(size.z));
+          if (!Number.isFinite(minY) || !Number.isFinite(sx0) || !Number.isFinite(sy0) || !Number.isFinite(sz0)) return;
+          // 合理接地层 + 微缩道具尺度门禁
+          if (minY < -0.25 || minY > 2.2) return;
+          if (sx0 < 0.16 || sx0 > 6.2 || sz0 < 0.16 || sz0 > 6.2) return;
+          if (sy0 < 0.14) return;
+          const cx = (Number(box.min.x) + Number(box.max.x)) * 0.5;
+          const cz = (Number(box.min.z) + Number(box.max.z)) * 0.5;
+          if (!Number.isFinite(cx) || !Number.isFinite(cz)) return;
+          entries.push({
+            cx, cz,
+            y: minY + 0.008,
+            sx: Math.min(5.8, Math.max(0.24, sx0 * 1.08)),
+            sz: Math.min(5.8, Math.max(0.24, sz0 * 1.08)),
+          });
+        } catch (_e) {}
+      });
+      _contactShadowState.scene = sc;
+      _contactShadowState.entries = entries;
+      _contactShadowState.count = entries.length;
+      _contactShadowState.built = true;
+      _contactShadowState.opacity = 0.34;
+      _contactShadowState.targetOpacity = 0.34;
+      if (entries.length > 0 && T.InstancedMesh && T.PlaneGeometry && T.MeshBasicMaterial) {
+        const geo = new T.PlaneGeometry(1, 1);
+        if (geo.rotateX) geo.rotateX(-Math.PI / 2);
+        const tex = _csCreateTexture(T);
+        const mat = new T.MeshBasicMaterial({
+          map: tex,
+          transparent: true,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
+          color: 0x162238,
+          opacity: 0.34,
+        });
+        const mesh = new T.InstancedMesh(geo, mat, entries.length);
+        mesh.name = 'hk_contact_shadows_pool';
+        mesh.userData.noBatch = true;
+        mesh.userData.noMerge = true;
+        mesh.userData.ignoreReflection = true;
+        mesh.userData.ignoreShelterMap = true;
+        mesh.userData.hkContactShadowPool = true;
+        mesh.renderOrder = 2;
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
+        mesh.frustumCulled = false;
+        const mtx = new T.Matrix4();
+        const q = new T.Quaternion();
+        const pos = new T.Vector3();
+        const scl = new T.Vector3();
+        for (let i = 0; i < entries.length; i++) {
+          const e = entries[i];
+          pos.set(e.cx, e.y, e.cz);
+          scl.set(e.sx, 1.0, e.sz);
+          mtx.compose(pos, q, scl);
+          mesh.setMatrixAt(i, mtx);
+        }
+        mesh.instanceMatrix.needsUpdate = true;
+        if (typeof mesh.computeBoundingSphere === 'function') {
+          try { mesh.computeBoundingSphere(); } catch (_e) {}
+        }
+        sc.add(mesh);
+        _contactShadowState.mesh = mesh;
+        _contactShadowState.mat = mat;
+        _contactShadowState.geo = geo;
+        _contactShadowState.tex = tex;
+      }
+      _contactShadowBuilt = true;
+      return _contactShadowsApi.getStats();
+    }
+
+    function tick(dt, envState) {
+      const env = envState || _getEnvState();
+      const wx = global.HKWeatherUniforms || {};
+      let nightK = (wx.uNightMix && Number.isFinite(Number(wx.uNightMix.value))) ? Number(wx.uNightMix.value) : 0;
+      let sunsetK = (wx.uSunsetK && Number.isFinite(Number(wx.uSunsetK.value))) ? Number(wx.uSunsetK.value) : 0;
+      let wetness = (wx.uWetness && Number.isFinite(Number(wx.uWetness.value))) ? Number(wx.uWetness.value) : 0;
+      if (env && typeof env === 'object') {
+        if (Number.isFinite(Number(env.nightK))) nightK = Number(env.nightK);
+        else if (Number.isFinite(Number(env.nMix))) nightK = Number(env.nMix);
+        else if (Number.isFinite(Number(env.nightMix))) nightK = Number(env.nightMix);
+        if (Number.isFinite(Number(env.sunsetK))) sunsetK = Number(env.sunsetK);
+        if (Number.isFinite(Number(env.wetness))) wetness = Number(env.wetness);
+        else if (Number.isFinite(Number(env.wet))) wetness = Number(env.wet);
+      }
+      nightK = Math.max(0, Math.min(1, nightK));
+      sunsetK = Math.max(0, Math.min(1, sunsetK));
+      wetness = Math.max(0, Math.min(1, wetness));
+      // 白天 0.36 / 黄昏 0.30 / 夜晚 0.20 / 雨天湿地 0.24（夜雨路灯光束下不死黑）
+      let target = 0.36;
+      const duskK = _smoothstep(0.2, 0.85, sunsetK) * (1.0 - nightK * 0.6);
+      target += (0.30 - target) * duskK;
+      target += (0.20 - target) * _smoothstep(0.12, 0.85, nightK);
+      target += (0.24 - target) * _smoothstep(0.08, 0.55, wetness);
+      _contactShadowState.targetOpacity = target;
+      const dtSafe = (Number.isFinite(dt) && dt > 0) ? Math.min(dt, 0.1) : 0.016;
+      const blend = 1.0 - Math.exp(-dtSafe * 3.2);
+      _contactShadowState.opacity += (target - _contactShadowState.opacity) * blend;
+      if (Math.abs(_contactShadowState.opacity - target) < 0.0005) _contactShadowState.opacity = target;
+      const mat = _contactShadowState.mat;
+      if (mat) mat.opacity = _contactShadowState.opacity;
+      return _contactShadowState.opacity;
+    }
+
+    function dispose() {
+      const st = _contactShadowState;
+      try {
+        if (st.mesh && st.mesh.parent) st.mesh.parent.remove(st.mesh);
+      } catch (_e) {}
+      try { if (st.mesh && typeof st.mesh.dispose === 'function') st.mesh.dispose(); } catch (_e) {}
+      try { if (st.geo && typeof st.geo.dispose === 'function') st.geo.dispose(); } catch (_e) {}
+      try { if (st.mat && typeof st.mat.dispose === 'function') st.mat.dispose(); } catch (_e) {}
+      try { if (st.tex && typeof st.tex.dispose === 'function') st.tex.dispose(); } catch (_e) {}
+      st.mesh = null;
+      st.mat = null;
+      st.geo = null;
+      st.tex = null;
+      st.scene = null;
+      st.entries = [];
+      st.count = 0;
+      st.built = false;
+      st.opacity = 0.34;
+      st.targetOpacity = 0.34;
+      _contactShadowBuilt = false;
+    }
+
+    function getStats() {
+      const st = _contactShadowState;
+      return {
+        built: !!st.built,
+        count: st.count,
+        opacity: st.opacity,
+        targetOpacity: st.targetOpacity,
+        meshName: st.mesh ? st.mesh.name : 'hk_contact_shadows_pool',
+        hasMesh: !!st.mesh,
+        material: st.mat,
+      };
+    }
+
+    return {
+      build,
+      tick,
+      dispose,
+      getStats,
+      name: 'HKContactShadows',
+    };
+  })();
+  global.HKContactShadows = _contactShadowsApi;
+
+  function _resolveLightingScene() {
+    try {
+      if (typeof scene !== 'undefined' && scene && typeof scene.traverse === 'function') return scene;
+    } catch (_e) {}
+    if (global.scene && typeof global.scene.traverse === 'function') return global.scene;
+    return null;
+  }
+
+  function _sceneHasMeshes(sc) {
+    if (!sc || typeof sc.traverse !== 'function') return false;
+    let found = false;
+    try {
+      sc.traverse((o) => {
+        if (o && o.isMesh && o.name !== 'hk_contact_shadows_pool' && !(o.userData && o.userData.hkContactShadowPool)) found = true;
+      });
+    } catch (_e) {}
+    return found;
+  }
+
+  function _syncContactShadowsAndLights(dt, env) {
+    _syncRoadLightUniforms();
+    const cs = global.HKContactShadows;
+    if (cs && typeof cs.getStats === 'function') {
+      try {
+        const st = cs.getStats();
+        if (st && st.built) _contactShadowBuilt = true;
+      } catch (_e) {}
+    }
+    if (!_contactShadowBuilt) {
+      const sc = _resolveLightingScene();
+      if (sc && _sceneHasMeshes(sc)) {
+        if (cs && typeof cs.build === 'function') {
+          try { cs.build(sc); } catch (_e) {}
+          _contactShadowBuilt = true;
+        } else {
+          _contactShadowBuilt = true;
+        }
+      }
+    }
+    if (cs && typeof cs.tick === 'function') {
+      try { cs.tick(dt, env); } catch (_e) {}
+    }
+  }
+
   function disposeEmittersUnder(root) {
     if (!root) return 0;
     const belongs = (obj) => {
@@ -2118,10 +2469,11 @@
       _tickEmitter(_emitters[i], t, env);
     }
     _tickVolumetrics(t, env);
+    _syncContactShadowsAndLights(dt, env);
   }
 
   const api = {
-    version: '3.1.0',
+    version: '3.2.0',
     EMITTER_PROFILES,
     DEFAULT_TIME_WINDOWS,
     registerEmitter,
@@ -2151,7 +2503,9 @@
     },
     isFireflyLightEnabled() { return _fireflyLightEnabled; },
     get budget() { return global.HKLightBudgetGovernor || null; },
+    syncRoadLightUniforms: _syncRoadLightUniforms,
     tick,
+    update: tick,
   };
 
   global.HKLightingFX = api;

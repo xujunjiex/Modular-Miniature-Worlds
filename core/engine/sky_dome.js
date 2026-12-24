@@ -558,7 +558,11 @@
           // Global storm lightning sky glow (faint broad sheet flash)
           skyCol += vec3(0.28, 0.36, 0.52) * uStormFlash * mix(0.55, 0.80, stormK);
 
-          gl_FragColor = vec4(skyCol, 1.0);
+          // Convert perceptual sRGB sky palette to linear working space; Three.js
+          // #include <colorspace_fragment> encodes to sRGB only on screen output so
+          // Low/Medium direct rendering and High HDR Bloom/GTAO match 1:1.
+          gl_FragColor = vec4(pow(max(skyCol, vec3(0.0)), vec3(2.2)), 1.0);
+          #include <colorspace_fragment>
         }
       `,
     });

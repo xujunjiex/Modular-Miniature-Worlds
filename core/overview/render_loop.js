@@ -128,6 +128,29 @@ if (!_isStudioBoot && window.HKPlanarReflector && typeof window.HKPlanarReflecto
 if (!_isStudioBoot && window.HKWeatherFX && typeof window.HKWeatherFX.init === 'function') {
   try { window.HKWeatherFX.init((typeof effects !== 'undefined' && effects) ? effects : scene); } catch (err) { console.error('[HKRenderLoop] HKWeatherFX init error:', err); }
 }
+// [Worker 3 / AO] Build optional HKContactShadows exactly once after the scene is ready.
+// Retried lazily on the first frames only if the module is loaded late.
+let _hkContactShadowsBuilt = false;
+function _tryBuildHKContactShadows() {
+  if (_hkContactShadowsBuilt) return;
+  const cs = window.HKContactShadows;
+  if (!cs || typeof cs.build !== 'function') return;
+  if (typeof scene === 'undefined' || !scene) return;
+  try {
+    cs.build(scene);
+    _hkContactShadowsBuilt = true;
+  } catch (err) {
+    _hkContactShadowsBuilt = true;
+    console.error('[HKRenderLoop] HKContactShadows build error:', err);
+    try {
+      if (!Array.isArray(window.__HK_LOOP_ERRORS)) window.__HK_LOOP_ERRORS = [];
+      if (window.__HK_LOOP_ERRORS.length < 50) {
+        window.__HK_LOOP_ERRORS.push(`HKContactShadows.build: ${err && err.message ? err.message : String(err)}`);
+      }
+    } catch (_e) {}
+  }
+}
+_tryBuildHKContactShadows();
 
 if (typeof renderer !== 'undefined' && renderer && renderer.info) {
   renderer.info.autoReset = false;
@@ -428,6 +451,11 @@ function frame(now) {
         try { window.HKLightingFX.tick(frameDt, elapsed); } catch (err) { _recordLoopError('HKLightingFX', err); }
       }
     }
+    // [Worker 3 / AO] Optional contact shadows: build once, then tick every rendered frame.
+    _tryBuildHKContactShadows();
+    if (window.HKContactShadows && typeof window.HKContactShadows.tick === 'function') {
+      try { window.HKContactShadows.tick(frameDt, _envSnap); } catch (err) { _recordLoopError('HKContactShadows', err); }
+    }
     const _tFx1 = performance.now();
     if (RT && RT.colliderRegistry && typeof RT.colliderRegistry.tick === 'function') {
       try { RT.colliderRegistry.tick(frameDt); } catch (err) { _recordLoopError('colliderRegistry', err); }
@@ -503,9 +531,15 @@ function frame(now) {
       try { window.HKPlanarReflector.renderScheduled(renderer, scene, _activeRenderCam, controls); }
       catch (err) { _recordLoopError('HKPlanarReflector', err); }
     }
-    if (window.HKPostBloom && typeof window.HKPostBloom.render === 'function') {
+    // [Worker 3 / AO] Unified post path whenever Bloom OR GTAO is active; otherwise zero-overhead direct render.
+    const _postBloom = window.HKPostBloom;
+    const _postBloomOn = !!(_postBloom && typeof _postBloom.render === 'function' && (
+      (typeof _postBloom.isEnabled === 'function' && _postBloom.isEnabled()) ||
+      (typeof _postBloom.isAOEnabled === 'function' && _postBloom.isAOEnabled())
+    ));
+    if (_postBloomOn) {
       try {
-        window.HKPostBloom.render(renderer, scene, _activeRenderCam, _renderSceneMain);
+        _postBloom.render(renderer, scene, _activeRenderCam, _renderSceneMain);
       } catch (err) {
         _recordLoopError('HKPostBloom', err);
         try { if (renderer && typeof renderer.setRenderTarget === 'function') renderer.setRenderTarget(null); } catch (_e) {}

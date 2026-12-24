@@ -193,6 +193,14 @@ const globalWeatherUniforms = {
   uReflectDebug:     { value: 0.0 },
 };
 window.HKWeatherUniforms = globalWeatherUniforms;
+// [Phase 5] 共享湿路灯光倒影柱 Uniform：零初始化顺序依赖，HKLightingFX 每帧把 6 盏灯同步写入此处
+if (!window.HKRoadLightUniforms) {
+  window.HKRoadLightUniforms = {
+    uRoadLightPos: { value: Array.from({ length: 6 }, () => new T.Vector4(0, -999, 0, 1)) },
+    uRoadLightCol: { value: Array.from({ length: 6 }, () => new T.Vector4(0, 0, 0, 0)) },
+  };
+}
+const globalRoadLightUniforms = window.HKRoadLightUniforms;
 const HK_SNOW_SOLID_PARAMS   = { value: new T.Vector3(0.24, 0.96, 0.20) };
 const HK_SNOW_FOLIAGE_PARAMS = { value: new T.Vector3(0.52, 0.78, 0.42) };
 function applyHKSnowV2Shader(shader, isFoliage = false, extraFragCommon = '', extraColorChunk = '') {
@@ -457,6 +465,8 @@ function toon(color, options = {}) {
     program.uniforms.uHasShelterMap = globalWeatherUniforms.uHasShelterMap;
     program.uniforms.uSceneLightPos = globalWeatherUniforms.uSceneLightPos;
     program.uniforms.uSceneLightCol = globalWeatherUniforms.uSceneLightCol;
+    program.uniforms.uRoadLightPos = globalRoadLightUniforms.uRoadLightPos;
+    program.uniforms.uRoadLightCol = globalRoadLightUniforms.uRoadLightCol;
     program.uniforms.uStreetReflMap = globalWeatherUniforms.uStreetReflMap;
     program.uniforms.uStreetReflMatrix = globalWeatherUniforms.uStreetReflMatrix;
     program.uniforms.uStreetReflReady = globalWeatherUniforms.uStreetReflReady;
@@ -640,18 +650,87 @@ function toon(color, options = {}) {
           vec3 sheenCol = mix(vec3(0.38, 0.48, 0.56), vec3(0.05, 0.09, 0.18), uNightMix);
           outgoingLight += sheenCol * wetAmt * wetF * 0.24;
         }
+        // [Phase 5] 雨夜湿路真实灯光倒影柱：各向异性 GGX 垂直拉丝高光 + 灯下湿沥青暖晕（6 盏同步局部动态灯）
+        if (openSky > 0.05 && uWetness > 0.015) {
+          float lWetAmt = smoothstep(0.0, 0.55, uWetness) * openSky;
+          float lDampVar = 0.74 + 0.26 * smoothstep(0.20, 0.80, hkPaintNoise(vSite * vec3(0.45, 0.08, 0.45) - 1.7));
+          vec3 lRip = (uLowQuality < 0.5 && uRainLevel > 0.03)
+            ? hkRoadRainRipple(vSite.xz, uTime)
+            : vec3(0.0);
+          float lBrush = hkPaintNoise(vSite * vec3(3.4, 0.5, 3.4) + 1.3);
+          vec3 lWetN = normalize(vec3((lBrush - 0.5) * 0.05 + lRip.x * 0.16 * uRainLevel, 1.0, (lBrush - 0.5) * 0.05 + lRip.y * 0.16 * uRainLevel));
+          vec3 lViewDir = normalize((vec4(vViewPosition, 0.0) * viewMatrix).xyz);
+          float lNdotV = clamp(dot(lWetN, lViewDir), 0.001, 1.0);
+          float lFres = 0.22 + 0.78 * pow(1.0 - lNdotV, 2.4);
+          vec3 lTraw = lViewDir - lWetN * dot(lViewDir, lWetN);
+          float lTlen = length(lTraw);
+          vec3 lT = lTlen > 0.001 ? lTraw / lTlen : vec3(0.0, 0.0, 1.0);
+          vec3 lB = normalize(cross(lWetN, lT));
+          float lFlicker = 0.74 + 0.26 * (1.0 - clamp(lRip.z * 1.55, 0.0, 1.0))
+                         + 0.08 * (hkPaintNoise(vSite * vec3(1.9, 0.4, 1.9) + uTime * 0.55) - 0.5);
+          vec3 lAccum = vec3(0.0);
+          for (int li = 0; li < 6; li++) {
+            vec4 lp = uRoadLightPos[li];
+            vec4 lc = uRoadLightCol[li];
+            float lInt = lc.w;
+            if (lInt > 0.01) {
+              vec3 lPos = lp.xyz;
+              float lRange = max(lp.w, 0.5);
+              vec3 toL = lPos - vSite;
+              float d2 = dot(toL, toL);
+              float distAtt = 1.0 / (1.0 + d2 / (lRange * lRange * 0.42));
+              vec3 L = toL * inversesqrt(max(d2, 0.0001));
+              vec3 Hsum = lViewDir + L;
+              vec3 H = Hsum * inversesqrt(max(dot(Hsum, Hsum), 0.0001));
+              float NdotL = max(dot(lWetN, L), 0.0);
+              float NdotH = max(dot(lWetN, H), 0.0);
+              float TdotH = dot(lT, H);
+              float BdotH = dot(lB, H);
+              // 沿视线方向粗糙度大幅拉长(0.62) -> 垂直拉丝光柱；横向收紧(0.085) -> 细窄光柱
+              float ax = 0.085;
+              float ay = 0.62;
+              float denom = TdotH * TdotH / (ax * ax) + BdotH * BdotH / (ay * ay) + NdotH * NdotH;
+              float D = 1.0 / (3.14159265 * ax * ay * denom * denom + 0.0001);
+              float spec = D * NdotL * lFres * distAtt * 0.16;
+              vec3 lightCol = lc.rgb * min(lInt * 2.6, 3.0);
+              // 灯正下方湿沥青柔和漫反射暖晕
+              vec2 poolD = lPos.xz - vSite.xz;
+              float poolR = lRange * 0.40;
+              float poolK = exp(-dot(poolD, poolD) / (poolR * poolR * 0.55 + 0.001));
+              float poolH = smoothstep(-0.15, 0.55, lPos.y - vSite.y);
+              float pool = poolK * poolH * distAtt * (0.55 + 0.45 * NdotL) * 0.085;
+              lAccum += lightCol * (spec * lFlicker + pool);
+            }
+          }
+          float lWeight = lWetAmt * lDampVar * mix(0.32, 1.0, uNightMix);
+          vec3 lAdd = lAccum * lWeight;
+          lAdd = lAdd / (vec3(1.0) + lAdd * 0.72);
+          outgoingLight += lAdd;
+        }
       }
       // [Batch 4] 全局通透冷调阴影着色：保留材质本色饱和度，向 24h 环境色（uShadowTint）做乘性冷/紫调偏移，杜绝灰白发粉
       float hkLum = dot(outgoingLight, vec3(0.299, 0.587, 0.114));
       float hkShadowK = (1.0 - smoothstep(0.02, 0.34, hkLum)) * 0.28;
       vec3 hkShadowMul = mix(vec3(1.0), clamp(uShadowTint * 1.42, vec3(0.55), vec3(1.32)), hkShadowK);
       outgoingLight = outgoingLight * hkShadowMul + uShadowTint * (hkShadowK * 0.0045 * (0.30 + 0.70 * diffuseColor.rgb));
-      // [Batch 4] 程序化接地接触暗角（hkContactAO）：0..0.32m 世界高度带 + 立面/折角法线，柔和 18-22% 压暗，不压平地与平顶
-      float hkGroundBand = (1.0 - smoothstep(0.0, 0.32, vSite.y)) * smoothstep(-0.30, -0.02, vSite.y);
+      // [Phase 5] 三层 AO 第一层：全材质零开销遮蔽腔体 & 折角染色 AO
+      // 1) 墙根/路缘 0..0.38m 接地暗角  2) 屋檐/天桥/树冠遮蔽腔体  3) 朝下/斜下法线折角腔体
+      // 总压暗上限 0.42 (Low 0.28)，暗部混入 uShadowTint 保持手绘通透冷调，绝不发灰发黑
+      float hkGroundBand = (1.0 - smoothstep(0.0, 0.38, vSite.y)) * smoothstep(-0.30, -0.02, vSite.y);
       float hkFoldK = 1.0 - smoothstep(0.55, 0.96, vWorldN.y);
-      float hkContactAO = hkGroundBand * hkFoldK * 0.22;
-      hkContactAO *= mix(1.0, 0.6, step(0.5, uLowQuality));
-      outgoingLight *= 1.0 - hkContactAO;
+      float hkAOGround = hkGroundBand * hkFoldK * 0.24;
+      float hkAOShelter = 0.0;
+      if (uHasShelterMap > 0.5) {
+        vec2 shAO = hkSampleShelter(vSite);
+        hkAOShelter += (1.0 - clamp(shAO.x, 0.0, 1.0)) * 0.24;
+        hkAOShelter += clamp(shAO.y, 0.0, 1.0) * 0.14;
+      }
+      float hkAOUnder = (1.0 - smoothstep(-0.15, 0.55, vWorldN.y)) * 0.15;
+      if (uPaintMode > 6.5 && uPaintMode < 8.5) hkAOUnder = 0.0;
+      float hkAOMax = mix(0.42, 0.28, step(0.5, uLowQuality));
+      float hkContactAO = clamp(hkAOGround + hkAOShelter + hkAOUnder, 0.0, hkAOMax);
+      vec3 hkAOTint = clamp(uShadowTint * 1.15, vec3(0.32), vec3(0.82));
+      outgoingLight *= mix(vec3(1.0), hkAOTint, hkContactAO);
       // [Batch 4] 克制菲涅尔轮廓边缘光（hkRim）：锐利高次衰减 + 压制水平顶面与树冠，杜绝发白结霜感
       vec3 hkRimN = normalize(normal);
       float hkFresnel = pow(1.0 - clamp(abs(dot(normalize(vViewPosition), hkRimN)), 0.0, 1.0), 4.0);
@@ -665,7 +744,7 @@ function toon(color, options = {}) {
       if (hkReflDebug) outgoingLight = hkReflDebugCol;
     `;
     program.fragmentShader = program.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldN;\nuniform float uSnowCover;\nuniform float uWetness;\nuniform float uNightMix;\nuniform float uLowQuality;\nuniform float uRainLevel;\nuniform float uPaintMode;\nuniform float uNoSnow;\nuniform float uUseWorldShelters;\nuniform vec3 uShadowTint;\nuniform vec3 uRimColor;\nuniform float uRimStrength;\nuniform float uSunsetK;\nuniform sampler2D uShelterMap;\nuniform vec4 uShelterBounds;\nuniform float uHasShelterMap;\nuniform vec4 uSceneLightPos[6];\nuniform vec4 uSceneLightCol[6];\nuniform sampler2D uStreetReflMap;\nuniform mat4 uStreetReflMatrix;\nuniform float uStreetReflReady;\nuniform float uStreetReflMaxLod;\nuniform float uStreetReflY;\nuniform float uReflClipY;\nuniform float uReflectDebug;\n' + paintFunctions)
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldN;\nuniform float uSnowCover;\nuniform float uWetness;\nuniform float uNightMix;\nuniform float uLowQuality;\nuniform float uRainLevel;\nuniform float uPaintMode;\nuniform float uNoSnow;\nuniform float uUseWorldShelters;\nuniform vec3 uShadowTint;\nuniform vec3 uRimColor;\nuniform float uRimStrength;\nuniform float uSunsetK;\nuniform sampler2D uShelterMap;\nuniform vec4 uShelterBounds;\nuniform float uHasShelterMap;\nuniform vec4 uSceneLightPos[6];\nuniform vec4 uSceneLightCol[6];\nuniform vec4 uRoadLightPos[6];\nuniform vec4 uRoadLightCol[6];\nuniform sampler2D uStreetReflMap;\nuniform mat4 uStreetReflMatrix;\nuniform float uStreetReflReady;\nuniform float uStreetReflMaxLod;\nuniform float uStreetReflY;\nuniform float uReflClipY;\nuniform float uReflectDebug;\n' + paintFunctions)
       .replace('#include <lights_toon_pars_fragment>', _RE_DIRECT_LOCAL_SMOOTH_PARS)
       .replace('#include <lights_fragment_begin>', _SMOOTH_LOCAL_LIGHTS_BEGIN)
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + unifiedTreatment + unifiedSnow)

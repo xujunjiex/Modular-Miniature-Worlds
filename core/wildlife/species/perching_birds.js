@@ -762,9 +762,11 @@ var __sparrow_flock_exports = (function (ctx, scene, EnvState, animators, Studio
           action: idx === 1 ? 'fluff_shake' : 'perch_bob', lastAct: '', lastSeq: -1, clipT: 0,
           sub: 'perched', timer: 2.2 + idx * 1.1, vy: 0, bounced: false, flyT: 0, waitDelay: 0,
           fallStart: V(),
+          zapX: 0, zapY: 0, zapZ: 0, zapSparkTick: 0,
           leaveT: 0, goneEp: false, leaveDelays: null, returnHold: 0, flapPh: idx * 2.13,
-          // 恶劣天气 / 入夜离场：三只朝各自略微不同的方向**彻底飞出默认正交视锥**（14.5~18m 外、抬升 6.4m，k=0.92~0.94 严格位于 |ndc|>1.15）。
-          away: createDeparture({ dx: 14.5 + idx * 1.8, dy: 6.4, dz: -8.6 - idx * 1.8, outRate: 0.48, inRate: 0.42 }),
+          // 恶劣天气 / 入夜离场：三只朝各自略微不同的方向飞出默认正交视锥（约 10.5~13m 外、抬升 4.6m），
+          // 并以 outRate 0.78 / inRate 0.98 快速离场返航，天晴/天亮后利落飞回落线。
+          away: createDeparture({ dx: 11.2 + idx * 1.4, dy: 4.6, dz: -6.5 - idx * 1.3, outRate: 0.78, inRate: 0.98 }),
           pose: { bY: 0, bRx: 0, bRz: 0, sx: 1, sy: 1, sz: 1, nRx: 0, hRx: 0, hRy: 0, hRz: 0, tRx: 0, wFold: 1, wFlap: 0, wWhip: 0 }
         }
       };
@@ -792,17 +794,41 @@ var __sparrow_flock_exports = (function (ctx, scene, EnvState, animators, Studio
       return me.st.u;
     };
 
-    function triggerZapOne(targetIdx = 0) {
-      const m = members[clamp(targetIdx, 0, members.length - 1)];
-      if (!m || m.st.sub !== 'perched') return;
-      // 先落状态再放特效：任何 VFX 异常都不能阻断触电坠落状态机（这是旧版「电击却不掉落」的根因之一）
+    // 命中电线时的真实驻线坐标（与动画循环内的 home 完全同源）
+    const sparrowHomePoint = (m) => {
+      const h = wireCurve.getPointAt(clamp(m.st.u, 0.14, 0.84));
+      return V(h.x, h.y + 0.01, h.z);
+    };
+    // 电击资格：停线、离场/返航途中仍贴近电线（<2.2m）、或惊飞刚离地（flyT<0.45s）的
+    // 麻雀都可被电线电击击落 —— 不再死卡 sub==='perched' 导致点击电线静默哑火。
+    function isZapEligible(m) {
+      if (!m || !m.st) return false;
+      const sub = m.st.sub;
+      if (sub === 'perched') return true;
+      if (sub === 'leaving') {
+        const home = sparrowHomePoint(m);
+        return m.sg.position.distanceTo(home) < 2.2;
+      }
+      if (sub === 'flying') return m.st.flyT < 0.45;
+      return false;
+    }
+    function triggerZapOne(targetIdx = 0, force = false) {
+      const idx = clamp(targetIdx, 0, members.length - 1);
+      const m = members[idx];
+      if (!m || (!force && !isZapEligible(m))) return false;
+      // 以命中瞬间的真实位置作为触电锚点：离场/惊飞中的麻雀原地炸翅坠落，不瞬移回电线。
+      m.st.zapX = m.sg.position.x; m.st.zapY = m.sg.position.y; m.st.zapZ = m.sg.position.z;
+      m.st.zapSparkTick = 0;
+      // 先清离场状态再落状态机：任何 VFX 异常都不能阻断触电坠落（这是旧版「电击却不掉落」的根因之一）
+      m.st.away.k = 0; m.st.returnHold = 0;
       m.st.action = 'zapped_fall'; m.st.sub = 'zapping'; m.st.clipT = 0;
       m.st.vy = 0.95 + Math.random() * 0.20; m.st.bounced = false;
       m.sg.visible = true;
       m.dizzyRing.visible = false;
-      zapLockTarget = clamp(targetIdx, 0, members.length - 1);
+      zapLockTarget = idx;
       try { const p = m.sg.position; StudioVFX.spawnElectricSparks(p.x, p.y, p.z, 18); } catch (_e) {}
-      showToast(`⚡ 电弧击中电线！第 ${targetIdx + 1} 号小麻雀炸翅坠地冒金星，其余同伴受惊四散飞起！`);
+      showToast(`⚡ 电弧击中电线！第 ${idx + 1} 号小麻雀炸翅坠地冒金星，其余同伴受惊四散飞起！`);
+      return true;
     }
     function triggerScatterOne(targetIdx = 0, delaySec = 0, silent = false) {
       const m = members[clamp(targetIdx, 0, members.length - 1)];
@@ -811,16 +837,41 @@ var __sparrow_flock_exports = (function (ctx, scene, EnvState, animators, Studio
       m.st.flyYaw = m.sg.rotation.y;   // 起飞那帧从**当前**朝向接上，别从 initYaw 硬跳过去
       if (!silent) showToast(`第 ${targetIdx + 1} 号小麻雀受惊扑翅绕飞！`);
     }
-    function triggerZapClosest(hitPt) {
-      let bestIdx = -1, bestD = 999;
-      for (let i = 0; i < members.length; i++) {
-        if (members[i].st.sub !== 'perched') continue;
-        const d = hitPt ? members[i].sg.position.distanceTo(hitPt) : i;
-        if (d < bestD) { bestD = d; bestIdx = i; }
+    // 选择电击目标：优先可电击个体（停线/近线返航/刚起跳惊飞），按命中点取最近；
+    // 若整群刚好都在离场/返航（无 perched），抓离电线最近且 away.k<0.55 的那只强制击落，绝不吞交互。
+    function pickZapTarget(hitPt, allowLeavingFallback) {
+      const cand = [];
+      for (let k = 0; k < members.length; k++) if (isZapEligible(members[k])) cand.push(k);
+      if (cand.length) {
+        let pickIdx = cand[Math.floor(Math.random() * cand.length)];
+        if (hitPt) {
+          let best = -1, bestD = Infinity;
+          for (const k of cand) {
+            const q = members[k].sg.position;
+            const d = Math.hypot(q.x - hitPt.x, q.y - hitPt.y, q.z - hitPt.z);
+            if (d < bestD) { bestD = d; best = k; }
+          }
+          if (best >= 0) pickIdx = best;
+        }
+        return { idx: pickIdx, force: false };
       }
-      if (bestIdx < 0) return false;
-      triggerZapOne(bestIdx);
-      return true;
+      if (allowLeavingFallback) {
+        let best = -1, bestD = Infinity;
+        for (let k = 0; k < members.length; k++) {
+          const m = members[k];
+          if (!m || m.st.sub !== 'leaving' || !(m.st.away.k < 0.55)) continue;
+          const h = sparrowHomePoint(m), q = m.sg.position;
+          const d = Math.hypot(q.x - h.x, q.y - h.y, q.z - h.z);
+          if (d < bestD) { bestD = d; best = k; }
+        }
+        if (best >= 0) return { idx: best, force: true };
+      }
+      return { idx: -1, force: false };
+    }
+    function triggerZapClosest(hitPt) {
+      const pick = pickZapTarget(hitPt, true);
+      if (pick.idx < 0) return false;
+      return triggerZapOne(pick.idx, pick.force);
     }
     let lastT = 0;
     animators.push((t) => {
@@ -856,7 +907,7 @@ var __sparrow_flock_exports = (function (ctx, scene, EnvState, animators, Studio
             st.leaveDelays = spDesync.stagger(3.4, 0.55, spWaveSalt);   // 0~3.4s 内随机先后（乱序，不按编号）
             st.leaveT = 0;
           } else if (st.away.k > 0.05) {
-            st.returnHold = spDesync.stagger(2.6, 0.45, spWaveSalt)[i];  // 回场也错峰，别三只一起落线
+            st.returnHold = spDesync.stagger(0.90, 0.20, spWaveSalt)[i];  // 回场错峰 0~0.9s，既有先后又不磨蹭
           }
         }
         st.leaveT = (spGone && canLeaveNow) ? st.leaveT + dt : 0;
@@ -887,10 +938,18 @@ var __sparrow_flock_exports = (function (ctx, scene, EnvState, animators, Studio
             spGate = Math.max(0, Math.cos(HK.Face.wrapAngle(wantYaw - st.bodyYaw)));
             st.bodyYaw = HK.Face.turnYaw(st.bodyYaw, wantYaw, 8.0, dt);
           }
-          const stepLen = Math.min(distT, 5.6 * dt) * spGate;
+          const stepLen = Math.min(distT, 8.6 * dt) * spGate;
           sg.position.x += Math.sin(st.bodyYaw) * stepLen;
           sg.position.z += Math.cos(st.bodyYaw) * stepLen;
-          sg.position.y = mix(sg.position.y, py, Math.min(1, dt * (wantLeave ? 14 : 3.2)));
+          if (wantLeave) {
+            sg.position.y = mix(sg.position.y, py, Math.min(1, dt * 14));
+          } else {
+            // 回场降落：定速下限 4.6m/s + 按剩余高度平滑收束（高差 >0.66m 时按 7/s 追赶），
+            // 彻底告别旧版 dt*3.2 慢指数悬停导致最后几十厘米磨蹭 6~8 秒。
+            const dy = py - sg.position.y;
+            const stepY = Math.sign(dy) * Math.min(Math.abs(dy), Math.max(4.6 * dt, Math.abs(dy) * dt * 7.0));
+            sg.position.y += stepY;
+          }
           const climb = clamp(-0.30 * awayK + 0.10 * Math.sin(t * (2.1 + spDesync.freqK(i) * 0.6) + st.flapPh), -0.45, 0.25);
           sg.rotation.set(climb, st.bodyYaw, -0.16 * awayK);
           st.bodyYaw = sg.rotation.y;
@@ -905,9 +964,9 @@ var __sparrow_flock_exports = (function (ctx, scene, EnvState, animators, Studio
             distT: +distT.toFixed(3), gate: +spGate.toFixed(3), step: +stepLen.toFixed(4),
             yaw: +st.bodyYaw.toFixed(3), want: wantLeave };
           if (!wantLeave && awayK <= 0.02 &&
-              Math.hypot(sg.position.x - home.x, sg.position.y - home.y, sg.position.z - home.z) < 0.012) {
+              Math.hypot(sg.position.x - home.x, sg.position.y - home.y, sg.position.z - home.z) < 0.042) {
             st.sub = 'perched'; st.action = 'perch_bob'; st.clipT = 0;
-            // 最后一帧要把位置吸附到电线点（最多 1.2cm）。吸附本身是一段位移，
+            // 最后一帧要把位置吸附到电线点（最多 4.2cm）。吸附本身是一段位移，
             // 如果这一帧就把朝向切回 initYaw，朝向审计会拿「新朝向」去判「吸附方向」，
             // 吸附方向反过来就是 2 帧假倒飞（实测偶发 backward=2）。
             // 所以这一帧让朝向跟着吸附方向走，下一帧（静止、零位移）再转回 initYaw。
@@ -928,19 +987,28 @@ var __sparrow_flock_exports = (function (ctx, scene, EnvState, animators, Studio
           // 离场/回场分支已经给出完整姿态与位移，这里不覆盖
         } else if (st.sub === 'zapping') {
           st.clipT += dt;
-          // 触电瞬间立刻离线上弹抽搐 + 蓬毛炸翅（0.32s 后直接翻滚坠地，不再在电弧闪光期间钉死原地）
+          // 触电瞬间立刻在命中位置剧烈抽搐上弹 + 蓬毛炸翅（0.28s 后直接翻滚坠地，不再钉死原地）
           sg.visible = true;
           m.dizzyRing.visible = false;
           const joltY = 0.065 + Math.abs(Math.sin(t * 52 + i * 1.7)) * 0.065;
           const joltX = Math.sin(t * 68 + i * 2.3) * 0.028;
           const joltZ = Math.cos(t * 61 + i * 1.1) * 0.024;
-          sg.position.set(home.x + joltX, home.y + joltY, home.z + joltZ);
+          const zamX = Number.isFinite(st.zapX) ? st.zapX : home.x;
+          const zamY = Number.isFinite(st.zapY) ? st.zapY : home.y;
+          const zamZ = Number.isFinite(st.zapZ) ? st.zapZ : home.z;
+          sg.position.set(zamX + joltX, zamY + joltY, zamZ + joltZ);
           sg.rotation.set(-0.28 + Math.sin(t * 58) * 0.18, st.bodyYaw + Math.sin(t * 44) * 0.24, Math.sin(t * 64 + i) * 0.48);
           sx = 1.24; sy = 1.22; sz = 1.24;
           bRx = -0.32; hRz = Math.sin(t * 72) * 0.52; tRx = -0.42;
           wFold = 0.0; wFlap = 0.72 + Math.sin(t * 62) * 0.24; wWhip = 0.28;
           avMode = { eye: 'squint', beakOpen: 0.38, suppressSaccade: true };
-          if (st.clipT >= 0.32) { st.sub = 'falling'; st.clipT = 0; }
+          // 0.28s 电击窗口内每 ~0.07s 补发一簇电弧火花，直到翻滚坠落
+          const zapSparkStage = Math.floor(st.clipT / 0.07);
+          if (zapSparkStage !== st.zapSparkTick) {
+            st.zapSparkTick = zapSparkStage;
+            try { StudioVFX.spawnElectricSparks(zamX + joltX, zamY + joltY, zamZ + joltZ, 6); } catch (_e) {}
+          }
+          if (st.clipT >= 0.28) { st.sub = 'falling'; st.clipT = 0; }
         } else if (st.sub === 'falling') {
           st.clipT += dt;
           m.dizzyRing.visible = false;
@@ -961,14 +1029,14 @@ var __sparrow_flock_exports = (function (ctx, scene, EnvState, animators, Studio
           }
         } else if (st.sub === 'dizzy') {
           st.clipT += dt;
-          m.dizzyRing.rotation.y += 5.5 * dt;
+          m.dizzyRing.rotation.y += 9.0 * dt;
           // 落地后的 z 是坠落时连续累加出来的任意角：按 7.5rad/s 收到离当前最近的 π/2，
-          // 既保留「侧躺」造型，又不会在醒来那一段回跳。0.21s 内一定收完，早于 3.15s 的醒转。
+          // 既保留「侧躺」造型，又不会在醒来那一段回跳。0.21s 内一定收完，早于 2.80s 的醒转。
           const dizzyZ = Math.PI * 0.50 + TAU * Math.round((sg.rotation.z - Math.PI * 0.50) / TAU);
           sg.rotation.z += clamp(dizzyZ - sg.rotation.z, -7.5 * dt, 7.5 * dt);
           wFold = 0.85;
           avMode = { eye: 'squint', suppressSaccade: true };
-          if (st.clipT >= 3.15) { m.dizzyRing.visible = false; st.sub = 'waking'; st.clipT = 0; st.fallStart.copy(sg.position); }
+          if (st.clipT >= 2.80) { m.dizzyRing.visible = false; st.sub = 'waking'; st.clipT = 0; st.fallStart.copy(sg.position); }
         } else if (st.sub === 'waking') {
           st.clipT += dt;
           if (st.clipT < 0.50) {
@@ -1234,30 +1302,21 @@ var __sparrow_flock_exports = (function (ctx, scene, EnvState, animators, Studio
         }
       }
     });
-    // 电击目标：优先「离打点最近的、正停在线上」的那只；没有打点就随机挑一只停着的。
-    // 旧版 interact 永远打 1 号，而「⚡ 电击」按钮的打点又固定在电线正中（离主角 0.08m），
-    // 结果三只小麻雀的触电坠落动画一次都轮不到 —— 用户看到的就是「电击掉落效果没了」。
-    const isPerched = (m) => !!m && (m.st.sub === 'perched');
+    // 电击目标：优先「离打点最近的可电击个体」（停线 / 近线离返场 / 刚起跳惊飞）；
+    // 若整群刚好都在离场返航（无 perched），则强制击落离电线最近且 away.k<0.55 的那只，绝不吞交互。
     function zapNearest(hitPt) {
-      const cand = [];
-      for (let k = 0; k < members.length; k++) if (isPerched(members[k])) cand.push(k);
-      if (!cand.length) return -1;
-      let pickIdx = cand[Math.floor(Math.random() * cand.length)];
-      if (hitPt) {
-        let best = -1, bestD = Infinity;
-        for (const k of cand) {
-          const q = members[k].sg.position, d = Math.hypot(q.x - hitPt.x, q.y - hitPt.y, q.z - hitPt.z);
-          if (d < bestD) { bestD = d; best = k; }
-        }
-        if (best >= 0) pickIdx = best;
-      }
-      triggerZapOne(pickIdx);
+      const pick = pickZapTarget(hitPt, true);
+      if (pick.idx < 0) return -1;
+      if (!triggerZapOne(pick.idx, pick.force)) return -1;
+      const pickIdx = pick.idx;
       // 同一根通电架空线上的其余停线小麻雀错峰 0.05~0.14s 惊飞四散，杜绝留在火花里毫无反应
       let scatterOrd = 0;
-      for (const k of cand) {
+      for (let k = 0; k < members.length; k++) {
         if (k === pickIdx) continue;
-        triggerScatterOne(k, 0.05 + scatterOrd * 0.07, true);
-        scatterOrd++;
+        if (members[k].st.sub === 'perched') {
+          triggerScatterOne(k, 0.05 + scatterOrd * 0.07, true);
+          scatterOrd++;
+        }
       }
       return pickIdx;
     }

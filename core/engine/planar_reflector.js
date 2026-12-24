@@ -236,18 +236,27 @@
       }
       if (skip) return;
       let largeEnough = false;
-      try {
-        box.setFromObject(obj);
-        if (!Number.isFinite(box.max.y)) return;
-        // Skip underground/sub-surface geometry so reflection pass stays ultra-clean without global clip planes
-        if (box.max.y <= -2.4) return;
-        if (!hasEmissive && !hasCanopyPaint) {
-          box.getSize(size);
-          const dims = [Math.abs(size.x), Math.abs(size.y), Math.abs(size.z)].sort((a, b) => b - a);
-          // Aggressive reflection layer curation: major architecture/cars/bridges/trees/signs only (~75% fewer reflection draw calls)
-          largeEnough = dims[1] >= 0.36 && size.y >= 0.16;
-        }
-      } catch (_e) {}
+      if (hasEmissive) {
+        // 真实发光体（交通灯芯 / 贩卖机灯箱 / 路灯罩 / 商店招牌灯）无条件进入倒影层（只跳过 AdditiveBlending 大光晕片）
+        try {
+          box.setFromObject(obj);
+          if (Number.isFinite(box.max.y) && box.max.y <= -2.4) return;
+        } catch (_e) {}
+        largeEnough = true;
+      } else {
+        try {
+          box.setFromObject(obj);
+          if (!Number.isFinite(box.max.y)) return;
+          // Skip underground/sub-surface geometry so reflection pass stays ultra-clean without global clip planes
+          if (box.max.y <= -2.4) return;
+          if (!hasCanopyPaint) {
+            box.getSize(size);
+            const dims = [Math.abs(size.x), Math.abs(size.y), Math.abs(size.z)].sort((a, b) => b - a);
+            // Aggressive reflection layer curation: major architecture/cars/bridges/trees/signs only (~75% fewer reflection draw calls)
+            largeEnough = dims[1] >= 0.36 && size.y >= 0.16;
+          }
+        } catch (_e) {}
+      }
       if (largeEnough || hasEmissive || hasCanopyPaint) {
         obj.layers.enable(REFLECT_LAYER);
         tagged++;

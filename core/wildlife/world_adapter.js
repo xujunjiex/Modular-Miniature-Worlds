@@ -567,19 +567,28 @@
   if (_wlSys && (spFlock || spHero)) {
     const _origStun = _wlSys.stunSparrows;
     _wlSys.stunSparrows = function (zapPos) {
-      if (zapPos) {
-        StudioVFX.spawnElectricSparks(zapPos.x, zapPos.y, zapPos.z, 26);
-        StudioVFX.spawnElectricSparks(zapPos.x - 0.42, zapPos.y + 0.05, zapPos.z, 14);
-        StudioVFX.spawnElectricSparks(zapPos.x + 0.42, zapPos.y - 0.04, zapPos.z, 14);
+      // 先投递命中电线坐标给雀群状态机，再放 VFX / 主角闪避 / 旧链式回调；
+      // 每一步独立 try/catch，任何一处特效或旧监听异常都不会吞掉电击掉落。
+      let pickedIdx = -1;
+      if (spFlock && typeof spFlock.zapNearest === 'function') {
+        try { pickedIdx = spFlock.zapNearest(zapPos); } catch (_e) {}
       }
-      const pickedIdx = (spFlock && spFlock.zapNearest ? spFlock.zapNearest(zapPos) : -1);
       const flockHit = (typeof pickedIdx === 'number' && pickedIdx >= 0);
       let heroHit = false;
-      if (spHero && spHero.onWireZap) {
-        spHero.onWireZap();
-        heroHit = true;
+      if (spHero && typeof spHero.onWireZap === 'function') {
+        try { spHero.onWireZap(); heroHit = true; } catch (_e) {}
       }
-      if (typeof _origStun === 'function') { try { _origStun(zapPos); } catch (_) {} }
+      if (zapPos) {
+        try {
+          const zx = Number(zapPos.x) || 0;
+          const zy = Number(zapPos.y) || 0;
+          const zz = Number(zapPos.z) || 0;
+          StudioVFX.spawnElectricSparks(zx, zy, zz, 26);
+          StudioVFX.spawnElectricSparks(zx - 0.42, zy + 0.05, zz, 14);
+          StudioVFX.spawnElectricSparks(zx + 0.42, zy - 0.04, zz, 14);
+        } catch (_e) {}
+      }
+      if (typeof _origStun === 'function') { try { _origStun(zapPos); } catch (_e) {} }
       return flockHit || heroHit;
     };
     window.WildlifeSystem = _wlSys;
