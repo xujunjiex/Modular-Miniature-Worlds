@@ -31,8 +31,8 @@
   // Low disables planar RT (30+ FPS); Medium/High round-robin at most 1 plane every 3-4 frames.
   const TIER_PRESETS = {
     low: { enabled: false, width: 256, height: 144, interval: 6, maxLod: 0 },
-    medium: { enabled: true, width: 384, height: 216, interval: 3, maxLod: 0 },
-    high: { enabled: true, width: 544, height: 306, interval: 2, maxLod: 0 },
+    medium: { enabled: true, width: 448, height: 252, interval: 6, maxLod: 0 },
+    high: { enabled: true, width: 640, height: 360, interval: 4, maxLod: 0 },
   };
   let _rrCursor = 0;
   let _lastAnyPassFrame = -9999;
@@ -388,7 +388,7 @@
     // Defer reflection RT compilation by 2 frames so Frame 1 paints the main scene immediately.
     const coldDefer = _frame <= 2 && !forceOnly;
     const duePlanes = [];
-    let hasUnready = false;
+    let hasUrgent = false;
     for (let i = 0; i < planeList.length; i++) {
       const plane = planeList[i];
       const isStreet = plane.role === 'street';
@@ -414,12 +414,14 @@
         _syncPlaneUniforms(wu, plane, { ready: false, map: _dummyTex });
         continue;
       }
+      // [0-Lag Fix] Whenever the camera moves/orbits/zooms, update reflection ON THIS EXACT FRAME (0-frame lag!).
+      // When stationary, relax to cfg.interval (6 frames med / 4 frames high) to save iGPU budget.
       const camMoved = camSig !== plane.lastCamSig;
-      const planeInterval = camMoved ? effectiveInterval : Math.max(effectiveInterval * 2, 6);
+      const planeInterval = camMoved ? 1 : Math.max(effectiveInterval, 4);
       plane.interval = planeInterval;
       plane.maxLod = cfg.maxLod;
-      if (!plane.ready || (_frame - plane.lastFrame) >= planeInterval) {
-        if (!plane.ready) hasUnready = true;
+      if (!plane.ready || camMoved || (_frame - plane.lastFrame) >= planeInterval) {
+        if (!plane.ready || camMoved) hasUrgent = true;
         duePlanes.push(plane);
       } else {
         _syncPlaneUniforms(wu, plane, { ready: true, map: plane.rt.texture });
@@ -427,10 +429,9 @@
     }
 
     if (!duePlanes.length) return null;
-    // Enforce >= 2-frame spacing between ANY two reflection passes when planes are already warm,
-    // preventing back-to-back street+water RT passes from halving Rain FPS on Intel UHD iGPU.
+    // Only apply idle spacing when camera is stationary; moving cameras ALWAYS sync immediately!
     const minGlobalGap = tier === 'high' ? 1 : 2;
-    if (!hasUnready && (_frame - _lastAnyPassFrame) < minGlobalGap) {
+    if (!hasUrgent && (_frame - _lastAnyPassFrame) < minGlobalGap) {
       for (let i = 0; i < duePlanes.length; i++) {
         const p = duePlanes[i];
         if (p.ready && p.rt) _syncPlaneUniforms(wu, p, { ready: true, map: p.rt.texture });

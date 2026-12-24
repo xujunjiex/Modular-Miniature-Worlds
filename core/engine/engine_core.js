@@ -392,9 +392,9 @@ void RE_Direct_LocalSmooth( const in IncidentLight directLight, const in vec3 ge
     vec3 halfVec = normalize( directLight.direction + geometryViewDir );
     float nh = max( dot( geometryNormal, halfVec ), 0.0 );
     float nv = max( dot( geometryNormal, geometryViewDir ), 0.0 );
-    float fres = 0.28 + 0.72 * pow( 1.0 - nv, 2.0 );
-    float spec = ( pow( nh, 48.0 ) * 0.95 + pow( nh, 14.0 ) * 0.34 ) * fres * uWetness * smoothstep( 0.02, 0.20, dotNL );
-    reflectedLight.directDiffuse += directLight.color * min( spec, 0.95 );
+    float fres = 0.22 + 0.78 * pow( 1.0 - nv, 2.4 );
+    float spec = ( pow( nh, 48.0 ) * 0.42 + pow( nh, 16.0 ) * 0.12 ) * fres * uWetness * smoothstep( 0.02, 0.22, dotNL );
+    reflectedLight.directDiffuse += directLight.color * min( spec, 0.45 );
   }
 }`;
 const _SMOOTH_LOCAL_LIGHTS_BEGIN = (() => {
@@ -549,10 +549,10 @@ function toon(color, options = {}) {
           ? smoothstep(0.08, 0.65, vWorldN.y + 0.34 + (sNoise - 0.5) * 0.25) * 0.76
           : smoothstep(0.18, 0.50, vWorldN.y + (sNoise - 0.5) * 0.16);
         float snowAmt    = clamp(uSnowCover * 1.18 * sUp * sAbove * sShelter * sCanopyMul, 0.0, 1.0);
-        // [P0 Physical Wetness] Rich dark wet absorption on open-sky surfaces (instant dry-under-roof vs wet-open-sky contrast!):
-        // Asphalt & stone tiles darken 46% when soaked; cement/soil 28%; zebra road_paint (mode 9) stays crisp at 8%!
+        // [Stylized Wetness] Clean -28% wet darkening on open-sky asphalt/tile (preserves hand-painted grain!);
+        // road_paint (mode 9, zebra stripes & yellow lines) darkens only 8% so markings stay crisp!
         float dampDark = smoothstep(0.0, 0.55, uWetness);
-        float wetStr = (uPaintMode > 8.5) ? 0.08 : ((uPaintMode > 1.5 && uPaintMode < 3.5) ? 0.46 : 0.28);
+        float wetStr = (uPaintMode > 8.5) ? 0.08 : ((uPaintMode > 1.5 && uPaintMode < 3.5) ? 0.28 : 0.20);
         diffuseColor.rgb *= 1.0 - wetStr * dampDark * sAbove * sShelter * (1.0 - snowAmt);
         diffuseColor.rgb  = mix(diffuseColor.rgb, vec3(0.95, 0.97, 1.00), snowAmt);
       }
@@ -575,45 +575,69 @@ function toon(color, options = {}) {
         vec3 nightLeafRim = (diffuseColor.rgb * 0.68 + vec3(.04,.13,.20)) * (0.035 + rim * 0.22) * translucent;
         outgoingLight += mix(dayLeafRim, nightLeafTop * 0.44 + nightLeafRim, uNightMix);
       }
-      // [P0 Clean Physical Wetness — glass-town benchmark]
-      // Zero fake puddle thresholds, zero milky sky paint borders, zero mud-yellow 6-light blobs, zero white circles!
-      // Only clean wet satin Fresnel sheen on open-sky asphalt/tile (zebra road_paint = mode 9 is excluded).
+      // [0-Lag Painterly Planar Reflection — Restrained Anime Wet Street]
+      //  - Real synchronized street-plane reflection (rendered BEFORE main frame, 0-frame orbit lag!)
+      //  - Tight 1.5-texel bilinear smoothing (ZERO 5-tap stacked ghost copies!)
+      //  - Subtle brushstroke & raindrop UV breakup + restrained blend (0.18-0.32) + atmospheric tint harmony
+      //  - Luminance-masked real emissive/lamp reflections (never tints night sky neon-blue!)
+      //  - Zebra road_paint (mode 9) stays completely outside this block so lane stripes stay razor-crisp!
       bool hkReflDebug = false;
       vec3 hkReflDebugCol = vec3(0.0);
       if ((uWetness > 0.015 || uReflectDebug > 0.5) && uSnowCover < 0.35 && vWorldN.y > 0.68 && (uPaintMode > 1.5 && uPaintMode < 3.5)) {
         float openSky = hkSampleShelter(vSite).x;
-        if (uStreetReflReady > 0.5 && uReflectDebug > 0.5) {
-          vec4 reflClip = uStreetReflMatrix * vec4(vSite.x, uStreetReflY, vSite.z, 1.0);
-          vec2 uvR = reflClip.xy / max(reflClip.w, 1e-4);
-          float border = smoothstep(0.0, 0.045, uvR.x) * smoothstep(0.0, 0.045, 1.0 - uvR.x)
-                       * smoothstep(0.0, 0.045, uvR.y) * smoothstep(0.0, 0.045, 1.0 - uvR.y);
-          hkReflDebugCol = texture2D(uStreetReflMap, clamp(uvR, vec2(0.002), vec2(0.998))).rgb * border;
-          hkReflDebug = true;
-        } else if (openSky > 0.05 && uWetness > 0.015) {
-          float wetAmt = smoothstep(0.0, 0.60, uWetness) * openSky;
-          // Smooth organic wet-film variation: dark soaked asphalt contrasts visibly against glossy standing water film
-          float wN = hkPaintNoise(vSite * vec3(0.42, 0.08, 0.42) + 1.9) * 0.72
-                   + hkPaintNoise(vSite * vec3(1.15, 0.08, 1.15) - 2.4) * 0.28;
-          float wetFilm = smoothstep(0.42, 0.80, wN) * smoothstep(0.15, 0.85, uWetness);
+        if (uStreetReflReady > 0.5 && (openSky > 0.02 || uReflectDebug > 0.5)) {
+          float wetAmt = smoothstep(0.0, 0.55, uWetness) * openSky;
+          float brushN = hkPaintNoise(vSite * vec3(3.4, 0.5, 3.4) + 1.3);
+          float dampVar = 0.74 + 0.26 * smoothstep(0.20, 0.80, hkPaintNoise(vSite * vec3(0.45, 0.08, 0.45) - 1.7));
           vec3 roadRip = (uLowQuality < 0.5 && uRainLevel > 0.03)
             ? hkRoadRainRipple(vSite.xz, uTime)
             : vec3(0.0);
+          // Hand-painted brushstroke + raindrop micro-perturbation (softens rigid photoreal edges into watercolor!)
+          vec2 reflOff = vec2(brushN - 0.5, hkPaintNoise(vSite * vec3(3.4, 0.5, 3.4) + 7.1) - 0.5) * 0.036
+                       + roadRip.xy * (0.14 * uRainLevel);
+          vec4 reflClip = uStreetReflMatrix * vec4(vSite.x + reflOff.x, uStreetReflY, vSite.z + reflOff.y, 1.0);
+          vec2 uvR = reflClip.xy / max(reflClip.w, 1e-4);
+          float border = smoothstep(0.0, 0.04, uvR.x) * smoothstep(0.0, 0.04, 1.0 - uvR.x)
+                       * smoothstep(0.0, 0.04, uvR.y) * smoothstep(0.0, 0.04, 1.0 - uvR.y);
+          vec2 uvC = clamp(uvR, vec2(0.002), vec2(0.998));
+          // Tight ~1.5-texel bilinear smoothing (ZERO wide-spread multi-tap ghosting, ZERO mipmap stall!)
+          vec3 r0 = texture2D(uStreetReflMap, uvC).rgb;
+          vec3 r1 = texture2D(uStreetReflMap, clamp(uvC + vec2(0.0018, 0.0032), vec2(0.002), vec2(0.998))).rgb;
+          vec3 r2 = texture2D(uStreetReflMap, clamp(uvC - vec2(0.0018, 0.0032), vec2(0.002), vec2(0.998))).rgb;
+          vec3 reflRaw = r0 * 0.50 + (r1 + r2) * 0.25;
+          if (uReflectDebug > 0.5) {
+            hkReflDebugCol = reflRaw * border;
+            hkReflDebug = true;
+          } else {
+            vec3 wViewDir = normalize((vec4(vViewPosition, 0.0) * viewMatrix).xyz);
+            vec3 wetN = normalize(vec3((brushN - 0.5) * 0.04 + roadRip.x * 0.14 * uRainLevel, 1.0, (brushN - 0.5) * 0.04 + roadRip.y * 0.14 * uRainLevel));
+            float NdotV = clamp(dot(wetN, wViewDir), 0.0, 1.0);
+            float wetF = 0.20 + 0.80 * pow(1.0 - NdotV, 2.4);
+            // Harmonize reflected darks/midtones 22% toward scene atmosphere so reflection matches hand-painted cel look!
+            vec3 atmoTint = mix(vec3(0.46, 0.56, 0.62), clamp(uShadowTint * 1.15, vec3(0.05), vec3(0.32)), uNightMix);
+            vec3 reflStyled = mix(reflRaw, mix(reflRaw, atmoTint, 0.24), 1.0 - smoothstep(0.28, 0.68, dot(reflRaw, vec3(0.299, 0.587, 0.114))));
+            // Restrained painterly mirror weight (0.16..0.32 -> unmistakable real reflection, NEVER glossy black glass!)
+            float reflK = clamp(wetAmt * dampVar * (0.16 + 0.20 * wetF), 0.0, 0.34) * border;
+            outgoingLight = mix(outgoingLight, reflStyled, reflK);
+            // Vivid luminous lamp / traffic-signal / shop-sign highlights via luminance mask (zero blue-sky glow!)
+            float rLum = dot(reflRaw, vec3(0.299, 0.587, 0.114));
+            vec3 emRefl = reflRaw * smoothstep(0.38, 0.74, rLum);
+            emRefl = emRefl / (vec3(1.0) + emRefl * 0.50);
+            outgoingLight += emRefl * wetAmt * dampVar * border * (0.32 + 0.68 * wetF) * mix(0.28, 0.92, uNightMix);
+            // Delicate raindrop ripple glint in wet street reflection
+            if (uLowQuality < 0.5 && uRainLevel > 0.03) {
+              vec3 ripC = mix(vec3(0.55, 0.68, 0.76), vec3(0.22, 0.36, 0.54), uNightMix);
+              outgoingLight += ripC * roadRip.z * wetAmt * uRainLevel * (0.06 + 0.10 * wetF);
+            }
+          }
+        } else if (openSky > 0.05 && uWetness > 0.015) {
+          // Low-tier fallback (planar RT off): subtle clean satin wet sheen, ZERO fake grey cloud blobs!
+          float wetAmt = smoothstep(0.0, 0.55, uWetness) * openSky;
           vec3 wViewDir = normalize((vec4(vViewPosition, 0.0) * viewMatrix).xyz);
-          float micro = (hkPaintNoise(vSite * vec3(5.6, 0.5, 5.6)) - 0.5) * mix(0.055, 0.012, wetFilm);
-          vec3 wetN = normalize(vec3(micro + roadRip.x * 0.18 * uRainLevel, 1.0, -micro + roadRip.y * 0.18 * uRainLevel));
-          float NdotV = clamp(dot(wetN, wViewDir), 0.0, 1.0);
-          float wetF = 0.10 + 0.78 * pow(1.0 - NdotV, 2.2);
-          // True linear rainy-sky mirror values (sleek wet-slate gloss, NEVER pale glowing ice-blue!)
-          vec3 rDir = reflect(-wViewDir, wetN);
-          float skyG = smoothstep(0.0, 0.55, 1.0 - rDir.y);
-          vec3 dayMirror   = mix(vec3(0.22, 0.34, 0.44), vec3(0.46, 0.58, 0.68), skyG);
-          vec3 duskMirror  = mix(vec3(0.18, 0.14, 0.30), vec3(0.52, 0.30, 0.28), skyG);
-          vec3 nightMirror = mix(vec3(0.025, 0.055, 0.12), vec3(0.065, 0.125, 0.23), skyG);
-          vec3 mirrorCol = mix(mix(dayMirror, duskMirror, uSunsetK), nightMirror, uNightMix);
-          // Dark soaked asphalt frames sleek glossy sky-reflecting wet puddles + crisp raindrop shimmer
-          float filmReflK = clamp(wetAmt * wetFilm * (0.24 + 0.42 * wetF), 0.0, 0.44);
-          outgoingLight = mix(outgoingLight, mirrorCol, filmReflK);
-          outgoingLight += mirrorCol * roadRip.z * wetAmt * uRainLevel * (0.18 + 0.42 * wetFilm) * (0.45 + 0.55 * wetF);
+          float NdotV = clamp(wViewDir.y, 0.0, 1.0);
+          float wetF = 0.06 + 0.36 * pow(1.0 - NdotV, 2.8);
+          vec3 sheenCol = mix(vec3(0.38, 0.48, 0.56), vec3(0.05, 0.09, 0.18), uNightMix);
+          outgoingLight += sheenCol * wetAmt * wetF * 0.24;
         }
       }
       // [Batch 4] 全局通透冷调阴影着色：保留材质本色饱和度，向 24h 环境色（uShadowTint）做乘性冷/紫调偏移，杜绝灰白发粉

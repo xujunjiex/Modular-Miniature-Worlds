@@ -104,22 +104,24 @@ if (window.HKSkyIBL && typeof window.HKSkyIBL.init === 'function' && typeof rend
 if (!_isStudioBoot && window.HKSkyDome && typeof window.HKSkyDome.init === 'function' && typeof scene !== 'undefined') {
   try { window.HKSkyDome.init(scene); } catch (err) { console.error('[HKRenderLoop] HKSkyDome init error:', err); }
 }
-// [Plan A] Makoto Shinkai / Ghibli hand-painted style does not run heavy planar mirror RTs by default
-// (zero camera-pan ghosting, ~50% fewer cold-boot shaders, 30+ FPS in Rain). Opt in with ?reflect=planar or ?reflect=only.
-const _wantPlanarReflect = (() => {
+// [Phase 4c] Initialize real wet-road planar reflection ('street' plane ONLY by default; runs ONLY when wet!).
+// Water stays on clean P0 native transparent PBR (opt in water planar plane via ?reflect=water or ?reflect=only).
+if (!_isStudioBoot && window.HKPlanarReflector && typeof window.HKPlanarReflector.init === 'function' && typeof renderer !== 'undefined' && typeof scene !== 'undefined') {
   try {
-    const mode = (new URLSearchParams((window.location && window.location.search) || '').get('reflect') || '').toLowerCase();
-    return mode === 'planar' || mode === 'only';
-  } catch (_e) { return false; }
-})();
-if (!_isStudioBoot && _wantPlanarReflect && window.HKPlanarReflector && typeof window.HKPlanarReflector.init === 'function' && typeof renderer !== 'undefined' && typeof scene !== 'undefined') {
-  try {
-    window.HKPlanarReflector.init(renderer, scene);
-    window.HKPlanarReflector.registerPlane('street', { y: 0.055, role: 'street' });
-    const _splitZoneId = window.__HIKARI_SPLIT_TARGET_ZONE || '';
-    const _waterY = _splitZoneId === '06_north_river_east_wetland' ? -2.15 : -0.106;
-    window.HKPlanarReflector.registerPlane('water', { y: _waterY, role: 'water' });
-    window.HKPlanarReflector.tagReflectable(scene);
+    const _rMode = (() => {
+      try { return (new URLSearchParams((window.location && window.location.search) || '').get('reflect') || '').toLowerCase(); }
+      catch (_e) { return ''; }
+    })();
+    if (_rMode !== 'off') {
+      window.HKPlanarReflector.init(renderer, scene);
+      window.HKPlanarReflector.registerPlane('street', { y: 0.055, role: 'street' });
+      if (_rMode === 'water' || _rMode === 'only') {
+        const _splitZoneId = window.__HIKARI_SPLIT_TARGET_ZONE || '';
+        const _waterY = _splitZoneId === '06_north_river_east_wetland' ? -2.15 : -0.106;
+        window.HKPlanarReflector.registerPlane('water', { y: _waterY, role: 'water' });
+      }
+      window.HKPlanarReflector.tagReflectable(scene);
+    }
   } catch (err) { console.error('[HKRenderLoop] HKPlanarReflector init error:', err); }
 }
 // [Phase 4] Initialize multi-layer lit slanted rain curtain & ground/roof splash rings.
@@ -472,6 +474,12 @@ function frame(now) {
         renderer.render(scene, _activeRenderCam);
       }
     };
+    // [0-Lag Fix] Render wet-road planar reflection BEFORE the main frame so uStreetReflMap & uStreetReflMatrix
+    // match the current camera pixel-for-pixel on every frame (ZERO 1-frame orbit/pan ghosting!).
+    if (!_isStudioLoop && window.HKPlanarReflector && typeof window.HKPlanarReflector.renderScheduled === 'function') {
+      try { window.HKPlanarReflector.renderScheduled(renderer, scene, _activeRenderCam, controls); }
+      catch (err) { _recordLoopError('HKPlanarReflector', err); }
+    }
     if (window.HKPostBloom && typeof window.HKPostBloom.render === 'function') {
       try {
         window.HKPostBloom.render(renderer, scene, _activeRenderCam, _renderSceneMain);
@@ -482,11 +490,6 @@ function frame(now) {
       }
     } else {
       _renderSceneMain();
-    }
-    // [Plan A] Optional planar reflection pass (only when ?reflect=planar or ?reflect=only is set).
-    if (_wantPlanarReflect && window.HKPlanarReflector && typeof window.HKPlanarReflector.renderScheduled === 'function') {
-      try { window.HKPlanarReflector.renderScheduled(renderer, scene, _activeRenderCam, controls); }
-      catch (err) { _recordLoopError('HKPlanarReflector', err); }
     }
     const _tRen1 = performance.now();
     _perfEnvSum += (_tEnv1 - _tFrame0);
