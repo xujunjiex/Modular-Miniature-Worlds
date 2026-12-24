@@ -14,6 +14,7 @@
     windStrength: 0.15,
     windDir: { x: 0.92, y: 0.39 },
     rainLevel: 0.0,
+    stormIntensity: 0.0,
     wetness: 0.0,
     snowCover: 0.0,
     nightK: 0.0,
@@ -162,6 +163,7 @@
       if (wx.uWindTime) _syncUniformValue(wx.uWindTime, state.time);
       if (wx.uWindStrength) _syncUniformValue(wx.uWindStrength, state.windStrength);
       if (wx.uRainLevel) _syncUniformValue(wx.uRainLevel, state.rainLevel);
+      if (wx.uStormIntensity) _syncUniformValue(wx.uStormIntensity, state.stormIntensity);
       if (wx.uWetness) _syncUniformValue(wx.uWetness, state.wetness);
       if (wx.uSnowCover) _syncUniformValue(wx.uSnowCover, state.snowCover);
       if (wx.uStudioSnow) _syncUniformValue(wx.uStudioSnow, state.snowCover);
@@ -200,6 +202,7 @@
       if (_finite(patch.time)) state.time = patch.time;
       if (_finite(patch.windStrength)) state.windStrength = patch.windStrength;
       if (_finite(patch.rainLevel)) state.rainLevel = patch.rainLevel;
+      if (_finite(patch.stormIntensity)) state.stormIntensity = patch.stormIntensity;
       if (_finite(patch.wetness)) state.wetness = patch.wetness;
       if (_finite(patch.snowCover)) state.snowCover = patch.snowCover;
       if (_finite(patch.nightK)) state.nightK = patch.nightK;

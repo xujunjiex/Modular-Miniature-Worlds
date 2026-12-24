@@ -159,6 +159,7 @@ const globalWeatherUniforms = {
   uWindTime:     clockUniform,
   uWindStrength: { value: 0.15 },
   uRainLevel:    { value: 0.0 },
+  uStormIntensity: { value: 0.0 },
   uWetness:      wetnessUniform,
   uWindDir:      { value: new T.Vector2(0.92, 0.39) },
   uSnowCover:    snowCoverUniform,

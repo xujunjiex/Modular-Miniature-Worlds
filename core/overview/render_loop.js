@@ -262,6 +262,27 @@ window.HKRenderLoop = {
   resize() { resize(); },
 };
 
+// Reused per-frame environment snapshot (zero per-frame object allocations).
+const _envSnap = {
+  time: 0,
+  windStrength: 0.15,
+  windDir: { x: 0.92, y: 0.39 },
+  rainLevel: 0,
+  stormIntensity: 0,
+  wetness: 0,
+  snowCover: 0,
+  nightK: 0,
+  sunsetK: 0,
+  season: 'summer',
+  waterLevel: 0.24,
+  sunDir: { x: 0.55, y: 0.72, z: 0.42 },
+  sunCol: 0xffe8b6,
+  skyRefl: 0xcde2ec,
+  playerPos: { x: 0, y: 0, z: 0 },
+  playerVel: { x: 0, y: 0, z: 0 },
+  brushDrop: { x: 0, y: 0, z: 0, w: 0 },
+};
+
 function _publishEnvironmentSnapshot(elapsed) {
   const RT = window.HKRuntime;
   if (!RT) return;
@@ -286,24 +307,26 @@ function _publishEnvironmentSnapshot(elapsed) {
     ? scene.fog.color.getHex()
     : ((typeof globalSkyRefl !== 'undefined' && globalSkyRefl && globalSkyRefl.value && typeof globalSkyRefl.value.getHex === 'function') ? globalSkyRefl.value.getHex() : 0xcde2ec);
   const target = (typeof controls !== 'undefined' && controls && controls.target) ? controls.target : { x: 0, y: 0, z: 0 };
-  const snap = {
-    time: elapsed,
-    windStrength: (ws && ws.windStrength != null) ? ws.windStrength : 0.15,
-    windDir: (ws && ws.windDir) ? { x: ws.windDir.x, y: ws.windDir.y } : ((wu && wu.uWindDir && wu.uWindDir.value) ? { x: wu.uWindDir.value.x, y: wu.uWindDir.value.y } : { x: 0.92, y: 0.39 }),
-    rainLevel: (ws && ws.rainLevel != null) ? ws.rainLevel : 0.0,
-    wetness: (ws && ws.wetness != null) ? ws.wetness : (typeof wetnessUniform !== 'undefined' && wetnessUniform ? wetnessUniform.value : 0.0),
-    snowCover: (ws && ws.snowDepth != null) ? ws.snowDepth : (typeof snowCoverUniform !== 'undefined' && snowCoverUniform ? snowCoverUniform.value : 0.0),
-    nightK: (typeof globalNightK !== 'undefined' && globalNightK) ? globalNightK.value : 0.0,
-    sunsetK: (typeof globalSunsetK !== 'undefined' && globalSunsetK) ? globalSunsetK.value : 0.0,
-    season: (ws && ws.season) ? ws.season : 'summer',
-    waterLevel: waterLvl,
-    sunDir: { x: sdx / sl, y: sdy / sl, z: sdz / sl },
-    sunCol,
-    skyRefl,
-    playerPos: { x: target.x, y: target.y, z: target.z },
-    playerVel: { x: 0, y: 0, z: 0 },
-    brushDrop: { x: 0, y: 0, z: 0, w: 0 },
-  };
+  const snap = _envSnap;
+  snap.time = elapsed;
+  snap.windStrength = (ws && ws.windStrength != null) ? ws.windStrength : 0.15;
+  if (ws && ws.windDir) { snap.windDir.x = ws.windDir.x; snap.windDir.y = ws.windDir.y; }
+  else if (wu && wu.uWindDir && wu.uWindDir.value) { snap.windDir.x = wu.uWindDir.value.x; snap.windDir.y = wu.uWindDir.value.y; }
+  else { snap.windDir.x = 0.92; snap.windDir.y = 0.39; }
+  snap.rainLevel = (ws && ws.rainLevel != null) ? ws.rainLevel : 0.0;
+  snap.stormIntensity = (ws && ws.stormIntensity != null) ? ws.stormIntensity : 0.0;
+  snap.wetness = (ws && ws.wetness != null) ? ws.wetness : (typeof wetnessUniform !== 'undefined' && wetnessUniform ? wetnessUniform.value : 0.0);
+  snap.snowCover = (ws && ws.snowDepth != null) ? ws.snowDepth : (typeof snowCoverUniform !== 'undefined' && snowCoverUniform ? snowCoverUniform.value : 0.0);
+  snap.nightK = (typeof globalNightK !== 'undefined' && globalNightK) ? globalNightK.value : 0.0;
+  snap.sunsetK = (typeof globalSunsetK !== 'undefined' && globalSunsetK) ? globalSunsetK.value : 0.0;
+  snap.season = (ws && ws.season) ? ws.season : 'summer';
+  snap.waterLevel = waterLvl;
+  snap.sunDir.x = sdx / sl; snap.sunDir.y = sdy / sl; snap.sunDir.z = sdz / sl;
+  snap.sunCol = sunCol;
+  snap.skyRefl = skyRefl;
+  snap.playerPos.x = target.x; snap.playerPos.y = target.y; snap.playerPos.z = target.z;
+  snap.playerVel.x = 0; snap.playerVel.y = 0; snap.playerVel.z = 0;
+  snap.brushDrop.x = 0; snap.brushDrop.y = 0; snap.brushDrop.z = 0; snap.brushDrop.w = 0;
   if (RT.envDirector && typeof RT.envDirector.publishFrame === 'function') RT.envDirector.publishFrame(snap);
   else if (RT.uniformBus && typeof RT.uniformBus.publish === 'function') RT.uniformBus.publish(snap);
 }
@@ -458,7 +481,7 @@ function frame(now) {
       try { window.HKLightBudgetGovernor.tick(frameDt, _activeRenderCam); } catch (err) { _recordLoopError('HKLightBudgetGovernor', err); }
     }
     if (window.HKSkyDome && typeof window.HKSkyDome.tick === 'function') {
-      try { window.HKSkyDome.tick(_activeRenderCam); } catch (err) { _recordLoopError('HKSkyDome', err); }
+      try { window.HKSkyDome.tick(frameDt, _activeRenderCam); } catch (err) { _recordLoopError('HKSkyDome', err); }
     }
     const _edSky = (window.HKRuntime && window.HKRuntime.envDirector) || window.EnvDirector;
     if (_edSky && typeof _edSky.tickNightSky === 'function') {

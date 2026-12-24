@@ -131,6 +131,10 @@
   let _tmpDayTint = null;
   let _tmpSunsetTint = null;
   let _tmpNightTint = null;
+  let _tmpUpY = null;
+  let _tmpSwingDir = null;
+  let _tmpSwingQuat = null;
+  let _tmpIdentityQuat = null;
 
   function _getTHREE() {
     return (typeof T !== 'undefined' && T) || global.THREE || null;
@@ -149,6 +153,12 @@
       _tmpDayTint = new THREE_REF.Color(0xfff2cf);
       _tmpSunsetTint = new THREE_REF.Color(0xffaa5c);
       _tmpNightTint = new THREE_REF.Color(0xa6d2ff);
+      _tmpUpY = new THREE_REF.Vector3(0, 1, 0);
+      _tmpSwingDir = new THREE_REF.Vector3();
+      if (THREE_REF.Quaternion) {
+        _tmpSwingQuat = new THREE_REF.Quaternion();
+        _tmpIdentityQuat = new THREE_REF.Quaternion();
+      }
     }
   }
 
@@ -193,6 +203,8 @@
     return t * t * (3 - 2 * t);
   }
 
+  const _envStateObj = { nMix: 0, sunsetK: 0, wMode: 'clear', hour: 10.0, isStudio: false };
+
   function _getEnvState() {
     const wx = global.HKWeatherUniforms || null;
     const nMix = (wx && wx.uNightMix) ? (Number(wx.uNightMix.value) || 0) : ((typeof globalNightK !== 'undefined' && globalNightK) ? (Number(globalNightK.value) || 0) : 0);
@@ -200,12 +212,20 @@
     const wMode = (global.WorldState && global.WorldState._weatherMode) || 'clear';
     const ts = (typeof TimeSystem !== 'undefined' && TimeSystem) || global.TimeSystem || (global.Hikarizaka && global.Hikarizaka.TimeSystem) || null;
     let hour = 10.0;
-    if (ts && Number.isFinite(ts.hours)) hour = ts.hours;
+    // TimeSystem exposes getHour() / hour getter (never ts.hours): read the real clock
+    // so volumetric shafts are no longer permanently evaluated at 10:00.
+    const _h = (ts && typeof ts.getHour === 'function') ? ts.getHour() : (ts && Number.isFinite(ts.hour) ? ts.hour : NaN);
+    if (Number.isFinite(_h)) hour = _h;
     else if (ts && Number.isFinite(ts.timeOfDay)) hour = ts.timeOfDay;
     else if (global.WorldState && Number.isFinite(global.WorldState.timeOfDay)) hour = global.WorldState.timeOfDay;
     hour = ((hour % 24) + 24) % 24;
     const isStudio = !!(global.__HK_STUDIO_MODE || global.__hkStudio || (global.HIKARI_STAGE_CONFIG && global.HIKARI_STAGE_CONFIG.kind === 'studio'));
-    return { nMix, sunsetK, wMode, hour, isStudio };
+    _envStateObj.nMix = nMix;
+    _envStateObj.sunsetK = sunsetK;
+    _envStateObj.wMode = wMode;
+    _envStateObj.hour = hour;
+    _envStateObj.isStudio = isStudio;
+    return _envStateObj;
   }
 
   function _evalTimeWindow(hour, windows) {
@@ -1656,9 +1676,10 @@
 
     // 更新原版风格丝绸树冠光锥（±15° 安全跟随太阳倾斜 + 东墙内侧钳位）
     if (_canopyShaftSystems.length > 0 && THREE_REF.Vector3) {
-      const upY = new THREE_REF.Vector3(0, 1, 0);
-      const swingDir = new THREE_REF.Vector3();
-      const qSwing = new THREE_REF.Quaternion();
+      const upY = _tmpUpY;
+      const swingDir = _tmpSwingDir;
+      const qSwing = _tmpSwingQuat;
+      const qIdentity = _tmpIdentityQuat;
       for (let i = 0; i < _canopyShaftSystems.length; i++) {
         const sys = _canopyShaftSystems[i];
         const timeK = _evalTimeWindow(env.hour, sys.timeWindows);
@@ -1675,7 +1696,7 @@
           const ang = Math.acos(dotBase);
           if (ang > sys.maxSwingRad && ang > 0.0001) {
             qSwing.setFromUnitVectors(s.baseDir, swingDir);
-            qSwing.slerp(new THREE_REF.Quaternion(), 1.0 - sys.maxSwingRad / ang);
+            qSwing.slerp(qIdentity, 1.0 - sys.maxSwingRad / ang);
             swingDir.copy(s.baseDir).applyQuaternion(qSwing).normalize();
           }
           const halfLen = s.baseLen * 0.5;

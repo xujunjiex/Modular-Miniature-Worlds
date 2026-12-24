@@ -89,10 +89,10 @@
   // Experimentally settled constants:
   // - CROSS_FADE_WINDOW = 0.65h guarantees sun.intensity <= 0.018 at 05:00 & 19:00 switchover (0 shadow pop)
   // - SHADOW_MOVE_THRESHOLD = 0.14m yields ~720 shadow refreshes / 24h (~1 update every 2 game minutes)
-  // - BASE_HOURS_PER_SEC = 24 / 300 = 0.08 (1 full 24h cycle in ~5 minutes at 1x speed)
+  // - BASE_HOURS_PER_SEC = 24 / 1440 = 1/60 (1 real second = 1 game minute, full 24h in 24 minutes)
   const CROSS_FADE_WINDOW = 0.72;
   const SHADOW_MOVE_THRESHOLD = 0.14;
-  const BASE_HOURS_PER_SEC = 24.0 / 300.0;
+  const BASE_HOURS_PER_SEC = 24.0 / 1440.0;
 
   function clamp(v, lo, hi) {
     return v < lo ? lo : (v > hi ? hi : v);

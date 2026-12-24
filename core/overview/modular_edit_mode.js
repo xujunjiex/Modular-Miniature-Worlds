@@ -118,6 +118,25 @@
     return '';
   }
 
+  // A globally batched mesh merges many prop sources into one geometry. Resolve the true
+  // source asset from the hit triangle's vertex index via HKBatchProxy ranges.
+  function _resolveBatchHitPropSource(obj, face) {
+    const meta = obj && obj.userData && obj.userData.__hkBatchProxy;
+    const ranges = meta && Array.isArray(meta.ranges) ? meta.ranges : null;
+    if (!ranges || !face || !Number.isFinite(face.a)) return '';
+    const v = face.a;
+    for (let i = 0; i < ranges.length; i++) {
+      const r = ranges[i];
+      if (!r || !Number.isFinite(r.vStart) || !Number.isFinite(r.vCount)) continue;
+      if (v >= r.vStart && v < r.vStart + r.vCount) {
+        const root = r.root;
+        if (root && root.userData && typeof root.userData.propSource === 'string') return root.userData.propSource;
+        return _resolvePropSource(root);
+      }
+    }
+    return '';
+  }
+
   function _resolveZoneId(obj, b3, ctr) {
     let cur = obj;
     while (cur) {
@@ -757,7 +776,11 @@
       for (let i = 0; i < hits.length; i++) {
         const h = hits[i];
         if (!h || !h.object || !h.object.visible) continue;
-        const ps = _resolvePropSource(h.object);
+        let ps = '';
+        if (h.object.userData && h.object.userData.__hkBatchProxy && h.face) {
+          ps = _resolveBatchHitPropSource(h.object, h.face);
+        }
+        if (!ps) ps = _resolvePropSource(h.object);
         if (ps && propFamilyMeta.has(ps)) return { kind: 'prop', propSource: ps, meta: propFamilyMeta.get(ps) };
       }
       return null;

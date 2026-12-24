@@ -715,17 +715,6 @@ const pianoBuilt = zone01Adopt(furniture, HKProps.buildOldPiano(furniture, {
   seed: 167, weathering: 0.54, name: '旧钢琴',
 }));
 const piano = pianoBuilt && pianoBuilt.root ? pianoBuilt.root : pianoBuilt;
-zone01ClickTarget('zone01_oldPiano', {
-  label: '二楼旧钢琴 · 轻按琴键',
-  object: piano,
-  onClick: () => {
-    if (piano && piano.userData && typeof piano.userData.playRipple === 'function') piano.userData.playRipple();
-    if (window.InteractionSystem && typeof window.InteractionSystem.showToast === 'function') {
-      window.InteractionSystem.showToast('旧钢琴的象牙琴键发出一串走调的昭和童谣音符……', 2400);
-    }
-    return true;
-  },
-});
 
 // [Batch 3] 挂钟与吊灯统一升级为 HKProps 标准资产（零手写低模灯具/钟表）
 zone01Adopt(furniture, HKProps.buildRetroAppliances(furniture, {
@@ -999,7 +988,7 @@ const crownPositions=[
   [.62,9.63,-5.44,1.25,.68,1.18,2],[-4.88,8.84,-2.33,1.33,.58,1.03,1],
   [-2.66,9.23,-4.82,1.26,.64,1.03,1],[-1.06,9.23,-3.22,1.23,.62,.96,2],
 ];
-const crownSource=new T.IcosahedronGeometry(1,3).attributes.position;
+const crownSource=new T.IcosahedronGeometry(1,1).attributes.position;
 for (const [x,y,z,rx,ry,rz,shade] of crownPositions) {
   const center=V(x,y,z);
   const phase=range(0,TAU);
@@ -1020,18 +1009,28 @@ for (const [x,y,z,rx,ry,rz,shade] of crownPositions) {
       const color=greens[clamp(shade+(normalHeight>.29?1:normalHeight<-.42?-2:-1),0,6)];
       triangle(crownCore,...points,color,range(.94,1.02));
     }
-    for(let i=0;i<90;i++) {
+    // 内核球簇由 IcosahedronGeometry(1,3) 降为 (1,1)，单瓣面数大幅减少。
+    // 按当前 Three.js 的细分数消耗差（旧 320 三角 → 新 80 三角）补齐 240 次随机消耗，
+    // 确保后续全局程序化落位与旧版完全一致（零连带偏移）。
+    for(let k=0;k<240;k++) random();
+    const makeCrownLeaf=(i)=>{
       const vertical=range(-.95,1), a=range(0,TAU), outward=Math.sqrt(1-vertical**2);
       const radial=V(Math.cos(a)*outward,vertical,Math.sin(a)*outward);
       const bend=range(.90,1.27);
       const base=V(core.x+radial.x*dw*bend,core.y+radial.y*dh*bend,core.z+radial.z*dd*bend);
       const direction=V(Math.cos(a+range(-1.05,1.05)),range(-.42,.42),Math.sin(a+range(-1.05,1.05))).normalize();
       const face=radial.clone().lerp(UP,.45).add(V(range(-.17,.17),0,range(-.17,.17))).normalize();
-      const size=range(.128,.32)*(i%8?.94:1.30);
+      const size=range(.128,.32)*1.14*(i%8?.94:1.30);
       const tip=base.clone().addScaledVector(direction,size);
       const hue=clamp(shade + (vertical>.37?1:vertical<-.48?-2:0) + (i%7===0?1:0),0,6);
-      leaf(crownBuffer,base,tip,size*range(.43,.71),greens[hue].clone().multiplyScalar(range(.88,1.11)),face,'round');
+      return {base,tip,width:size*range(.43,.71),color:greens[hue].clone().multiplyScalar(range(.88,1.11)),face};
+    };
+    for(let i=0;i<58;i++) {
+      const l=makeCrownLeaf(i);
+      leaf(crownBuffer,l.base,l.tip,l.width,l.color,l.face,'round');
     }
+    // 保留被裁掉的 32 片外叶的随机消耗（每叶 11 次，同样零连带偏移，且不生成多余几何）。
+    for(let k=0;k<352;k++) random();
   }
   for(let i=0;i<27;i++) {
     const a=range(0,TAU), base=V(x+Math.cos(a)*rx*.85,y-ry*.60+range(-.16,.09),z+Math.sin(a)*rz*.84);
@@ -1039,7 +1038,7 @@ for (const [x,y,z,rx,ry,rz,shade] of crownPositions) {
     leaf(crownBuffer,base,tip,range(.13,.23),greens[clamp(shade-1,0,5)],V(Math.cos(a),.4,Math.sin(a)),'round');
   }
 }
-// 内核球簇不投射密闭死影，由 13,860 片独立外层叶片 (crownBuffer) + 枝干 + 气根投射真实树叶斑驳缝隙阴影（木漏れ日）
+// 内核球簇不投射密闭死影，由 8,932 片独立外层叶片 (crownBuffer) + 枝干 + 气根投射真实树叶斑驳缝隙阴影（木漏れ日）
 flushLeaves(crownCore,canopyM,vegetation,false);
 flushLeaves(crownBuffer,crownM);
 

@@ -1,29 +1,37 @@
 /**
  * core/engine/weather_fx.js — Atmospheric Lit Rain Curtain & Splash System
  * =============================================================================
- * Phase 4 Pillar 4: Replaces flat 1px unlit LineBasicMaterial rain sticks with:
+ * Phase 4 Pillar 4 + Batch A rain overhaul:
  *   1) 1-Draw-Call Multi-Layer Velocity-Aligned Slanted Rain Curtain
- *      (InstancedMesh, 3 depth/speed layers, soft tapered teardrop ribbons,
- *       world-space wrapped around active zone/camera target, dynamically lit
- *       by 24h sky + local lamps from HKWaterSystem uWaterLightPos/Col[4],
- *       and cleanly clipped at HKShelterMap roof heights — ZERO indoor rain!)
+ *      (InstancedMesh, 3 depth/speed layers, pre-baked 128x128 soft anti-aliased
+ *       streak DataTexture with mipmaps, screen-space >=1.45px minimum width with
+ *       energy-conserving alpha attenuation, CPU-integrated fall phase + wind drift
+ *       so the shader never multiplies uTime by speed, linear sky/moon tint plus
+ *       local lamp scattering, and clean clipping at HKShelterMap roof heights)
  *   2) 1-Draw-Call Ground, Roof & Water Raindrop Splash Rings
  *      (InstancedMesh, animated expanding rings snapped to exposed surfaceY
  *       via HKShelterMap.sampleSurfaceY, catching local lamp warmth at night)
+ *
+ * Drizzle (rain ~0.45, storm 0) and thunderstorm (rain 1.0, storm 1.0) are
+ * explicitly separated in particle count, speed, slant, thickness, alpha and
+ * splash activity.
  */
 (function () {
   if (typeof window === 'undefined' || window.HKWeatherFX) return;
 
-  const MAX_STREAKS = 960;
+  const MAX_STREAKS = 1200;
   const MAX_SPLASHES = 210;
-  const RAIN_TOP_Y = 14.2;
-  const RAIN_FLOOR_Y = -0.35;
+  const RAIN_TOP_Y = 14.5;
+  const RAIN_FLOOR_Y = -2.2; // wrapping floor; real ground fade uses uRainFloorY
+  const MIN_STREAK_PX = 1.45;
+  const STREAK_TEX_SIZE = 128;
 
   let _initialized = false;
   let _active = false;
   let _root = null;
   let _rainMesh = null;
   let _rainMat = null;
+  let _rainTex = null;
   let _splashMesh = null;
   let _splashMat = null;
   let _splashSeeds = null;
@@ -31,6 +39,13 @@
   let _splashAttrParam = null;
   let _rainVolume = { cx: 0, cz: 0, sx: 26, sz: 26 };
   let _splashTickAccum = 0;
+  // CPU-integrated rain state (never uTime * speed in the shader)
+  let _rainFallPhase = 0;
+  let _rainDriftX = 0;
+  let _rainDriftZ = 0;
+  let _rainFloorY = -0.35;
+  let _rainFloorAt = -1;
+  let _rainFloorKey = '';
 
   function _getQualityTier() {
     try {
@@ -54,7 +69,7 @@
     return null;
   }
 
-  function _getActiveCameraZoom() {
+  function _getActiveCamera() {
     let cam = null;
     try {
       if (window.__hkBinocularActive && window.__hkBinoCamera) cam = window.__hkBinoCamera;
@@ -64,19 +79,56 @@
     }
     if (!cam && window.HKOverviewCamera && window.HKOverviewCamera.camera) cam = window.HKOverviewCamera.camera;
     if (!cam && window.__hkStudio && window.__hkStudio.camera) cam = window.__hkStudio.camera;
+    return cam || null;
+  }
+
+  function _getActiveCameraZoom() {
+    const cam = _getActiveCamera();
     const z = cam && Number.isFinite(Number(cam.zoom)) ? Number(cam.zoom) : 1.0;
     return Math.max(0.38, Math.min(1.0, 1.0 / Math.sqrt(Math.max(0.7, z))));
+  }
+
+  function _getViewportHeight() {
+    let vh = 0;
+    try { if (typeof window !== 'undefined' && window.innerHeight > 0) vh = window.innerHeight; } catch (_e) {}
+    if (!vh) {
+      try {
+        if (typeof document !== 'undefined' && document.documentElement) vh = document.documentElement.clientHeight || 0;
+      } catch (_e) {}
+    }
+    return vh > 0 ? vh : 720;
+  }
+
+  // Minimum world-space streak width that still covers >= 1.45 CSS pixels.
+  function _computeMinWorldWidth(cam) {
+    if (!cam || !cam.isOrthographicCamera) return 0.0;
+    const top = Number(cam.top), bottom = Number(cam.bottom);
+    const zoom = Number(cam.zoom);
+    if (!Number.isFinite(top) || !Number.isFinite(bottom)) return 0.0;
+    const z = Number.isFinite(zoom) && zoom > 0 ? zoom : 1.0;
+    const span = Math.abs(top - bottom) / (z * _getViewportHeight());
+    return Number.isFinite(span) && span > 0 ? span * MIN_STREAK_PX : 0.0;
   }
 
   function _computeActiveVolume() {
     let cx = 0, cz = 0, sx = 24, sz = 24;
     const sm = window.HKShelterMap;
+    // Full-world overview: expand rain box to cover the visible camera width
+    // (up to 72m x 72m) so outer zones no longer stay dry.
+    const cam = _getActiveCamera();
+    let viewW = 0, viewH = 0;
+    if (cam && cam.isOrthographicCamera && Number.isFinite(Number(cam.zoom))) {
+      const z = Math.max(0.05, Number(cam.zoom) || 1);
+      viewW = Math.abs((Number(cam.right) || 0) - (Number(cam.left) || 0)) / z;
+      viewH = Math.abs((Number(cam.top) || 0) - (Number(cam.bottom) || 0)) / z;
+    }
+    const wantSpan = Math.max(34, Math.min(72, Math.max(viewW, viewH) * 1.25));
     if (sm && sm.isReady()) {
       const b = sm.getBounds();
       const bSpanX = Math.max(8, b.spanX);
       const bSpanZ = Math.max(8, b.spanZ);
-      // Single-zone view (<= 34m): cover entire zone cleanly.
-      // Full 8-zone world (> 34m): focus a 34m rain box around OrbitControls target.
+      // Single-zone view (<= 36m): cover entire zone cleanly.
+      // Full 8-zone world: expand dynamically up to 72m around OrbitControls target.
       if (bSpanX <= 36 && bSpanZ <= 36) {
         cx = (b.minX + b.maxX) * 0.5;
         cz = (b.minZ + b.maxZ) * 0.5;
@@ -86,8 +138,8 @@
         const tgt = (typeof controls !== 'undefined' && controls && controls.target) ? controls.target : null;
         cx = tgt ? tgt.x : (b.minX + b.maxX) * 0.5;
         cz = tgt ? tgt.z : (b.minZ + b.maxZ) * 0.5;
-        sx = 34.0;
-        sz = 34.0;
+        sx = wantSpan;
+        sz = wantSpan;
       }
     } else if (typeof controls !== 'undefined' && controls && controls.target) {
       cx = controls.target.x;
@@ -98,6 +150,78 @@
     _rainVolume.sx = sx;
     _rainVolume.sz = sz;
     return _rainVolume;
+  }
+
+  // Adaptive ground fade height: sample real terrain/roof surfaces; fallback to shelters.
+  function _resolveRainFloorY(vol) {
+    const key = `${Math.round(vol.cx * 0.5)}:${Math.round(vol.cz * 0.5)}:${Math.round(vol.sx)}:${Math.round(vol.sz)}`;
+    const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    if (_rainFloorKey === key && (now - _rainFloorAt) < 900) return _rainFloorY;
+    _rainFloorKey = key;
+    _rainFloorAt = now;
+    const sm = window.HKShelterMap;
+    let floor = null;
+    if (sm && sm.isReady()) {
+      const pts = [[0, 0], [-0.38, -0.38], [0.38, -0.38], [-0.38, 0.38], [0.38, 0.38], [0, 0.42], [0.42, 0]];
+      for (let i = 0; i < pts.length; i++) {
+        try {
+          const sy = sm.sampleSurfaceY(vol.cx + pts[i][0] * vol.sx, vol.cz + pts[i][1] * vol.sz);
+          if (Number.isFinite(sy) && sy > -3.0 && sy < 12.0) {
+            if (floor === null || sy < floor) floor = sy;
+          }
+        } catch (_e) {}
+      }
+    }
+    if (floor === null) floor = 0.0;
+    _rainFloorY = Math.max(-2.6, Math.min(3.6, floor));
+    return _rainFloorY;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Pre-baked 128x128 soft anti-aliased rain streak atlas.
+  //   - soft horizontal Gaussian falloff (no hard line edges)
+  //   - warm bright droplet head near the bottom
+  //   - airy dissolving tail towards the top
+  // LinearMipmapLinearFilter + ClampToEdgeWrapping for smooth distant streaks.
+  // ---------------------------------------------------------------------------
+  function _buildRainStreakTexture(T) {
+    if (_rainTex) return _rainTex;
+    const S = STREAK_TEX_SIZE;
+    const data = new Uint8Array(S * S * 4);
+    const clamp01 = (v) => (v < 0 ? 0 : (v > 1 ? 1 : v));
+    let ptr = 0;
+    for (let y = 0; y < S; y++) {
+      const v = y / (S - 1); // 0 = bottom (droplet head), 1 = top (dissolving tail)
+      const headC = 0.15, headW = 0.10;
+      const head = Math.exp(-Math.pow((v - headC) / headW, 2));
+      const tail = v > headC ? Math.pow(Math.max(0, 1 - (v - headC) / (1 - headC)), 1.55) : 0;
+      const below = v < headC ? Math.pow(clamp01(v / headC), 1.25) : 1;
+      const vProfile = clamp01((head * 0.95 + tail * 0.82) * below);
+      // Width: brighter/rounder at the droplet head, airy and slightly narrower along the tail.
+      const sigma = 0.070 + 0.060 * head + 0.030 * (1 - v);
+      for (let x = 0; x < S; x++) {
+        const dx = (x / (S - 1) - 0.5) * 2;
+        const gauss = Math.exp(-(dx * dx) / (2 * sigma * sigma));
+        const a = clamp01(vProfile * gauss);
+        // Gentle warm tint at the head ("温润雨滴微亮")
+        const warm = 1.0 - 0.10 * head;
+        data[ptr++] = Math.round(255 * warm);
+        data[ptr++] = Math.round(255 * (0.985 - 0.03 * head));
+        data[ptr++] = Math.round(255 * (0.955 - 0.06 * head));
+        data[ptr++] = Math.round(255 * a);
+      }
+    }
+    const tex = new T.DataTexture(data, S, S, T.RGBAFormat, T.UnsignedByteType);
+    tex.name = 'hk_rain_streak_atlas';
+    tex.wrapS = T.ClampToEdgeWrapping;
+    tex.wrapT = T.ClampToEdgeWrapping;
+    tex.magFilter = T.LinearFilter;
+    tex.minFilter = T.LinearMipmapLinearFilter || T.LinearFilter;
+    tex.generateMipmaps = !!T.LinearMipmapLinearFilter;
+    tex.flipY = false;
+    tex.needsUpdate = true;
+    _rainTex = tex;
+    return tex;
   }
 
   function _buildRainCurtain(T) {
@@ -124,27 +248,27 @@
       aSeed[o + 1] = rand(); // normZ
       aSeed[o + 2] = rand(); // phaseY
       const rLayer = rand();
-      const layer = rLayer < 0.45 ? 0 : (rLayer < 0.85 ? 1 : 2);
+      const layer = rLayer < 0.28 ? 0 : (rLayer < 0.80 ? 1 : 2);
       aSeed[o + 3] = layer;
 
       if (layer === 0) {
-        // Fine atmospheric background drizzle
-        aStyle[o] = 0.016 + rand() * 0.006;     // width (m)
-        aStyle[o + 1] = 0.62 + rand() * 0.28;   // length (m)
-        aStyle[o + 2] = 9.2 + rand() * 2.2;     // fall speed (m/s)
-        aStyle[o + 3] = 0.52 + rand() * 0.22;   // alpha mul
+        // Far rain-mist curtain: slightly wider, very soft, low alpha
+        aStyle[o] = 0.017 + rand() * 0.009;     // base width (m)
+        aStyle[o + 1] = 0.72 + rand() * 0.38;   // length (m)
+        aStyle[o + 2] = 0.94 + rand() * 0.12;   // relative fall speed (drizzle 6.9-7.8 / storm 11.5-13.0 m/s)
+        aStyle[o + 3] = 0.44 + rand() * 0.18;   // alpha mul
       } else if (layer === 1) {
-        // Mid-layer rain streaks
-        aStyle[o] = 0.023 + rand() * 0.008;
-        aStyle[o + 1] = 0.98 + rand() * 0.38;
-        aStyle[o + 2] = 13.0 + rand() * 2.6;
-        aStyle[o + 3] = 0.74 + rand() * 0.24;
+        // Mid main rain streaks: fine and continuous
+        aStyle[o] = 0.018 + rand() * 0.009;
+        aStyle[o + 1] = 0.95 + rand() * 0.40;
+        aStyle[o + 2] = 0.98 + rand() * 0.12;   // drizzle 7.2-8.1 / storm 12.0-13.5 m/s
+        aStyle[o + 3] = 0.68 + rand() * 0.20;
       } else {
-        // Crisp hero foreground streaks that catch warm lamp glints
-        aStyle[o] = 0.031 + rand() * 0.010;
-        aStyle[o + 1] = 1.38 + rand() * 0.46;
-        aStyle[o + 2] = 16.0 + rand() * 2.8;
-        aStyle[o + 3] = 0.90 + rand() * 0.18;
+        // Near glinting raindrop streaks that catch warm lamp/sign light
+        aStyle[o] = 0.024 + rand() * 0.014;
+        aStyle[o + 1] = 1.30 + rand() * 0.48;
+        aStyle[o + 2] = 1.02 + rand() * 0.13;   // drizzle 7.5-8.45 / storm 12.5-14.1 m/s
+        aStyle[o + 3] = 0.86 + rand() * 0.14;
       }
     }
 
@@ -170,8 +294,8 @@
       side: T.DoubleSide,
       blending: T.NormalBlending,
       uniforms: {
-        uTime: wu.uWindTime || { value: 0 },
         uRainLevel: wu.uRainLevel || { value: 0 },
+        uStormIntensity: wu.uStormIntensity || { value: 0 },
         uNightMix: wu.uNightMix || { value: 0 },
         uSunsetK: wu.uSunsetK || { value: 0 },
         uWindDir: wu.uWindDir || { value: new T.Vector2(0.92, 0.39) },
@@ -186,16 +310,24 @@
         uLightPos: lu ? lu.uWaterLightPos : { value: dummyLightPos },
         uLightCol: lu ? lu.uWaterLightCol : { value: dummyLightCol },
         uZoomScale: { value: 1.0 },
+        uRainTex: { value: _buildRainStreakTexture(T) },
+        uMinWorldWidth: { value: 0.0 },
+        uRainFallPhase: { value: 0.0 },
+        uRainDriftXZ: { value: new T.Vector2(0, 0) },
+        uRainFloorY: { value: -0.35 },
       },
       vertexShader: `
         attribute vec4 aSeed;
         attribute vec4 aStyle;
-        uniform float uTime;
         uniform float uRainLevel;
+        uniform float uStormIntensity;
         uniform vec2 uWindDir;
         uniform float uWindStrength;
         uniform vec4 uRainVolume;
         uniform float uZoomScale;
+        uniform float uMinWorldWidth;
+        uniform float uRainFallPhase;
+        uniform vec2 uRainDriftXZ;
         varying vec2 vUv;
         varying vec3 vWorldPos;
         varying float vAlphaMul;
@@ -203,38 +335,47 @@
 
         void main() {
           vUv = uv;
+          float rainK = clamp(uRainLevel, 0.0, 1.0);
+          float stormK = clamp(uStormIntensity, 0.0, 1.0);
+          float layer = aSeed.w;
+          vLayer = layer;
           vAlphaMul = aStyle.w;
-          vLayer = aSeed.w;
 
           float fallSpan = ${ (RAIN_TOP_Y - RAIN_FLOOR_Y).toFixed(2) };
-          float speed = aStyle.z * (0.85 + 0.35 * uRainLevel);
-          float slant = 0.14 + clamp(uWindStrength, 0.0, 1.5) * 0.22;
+          // CPU-integrated fall displacement; no uTime * speed anywhere.
+          float fallProg = fract(aSeed.z + (uRainFallPhase * aStyle.z) / fallSpan);
+          float y = ${ RAIN_TOP_Y.toFixed(2) } - fallProg * fallSpan;
+
+          float slant = clamp(0.04 + 0.24 * clamp(uWindStrength, 0.0, 1.5) + 0.16 * stormK, 0.0, 0.5);
           vec2 wDir = normalize(uWindDir + vec2(0.0001, 0.0));
           vec3 fallAxis = normalize(vec3(wDir.x * slant, -1.0, wDir.y * slant));
 
-          // Cyclic height in [RAIN_FLOOR_Y .. RAIN_TOP_Y]
-          float fallProg = fract(aSeed.z + (uTime * speed) / fallSpan);
-          float y = ${ RAIN_TOP_Y.toFixed(2) } - fallProg * fallSpan;
-
-          // World-anchored XZ wrapping around active volume center (zero camera-pan drag!)
           vec2 boxSpan = max(uRainVolume.zw, vec2(8.0));
-          vec2 driftXZ = wDir * (slant * (${ RAIN_TOP_Y.toFixed(2) } - y) + uTime * (0.45 + uWindStrength * 0.8));
+          // CPU-integrated horizontal drift; no uTime * windStrength anywhere.
+          vec2 driftXZ = wDir * (slant * (${ RAIN_TOP_Y.toFixed(2) } - y)) + uRainDriftXZ;
           vec2 normPos = fract(aSeed.xy + (driftXZ - uRainVolume.xy) / boxSpan);
           vec2 worldXZ = uRainVolume.xy + (normPos - 0.5) * boxSpan;
           vec3 centerW = vec3(worldXZ.x, y, worldXZ.y);
 
-          // Velocity-aligned cylindrical billboard: always faces camera around fallAxis
           vec3 toCam = normalize(cameraPosition - centerW);
           vec3 sideAxis = cross(fallAxis, toCam);
           float sLen = length(sideAxis);
           sideAxis = (sLen > 0.001) ? (sideAxis / sLen) : vec3(1.0, 0.0, 0.0);
 
-          float w = aStyle.x * (0.88 + 0.25 * uRainLevel) * uZoomScale * 0.72;
-          float h = aStyle.y * (0.78 + 0.36 * uRainLevel);
+          // Layer styling: far mist widest/softest, mid fine, near crisp glint.
+          float layerWidthMul = (layer < 0.5) ? 1.35 : ((layer < 1.5) ? 1.0 : 0.86);
+          float layerLenMul = (layer < 0.5) ? 1.14 : ((layer < 1.5) ? 1.0 : 1.10);
+          float physW = aStyle.x * layerWidthMul * (0.80 + 0.30 * stormK) * (0.96 + 0.08 * rainK) * uZoomScale * 0.78;
 
-          // PlaneGeometry position.x in [-0.5..0.5], position.y in [-0.5..0.5]
-          // -fallAxis points upward toward streak tail, +fallAxis points downward to droplet head
-          vec3 worldPos = centerW + sideAxis * (position.x * w) - fallAxis * (position.y * h);
+          // Screen-space minimum pixel width guard (at least 1.45px wide). When the authored
+          // physical width is thinner than the minimum, spread the ribbon wider and attenuate
+          // alpha by physW/finalW to conserve luminous energy (zero aliased broken dashes).
+          float minW = max(0.0001, uMinWorldWidth);
+          float finalW = max(physW, minW);
+          vAlphaMul *= pow(clamp(physW / finalW, 0.0, 1.0), mix(0.68, 0.44, stormK));
+
+          float h = aStyle.y * layerLenMul * (0.76 + 0.30 * rainK + 0.38 * stormK);
+          vec3 worldPos = centerW + sideAxis * (position.x * finalW) - fallAxis * (position.y * h);
           vWorldPos = worldPos;
 
           gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
@@ -242,6 +383,7 @@
       `,
       fragmentShader: `
         uniform float uRainLevel;
+        uniform float uStormIntensity;
         uniform float uNightMix;
         uniform float uSunsetK;
         uniform vec3 uSkyRefl;
@@ -250,6 +392,8 @@
         uniform sampler2D uShelterMap;
         uniform vec4 uShelterBounds;
         uniform float uHasShelterMap;
+        uniform sampler2D uRainTex;
+        uniform float uRainFloorY;
         uniform vec4 uLightPos[6];
         uniform vec4 uLightCol[6];
         varying vec2 vUv;
@@ -260,13 +404,12 @@
         void main() {
           if (uRainLevel < 0.01) discard;
 
-          // Soft tapered teardrop profile: crisp glowing droplet head near vUv.y=0.14, airy fading tail upward
-          float xDist = abs(vUv.x - 0.5) * 2.0;
-          float across = exp(-xDist * xDist * 5.6);
-          float headFade = smoothstep(0.0, 0.16, vUv.y);
-          float tailFade = pow(clamp(1.0 - vUv.y, 0.0, 1.0), 1.35);
-          float shape = across * headFade * (0.32 + 0.95 * tailFade);
-          if (shape < 0.02) discard;
+          // Soft pre-baked streak atlas: horizontal Gaussian + rounded droplet head + airy tail.
+          float shape = texture2D(uRainTex, vUv).a;
+          if (shape < 0.012) discard;
+
+          float rainK = clamp(uRainLevel, 0.0, 1.0);
+          float stormK = clamp(uStormIntensity, 0.0, 1.0);
 
           // World shelter heightmap clipping: ZERO indoor / under-roof / under-bridge rain!
           float shelterVis = 1.0;
@@ -278,24 +421,25 @@
                 float roofY = mix(-2.0, 18.0, sh.r);
                 shelterVis *= smoothstep(roofY - 0.04, roofY + 0.36, vWorldPos.y);
               }
-              // Partial rain thinning directly underneath dense tree canopies
               float underCan = sh.g * (1.0 - smoothstep(4.2, 6.2, vWorldPos.y));
               shelterVis *= mix(1.0, 0.45, underCan);
             }
           }
-          // Soft fade near ground floor & top ceiling
-          float yFade = smoothstep(-0.25, 0.15, vWorldPos.y) * (1.0 - smoothstep(12.2, 14.0, vWorldPos.y));
+          // Adaptive ground fade (uRainFloorY) + widened high-altitude fade (no hard cut line).
+          float yFade = smoothstep(uRainFloorY - 0.10, uRainFloorY + 0.38, vWorldPos.y)
+                      * (1.0 - smoothstep(10.5, 14.5, vWorldPos.y));
           shelterVis *= yFade;
           if (shelterVis < 0.015) discard;
 
-          // 24h atmospheric rain color (silvery blue-grey by day, rose-lilac dusk, moonlit sapphire-silver at night)
+          // 24h atmospheric rain color
           vec3 dayCol = mix(vec3(0.78, 0.88, 0.96), uSkyRefl * 1.10, 0.45);
           vec3 duskCol = mix(vec3(0.78, 0.74, 0.88), uSunCol, 0.32);
           vec3 nightCol = vec3(0.58, 0.76, 0.96);
           vec3 baseCol = mix(mix(dayCol, duskCol, uSunsetK), nightCol, uNightMix);
-          baseCol += vec3(0.45, 0.52, 0.65) * uStormFlash;
+          baseCol = mix(baseCol, mix(vec3(0.66, 0.76, 0.88), vec3(0.56, 0.70, 0.88), uNightMix), stormK * 0.50);
+          baseCol += vec3(0.45, 0.52, 0.65) * uStormFlash * (0.75 + 0.45 * stormK);
 
-          // Local lamp scattering: rain streaks catch warm golden/amber/crimson glow passing near signals, lamps & shop signs!
+          // Local lamp scattering: warm golden/amber/crimson glow from signals, lamps & signs
           vec3 localGlow = vec3(0.0);
           float localBoost = 0.0;
           for (int i = 0; i < 6; i++) {
@@ -310,9 +454,18 @@
             }
           }
 
-          vec3 finalCol = baseCol + localGlow * mix(0.35, 1.15, uNightMix);
-          float baseAlpha = mix(0.36, 0.33, uNightMix) * vAlphaMul * (0.48 + 0.52 * uRainLevel);
-          float finalAlpha = clamp((baseAlpha + localBoost * mix(0.10, 0.36, uNightMix)) * shape * shelterVis, 0.0, 0.58);
+          // Three-layer depth behaviour
+          float layerFar = 1.0 - step(0.5, vLayer);
+          float layerNear = step(1.5, vLayer);
+          float layerMid = 1.0 - layerFar - layerNear;
+          float localGain = layerFar * 0.30 + layerMid * 0.90 + layerNear * 1.35;
+          vec3 finalCol = baseCol + localGlow * mix(0.35, 1.15, uNightMix) * localGain;
+
+          float layerAlpha = layerFar * mix(0.34, 0.62, stormK)
+                           + layerMid * mix(0.70, 0.95, stormK)
+                           + layerNear * mix(0.88, 1.10, stormK);
+          float baseAlpha = mix(0.42, 0.36, uNightMix) * vAlphaMul * layerAlpha * (0.52 + 0.34 * rainK + 0.42 * stormK);
+          float finalAlpha = clamp((baseAlpha + localBoost * mix(0.12, 0.42, uNightMix) * localGain) * shape * shelterVis, 0.0, mix(0.46, 0.76, stormK));
           if (finalAlpha < 0.01) discard;
 
           gl_FragColor = vec4(finalCol, finalAlpha);
@@ -383,6 +536,7 @@
       uniforms: {
         uTime: wu.uWindTime || { value: 0 },
         uRainLevel: wu.uRainLevel || { value: 0 },
+        uStormIntensity: wu.uStormIntensity || { value: 0 },
         uNightMix: wu.uNightMix || { value: 0 },
         uSkyRefl: (typeof globalSkyRefl !== 'undefined' && globalSkyRefl) ? globalSkyRefl : { value: new T.Color(0x9ab8d4) },
         uLightPos: lu ? lu.uWaterLightPos : { value: dummyLightPos },
@@ -409,6 +563,7 @@
       `,
       fragmentShader: `
         uniform float uRainLevel;
+        uniform float uStormIntensity;
         uniform float uNightMix;
         uniform vec3 uSkyRefl;
         uniform vec4 uLightPos[6];
@@ -423,7 +578,7 @@
           float dist = length(p);
           if (dist > 1.0) discard;
 
-          // Delicate miniature raindrop splash crown + gossamer fading ripple (NO bold opaque white O stickers!)
+          // Delicate miniature raindrop splash crown + gossamer fading ripple (NO bold white O stickers!)
           float ringR = mix(0.18, 0.88, vAge);
           float ringW = mix(0.11, 0.055, vAge);
           float ring = smoothstep(ringW, 0.0, abs(dist - ringR)) * (1.0 - vAge * 0.72);
@@ -432,6 +587,7 @@
           float shape = (ring * 0.38 + pop * 0.92) * env;
           if (shape < 0.015) discard;
 
+          float stormK = clamp(uStormIntensity, 0.0, 1.0);
           vec3 baseCol = mix(mix(vec3(0.76, 0.86, 0.94), uSkyRefl * 1.05, 0.45), vec3(0.34, 0.50, 0.72), uNightMix);
           vec3 localGlow = vec3(0.0);
           float localBoost = 0.0;
@@ -446,7 +602,8 @@
             }
           }
           vec3 col = baseCol + localGlow * mix(0.30, 1.15, uNightMix);
-          float alpha = clamp((mix(0.30, 0.24, uNightMix) + localBoost * 0.22) * shape * (0.45 + 0.55 * uRainLevel), 0.0, 0.44);
+          float alpha = clamp((mix(0.30, 0.24, uNightMix) + localBoost * 0.22) * shape
+                            * (0.45 + 0.55 * uRainLevel) * mix(0.85, 1.25, stormK), 0.0, 0.48);
           if (alpha < 0.01) discard;
           gl_FragColor = vec4(col, alpha);
         }
@@ -518,26 +675,64 @@
     if (!_initialized) {
       if (!init()) return;
     }
-    const rainLvl = state && state.rainLevel != null ? Number(state.rainLevel) : 0;
+    const cdt = Math.min(0.05, Math.max(0.001, Number(dt) || 0.016));
+    const rainLvl = Math.max(0, Math.min(1, state && state.rainLevel != null ? Number(state.rainLevel) : 0));
     if (rainLvl < 0.015) {
       if (_root) _root.visible = false;
       return;
     }
+    const stormLvl = Math.max(0, Math.min(1, state && state.stormIntensity != null ? Number(state.stormIntensity) : 0));
     _root.visible = true;
 
     const vol = _computeActiveVolume();
     const tier = _getQualityTier();
-    const streakCap = tier === 'low' ? 380 : (tier === 'high' ? MAX_STREAKS : 720);
+    const streakCap = tier === 'low' ? 420 : (tier === 'high' ? MAX_STREAKS : 840);
     const splashCap = tier === 'low' ? 60 : (tier === 'high' ? MAX_SPLASHES : 150);
-    const activeStreaks = Math.max(80, Math.min(streakCap, Math.round(streakCap * (0.38 + 0.62 * rainLvl))));
-    const activeSplashes = Math.max(24, Math.min(splashCap, Math.round(splashCap * (0.35 + 0.65 * rainLvl))));
+
+    // Particle count mapping:
+    //   drizzle (rain 0.45, storm 0) -> ~30% of cap (~252 of 840 on medium)
+    //   thunderstorm (rain 1.0, storm 1) -> 100% of cap
+    const drizzleFrac = Math.max(0.0, Math.min(1.0, (rainLvl / 0.45) * 0.30));
+    const activeFrac = Math.max(0.0, Math.min(1.0, drizzleFrac + (1.0 - drizzleFrac) * stormLvl));
+    const activeStreaks = Math.max(16, Math.min(streakCap, Math.round(streakCap * activeFrac)));
+
+    // Splash activity: drizzle ~35%, thunderstorm 100%.
+    const splashDrizzle = Math.max(0.0, Math.min(1.0, (rainLvl / 0.45) * 0.35));
+    const splashFrac = Math.max(0.0, Math.min(1.0, splashDrizzle + (1.0 - splashDrizzle) * stormLvl));
+    const activeSplashes = Math.max(8, Math.min(splashCap, Math.round(splashCap * splashFrac)));
+
     _rainMesh.geometry.instanceCount = activeStreaks;
     if (_splashMesh) _splashMesh.geometry.instanceCount = activeSplashes;
+
+    // CPU integration of fall phase & wind drift (frame-rate independent, no fast-forward jumps).
+    const windStrength = Math.max(0, Math.min(1.5, state && state.windStrength != null ? Number(state.windStrength) : 0.15));
+    let wdx = state && state.windDirX != null ? Number(state.windDirX) : NaN;
+    let wdz = state && state.windDirZ != null ? Number(state.windDirZ) : NaN;
+    if (!Number.isFinite(wdx) || !Number.isFinite(wdz)) {
+      const ws = (typeof WorldState !== 'undefined' && WorldState) || window.WorldState || null;
+      if (ws && ws.windDir) { wdx = Number(ws.windDir.x); wdz = Number(ws.windDir.y); }
+      else { wdx = 0.92; wdz = 0.39; }
+    }
+    const wl = Math.hypot(wdx, wdz) || 1;
+    wdx /= wl; wdz /= wl;
+    const fallSpeedBase = 7.35 + stormLvl * 4.9; // drizzle ~7.35 m/s, storm ~12.25 m/s (per-particle rel. speed 0.94-1.15)
+    _rainFallPhase += fallSpeedBase * cdt;
+    const driftSpeed = 0.45 + windStrength * 0.8;
+    _rainDriftX += wdx * driftSpeed * cdt;
+    _rainDriftZ += wdz * driftSpeed * cdt;
+
+    const floorY = _resolveRainFloorY(vol);
+    const cam = _getActiveCamera();
+    const minWorldW = _computeMinWorldWidth(cam);
 
     if (_rainMat && _rainMat.uniforms) {
       _rainMat.uniforms.uRainVolume.value.set(vol.cx, vol.cz, vol.sx, vol.sz);
       _rainMat.uniforms.uStormFlash.value = (state && state.stormFlash) ? Number(state.stormFlash) : 0;
       _rainMat.uniforms.uZoomScale.value = _getActiveCameraZoom();
+      _rainMat.uniforms.uMinWorldWidth.value = minWorldW;
+      _rainMat.uniforms.uRainFallPhase.value = _rainFallPhase;
+      _rainMat.uniforms.uRainDriftXZ.value.set(_rainDriftX, _rainDriftZ);
+      _rainMat.uniforms.uRainFloorY.value = floorY;
       const lu = _getLightUniforms();
       if (lu) {
         _rainMat.uniforms.uLightPos = lu.uWaterLightPos;
@@ -552,7 +747,7 @@
       }
     }
     if (_splashMesh && _splashSeeds) {
-      _splashTickAccum += Math.max(0.001, dt || 0.016);
+      _splashTickAccum += cdt;
       if (_splashTickAccum >= 0.032) {
         _splashTickAccum = 0;
         let dirtyPos = false;
@@ -581,6 +776,9 @@
         visible: !!(_root && _root.visible),
         streaks: _rainMesh ? _rainMesh.geometry.instanceCount : 0,
         splashes: _splashMesh ? _splashMesh.geometry.instanceCount : 0,
+        rainFallPhase: _rainFallPhase,
+        rainDriftXZ: { x: _rainDriftX, z: _rainDriftZ },
+        rainFloorY: _rainFloorY,
       };
     },
   };

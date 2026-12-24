@@ -732,6 +732,12 @@ HKAnimalCtx.require(["sceneMap","scene","EnvState","animators","StudioVFX","show
 var __sparrow_flock_exports = (function (ctx, scene, EnvState, animators, StudioVFX, showToast, createDeparture, isHarshWeather, wireCurve, createSparrowModel) {
   function createSparrowFlock() {
     const smooth01 = (x) => { const c = clamp(x, 0, 1); return c * c * (3 - 2 * c); };
+    // 触电坠落顶点：记录本次触电目标，确保「锁定态」不会因目标不是 1 号而滞留/反复重击
+    let zapLockTarget = -1;
+    const clampGroundY = (x, z) => {
+      const gy = (ctx && typeof ctx.groundYAt === 'function') ? Number(ctx.groundYAt(x, z)) : 0;
+      return Number.isFinite(gy) ? Math.max(0.02, gy + 0.06) : 0.06;
+    };
     const asymWing = (ph, downFrac = 0.35) => {
       const f = ((ph % 1) + 1) % 1;
       return f < downFrac ? -Math.cos((f / downFrac) * Math.PI) : Math.cos(((f - downFrac) / (1 - downFrac)) * Math.PI);
@@ -789,8 +795,13 @@ var __sparrow_flock_exports = (function (ctx, scene, EnvState, animators, Studio
     function triggerZapOne(targetIdx = 0) {
       const m = members[clamp(targetIdx, 0, members.length - 1)];
       if (!m || m.st.sub !== 'perched') return;
-      const p = m.sg.position; StudioVFX.spawnElectricSparks(p.x, p.y, p.z, 18);
-      m.st.action = 'zapped_fall'; m.st.sub = 'zapping'; m.st.clipT = 0; m.st.vy = 1.15 + Math.random() * 0.25; m.st.bounced = false;
+      // 先落状态再放特效：任何 VFX 异常都不能阻断触电坠落状态机（这是旧版「电击却不掉落」的根因之一）
+      m.st.action = 'zapped_fall'; m.st.sub = 'zapping'; m.st.clipT = 0;
+      m.st.vy = 0.95 + Math.random() * 0.20; m.st.bounced = false;
+      m.sg.visible = true;
+      m.dizzyRing.visible = false;
+      zapLockTarget = clamp(targetIdx, 0, members.length - 1);
+      try { const p = m.sg.position; StudioVFX.spawnElectricSparks(p.x, p.y, p.z, 18); } catch (_e) {}
       showToast(`⚡ 电弧击中电线！第 ${targetIdx + 1} 号小麻雀炸翅坠地冒金星，其余同伴受惊四散飞起！`);
     }
     function triggerScatterOne(targetIdx = 0, delaySec = 0, silent = false) {
@@ -816,7 +827,7 @@ var __sparrow_flock_exports = (function (ctx, scene, EnvState, animators, Studio
       const dt = Math.min(0.05, Math.max(0.001, t - lastT)); lastT = t;
       const auto = (EnvState.mode === 'auto');
       const lock = (!auto && EnvState.activeId === 'sparrow_wire_flock') ? EnvState.lockedAction : null;
-      if (lock === 'zapped_fall' && lead.st.sub === 'perched') triggerZapOne(0);
+      if (lock === 'zapped_fall' && zapLockTarget < 0 && lead.st.sub === 'perched') triggerZapOne(0);
       if (lock === 'scatter_fly' && lead.st.sub === 'perched') triggerScatterOne(0);
       // 群体翻转检测：天气/入夜一变，整群换一场「出发顺序」（盐 +1 → 顺序与间隔全换）
       const spGoneNow = auto && (isHarshWeather() || EnvState.time === 'night');
@@ -918,6 +929,8 @@ var __sparrow_flock_exports = (function (ctx, scene, EnvState, animators, Studio
         } else if (st.sub === 'zapping') {
           st.clipT += dt;
           // 触电瞬间立刻离线上弹抽搐 + 蓬毛炸翅（0.32s 后直接翻滚坠地，不再在电弧闪光期间钉死原地）
+          sg.visible = true;
+          m.dizzyRing.visible = false;
           const joltY = 0.065 + Math.abs(Math.sin(t * 52 + i * 1.7)) * 0.065;
           const joltX = Math.sin(t * 68 + i * 2.3) * 0.028;
           const joltZ = Math.cos(t * 61 + i * 1.1) * 0.024;
@@ -931,11 +944,13 @@ var __sparrow_flock_exports = (function (ctx, scene, EnvState, animators, Studio
         } else if (st.sub === 'falling') {
           st.clipT += dt;
           m.dizzyRing.visible = false;
+          sg.visible = true;
           st.vy -= 11.5 * dt; sg.position.y += st.vy * dt; sg.rotation.z += 9.5 * dt;
           wFold = 0.0; wFlap = 0.45;
           avMode = { eye: 'squint', suppressSaccade: true };
-          if (sg.position.y <= 0.06) {
-            sg.position.y = 0.06;
+          const fallFloorY = clampGroundY(sg.position.x, sg.position.z);
+          if (sg.position.y <= fallFloorY) {
+            sg.position.y = fallFloorY;
             if (!st.bounced) { st.bounced = true; st.vy = 1.45; }
             else {
               // 落地时 z 是连续累加出来的（可能已转过好几圈），这里不写字：
@@ -971,7 +986,13 @@ var __sparrow_flock_exports = (function (ctx, scene, EnvState, animators, Studio
             wFold = u > 0.88 ? smooth01((u - 0.88) / 0.12) : 0.0;
             wFlap = -asymWing(bf / TAU, 0.35) * 0.80; wWhip = -asymWing(bf / TAU - 0.15, 0.35) * 0.36;
             bRx = u > 0.72 ? mix(0.05, -0.28, smooth01((u - 0.72) / 0.28)) : 0.05;
-            if (u >= 1) { st.sub = 'perched'; st.action = 'perch_bob'; st.clipT = 0; st.bodyYaw = sg.rotation.y; if (myLock === 'zapped_fall') EnvState.lockedAction = null; }
+            if (u >= 1) {
+              st.sub = 'perched'; st.action = 'perch_bob'; st.clipT = 0; st.bodyYaw = sg.rotation.y;
+              if (myLock === 'zapped_fall' || zapLockTarget === i) {
+                if (zapLockTarget === i) zapLockTarget = -1;
+                if (EnvState.lockedAction === 'zapped_fall') EnvState.lockedAction = null;
+              }
+            }
           }
           avMode = { suppressSaccade: true };
         } else if (st.sub === 'flying') {

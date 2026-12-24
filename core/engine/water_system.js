@@ -58,6 +58,7 @@
       uNightK: (typeof globalNightK !== 'undefined' && globalNightK) ? globalNightK : { value: 0 },
       uSunsetK: (typeof globalSunsetK !== 'undefined' && globalSunsetK) ? globalSunsetK : { value: 0 },
       uRainLevel: wx.uRainLevel || { value: 0 },
+      uStormIntensity: wx.uStormIntensity || { value: 0 },
       uWetness: wx.uWetness || { value: 0 },
       uLowQuality: wx.uLowQuality || { value: 0 },
       uSceneDepth: { value: null },
@@ -123,7 +124,7 @@
   const WATER_GLSL_COMMON = `
     varying vec3 vWaterWorld;
     varying float vEdgeDist;
-    uniform float uTime, uNightK, uSunsetK, uRainLevel, uIndoor, uIsFlow, uUseEdgeAttr;
+    uniform float uTime, uNightK, uSunsetK, uRainLevel, uStormIntensity, uIndoor, uIsFlow, uUseEdgeAttr;
     uniform vec2 uFlowVec, uWaterCenter, uWaterRadius, uAlphaRange;
     uniform vec3 uShallowDay, uDeepDay, uShallowNight, uDeepNight;
 
@@ -140,13 +141,14 @@
                  mix(hkWHash(i + vec2(0.0, 1.0)), hkWHash(i + vec2(1.0, 1.0)), u.x), u.y);
     }
     // Pure normal-gradient raindrop splash + delicate wavefront glint (returns vec3(gx, gz, crest))
-    vec3 hkWSplash(vec2 p, float t) {
+    // duty: sparse/light cells for gentle drizzle (0.40) -> dense layered cells for thunderstorm (0.72)
+    vec3 hkWSplash(vec2 p, float t, float duty) {
       vec2 grid = floor(p);
       float seed = hkWHash(grid + 0.56);
       float life = fract(seed * 7.0 + t * (1.35 + seed * 0.75));
-      // Natural duty cycle (~55% active cells) so raindrops feel organic, never a uniform polka-dot grid
-      if (life > 0.58) return vec3(0.0);
-      float nl = life / 0.58;
+      // Natural duty cycle so raindrops feel organic, never a uniform polka-dot grid
+      if (life > duty) return vec3(0.0);
+      float nl = life / duty;
       vec2 v = fract(p) - 0.34 - 0.32 * vec2(seed, hkWHash(grid - 2.2));
       float radius = length(v);
       float front = radius - 0.34 * nl;
@@ -191,6 +193,7 @@
       uNightK: shared.uNightK,
       uSunsetK: shared.uSunsetK,
       uRainLevel: shared.uRainLevel,
+      uStormIntensity: shared.uStormIntensity,
       uIndoor: { value: o.indoor != null ? Number(o.indoor) : preset.indoor },
       uIsFlow: { value: o.isFlow != null ? Number(o.isFlow) : preset.isFlow },
       uUseEdgeAttr: { value: o.useEdgeAttr ? 1.0 : 0.0 },
@@ -259,10 +262,20 @@
             g *= k;
             if (uRainLevel > 0.01 && uIndoor < 0.5) {
               float rK = clamp(uRainLevel, 0.0, 1.0);
-              vec3 sp1 = hkWSplash(wp * 2.1, uTime);
-              vec3 sp2 = hkWSplash(wp * 3.1 - 3.2, uTime + 0.47);
-              g += (sp1.xy + sp2.xy) * rK * mix(0.22, 0.58, fine);
-              hkRainCrest = clamp((sp1.z + sp2.z * 0.78) * rK * mix(0.45, 1.0, fine), 0.0, 1.0);
+              float stormK = clamp(uStormIntensity, 0.0, 1.0);
+              float duty = mix(0.40, 0.72, stormK);
+              float rippleGain = mix(0.55, 1.0, stormK);
+              vec3 sp1 = hkWSplash(wp * 2.1, uTime, duty);
+              vec3 sp2 = hkWSplash(wp * 3.1 - 3.2, uTime + 0.47, duty);
+              vec2 gradSum = sp1.xy + sp2.xy * 0.78;
+              float crestSum = sp1.z + sp2.z * 0.78;
+              if (stormK > 0.35) {
+                vec3 sp3 = hkWSplash(wp * 4.3 + 1.7, uTime + 0.83, duty);
+                gradSum += sp3.xy * 0.58;
+                crestSum += sp3.z * 0.58;
+              }
+              g += gradSum * rK * rippleGain * mix(0.22, 0.58, fine);
+              hkRainCrest = clamp(crestSum * rK * rippleGain * mix(0.45, 1.0, fine), 0.0, 1.0);
             }
             normal = normalize(normal - mat3(viewMatrix) * vec3(g.x, 0.0, g.y));
           }`)

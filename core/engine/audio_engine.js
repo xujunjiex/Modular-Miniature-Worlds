@@ -330,7 +330,7 @@
     });
   } catch (_e) {}
   const _wsDefaults = {
-    rainLevel: 0, wetness: 0, windStrength: 0.15, snowLevel: 0, stormFlash: 0,
+    rainLevel: 0, stormIntensity: 0, wetness: 0, windStrength: 0.15, snowLevel: 0, stormFlash: 0,
     waterLevel: 0.24, puddleDepth: 0, snowDepth: 0, iceThickness: 0, ambientTemp: 18.0,
     season: 'summer', _weatherMode: 'clear', _forcedMode: null,
   };
@@ -427,7 +427,8 @@
       }
       const meters = document.getElementById('envMeters');
       if (meters) {
-        const metersTxt = `💧${Math.round((WorldState.rainLevel || 0) * 100)}% ❄${Math.round((WorldState.snowDepth || 0) * 100)}% 🧊${Math.round((WorldState.iceThickness || 0) * 100)}%`;
+        const rainPct = Math.round(Math.max(0, Math.min(1, Number(WorldState.rainLevel) || 0)) * 100);
+        const metersTxt = `💧${rainPct}% ❄${Math.round((WorldState.snowDepth || 0) * 100)}% 🧊${Math.round((WorldState.iceThickness || 0) * 100)}%`;
         if (metersTxt !== _hudMetersLast) {
           _hudMetersLast = metersTxt;
           meters.textContent = metersTxt;
@@ -467,7 +468,7 @@
         advanceForward(step);
       } else if (timeScale > 0) {
         const kernel = window.HKRuntime && window.HKRuntime.timeLightingKernel;
-        const baseHoursPerSec = (kernel && kernel.BASE_HOURS_PER_SEC) || (24.0 / 300.0);
+        const baseHoursPerSec = (kernel && kernel.BASE_HOURS_PER_SEC) || (24.0 / 1440.0);
         advanceForward(cdt * baseHoursPerSec * timeScale);
       }
       applyContinuousLighting(getHour());
@@ -503,14 +504,8 @@
     let mode = 'clear';
     const targets = () => {
       const d = window.HKRuntime && window.HKRuntime.envDirector;
-      return (d && d.WEATHER_TARGETS) || {
-        clear: { rain: 0, wind: 0.15, snow: 0, snowGround: 0, wet: 0 },
-        rain: { rain: 1, wind: 0.35, snow: 0, snowGround: 0, wet: 0.85 },
-        storm: { rain: 1.5, wind: 0.78, snow: 0, snowGround: 0, wet: 1 },
-        snow: { rain: 0, wind: 0.22, snow: 1, snowGround: 0.82, wet: 0.15 },
-        windy: { rain: 0, wind: 1, snow: 0, snowGround: 0, wet: 0 },
-        snowAfter: { rain: 0, wind: 0.14, snow: 0, snowGround: 1, wet: 0.2 },
-      };
+      // Single source of truth: canonical envDirector meanings. Minimal safe fallback only.
+      return (d && d.WEATHER_TARGETS) || { clear: { rain: 0, storm: 0, wind: 0.14, snow: 0, snowGround: 0, wet: 0 } };
     };
     // Lightweight world weather particle layer (skip in studio: studio owns its stage FX).
     const wxGroup = new TT.Group();
@@ -522,7 +517,7 @@
     // 柔和自然慢变随机风向（每 12–20 秒缓慢转向 40°–90°，作为全场景单一风向真源）
     let windAngle = Math.random() * Math.PI * 2;
     let targetWindAngle = windAngle + (Math.random() < 0.5 ? 1 : -1) * (0.70 + Math.random() * 0.87);
-    let windShiftTimer = 12.0 + Math.random() * 8.0;
+    let windShiftTimer = 18.0 + Math.random() * 14.0;
     WorldState.windAngle = windAngle;
     WorldState.windDir = { x: Math.cos(windAngle), y: Math.sin(windAngle) };
     let _fxBounds = null;
@@ -638,7 +633,8 @@
       const wt = all[mode] || all.clear;
       const k = Math.min(1, cdt * 3.0);
       WorldState.rainLevel = WorldState.rainLevel + ((wt.rain != null ? wt.rain : 0) - WorldState.rainLevel) * k;
-      WorldState.windStrength = WorldState.windStrength + ((wt.wind != null ? wt.wind : 0.15) - WorldState.windStrength) * k;
+      WorldState.stormIntensity = WorldState.stormIntensity + ((wt.storm != null ? wt.storm : 0) - WorldState.stormIntensity) * k;
+      WorldState.windStrength = WorldState.windStrength + ((wt.wind != null ? wt.wind : 0.14) - WorldState.windStrength) * k;
       WorldState.snowLevel = WorldState.snowLevel + ((wt.snow != null ? wt.snow : 0) - WorldState.snowLevel) * k;
       // Gradual physical wetting (~4.5-6s rain soak, ~8-10s dry evaporation) so puddles grow & recede organically
       const wetGoal = (wt.wet != null ? wt.wet : 0);
@@ -654,10 +650,10 @@
       if (windShiftTimer <= 0) {
         const deltaAng = (Math.random() < 0.5 ? 1 : -1) * (0.70 + Math.random() * 0.87);
         targetWindAngle = windAngle + deltaAng;
-        windShiftTimer = 12.0 + Math.random() * 8.0;
+        windShiftTimer = 18.0 + Math.random() * 14.0;
       }
       const angDiff = Math.atan2(Math.sin(targetWindAngle - windAngle), Math.cos(targetWindAngle - windAngle));
-      windAngle += angDiff * Math.min(1, cdt * 0.28);
+      windAngle += angDiff * Math.min(1, cdt * 0.16);
       const wxDirX = Math.cos(windAngle);
       const wxDirZ = Math.sin(windAngle);
       WorldState.windAngle = windAngle;
@@ -667,6 +663,12 @@
       }
       if (window.HKWeatherUniforms && window.HKWeatherUniforms.uWindDir && window.HKWeatherUniforms.uWindDir.value) {
         window.HKWeatherUniforms.uWindDir.value.set(wxDirX, wxDirZ);
+      }
+      if (window.HKWeatherUniforms && window.HKWeatherUniforms.uStormIntensity) {
+        window.HKWeatherUniforms.uStormIntensity.value = WorldState.stormIntensity;
+      }
+      if (typeof globalWeatherUniforms !== 'undefined' && globalWeatherUniforms && globalWeatherUniforms.uStormIntensity) {
+        globalWeatherUniforms.uStormIntensity.value = WorldState.stormIntensity;
       }
       if (mode === 'storm' && Math.random() < cdt * 0.10) {
         WorldState.stormFlash = 0.65;
@@ -686,6 +688,7 @@
           rainLines.visible = false;
           window.HKWeatherFX.tick(cdt, time, {
             rainLevel: rl,
+            stormIntensity: WorldState.stormIntensity,
             windStrength: wind,
             windDirX: wxDirX,
             windDirZ: wxDirZ,
@@ -697,7 +700,7 @@
           rainMat.opacity = isStorm ? Math.min(0.50, rl * 0.34) : Math.min(0.38, rl * 0.38);
           rainLines.visible = rl > 0.02;
           if (rainLines.visible) {
-            const activeRain = Math.max(36, Math.min(rainCnt, Math.round(rainCnt * Math.min(1, rl / 1.45))));
+            const activeRain = Math.max(36, Math.min(rainCnt, Math.round(rainCnt * Math.min(1, rl / 0.85))));
             rainLines.geometry.setDrawRange(0, activeRain * 2);
             const slantMag = 0.60 + wind * (isStorm ? 3.2 : 1.8);
             const slantX = wxDirX * slantMag;

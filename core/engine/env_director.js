@@ -47,14 +47,16 @@
     },
   };
 
-  // Canonical weather targets: Studio & Main World read these exact values (clean restrained Japanese film rain).
+  // Canonical weather targets: Studio & Main World read these exact values.
+  // Explicit `storm` (0..1) cleanly separates soft steady drizzle (`rain`) from
+  // violent thunderstorm (`storm`) in sky, rain curtain, water ripples and audio.
   const WEATHER_TARGETS = {
-    clear:     { rain: 0.00, wind: 0.15, snow: 0.00, snowGround: 0.00, wet: 0.00, bgTint: 0xffffff, sunMul: 1.00, fogMul: 1.00, fogTint: 0xffffff, exposureMul: 1.00 },
-    rain:      { rain: 0.95, wind: 0.38, snow: 0.00, snowGround: 0.00, wet: 0.82, bgTint: 0xc8d8e6, sunMul: 0.72, fogMul: 1.52, fogTint: 0x7d9ab5, exposureMul: 0.96 },
-    storm:     { rain: 1.48, wind: 0.82, snow: 0.00, snowGround: 0.00, wet: 1.00, bgTint: 0x8da4ba, sunMul: 0.48, fogMul: 2.05, fogTint: 0x3b536e, exposureMul: 0.90 },
-    snow:      { rain: 0.00, wind: 0.22, snow: 1.00, snowGround: 0.82, wet: 0.15, bgTint: 0xe6eff5, sunMul: 0.86, fogMul: 1.35, fogTint: 0xd8e6f2, exposureMul: 1.00 },
-    windy:     { rain: 0.00, wind: 1.00, snow: 0.00, snowGround: 0.00, wet: 0.00, bgTint: 0xf2eee4, sunMul: 0.95, fogMul: 1.08, fogTint: 0xeae5d8, exposureMul: 1.00 },
-    snowAfter: { rain: 0.00, wind: 0.14, snow: 0.00, snowGround: 1.00, wet: 0.20, bgTint: 0xf2f7fc, sunMul: 1.08, fogMul: 0.92, fogTint: 0xf2f7fc, exposureMul: 1.04 },
+    clear:     { rain: 0.00, storm: 0.00, wind: 0.14, snow: 0.00, snowGround: 0.00, wet: 0.00, bgTint: 0xffffff, sunMul: 1.00, fogMul: 1.00, fogTint: 0xffffff, exposureMul: 1.00 },
+    rain:      { rain: 0.45, storm: 0.00, wind: 0.26, snow: 0.00, snowGround: 0.00, wet: 0.72, bgTint: 0xd4e2ee, sunMul: 0.76, fogMul: 1.32, fogTint: 0x8eaac4, exposureMul: 0.97 },
+    storm:     { rain: 1.00, storm: 1.00, wind: 0.86, snow: 0.00, snowGround: 0.00, wet: 1.00, bgTint: 0x7b92aa, sunMul: 0.38, fogMul: 2.15, fogTint: 0x334b66, exposureMul: 0.86 },
+    snow:      { rain: 0.00, storm: 0.00, wind: 0.22, snow: 1.00, snowGround: 0.82, wet: 0.15, bgTint: 0xe6eff5, sunMul: 0.86, fogMul: 1.35, fogTint: 0xd8e6f2, exposureMul: 1.00 },
+    windy:     { rain: 0.00, storm: 0.00, wind: 1.00, snow: 0.00, snowGround: 0.00, wet: 0.00, bgTint: 0xf2eee4, sunMul: 0.95, fogMul: 1.08, fogTint: 0xeae5d8, exposureMul: 1.00 },
+    snowAfter: { rain: 0.00, storm: 0.00, wind: 0.14, snow: 0.00, snowGround: 1.00, wet: 0.20, bgTint: 0xf2f7fc, sunMul: 1.08, fogMul: 0.92, fogTint: 0xf2f7fc, exposureMul: 1.04 },
   };
 
   // Non-Spec-05 atmosphere companions for Studio presets (kept internal so PRESETS stays canonical).
@@ -69,6 +71,7 @@
     windStrength: 0.15,
     windDir: { x: 0.92, y: 0.39 },
     rainLevel: 0,
+    stormIntensity: 0,
     wetness: 0,
     snowCover: 0,
     nightK: 0,
@@ -484,7 +487,7 @@
     const bus = HKRuntime.uniformBus;
     const base = (bus && typeof bus.getState === 'function') ? bus.getState() : _state;
     const fields = [
-      'time', 'windStrength', 'windDir', 'rainLevel', 'wetness', 'snowCover',
+      'time', 'windStrength', 'windDir', 'rainLevel', 'stormIntensity', 'wetness', 'snowCover',
       'nightK', 'sunsetK', 'season', 'waterLevel', 'sunDir', 'sunCol', 'skyRefl',
       'playerPos', 'playerVel', 'brushDrop',
     ];
@@ -523,6 +526,23 @@
   let _cachedWorldChildCount = -1;
   let _lastFrustumRadius = -1;
   let _lastWorldFitR = -1;
+  // Module-level scratch vectors/quaternions: zero per-frame allocations during shadow refit / shaft clipping.
+  let _shCenter = null;
+  let _shSize = null;
+  let _shTargetDir = null;
+  let _shUpVec = null;
+  let _shLowPt = null;
+  let _shShaftDir = null;
+
+  function _ensureShadowScratch(T) {
+    if (_shCenter || !T || !T.Vector3) return;
+    _shCenter = new T.Vector3();
+    _shSize = new T.Vector3();
+    _shTargetDir = new T.Vector3();
+    _shUpVec = new T.Vector3(0, 1, 0);
+    _shLowPt = new T.Vector3();
+    _shShaftDir = new T.Vector3();
+  }
 
   function _resolveViewFocus(cam, ctrl) {
     if (!cam || !cam.isOrthographicCamera || !ctrl || !ctrl.target) return null;
@@ -599,8 +619,9 @@
       let candDir = null;
       let hasCand = false;
       if (worldBox && ev.shadowDir && T && T.Vector3) {
-        const c = new T.Vector3();
-        const s = new T.Vector3();
+        _ensureShadowScratch(T);
+        const c = _shCenter;
+        const s = _shSize;
         worldBox.getCenter(c);
         worldBox.getSize(s);
         const rad = Math.hypot(s.x * 0.5, s.y * 0.5, s.z * 0.5);
@@ -742,10 +763,11 @@
         : (typeof dynamicShafts !== 'undefined' && Array.isArray(dynamicShafts) ? dynamicShafts : null));
     if (T && T.Vector3 && ev.shadowDir) {
       // 严格物理裁剪随动：沿真实太阳/月亮阴影方向对 floorY 与室内 bounds 做射线截断，绝不硬甩穿墙/穿地
-      const targetDir = new T.Vector3(ev.shadowDir[0], Math.max(0.20, ev.shadowDir[1]), ev.shadowDir[2]).normalize();
-      if (HKRuntime.envDirector) HKRuntime.envDirector._lastShaftDir = targetDir.clone();
+      _ensureShadowScratch(T);
+      const targetDir = _shTargetDir.set(ev.shadowDir[0], Math.max(0.20, ev.shadowDir[1]), ev.shadowDir[2]).normalize();
+      if (HKRuntime.envDirector) HKRuntime.envDirector._lastShaftDir = _shShaftDir.copy(targetDir);
       if (_shafts && _shafts.length) {
-        const upVec = new T.Vector3(0, 1, 0);
+        const upVec = _shUpVec;
         const dx = -targetDir.x, dy = -targetDir.y, dz = -targetDir.z;
         for (let i = 0; i < _shafts.length; i++) {
           const sh = _shafts[i];
@@ -798,7 +820,7 @@
           if (sh.cone.scale && typeof sh.cone.scale.set === 'function') {
             sh.cone.scale.set(1.0, scaleY, 1.0);
           }
-          const lowPt = sh.anchorTop.clone().addScaledVector(targetDir, -curLen);
+          const lowPt = _shLowPt.copy(sh.anchorTop).addScaledVector(targetDir, -curLen);
           sh.cone.position.copy(sh.anchorTop).lerp(lowPt, 0.5);
           sh.cone.quaternion.setFromUnitVectors(upVec, targetDir);
           sh.cone.visible = (apFade > 0.015 && curLen > 0.25);

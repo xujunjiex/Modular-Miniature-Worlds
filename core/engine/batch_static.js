@@ -767,6 +767,18 @@ function batchStatic(roots) {
   const _skipPropSources = new Set(['foliage_erosion/wallVinesAndIvy', 'foliage_erosion/heroTrees']);
   const _passiveFoliageSources = new Set(['foliage_erosion/groundFlora', 'foliage_erosion/riverbankProps', 'foliage_erosion/landscapeRocks']);
   const _dynUsage = (typeof T !== 'undefined' && T.DynamicDrawUsage !== undefined) ? T.DynamicDrawUsage : 35048;
+  // Every node referenced by a prop's authored colliders (incl. child-mesh bindings) is
+  // protected from batching/pruning so collider vs. visual geometry never desyncs.
+  const _colliderBoundNodes = new Set();
+  const _noteColliderBindings = (ud) => {
+    if (!ud || !Array.isArray(ud.colliders)) return;
+    for (let i = 0; i < ud.colliders.length; i++) {
+      const c = ud.colliders[i];
+      if (!c) continue;
+      if (c.node && c.node.isObject3D) _colliderBoundNodes.add(c.node);
+      if (c.bindTo && c.bindTo.isObject3D) _colliderBoundNodes.add(c.bindTo);
+    }
+  };
 
   const _movingPartNameRe = /pivot|hinge|door|lid|wheel|lever|fan|blade|needle|hand|shutter|drawer|flap|gate|arm|pendulum|swing|seat|rotor|spark|led|screen|bulb|glow|water|steam|handle|knob|switch|button|dial|coin|crank|pedal|bell|sign|lamp|light|neon/i;
 
@@ -793,8 +805,16 @@ function batchStatic(roots) {
   function _isProtectedRuntimeNode(obj) {
     if (!obj || !obj.userData) return false;
     const ud = obj.userData;
+    // Authored colliders (incl. child-mesh node/bindTo bindings): protect the carrier mesh
+    // and every explicitly bound mesh, while allowing the rest of a static HKProps root to batch.
+    const _authoredColliders = Array.isArray(ud.colliders) && ud.colliders.length > 0;
     return Boolean(
       ud.noBatch || ud.hkCutawayId ||
+      // v3.0 HKProps roots all carry noMerge=true for their own construction-time
+      // sibling merge guard; only propSource-less noMerge nodes are global-batch protected,
+      // otherwise P1's global batching of static HKProps would be undone.
+      (ud.noMerge === true && !ud.propSource) ||
+      ((_authoredColliders || _colliderBoundNodes.has(obj)) && obj.isMesh) ||
       ud.__swingPhysics || ud.__vehiclePhysics || ud.__movableRigid ||
       ud.__tabletopPhysics || ud.__containerPhysics || ud.hkPortable ||
       (ud.hkBuoyancy && ud.hkBuoyancy.enabled !== false)
@@ -935,6 +955,8 @@ function batchStatic(roots) {
     if (object.name === 'wildlife_v3_root' || object.name === '共享水、阳光和微风' || object.name === '静态场景几何') return;
     if (object.name === 'GlobalColliderVisualizer' || object.name === '__HK_COLLIDER_REGISTRY_VIS__' || object.name === '__HK_OVERVIEW_DEBUG__') return;
     const _ud = object.userData || {};
+    const _hasAuthoredColliders = Array.isArray(object.userData.colliders) && object.userData.colliders.length > 0;
+    if (_hasAuthoredColliders) _noteColliderBindings(object.userData);
     if (!inHeroDetail && _ud.propSource === 'foliage_erosion/heroTrees') {
       if (object.name === 'tree_detail' || object.name === 'detail') {
         inHeroDetail = true;
@@ -945,6 +967,8 @@ function batchStatic(roots) {
         return;
       }
     }
+    // Protect nodes explicitly bound by colliders (incl. child-mesh bindings) and propSource-less noMerge subtrees.
+    if (object.userData.noMerge === true && !object.userData.propSource) return;
     if (_isProtectedRuntimeNode(object)) {
       return;
     }
@@ -1495,6 +1519,8 @@ function batchStatic(roots) {
     for (const child of [...object.children]) {
       prune(child);
       const ud = child.userData || {};
+      if (Array.isArray(child.userData.colliders) && child.userData.colliders.length > 0) continue;
+      if (_colliderBoundNodes.has(child) || ud.noMerge === true) continue;
       if (child.isGroup && !child.children.length && !ud.noMerge && !ud.dynamic && !ud.propSource && !(Array.isArray(ud.colliders) && ud.colliders.length > 0)) {
         child.removeFromParent();
       }

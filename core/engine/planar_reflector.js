@@ -38,6 +38,10 @@
   let _lastAnyPassFrame = -9999;
 
   const _planes = new Map();
+  const _planeList = [];
+  // Full-world medium tier at wide zoom: keep a soft wet-road reflection alive with a
+  // lightweight 320x180 target every 5 frames instead of skipping the pass entirely.
+  const FULL_WORLD_MEDIUM_WIDE = { enabled: true, width: 320, height: 180, interval: 5, maxLod: 0 };
   let _renderer = null;
   let _scene = null;
   let _clipPlane = null;
@@ -155,6 +159,13 @@
       matrix: (T && T.Matrix4) ? new T.Matrix4() : null,
     };
     _planes.set(plane.id, plane);
+    if (prev) {
+      const idx = _planeList.indexOf(prev);
+      if (idx >= 0) _planeList[idx] = plane;
+      else _planeList.push(plane);
+    } else {
+      _planeList.push(plane);
+    }
     if (plane.role === 'street') {
       const wu = window.HKWeatherUniforms || null;
       if (wu && wu.uStreetReflY && wu.uStreetReflY.value != null) wu.uStreetReflY.value = plane.y;
@@ -245,9 +256,9 @@
     return tagged;
   }
 
-  function _ensureTarget(plane, tier) {
+  function _ensureTarget(plane, tier, cfgOverride) {
     const T = _getThree();
-    const cfg = TIER_PRESETS[tier] || TIER_PRESETS.medium;
+    const cfg = cfgOverride || TIER_PRESETS[tier] || TIER_PRESETS.medium;
     if (plane.rt && plane.tier === tier && plane.width === cfg.width && plane.height === cfg.height) {
       plane.interval = cfg.interval;
       plane.maxLod = cfg.maxLod;
@@ -374,13 +385,13 @@
     const tier = _getTier();
     const cfg = TIER_PRESETS[tier] || TIER_PRESETS.medium;
     const isFullWorld = !window.__HIKARI_SPLIT_TARGET_ZONE;
-    const effectiveInterval = isFullWorld ? Math.max(5, cfg.interval + 2) : cfg.interval;
-    // On full 8-zone world overview at wide zoom, skip heavy planar passes unless zoomed in or high tier
-    const fullWorldWideSkip = isFullWorld && tier !== 'high' && (Number(camera.zoom) || 1) < 1.12;
-    const skipAll = _reflectMode === 'off' || ((!cfg.enabled || fullWorldWideSkip) && !forceOnly);
+    const wideDowngrade = isFullWorld && tier === 'medium' && (Number(camera.zoom) || 1) < 1.12;
+    const activeCfg = wideDowngrade ? FULL_WORLD_MEDIUM_WIDE : cfg;
+    const effectiveInterval = (isFullWorld && !wideDowngrade) ? Math.max(5, activeCfg.interval + 2) : activeCfg.interval;
+    const skipAll = _reflectMode === 'off' || ((!activeCfg.enabled) && !forceOnly);
     const streetDry = _readWetness() < 0.015 && !forceOnly;
 
-    const planeList = Array.from(_planes.values());
+    const planeList = _planeList;
     // Compute lightweight camera signature so stationary cameras refresh reflections smoothly at 2x interval
     // while moving cameras stay responsive at full tier cadence.
     const ct = controls && controls.target;
@@ -406,8 +417,8 @@
         _syncPlaneUniforms(wu, plane, { ready: false, map: plane.rt ? plane.rt.texture : _dummyTex });
         continue;
       }
-      if (!plane.rt || plane.tier !== tier || plane.width !== cfg.width || plane.height !== cfg.height) {
-        _ensureTarget(plane, tier);
+      if (!plane.rt || plane.tier !== tier || plane.width !== activeCfg.width || plane.height !== activeCfg.height) {
+        _ensureTarget(plane, tier, activeCfg);
       }
       if (!plane.rt) {
         plane.ready = false;
@@ -419,7 +430,7 @@
       const camMoved = camSig !== plane.lastCamSig;
       const planeInterval = camMoved ? 1 : Math.max(effectiveInterval, 4);
       plane.interval = planeInterval;
-      plane.maxLod = cfg.maxLod;
+      plane.maxLod = activeCfg.maxLod;
       if (!plane.ready || camMoved || (_frame - plane.lastFrame) >= planeInterval) {
         if (!plane.ready || camMoved) hasUrgent = true;
         duePlanes.push(plane);
@@ -525,6 +536,7 @@
       }
     }
     _planes.clear();
+    _planeList.length = 0;
     if (_clipPlane) {
       _clipPlane.constant = 1e6;
     }
