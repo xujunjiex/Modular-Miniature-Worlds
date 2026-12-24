@@ -139,16 +139,23 @@
       return mix(mix(hkWHash(i), hkWHash(i + vec2(1.0, 0.0)), u.x),
                  mix(hkWHash(i + vec2(0.0, 1.0)), hkWHash(i + vec2(1.0, 1.0)), u.x), u.y);
     }
-    // Pure normal-gradient raindrop splash (glass-town benchmark: ZERO painted white rings!)
-    vec2 hkWSplash(vec2 p, float t) {
+    // Pure normal-gradient raindrop splash + delicate wavefront glint (returns vec3(gx, gz, crest))
+    vec3 hkWSplash(vec2 p, float t) {
       vec2 grid = floor(p);
       float seed = hkWHash(grid + 0.56);
-      float life = fract(seed * 7.0 + t * (1.7 + seed));
-      vec2 v = fract(p) - 0.37 - 0.26 * vec2(seed, hkWHash(grid - 2.2));
+      float life = fract(seed * 7.0 + t * (1.35 + seed * 0.75));
+      // Natural duty cycle (~55% active cells) so raindrops feel organic, never a uniform polka-dot grid
+      if (life > 0.58) return vec3(0.0);
+      float nl = life / 0.58;
+      vec2 v = fract(p) - 0.34 - 0.32 * vec2(seed, hkWHash(grid - 2.2));
       float radius = length(v);
-      float front = radius - 0.36 * life;
-      return v / max(0.001, radius) * sin(85.0 * front) * exp(-190.0 * front * front)
-        * (1.0 - life) * smoothstep(0.0, 0.08, life);
+      float front = radius - 0.34 * nl;
+      float env = (1.0 - nl) * smoothstep(0.0, 0.10, nl);
+      float wave = exp(-260.0 * front * front) * env;
+      vec2 grad = v / max(0.001, radius) * sin(90.0 * front) * wave;
+      // Razor-thin delicate capillary crest (never thick grey bullseye rings!)
+      float crest = exp(-680.0 * front * front) * env;
+      return vec3(grad, crest);
     }
     // 3-layer drifting capillary wave height with distance fine-detail fadeout (ZERO aliasing / ZERO waffle grid)
     float hkWHeight(vec2 p, float t, float fine, vec2 flowV) {
@@ -237,6 +244,7 @@
           diffuseColor.rgb = mix(hkShallow, hkDeepCol, hkWDeep);
           diffuseColor.a = mix(uAlphaRange.x, uAlphaRange.y, hkWDeep);`)
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+          float hkRainCrest = 0.0;
           {
             vec2 wp = vWaterWorld.xz;
             float px = length(fwidth(wp));
@@ -250,15 +258,20 @@
             float k = 0.019 * mix(0.52, 1.0, fine) * mix(1.0, 0.42, uIndoor) * mix(1.0, 1.25, uIsFlow);
             g *= k;
             if (uRainLevel > 0.01 && uIndoor < 0.5) {
-              g += (hkWSplash(wp * 4.2, uTime) + hkWSplash(wp * 6.2 - 3.2, uTime + 0.5))
-                 * clamp(uRainLevel, 0.0, 1.0) * mix(0.06, 0.34, fine);
+              float rK = clamp(uRainLevel, 0.0, 1.0);
+              vec3 sp1 = hkWSplash(wp * 2.1, uTime);
+              vec3 sp2 = hkWSplash(wp * 3.1 - 3.2, uTime + 0.47);
+              g += (sp1.xy + sp2.xy) * rK * mix(0.22, 0.58, fine);
+              hkRainCrest = clamp((sp1.z + sp2.z * 0.78) * rK * mix(0.45, 1.0, fine), 0.0, 1.0);
             }
             normal = normalize(normal - mat3(viewMatrix) * vec3(g.x, 0.0, g.y));
           }`)
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-          totalEmissiveRadiance += mix(hkShallow, hkDeepCol, hkWDeep) * (0.015 + uNightK * 0.14) * (1.0 - uIndoor * 0.90);`)
+          totalEmissiveRadiance += mix(hkShallow, hkDeepCol, hkWDeep) * (0.015 + uNightK * 0.14) * (1.0 - uIndoor * 0.90);
+          vec3 hkCrestCol = mix(vec3(0.45, 0.62, 0.68), vec3(0.16, 0.28, 0.42), uNightK);
+          totalEmissiveRadiance += hkCrestCol * hkRainCrest * 0.42 * (1.0 - uIndoor);`)
         .replace('#include <opaque_fragment>', `
-          diffuseColor.a = clamp(diffuseColor.a + dot(reflectedLight.directSpecular + reflectedLight.indirectSpecular, vec3(0.3333)) * 0.9, 0.0, 1.0);
+          diffuseColor.a = clamp(diffuseColor.a + dot(reflectedLight.directSpecular + reflectedLight.indirectSpecular, vec3(0.3333)) * 0.9 + hkRainCrest * 0.22, 0.0, 1.0);
           #include <opaque_fragment>`);
     };
 

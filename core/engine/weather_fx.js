@@ -345,8 +345,9 @@
       _splashSeeds[i] = {
         cycleIdx: -1,
         phase0: Math.random(),
-        period: 0.24 + Math.random() * 0.16,
-        radius: 0.068 + Math.random() * 0.052,
+        period: 0.22 + Math.random() * 0.16,
+        // Delicate miniature droplet splash radius (~2.6-4.6cm, NOT giant 12cm white O stickers!)
+        radius: 0.026 + Math.random() * 0.020,
       };
       posArr[i * 3] = 0;
       posArr[i * 3 + 1] = -999;
@@ -422,16 +423,16 @@
           float dist = length(p);
           if (dist > 1.0) discard;
 
-          // Delicate miniature expanding ripple ring + crisp initial droplet crown pop
-          float ringR = mix(0.14, 0.90, vAge);
-          float ringW = mix(0.10, 0.048, vAge);
-          float ring = smoothstep(ringW, 0.0, abs(dist - ringR));
-          float pop = (1.0 - smoothstep(0.0, 0.24, vAge)) * exp(-dist * dist * 22.0);
-          float env = smoothstep(0.0, 0.07, vAge) * pow(1.0 - vAge, 1.35);
-          float shape = (ring * 0.78 + pop * 0.95) * env;
-          if (shape < 0.02) discard;
+          // Delicate miniature raindrop splash crown + gossamer fading ripple (NO bold opaque white O stickers!)
+          float ringR = mix(0.18, 0.88, vAge);
+          float ringW = mix(0.11, 0.055, vAge);
+          float ring = smoothstep(ringW, 0.0, abs(dist - ringR)) * (1.0 - vAge * 0.72);
+          float pop = (1.0 - smoothstep(0.0, 0.36, vAge)) * exp(-dist * dist * 16.0);
+          float env = smoothstep(0.0, 0.06, vAge) * pow(1.0 - vAge, 1.55);
+          float shape = (ring * 0.38 + pop * 0.92) * env;
+          if (shape < 0.015) discard;
 
-          vec3 baseCol = mix(mix(vec3(0.84, 0.91, 0.98), uSkyRefl * 1.15, 0.4), vec3(0.58, 0.76, 0.96), uNightMix);
+          vec3 baseCol = mix(mix(vec3(0.76, 0.86, 0.94), uSkyRefl * 1.05, 0.45), vec3(0.34, 0.50, 0.72), uNightMix);
           vec3 localGlow = vec3(0.0);
           float localBoost = 0.0;
           for (int i = 0; i < 6; i++) {
@@ -444,8 +445,8 @@
               localBoost += att;
             }
           }
-          vec3 col = baseCol + localGlow * mix(0.35, 1.35, uNightMix);
-          float alpha = clamp((mix(0.40, 0.32, uNightMix) + localBoost * 0.34) * shape * (0.45 + 0.55 * uRainLevel), 0.0, 0.86);
+          vec3 col = baseCol + localGlow * mix(0.30, 1.15, uNightMix);
+          float alpha = clamp((mix(0.30, 0.24, uNightMix) + localBoost * 0.22) * shape * (0.45 + 0.55 * uRainLevel), 0.0, 0.44);
           if (alpha < 0.01) discard;
           gl_FragColor = vec4(col, alpha);
         }
@@ -504,9 +505,8 @@
     _root.userData.isWeatherFx = true;
 
     _buildRainCurtain(T);
-    // [P0] Remove white hollow-O splash ring stickers on asphalt (keep sleek slanted rain streaks only!)
-    _splashMesh = null;
-    _root.add(_rainMesh);
+    _buildSplashRings(T);
+    _root.add(_rainMesh, _splashMesh);
     host.add(_root);
 
     _initialized = true;
@@ -528,8 +528,11 @@
     const vol = _computeActiveVolume();
     const tier = _getQualityTier();
     const streakCap = tier === 'low' ? 380 : (tier === 'high' ? MAX_STREAKS : 720);
+    const splashCap = tier === 'low' ? 60 : (tier === 'high' ? MAX_SPLASHES : 150);
     const activeStreaks = Math.max(80, Math.min(streakCap, Math.round(streakCap * (0.38 + 0.62 * rainLvl))));
+    const activeSplashes = Math.max(24, Math.min(splashCap, Math.round(splashCap * (0.35 + 0.65 * rainLvl))));
     _rainMesh.geometry.instanceCount = activeStreaks;
+    if (_splashMesh) _splashMesh.geometry.instanceCount = activeSplashes;
 
     if (_rainMat && _rainMat.uniforms) {
       _rainMat.uniforms.uRainVolume.value.set(vol.cx, vol.cz, vol.sx, vol.sz);
@@ -539,6 +542,30 @@
       if (lu) {
         _rainMat.uniforms.uLightPos = lu.uWaterLightPos;
         _rainMat.uniforms.uLightCol = lu.uWaterLightCol;
+      }
+    }
+    if (_splashMat && _splashMat.uniforms) {
+      const lu = _getLightUniforms();
+      if (lu) {
+        _splashMat.uniforms.uLightPos = lu.uWaterLightPos;
+        _splashMat.uniforms.uLightCol = lu.uWaterLightCol;
+      }
+    }
+    if (_splashMesh && _splashSeeds) {
+      _splashTickAccum += Math.max(0.001, dt || 0.016);
+      if (_splashTickAccum >= 0.032) {
+        _splashTickAccum = 0;
+        let dirtyPos = false;
+        for (let i = 0; i < activeSplashes; i++) {
+          const s = _splashSeeds[i];
+          const cyc = Math.floor(s.phase0 + (time || 0) / s.period);
+          if (cyc !== s.cycleIdx) {
+            s.cycleIdx = cyc;
+            _placeSplash(i, vol);
+            dirtyPos = true;
+          }
+        }
+        if (dirtyPos && _splashAttrPos) _splashAttrPos.needsUpdate = true;
       }
     }
   }

@@ -392,8 +392,9 @@ void RE_Direct_LocalSmooth( const in IncidentLight directLight, const in vec3 ge
     vec3 halfVec = normalize( directLight.direction + geometryViewDir );
     float nh = max( dot( geometryNormal, halfVec ), 0.0 );
     float nv = max( dot( geometryNormal, geometryViewDir ), 0.0 );
-    float spec = pow( nh, 56.0 ) * ( 0.10 + 0.28 * pow( 1.0 - nv, 3.0 ) ) * uWetness * smoothstep( 0.02, 0.25, dotNL );
-    reflectedLight.directDiffuse += directLight.color * min( spec, 0.26 );
+    float fres = 0.24 + 0.76 * pow( 1.0 - nv, 2.2 );
+    float spec = ( pow( nh, 36.0 ) * 0.48 + pow( nh, 10.0 ) * 0.16 ) * fres * uWetness * smoothstep( 0.02, 0.22, dotNL );
+    reflectedLight.directDiffuse += directLight.color * min( spec, 0.52 );
   }
 }`;
 const _SMOOTH_LOCAL_LIGHTS_BEGIN = (() => {
@@ -548,10 +549,10 @@ function toon(color, options = {}) {
           ? smoothstep(0.08, 0.65, vWorldN.y + 0.34 + (sNoise - 0.5) * 0.25) * 0.76
           : smoothstep(0.18, 0.50, vWorldN.y + (sNoise - 0.5) * 0.16);
         float snowAmt    = clamp(uSnowCover * 1.18 * sUp * sAbove * sShelter * sCanopyMul, 0.0, 1.0);
-        // [P0 glass-town physical wetness] Clean gradual 26% wet darkening on open-sky surfaces ONLY;
-        // road_paint (uPaintMode >= 8.5, zebra stripes & yellow lines) only darkens 8% so lane markings stay razor-crisp!
+        // [P0 glass-town physical wetness] Clean gradual wet darkening on open-sky surfaces ONLY;
+        // asphalt/tile darkens 34% for unmistakable dry-vs-wet shelter contrast; road_paint (zebra) darkens only 8%!
         float dampDark = smoothstep(0.0, 0.55, uWetness);
-        float wetStr = (uPaintMode > 8.5) ? 0.08 : 0.26;
+        float wetStr = (uPaintMode > 8.5) ? 0.08 : ((uPaintMode > 1.5 && uPaintMode < 3.5) ? 0.34 : 0.24);
         diffuseColor.rgb *= 1.0 - wetStr * dampDark * sAbove * sShelter * (1.0 - snowAmt);
         diffuseColor.rgb  = mix(diffuseColor.rgb, vec3(0.95, 0.97, 1.00), snowAmt);
       }
@@ -590,16 +591,24 @@ function toon(color, options = {}) {
           hkReflDebug = true;
         } else if (openSky > 0.05 && uWetness > 0.015) {
           float wetAmt = smoothstep(0.0, 0.55, uWetness) * openSky;
+          // Soft organic wetness variation (broad smoothstep 0.16..0.84 -> ZERO hard spilled-milk edges!)
+          float wetVar = smoothstep(0.16, 0.84, hkPaintNoise(vSite * vec3(0.36, 0.08, 0.36) + 1.9));
+          vec3 roadRip = (uLowQuality < 0.5 && uRainLevel > 0.03)
+            ? hkRoadRainRipple(vSite.xz, uTime)
+            : vec3(0.0);
           vec3 wViewDir = normalize((vec4(vViewPosition, 0.0) * viewMatrix).xyz);
-          float micro = (hkPaintNoise(vSite * vec3(5.2, 0.5, 5.2)) - 0.5) * 0.025;
-          vec3 wetN = normalize(vec3(micro, 1.0, -micro));
+          float micro = (hkPaintNoise(vSite * vec3(5.2, 0.5, 5.2)) - 0.5) * 0.03;
+          vec3 wetN = normalize(vec3(micro + roadRip.x * 0.14 * uRainLevel, 1.0, -micro + roadRip.y * 0.14 * uRainLevel));
           float NdotV = clamp(dot(wetN, wViewDir), 0.0, 1.0);
-          float wetF = 0.04 + 0.42 * pow(1.0 - NdotV, 3.2);
-          vec3 daySheen   = vec3(0.56, 0.68, 0.78);
-          vec3 duskSheen  = vec3(0.52, 0.40, 0.50);
-          vec3 nightSheen = vec3(0.06, 0.11, 0.21);
+          float wetF = 0.14 + 0.72 * pow(1.0 - NdotV, 2.5);
+          vec3 daySheen   = vec3(0.60, 0.74, 0.84);
+          vec3 duskSheen  = vec3(0.62, 0.44, 0.54);
+          vec3 nightSheen = vec3(0.11, 0.19, 0.34);
           vec3 sheenCol = mix(mix(daySheen, duskSheen, uSunsetK), nightSheen, uNightMix);
-          outgoingLight += sheenCol * wetAmt * wetF * 0.22;
+          // Visible, cohesive wet-asphalt sky gloss + gentle raindrop surface shimmer
+          float glossK = wetAmt * wetF * (0.20 + 0.34 * wetVar);
+          outgoingLight = mix(outgoingLight, outgoingLight * 0.82 + sheenCol * 0.76, clamp(glossK, 0.0, 0.44));
+          outgoingLight += sheenCol * roadRip.z * wetAmt * uRainLevel * (0.06 + 0.10 * wetVar) * (0.35 + 0.65 * wetF);
         }
       }
       // [Batch 4] 全局通透冷调阴影着色：保留材质本色饱和度，向 24h 环境色（uShadowTint）做乘性冷/紫调偏移，杜绝灰白发粉
