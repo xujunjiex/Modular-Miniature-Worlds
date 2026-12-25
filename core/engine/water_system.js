@@ -27,27 +27,23 @@
   }
 
   const MAX_WATER_LIGHTS = 6;
-  const MAX_BIO_LIGHTS = 8;
   const WATER_LAYER = 3;
   const _materials = [];
   const _waterMeshes = [];
   let _sharedUniforms = null;
-  // Underwater bioluminescent source registry (zero per-frame allocation).
-  const _bioById = new Map();
-  const _bioEntries = [];
-  const _bioTopEntries = new Array(MAX_BIO_LIGHTS).fill(null);
-  const _bioTopScore = new Float32Array(MAX_BIO_LIGHTS);
-  let _bioFocus = { x: 0, y: 0, z: 0 };
-  let _bioTmp = { x: 0, y: 0, z: 0 };
-  let _bioTmpColor = null;
+  // HKUnderwaterBioLights compatibility layer -> 16-slot real 3D riverbed light registry.
+  // The old 2D water-plane bioluminescence slot pool (and its planar light blobs/caustics) is gone:
+  // registrations are queued until window.HKBio3DLights is ready, then flushed automatically.
+  const MAX_BIO3D_LIGHTS = 16;
+  const _bio3dPending = new Map();
+  const _bio3dOwned = new Set();
+  let _bio3dRafQueued = false;
 
   const _WATER_REFLECTION_GLSL = `
     uniform sampler2D uWaterReflMap;
     uniform float uWaterReflReady;
     uniform mat4 uWaterReflMatrix;
     uniform float uWaterReflY;
-    uniform vec4 uSubBioPos[${MAX_BIO_LIGHTS}];
-    uniform vec4 uSubBioCol[${MAX_BIO_LIGHTS}];
   `;
 
   function _ensureSharedUniforms() {
@@ -63,20 +59,10 @@
       lightPos.push(mkV4(0, -999, 0, 1));
       lightCol.push(mkV4(0, 0, 0, 0));
     }
-    const bioPos = [];
-    const bioCol = [];
-    for (let i = 0; i < MAX_BIO_LIGHTS; i++) {
-      bioPos.push(mkV4(0, -999, 0, 1));
-      bioCol.push(mkV4(0, 0, 0, 0));
-    }
 
     const wx = global.HKWeatherUniforms || {};
     if (wx.uSceneLightPos) wx.uSceneLightPos.value = lightPos;
     if (wx.uSceneLightCol) wx.uSceneLightCol.value = lightCol;
-    // Publish the 8-slot underwater bio-light uniforms on the shared weather uniform bus too,
-    // so any future shader/material can sample the same pool without extra wiring.
-    if (!wx.uSubBioPos) wx.uSubBioPos = { value: bioPos };
-    if (!wx.uSubBioCol) wx.uSubBioCol = { value: bioCol };
 
     _sharedUniforms = {
       uTime: (typeof clockUniform !== 'undefined' && clockUniform) ? clockUniform : { value: 0 },
@@ -94,8 +80,6 @@
       uWaterReflReady: wx.uWaterReflReady || { value: 0 },
       uWaterReflMatrix: wx.uWaterReflMatrix || { value: T ? new T.Matrix4() : null },
       uWaterReflY: wx.uWaterReflY || { value: -0.106 },
-      uSubBioPos: { value: bioPos },
-      uSubBioCol: { value: bioCol },
       uSceneDepth: { value: null },
       uHasSceneDepth: { value: 0.0 },
       uDepthRes: { value: mkV2(1, 1) },
@@ -114,8 +98,6 @@
       if (!wu.uWaterReflReady) wu.uWaterReflReady = _sharedUniforms.uWaterReflReady;
       if (!wu.uWaterReflMatrix) wu.uWaterReflMatrix = _sharedUniforms.uWaterReflMatrix;
       if (!wu.uWaterReflY) wu.uWaterReflY = _sharedUniforms.uWaterReflY;
-      if (!wu.uSubBioPos) wu.uSubBioPos = _sharedUniforms.uSubBioPos;
-      if (!wu.uSubBioCol) wu.uSubBioCol = _sharedUniforms.uSubBioCol;
     }
     return _sharedUniforms;
   }
@@ -255,8 +237,6 @@
       uWaterReflReady: shared.uWaterReflReady,
       uWaterReflMatrix: shared.uWaterReflMatrix,
       uWaterReflY: shared.uWaterReflY,
-      uSubBioPos: shared.uSubBioPos,
-      uSubBioCol: shared.uSubBioCol,
     };
 
     const MatCtor = T.MeshPhysicalMaterial || T.MeshStandardMaterial;
@@ -267,7 +247,9 @@
       envMapIntensity: o.envMapIntensity != null ? Number(o.envMapIntensity) : preset.envMapIntensity,
       transparent: true,
       depthWrite: false,
-      side: T.DoubleSide,
+      // Horizontal water is strictly FrontSide: never draw the underside/back faces through the
+      // vertical section (which caused double translucent color bands at low side angles).
+      side: T.FrontSide,
       forceSinglePass: true,
     };
     if (T.MeshPhysicalMaterial) {
@@ -330,7 +312,7 @@
               g += gradSum * rK * rippleGain * mix(0.22, 0.58, fine);
               hkRainCrest = clamp(crestSum * rK * rippleGain * mix(0.45, 1.0, fine), 0.0, 1.0);
             }
-            // 3-layer anti-aliased wave normal in world space (drives liquid reflection distortion + bio caustics)
+            // 3-layer anti-aliased wave normal in world space (drives physical liquid reflection distortion)
             hkWaveWorldN = normalize(vec3(-g.x, 1.0, -g.y));
             normal = normalize(normal - mat3(viewMatrix) * vec3(g.x, 0.0, g.y));
           }`)
@@ -369,33 +351,8 @@
               hkEmRefl = hkEmRefl / (vec3(1.0) + hkEmRefl * 0.6);
               outgoingLight += hkEmRefl * hkBorder * (0.10 + 0.42 * hkFresnel) * mix(0.40, 1.0, uNightK);
             }
-            // [Underwater Bio Lights] Tight pinpoint bioluminescence + wave-crest caustic shimmer:
-            // each slot radius is already pre-scaled by 0.48 (see registerBioLight), broad milky
-            // volume scatter is kept at 18% of the old level, and the highlight energy moves
-            // into razor-tight jade/amber caustic threads that twinkle with the 3-layer wave
-            // crests — dark, clear indigo river water instead of 4 white flashlight discs.
-            vec3 hkBioAcc = vec3(0.0);
-            if (uIndoor < 0.5) {
-              float hkCrest = pow(clamp(length(hkWaveWorldN.xz) * 7.5, 0.0, 1.0), 1.8);
-              for (int i = 0; i < ${MAX_BIO_LIGHTS}; i++) {
-                vec4 hkBp = uSubBioPos[i];
-                vec4 hkBc = uSubBioCol[i];
-                if (hkBc.w > 0.001) {
-                  vec2 hkDxz = vWaterWorld.xz - hkBp.xz;
-                  float hkD2 = dot(hkDxz, hkDxz);
-                  float hkR2 = max(0.02, hkBp.w * hkBp.w);
-                  float hkVol = exp(-hkD2 / (hkR2 * 0.42));
-                  float hkCrestVol = exp(-hkD2 / (hkR2 * 0.24)) * hkCrest;
-                  float hkAtt = (hkVol * 0.18 + hkCrestVol * 1.35) * hkBc.w;
-                  hkBioAcc += hkBc.rgb * hkAtt;
-                }
-              }
-              // Only true night / late dusk wakes the scatter (white-day baseline is exactly 0.0).
-              float hkBioNight = smoothstep(0.18, 0.78, uNightK);
-              vec3 hkBioGlow = hkBioAcc * hkBioNight;
-              hkBioGlow = hkBioGlow / (vec3(1.0) + hkBioGlow * 1.35);
-              outgoingLight += hkBioGlow * 0.82;
-            }
+            // [No 2D water-surface bioluminescence] Underwater bio light now lives in the real
+            // 3D riverbed registry (HKBio3DLights); the water sheet only carries physical optics.
           }
           diffuseColor.a = clamp(diffuseColor.a + dot(reflectedLight.directSpecular + reflectedLight.indirectSpecular, vec3(0.3333)) * 0.9 + hkRainCrest * 0.22, 0.0, 0.94);
           #include <opaque_fragment>`);
@@ -489,12 +446,14 @@
           vec3 hkSecWarm = vec3(1.12, 0.95, 0.86);
           hkSecShallow = mix(hkSecShallow, hkSecShallow * hkSecWarm, uSunsetK * 0.45);
           hkSecDeep = mix(hkSecDeep, hkSecDeep * hkSecWarm, uSunsetK * 0.45);
-          // 顶清透浅蓝青 -> 底浓郁深水青，与水平水面同一套 PRESETS 发色/透明度，无乳白白条
-          diffuseColor.rgb = mix(hkSecDeep, hkSecShallow, hkSecT);
-          diffuseColor.a = mix(uAlphaRange.y, uAlphaRange.x, hkSecT);
+          // 垂直断面与水平水面同源清透：主体保持浅水色（底部仅极轻压深），透明度整体通透均匀，
+          // 彻底消除低视角侧面看“发灰上层/深蓝下层”的断层色带。
+          vec3 hkSecBody = mix(hkSecDeep, hkSecShallow, mix(0.72, 1.0, hkSecT));
+          diffuseColor.rgb = hkSecBody;
+          diffuseColor.a = mix(uAlphaRange.x + (uAlphaRange.y - uAlphaRange.x) * 0.32, uAlphaRange.x, hkSecT);
         `)
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-          totalEmissiveRadiance += mix(hkSecDeep, hkSecShallow, hkSecT) * (0.015 + uNightK * 0.14);
+          totalEmissiveRadiance += hkSecBody * (0.015 + uNightK * 0.14);
         `);
     };
     // 自动跟踪被渲染网格的真实上下沿（水体涨落/平面缩放时渐变永远贴合水面到河床）
@@ -622,228 +581,124 @@
   }
 
   // ===========================================================================
-  // HKUnderwaterBioLights — global 8-slot underwater bioluminescence pool
+  // HKUnderwaterBioLights — compatibility forwarding to the 16-slot 3D riverbed light registry
   // ===========================================================================
-  // Effective water-volume radius multiplier: keeps weeds ~0.9-1.25m, lilies
-  // ~0.55-0.75m and glow fish ~0.45-0.60m across the scene (see registrations).
-  const BIO_EFFECTIVE_RADIUS_SCALE = 0.48;
-  function _setBioColor(entry, color) {
-    let r = 0.36, g = 0.95, b = 0.82;
-    if (Array.isArray(color) && color.length >= 3) {
-      r = Number(color[0]); g = Number(color[1]); b = Number(color[2]);
-    } else if (typeof color === 'number') {
-      const T = _getTHREE();
-      if (T && T.Color) {
-        if (!_bioTmpColor) _bioTmpColor = new T.Color();
-        _bioTmpColor.setHex(color);
-        r = _bioTmpColor.r; g = _bioTmpColor.g; b = _bioTmpColor.b;
-      } else {
-        r = ((color >> 16) & 255) / 255; g = ((color >> 8) & 255) / 255; b = (color & 255) / 255;
-      }
-    } else if (typeof color === 'string') {
-      const T = _getTHREE();
-      if (T && T.Color) {
-        if (!_bioTmpColor) _bioTmpColor = new T.Color();
-        _bioTmpColor.set(color);
-        r = _bioTmpColor.r; g = _bioTmpColor.g; b = _bioTmpColor.b;
-      }
-    } else if (color && typeof color === 'object') {
-      r = Number(color.r); g = Number(color.g); b = Number(color.b);
-    }
-    if (!Number.isFinite(r)) r = 0;
-    if (!Number.isFinite(g)) g = 0;
-    if (!Number.isFinite(b)) b = 0;
-    if (r > 1.5 || g > 1.5 || b > 1.5) { r /= 255; g /= 255; b /= 255; }
-    entry.r = Math.max(0, Math.min(2.0, r));
-    entry.g = Math.max(0, Math.min(2.0, g));
-    entry.b = Math.max(0, Math.min(2.0, b));
+  // No 2D water-surface glow / caustic projection is kept here. Every underwater light
+  // registration (waterweeds, lilies, glow fish, Z06 layout, ...) is forwarded to
+  // window.HKBio3DLights.register(id, anchor, opts), which lights real 3D riverbed
+  // cobbles/riverbed/bridge piers with a 16-slot pool (no 8-slot eviction flicker).
+  // If HKBio3DLights has not initialized yet, registrations queue and flush automatically.
+  function _getBio3DRegistry() {
+    const reg = global.HKBio3DLights;
+    return (reg && typeof reg.register === 'function') ? reg : null;
   }
 
-  function registerBioLight(id, objOrGetter, opts) {
+  function _forwardBio3DLight(id, anchor, opts) {
+    const reg = _getBio3DRegistry();
+    if (!reg) return false;
+    try {
+      reg.register(id, anchor, opts || {});
+      _bio3dOwned.add(id);
+      return true;
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  function _scheduleBio3DFlush() {
+    if (_bio3dRafQueued || !_bio3dPending.size) return;
+    const raf = (typeof global.requestAnimationFrame === 'function') ? global.requestAnimationFrame : null;
+    if (!raf) return;
+    _bio3dRafQueued = true;
+    try {
+      raf(() => {
+        _bio3dRafQueued = false;
+        try { flushBio3DLights(); } catch (_e) {}
+      });
+    } catch (_e) {
+      _bio3dRafQueued = false;
+    }
+  }
+
+  function flushBio3DLights() {
+    if (!_bio3dPending.size) return 0;
+    const reg = _getBio3DRegistry();
+    if (!reg) {
+      _scheduleBio3DFlush();
+      return 0;
+    }
+    let flushed = 0;
+    const ids = [];
+    _bio3dPending.forEach((_rec, id) => ids.push(id));
+    for (let i = 0; i < ids.length; i++) {
+      const rec = _bio3dPending.get(ids[i]);
+      if (!rec) continue;
+      if (_forwardBio3DLight(ids[i], rec.anchor, rec.opts)) {
+        _bio3dPending.delete(ids[i]);
+        flushed++;
+      }
+    }
+    return flushed;
+  }
+
+  function registerBioLight(id, anchorOrGetter, opts) {
     if (!id) return null;
     const key = String(id);
     const o = opts || {};
-    let entry = _bioById.get(key);
-    if (!entry) {
-      entry = {
-        id: key,
-        source: null,
-        getter: null,
-        getIntensity: null,
-        r: 0.36, g: 0.95, b: 0.82,
-        radius: 2.2,
-        intensity: 1.0,
-        maxDistance: 60,
-        enabled: true,
-        cx: 0, cy: 0, cz: 0, score: 0, selInten: 0,
-      };
-      _bioById.set(key, entry);
-      _bioEntries.push(entry);
+    _bio3dPending.delete(key);
+    if (_forwardBio3DLight(key, anchorOrGetter, o)) {
+      return { id: key, pending: false, forwarded: true };
     }
-    entry.source = (typeof objOrGetter === 'function') ? null : (objOrGetter || null);
-    entry.getter = (typeof objOrGetter === 'function')
-      ? objOrGetter
-      : (typeof o.getPos === 'function' ? o.getPos : null);
-    entry.radius = Math.max(0.1, (Number(o.radius) || 2.2) * BIO_EFFECTIVE_RADIUS_SCALE);
-    entry.intensity = (o.intensity != null && Number.isFinite(Number(o.intensity))) ? Number(o.intensity) : 1.0;
-    entry.maxDistance = (o.maxDistance != null && Number.isFinite(Number(o.maxDistance))) ? Number(o.maxDistance) : 60;
-    entry.enabled = o.enabled !== false;
-    entry.getIntensity = (typeof o.getIntensity === 'function') ? o.getIntensity : null;
-    _setBioColor(entry, o.color != null ? o.color : 0x5cf2d6);
-    return entry;
+    _bio3dPending.set(key, { anchor: anchorOrGetter, opts: o });
+    _bio3dOwned.delete(key);
+    _scheduleBio3DFlush();
+    return { id: key, pending: true, forwarded: false };
   }
 
   function unregisterBioLight(id) {
     if (!id) return false;
     const key = String(id);
-    const entry = _bioById.get(key);
-    if (!entry) return false;
-    _bioById.delete(key);
-    const idx = _bioEntries.indexOf(entry);
-    if (idx >= 0) _bioEntries.splice(idx, 1);
-    return true;
+    let removed = _bio3dPending.delete(key);
+    const reg = _getBio3DRegistry();
+    if (reg && typeof reg.unregister === 'function') {
+      try {
+        if (reg.unregister(key) !== false) removed = true;
+      } catch (_e) {}
+    }
+    removed = _bio3dOwned.delete(key) || removed;
+    return removed;
   }
 
-  function _resolveBioFocus(cameraOrTarget) {
-    const f = cameraOrTarget;
-    if (f && typeof f === 'object') {
-      if ((f.isCamera || f.isObject3D) && typeof f.getWorldPosition === 'function') {
-        const T = _getTHREE();
-        if (T && T.Vector3) {
-          if (!(_bioFocus instanceof T.Vector3)) _bioFocus = new T.Vector3();
-          f.getWorldPosition(_bioFocus);
-          return _bioFocus;
-        }
-      }
-      if (f.x !== undefined && Number.isFinite(Number(f.x))) {
-        _bioFocus.x = Number(f.x);
-        _bioFocus.y = Number(f.y) || 0;
-        _bioFocus.z = Number(f.z) || 0;
-        return _bioFocus;
-      }
-    }
-    try {
-      const ctrls = (global.HKOverviewCamera && global.HKOverviewCamera.controls)
-        || (typeof controls !== 'undefined' ? controls : null);
-      if (ctrls && ctrls.target && Number.isFinite(Number(ctrls.target.x))) {
-        _bioFocus.x = Number(ctrls.target.x);
-        _bioFocus.y = Number(ctrls.target.y) || 0;
-        _bioFocus.z = Number(ctrls.target.z) || 0;
-        return _bioFocus;
-      }
-    } catch (_e) {}
-    const cams = [
-      global.__hkWorldRuntime && global.__hkWorldRuntime.fpCamera,
-      global.camera,
-      global.HKOverviewCamera && global.HKOverviewCamera.camera,
-      global.__hkStudio && global.__hkStudio.camera,
-    ];
-    for (let i = 0; i < cams.length; i++) {
-      const c = cams[i];
-      if (c && c.isCamera && typeof c.getWorldPosition === 'function') {
-        const T = _getTHREE();
-        if (T && T.Vector3) {
-          if (!(_bioFocus instanceof T.Vector3)) _bioFocus = new T.Vector3();
-          c.getWorldPosition(_bioFocus);
-          return _bioFocus;
-        }
-      }
-    }
-    _bioFocus.x = 0; _bioFocus.y = 0; _bioFocus.z = 0;
-    return _bioFocus;
-  }
-
-  // Per-frame (zero-allocation) selection of the up-to-8 nearest/brightest underwater emitters,
-  // written into the fixed uniform slots consumed by the water volume-scatter shader.
   function syncBioLights(cameraOrTarget) {
-    const shared = _ensureSharedUniforms();
-    const posArr = shared.uSubBioPos.value;
-    const colArr = shared.uSubBioCol.value;
-    const focus = _resolveBioFocus(cameraOrTarget);
-    const fx = focus.x, fy = focus.y, fz = focus.z;
-    let count = 0;
-    for (let i = 0; i < MAX_BIO_LIGHTS; i++) {
-      _bioTopEntries[i] = null;
-      _bioTopScore[i] = -Infinity;
+    flushBio3DLights();
+    const reg = _getBio3DRegistry();
+    if (reg && typeof reg.sync === 'function') {
+      try { reg.sync(cameraOrTarget); } catch (_e) {}
     }
-    const entries = _bioEntries;
-    for (let eIdx = 0; eIdx < entries.length; eIdx++) {
-      const e = entries[eIdx];
-      if (!e.enabled) continue;
-      let src = e.getter ? e.getter() : e.source;
-      if (typeof src === 'function') src = src();
-      if (!src) continue;
-      let cx, cy, cz;
-      if (src.isObject3D && typeof src.getWorldPosition === 'function') {
-        const T = _getTHREE();
-        if (!T || !T.Vector3) continue;
-        if (!(_bioTmp instanceof T.Vector3)) _bioTmp = new T.Vector3();
-        src.getWorldPosition(_bioTmp);
-        cx = _bioTmp.x; cy = _bioTmp.y; cz = _bioTmp.z;
-      } else if (src.position && Number.isFinite(Number(src.position.x))) {
-        cx = Number(src.position.x); cy = Number(src.position.y) || 0; cz = Number(src.position.z) || 0;
-      } else if (Number.isFinite(Number(src.x))) {
-        cx = Number(src.x); cy = Number(src.y) || 0; cz = Number(src.z) || 0;
-      } else {
-        continue;
-      }
-      if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(cz)) continue;
-      let inten = e.intensity;
-      if (e.getIntensity) {
-        const ig = Number(e.getIntensity());
-        if (Number.isFinite(ig)) inten *= ig;
-      }
-      if (!(inten > 0.001)) continue;
-      const dx = cx - fx, dy = cy - fy, dz = cz - fz;
-      const d2 = dx * dx + dy * dy + dz * dz;
-      if (d2 > e.maxDistance * e.maxDistance) continue;
-      const dist = Math.sqrt(d2);
-      const score = (inten * (0.65 + 0.35 * Math.min(1.5, e.radius)))
-        / (1.0 + Math.max(0, dist - e.radius) * 0.5);
-      if (count < MAX_BIO_LIGHTS || score > _bioTopScore[MAX_BIO_LIGHTS - 1]) {
-        e.cx = cx; e.cy = cy; e.cz = cz; e.score = score; e.selInten = inten;
-        let slot = count < MAX_BIO_LIGHTS ? count : MAX_BIO_LIGHTS - 1;
-        while (slot > 0 && _bioTopScore[slot - 1] < score) {
-          _bioTopScore[slot] = _bioTopScore[slot - 1];
-          _bioTopEntries[slot] = _bioTopEntries[slot - 1];
-          slot--;
-        }
-        _bioTopScore[slot] = score;
-        _bioTopEntries[slot] = e;
-        if (count < MAX_BIO_LIGHTS) count++;
-      }
-    }
-    for (let i = 0; i < MAX_BIO_LIGHTS; i++) {
-      const e = i < count ? _bioTopEntries[i] : null;
-      if (e) {
-        posArr[i].set(e.cx, e.cy, e.cz, e.radius);
-        colArr[i].set(e.r, e.g, e.b, e.selInten);
-      } else {
-        posArr[i].set(0, -999, 0, 1);
-        colArr[i].set(0, 0, 0, 0);
-      }
-    }
-    return count;
+    return _bio3dOwned.size + _bio3dPending.size;
   }
 
   function clearBioLights() {
-    _bioById.clear();
-    _bioEntries.length = 0;
-    for (let i = 0; i < MAX_BIO_LIGHTS; i++) {
-      _bioTopEntries[i] = null;
-      _bioTopScore[i] = -Infinity;
-    }
+    const ids = new Set();
+    _bio3dPending.forEach((_rec, id) => ids.add(id));
+    _bio3dOwned.forEach((id) => ids.add(id));
+    ids.forEach((id) => unregisterBioLight(id));
+    _bio3dPending.clear();
+    _bio3dOwned.clear();
   }
 
   const bioApi = {
-    MAX_LIGHTS: MAX_BIO_LIGHTS,
+    __hkUnderwaterBioLightsForwarder: true,
+    MAX_LIGHTS: MAX_BIO3D_LIGHTS,
+    registry: 'HKBio3DLights',
     register: registerBioLight,
     unregister: unregisterBioLight,
     sync: syncBioLights,
+    flush: flushBio3DLights,
     clear: clearBioLights,
-    get count() { return _bioEntries.length; },
-    get uSubBioPos() { return _ensureSharedUniforms().uSubBioPos.value; },
-    get uSubBioCol() { return _ensureSharedUniforms().uSubBioCol.value; },
+    get count() { return _bio3dOwned.size + _bio3dPending.size; },
+    get pending() { return _bio3dPending.size; },
+    get ready() { return !!_getBio3DRegistry(); },
   };
   global.HKUnderwaterBioLights = bioApi;
   HKRuntime.underwaterBioLights = bioApi;
@@ -996,7 +851,7 @@
     __hkWaterSystem: true,
     version: '3.0.0',
     MAX_WATER_LIGHTS,
-    MAX_BIO_LIGHTS,
+    MAX_BIO_LIGHTS: MAX_BIO3D_LIGHTS,
     WATER_LAYER,
     PRESETS,
     createWaterMaterial,

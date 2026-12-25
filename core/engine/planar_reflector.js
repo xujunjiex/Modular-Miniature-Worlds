@@ -310,7 +310,46 @@
     const size = new T.Vector3();
     const waterVolumes = _collectWaterVolumes(T);
     const tagWaterY = _getTagWaterY(role);
+    const isStreetRole = role === 'street';
+    const STREET_UNDERGROUND_Y = -0.02;
+    const STREET_TINY_EMISSIVE_MAX = 0.55;
     let tagged = 0;
+    // Shared material scan: additive/translucent sheets never enter the reflection layer,
+    // while emissive lamp lenses, sign faces and neon strips are recognised even at intensity 0.
+    const scanMaterial = (rawMat) => {
+      const flags = { skip: false, hasEmissive: false, hasCanopyPaint: false, hasPaint: false };
+      if (!rawMat) return flags;
+      const mats = Array.isArray(rawMat) ? rawMat : [rawMat];
+      for (let i = 0; i < mats.length; i++) {
+        const m = mats[i];
+        if (!m) continue;
+        const op = (m.opacity != null && Number.isFinite(Number(m.opacity))) ? Number(m.opacity) : 1.0;
+        if (m.blending === T.AdditiveBlending) { flags.skip = true; break; }
+        if (m.transparent && op < 0.35) { flags.skip = true; break; }
+        // MeshToonMaterial default emissiveIntensity=1 with black emissive must not look emissive.
+        const em = m.emissive;
+        const emBright = em
+          ? Math.abs(Number(em.r) || 0) + Math.abs(Number(em.g) || 0) + Math.abs(Number(em.b) || 0)
+          : 0;
+        const ei = Number(m.emissiveIntensity);
+        if (Number.isFinite(ei) && ei >= 0.35 && emBright > 0.05) flags.hasEmissive = true;
+        // Dynamic lamp covers (build-time emissive colour, intensity driven per frame) still tag.
+        if (emBright > 0.08) flags.hasEmissive = true;
+        const paint = (m.userData && m.userData.__toonOpts && m.userData.__toonOpts.paint)
+          || (m.userData && m.userData.paint);
+        if (paint) flags.hasPaint = true;
+        if (paint === 'canopy' || paint === 'leaf') flags.hasCanopyPaint = true;
+      }
+      return flags;
+    };
+    const getMaxDim = () => {
+      try {
+        box.getSize(size);
+        return Math.max(Math.abs(size.x), Math.abs(size.y), Math.abs(size.z));
+      } catch (_e) {
+        return NaN;
+      }
+    };
     sc.traverse((obj) => {
       if (!obj) return;
       if (obj.isLight) {
@@ -326,6 +365,19 @@
       }
       if (!obj.isMesh || obj.isSprite || obj.isPoints || obj.isLine) return;
       if (obj.visible === false) return;
+      // [Street Reflection Clean-up] role:'street' must never mirror anything under the road:
+      // riverbed plants / underwater lights / sub-surface meshes would otherwise bleed through
+      // as blurry coloured smudges on the 512² wet-road reflection.
+      let streetBoxReady = false;
+      if (isStreetRole) {
+        try {
+          box.setFromObject(obj);
+          if (Number.isFinite(box.max.y)) {
+            streetBoxReady = true;
+            if (box.max.y <= STREET_UNDERGROUND_Y) return;
+          }
+        } catch (_e) {}
+      }
       // [Water Reflection Clean-up] role:'water' 时过滤完全沉在水面以下的地形/河床子网格，
       // 防止水下背面遮挡天空/岸景倒影；仅保留跨过水线或高于水面的网格。
       if (tagWaterY != null) {
@@ -336,6 +388,16 @@
       }
       // Explicit opt-in from a prop/group (and its descendants): half-sunk trams, docks, bridges...
       if (ud.hkReflectAlways || ud.hkReflect) {
+        if (isStreetRole) {
+          const earlyFlags = scanMaterial(obj.material);
+          if (earlyFlags.hasEmissive) {
+            try {
+              if (!streetBoxReady) box.setFromObject(obj);
+              const maxDim = getMaxDim();
+              if (Number.isFinite(maxDim) && maxDim < STREET_TINY_EMISSIVE_MAX) return;
+            } catch (_e) {}
+          }
+        }
         obj.layers.enable(REFLECT_LAYER);
         tagged++;
         return;
@@ -344,36 +406,21 @@
           || ud.__hkHitProxy || ud.ignoreReflection) {
         return;
       }
-      const rawMat = obj.material;
-      if (!rawMat) return;
-      const mats = Array.isArray(rawMat) ? rawMat : [rawMat];
-      let skip = false;
-      let hasEmissive = false;
-      let hasCanopyPaint = false;
-      let hasPaint = false;
-      for (let i = 0; i < mats.length; i++) {
-        const m = mats[i];
-        if (!m) continue;
-        const op = (m.opacity != null && Number.isFinite(Number(m.opacity))) ? Number(m.opacity) : 1.0;
-        if (m.blending === T.AdditiveBlending) { skip = true; break; }
-        if (m.transparent && op < 0.35) { skip = true; break; }
-        // MeshToonMaterial 默认 emissiveIntensity=1 但 emissive 为纯黑；必须同时检查 emissive 亮度，
-        // 否则所有普通受光材质都会被误判为“自发光体”而强制进入倒影层。
-        const em = m.emissive;
-        const emBright = em
-          ? Math.abs(Number(em.r) || 0) + Math.abs(Number(em.g) || 0) + Math.abs(Number(em.b) || 0)
-          : 0;
-        const ei = Number(m.emissiveIntensity);
-        if (Number.isFinite(ei) && ei >= 0.35 && emBright > 0.05) hasEmissive = true;
-        // Dynamic lamp covers (set emissive color at build time, intensity driven per frame) must
-        // enter REFLECT_LAYER even while their current intensity is still 0.
-        if (emBright > 0.08) hasEmissive = true;
-        const paint = (m.userData && m.userData.__toonOpts && m.userData.__toonOpts.paint)
-          || (m.userData && m.userData.paint);
-        if (paint) hasPaint = true;
-        if (paint === 'canopy' || paint === 'leaf') hasCanopyPaint = true;
+      const flags = scanMaterial(obj.material);
+      if (flags.skip) return;
+      const hasEmissive = flags.hasEmissive;
+      const hasCanopyPaint = flags.hasCanopyPaint;
+      const hasPaint = flags.hasPaint;
+      // [Street Reflection Clean-up] Tiny isolated emissive lamp dots / warning LEDs are
+      // sub-pixel on the low-res road mirror and read as floating cyan/yellow dirty blobs.
+      // Their road glints are handled by the anisotropic puddle-streak specular in engine_core.js.
+      if (isStreetRole && hasEmissive) {
+        try {
+          if (!streetBoxReady) box.setFromObject(obj);
+          const maxDim = getMaxDim();
+          if (Number.isFinite(maxDim) && maxDim < STREET_TINY_EMISSIVE_MAX) return;
+        } catch (_e) {}
       }
-      if (skip) return;
       let largeEnough = false;
       if (hasEmissive) {
         // 真实发光体（交通灯芯 / 贩卖机灯箱 / 路灯罩 / 商店招牌灯）无条件进入倒影层（只跳过 AdditiveBlending 大光晕片）

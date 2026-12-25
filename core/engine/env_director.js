@@ -377,9 +377,11 @@
     if (!sunLight) return sunLight;
     const k = Number.isFinite(Number(nightK)) ? Number(nightK) : 0;
     if (sunLight.shadow) {
-      if (k >= 0.70) sunLight.shadow.radius = 4;
-      else if (k > 0.20) sunLight.shadow.radius = 3.5;
-      else sunLight.shadow.radius = 2;
+      // Tight 1.35..2.1m soft edge (16-tap PCF on High) — the old radius=4 produced
+      // a visible 3x3 ghost fringe on thin geometry and no longer fits the pipeline.
+      if (k >= 0.70) sunLight.shadow.radius = 2.1;
+      else if (k > 0.20) sunLight.shadow.radius = 1.75;
+      else sunLight.shadow.radius = 1.35;
     }
     if (k >= 0.70) {
       sunLight.intensity = Math.min(Number(sunLight.intensity) || 0, 0.36);
@@ -545,15 +547,42 @@
   }
 
   function _resolveViewFocus(cam, ctrl) {
-    if (!cam || !cam.isOrthographicCamera || !ctrl || !ctrl.target) return null;
-    const z = Math.max(0.1, Number(cam.zoom) || 1);
-    const halfW = Math.abs((cam.right || 12) - (cam.left || -12)) * 0.5 / z;
-    const halfH = Math.abs((cam.top || 9) - (cam.bottom || -9)) * 0.5 / z;
-    const viewRadius = Math.hypot(halfW, halfH) * 1.35 + 4.5;
-    return {
-      target: { x: ctrl.target.x, y: ctrl.target.y, z: ctrl.target.z },
-      viewRadius,
-    };
+    if (!cam) return null;
+    // Orthographic overview camera: exact visible half-extents in world metres.
+    if (cam.isOrthographicCamera && ctrl && ctrl.target) {
+      const z = Math.max(0.25, Number(cam.zoom) || 1);
+      const left = Number.isFinite(Number(cam.left)) ? Number(cam.left) : -12;
+      const right = Number.isFinite(Number(cam.right)) ? Number(cam.right) : 12;
+      const top = Number.isFinite(Number(cam.top)) ? Number(cam.top) : 9;
+      const bottom = Number.isFinite(Number(cam.bottom)) ? Number(cam.bottom) : -9;
+      const halfW = Math.abs(right - left) * 0.5 / z;
+      const halfH = Math.abs(top - bottom) * 0.5 / z;
+      const viewRadius = Math.hypot(halfW, halfH) * 1.15;
+      return {
+        target: { x: ctrl.target.x, y: ctrl.target.y, z: ctrl.target.z },
+        viewRadius,
+      };
+    }
+    // First-person / perspective camera: fixed 18m radius centred 6m ahead of the eye.
+    if (cam.isPerspectiveCamera) {
+      const p = cam.position || { x: 0, y: 0, z: 0 };
+      let fx = 0, fy = 0, fz = -1;
+      const TT = _getTHREE();
+      try {
+        if (typeof cam.getWorldDirection === 'function' && TT && TT.Vector3) {
+          const d = cam.getWorldDirection(new TT.Vector3());
+          fx = d.x; fy = d.y; fz = d.z;
+        } else if (TT && TT.Vector3 && cam.quaternion) {
+          const d = new TT.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+          fx = d.x; fy = d.y; fz = d.z;
+        }
+      } catch (_e) {}
+      return {
+        target: { x: p.x + fx * 6.0, y: p.y + fy * 6.0, z: p.z + fz * 6.0 },
+        viewRadius: 18.0,
+      };
+    }
+    return null;
   }
 
   function _resolveWorldBox(worldObj, T) {
@@ -597,7 +626,7 @@
     if (_sun) {
       _setColor(_sun.color, ev.sunColor);
       _sun.intensity = ev.sunIntensity;
-      if (_sun.shadow) _sun.shadow.radius = ev.shadowRadius;
+      if (_sun.shadow) _sun.shadow.radius = Math.max(1.35, Math.min(2.1, Number(ev.shadowRadius) || 1.35));
 
       const prevX = _lastShadowSunPos ? _lastShadowSunPos[0] : NaN;
       const prevY = _lastShadowSunPos ? _lastShadowSunPos[1] : NaN;
@@ -886,6 +915,7 @@
     applyTimeLighting,
     tickNightSky,
     syncShadowToCamera,
+    resolveViewFocus: _resolveViewFocus,
     publishFrame,
     getState,
     getPreset,

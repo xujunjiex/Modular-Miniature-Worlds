@@ -98,7 +98,10 @@ renderer.outputColorSpace = T.SRGBColorSpace;
 renderer.toneMapping = T.NeutralToneMapping;
 renderer.toneMappingExposure = 1.04;
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = T.PCFSoftShadowMap;
+// PCFShadowMap (hardware PCF, zero deprecated PCFSoftShadowMap warning).
+// High tier upgrades getShadow() to 16-tap rotated Vogel-Disk PCF inside paint_unified_v1;
+// Medium/Low keep the stock 5-tap fast path. Both avoid the old radius=4 3x3 ghost fringe.
+renderer.shadowMap.type = T.PCFShadowMap;
 // Class Q: on-demand shadow updates (dirty-driven from render_loop / envDirector / quality tiers)
 renderer.shadowMap.autoUpdate = false;
 renderer.domElement.setAttribute('aria-label', viewport.getAttribute('aria-label'));
@@ -175,6 +178,12 @@ const globalWeatherUniforms = {
   uStudioSnow:   snowCoverUniform,
   uNightMix:     globalNightK,
   uLowQuality:   { value: 0.0 },
+  // [High Quality Shadows] 1.0 on High tier => 16-tap Vogel-Disk rotated PCF, 0.0 => 5-tap fast path.
+  uHighShadowPCF: { value: 0.0 },
+  // [Bio 3D Lights] 16 world-space submerged-/night-bioluminescent light slots (x,y,z,radius / r,g,b,intensity).
+  uBio3DPos:   { value: Array.from({ length: 16 }, () => new T.Vector4(0, -999, 0, 1)) },
+  uBio3DCol:   { value: Array.from({ length: 16 }, () => new T.Vector4(0, 0, 0, 0)) },
+  uBio3DCount: { value: 0.0 },
   // [Batch 4] 全局 24h 通透阴影/边缘光色板（由 EnvDirector.applyTimeLighting 平滑驱动）
   uShadowTint:   { value: new T.Color(0x7fa8cc) },
   uRimColor:     { value: new T.Color(0xfff4dc) },
@@ -213,6 +222,147 @@ if (!window.HKRoadLightUniforms) {
   };
 }
 const globalRoadLightUniforms = window.HKRoadLightUniforms;
+
+// ============================================================================
+// [Bio 3D Lights] World-space bioluminescent light receiver (max 16 lights)
+// ----------------------------------------------------------------------------
+// True 3D spherical falloff + facing term evaluated inside paint_unified_v1 for
+// opaque 3D meshes only (riverbed, pebbles, bridge piers, submerged carriage …).
+// NEVER a 2D water-surface decal; unregister/re-register never flickers slots.
+// ============================================================================
+(function installHKBio3DLights(global) {
+  const MAX = 16;
+  const posUniform = globalWeatherUniforms.uBio3DPos;
+  const colUniform = globalWeatherUniforms.uBio3DCol;
+  const countUniform = globalWeatherUniforms.uBio3DCount;
+  const registry = new Map();
+  const _tmpPos = new T.Vector3();
+  const _debugPos = new T.Vector3();
+  const _safeNum = (v, fallback) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : fallback;
+  };
+  const _normColor = (c) => {
+    if (Array.isArray(c) || (c && typeof c === 'object' && typeof c.length === 'number')) {
+      return [_safeNum(c[0], 0.55), _safeNum(c[1], 0.92), _safeNum(c[2], 0.72)];
+    }
+    if (c && typeof c === 'object' && Number.isFinite(Number(c.r)) && Number.isFinite(Number(c.g)) && Number.isFinite(Number(c.b))) {
+      return [_safeNum(c.r, 0.55), _safeNum(c.g, 0.92), _safeNum(c.b, 0.72)];
+    }
+    if (typeof c === 'string' && /^#?[0-9a-f]{6}$/i.test(c)) {
+      const n = parseInt(c.replace('#', ''), 16);
+      return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+    }
+    if (typeof c === 'number' && Number.isFinite(c)) {
+      return [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255];
+    }
+    return [0.55, 0.92, 0.72];
+  };
+  const _resolveAnchor = (anchor, out) => {
+    if (!anchor) return out.set(0, 0, 0);
+    if (typeof anchor.getWorldPosition === 'function') {
+      anchor.getWorldPosition(out);
+      return out;
+    }
+    if (Array.isArray(anchor)) {
+      return out.set(_safeNum(anchor[0], 0), _safeNum(anchor[1], 0), _safeNum(anchor[2], 0));
+    }
+    if (typeof anchor === 'object') {
+      return out.set(_safeNum(anchor.x, 0), _safeNum(anchor.y, 0), _safeNum(anchor.z, 0));
+    }
+    return out.set(0, 0, 0);
+  };
+
+  function register(id, anchorObjOrPos, opts) {
+    if (id === undefined || id === null) return null;
+    const key = String(id);
+    const o = opts || {};
+    const rec = {
+      id: key,
+      anchor: anchorObjOrPos || { x: 0, y: 0, z: 0 },
+      color: _normColor(o.color),
+      radius: Math.max(0.05, _safeNum(o.radius, 4.0)),
+      intensity: Math.max(0, _safeNum(o.intensity, 1.0)),
+      getIntensity: (typeof o.getIntensity === 'function') ? o.getIntensity : null,
+      offsetY: _safeNum(o.offsetY, 0),
+      enabled: o.enabled !== false,
+    };
+    registry.set(key, rec);
+    return rec;
+  }
+
+  function unregister(id) {
+    if (id === undefined || id === null) return false;
+    return registry.delete(String(id));
+  }
+
+  function clear() {
+    registry.clear();
+    return tick(0);
+  }
+
+  function tick(t) {
+    const time = _safeNum(t, 0);
+    let count = 0;
+    for (const rec of registry.values()) {
+      if (!rec.enabled) continue;
+      if (count >= MAX) break;
+      _resolveAnchor(rec.anchor, _tmpPos);
+      let intensity = rec.intensity;
+      if (rec.getIntensity) {
+        try { intensity = _safeNum(rec.getIntensity(time, rec), 0); } catch (_e) { intensity = 0; }
+      }
+      intensity = Math.max(0, intensity);
+      posUniform.value[count].set(_tmpPos.x, _tmpPos.y + rec.offsetY, _tmpPos.z, rec.radius);
+      colUniform.value[count].set(rec.color[0], rec.color[1], rec.color[2], intensity);
+      count++;
+    }
+    for (let i = count; i < MAX; i++) {
+      posUniform.value[i].set(0, -999, 0, 1);
+      colUniform.value[i].set(0, 0, 0, 0);
+    }
+    countUniform.value = count;
+    return count;
+  }
+
+  function getDebugState() {
+    const lights = [];
+    let count = 0;
+    for (const rec of registry.values()) {
+      if (!rec.enabled) continue;
+      let intensity = rec.intensity;
+      if (rec.getIntensity) {
+        try { intensity = _safeNum(rec.getIntensity(0, rec), 0); } catch (_e) { intensity = 0; }
+      }
+      _resolveAnchor(rec.anchor, _debugPos);
+      lights.push({
+        id: rec.id,
+        pos: [_debugPos.x, _debugPos.y + rec.offsetY, _debugPos.z],
+        radius: rec.radius,
+        color: rec.color.slice(),
+        intensity: Math.max(0, intensity),
+        active: count < MAX,
+      });
+      count++;
+    }
+    return { max: MAX, registered: registry.size, active: Math.min(count, MAX), count: Math.min(count, MAX), lights };
+  }
+
+  global.HKBio3DLights = {
+    MAX,
+    register,
+    unregister,
+    clear,
+    tick,
+    getDebugState,
+    uniforms: {
+      uBio3DPos: posUniform,
+      uBio3DCol: colUniform,
+      uBio3DCount: countUniform,
+    },
+  };
+})(typeof window !== 'undefined' ? window : globalThis);
+
 const HK_SNOW_SOLID_PARAMS   = { value: new T.Vector3(0.24, 0.96, 0.20) };
 const HK_SNOW_FOLIAGE_PARAMS = { value: new T.Vector3(0.52, 0.78, 0.42) };
 function applyHKSnowV2Shader(shader, isFoliage = false, extraFragCommon = '', extraColorChunk = '') {
@@ -284,7 +434,7 @@ const _shadowMapRes = Math.max(256, Math.min(Number(_initialQualityCfg.sunShadow
 sun.shadow.mapSize.set(_shadowMapRes, _shadowMapRes);
 sun.shadow.normalBias = 0.014;
 sun.shadow.bias = -0.00012;
-sun.shadow.radius = 2.4;
+sun.shadow.radius = 1.35;
 sun.castShadow = true;
 renderer.shadowMap.needsUpdate = true;
 const sky = new T.HemisphereLight(0xeffdff, 0x89aba3, 1.05);
@@ -431,6 +581,51 @@ const _SMOOTH_LOCAL_LIGHTS_BEGIN = (() => {
 })();
 
 const _toonMatCache = new Map();
+// [High Quality Shadows] Build the toon fragment's shadow parser with a 16-tap
+// Vogel-Disk + Interleaved-Gradient-Noise PCF branch for High tier. We replace
+// the whole `shadowmap_pars_fragment` include (never re-declare getShadow) so
+// the GLSL stays zero-duplicate and Medium/Low keep the stock 5-tap fast path.
+const _HK_HQ_SHADOW_PARS_FRAGMENT = (() => {
+  const src = (T.ShaderChunk && T.ShaderChunk.shadowmap_pars_fragment) || '';
+  if (!src) return '';
+  const sig = 'float getShadow( sampler2DShadow shadowMap, vec2 shadowMapSize, float shadowIntensity, float shadowBias, float shadowRadius, vec4 shadowCoord ) {';
+  const fnAt = src.indexOf(sig);
+  if (fnAt < 0) return '';
+  const blockStart = src.indexOf('vec2 texelSize = vec2( 1.0 ) / shadowMapSize;', fnAt);
+  const tail = ') * 0.2;';
+  const tailAt = src.indexOf(tail, blockStart);
+  if (blockStart < 0 || tailAt < 0) return '';
+  const blockEnd = tailAt + tail.length;
+  const original = src.slice(blockStart, blockEnd);
+  const assignAt = original.indexOf('shadow = (');
+  if (assignAt < 0) return '';
+  const tapsStart = original.indexOf('\n', assignAt) + 1;
+  const tapsEnd = original.indexOf(') * 0.2;', assignAt);
+  const fiveTaps = original.slice(tapsStart, tapsEnd).replace(/\s+$/, '');
+  const firstTapLine = fiveTaps.split('\n')[0] || '';
+  const tapIndent = (firstTapLine.match(/^\s*/) || [''])[0];
+  const rows = [];
+  for (let i = 0; i < 16; i++) {
+    rows.push(`${tapIndent}texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( ${i}, 16, phi ) * radius, shadowCoord.z ) )${i === 15 ? '' : ' +'}`);
+  }
+  const sixteenTaps = rows.join('\n');
+  const hqBlock = `vec2 texelSize = vec2( 1.0 ) / shadowMapSize;
+				float phi = interleavedGradientNoise( gl_FragCoord.xy ) * PI2;
+				if ( uHighShadowPCF > 0.5 ) {
+					vec2 radius = ( shadowRadius * 1.65 ) * texelSize;
+					shadow = (
+${sixteenTaps}
+					) * 0.0625;
+				} else {
+					vec2 radius = shadowRadius * texelSize;
+					shadow = (
+${fiveTaps}
+					) * 0.2;
+				}`;
+  const upgraded = src.slice(0, blockStart) + hqBlock + src.slice(blockEnd);
+  return 'uniform float uHighShadowPCF;\n' + upgraded;
+})();
+
 const _PAINT_MODE_ID = { plain: 0, cement: 1, tile: 2, road: 3, soil: 4, rust: 5, wood: 6, canopy: 7, leaf: 8, road_paint: 9 };
 function toon(color, options = {}) {
   const { paint = 'plain', wind = 0, vertices = false, side = T.FrontSide, noSnow = false, unique = false, transparent = false, opacity = 1.0 } = options;
@@ -491,6 +686,10 @@ function toon(color, options = {}) {
     program.uniforms.uStreetReflY = globalWeatherUniforms.uStreetReflY;
     program.uniforms.uReflClipY = globalWeatherUniforms.uReflClipY;
     program.uniforms.uReflectDebug = globalWeatherUniforms.uReflectDebug;
+    program.uniforms.uHighShadowPCF = globalWeatherUniforms.uHighShadowPCF;
+    program.uniforms.uBio3DPos = globalWeatherUniforms.uBio3DPos;
+    program.uniforms.uBio3DCol = globalWeatherUniforms.uBio3DCol;
+    program.uniforms.uBio3DCount = globalWeatherUniforms.uBio3DCount;
     program.vertexShader = program.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vSite;\nvarying vec3 vWorldN;\nuniform float uTime;\nuniform float uWindAmp;\nuniform vec2 uWindDir;\nuniform float uWindStrength;')
       .replace('#include <begin_vertex>', `
@@ -764,11 +963,32 @@ function toon(color, options = {}) {
       vec3 hkRimCol = mix(uRimColor, uRimColor * vec3(1.08, 0.97, 0.86), uSunsetK) * hkRimTint;
       outgoingLight += hkRimCol * hkRimK;
       if (hkReflDebug) outgoingLight = hkReflDebugCol;
+      // [Bio 3D Lights] True world-space bioluminescent receiver for opaque 3D
+      // geometry only (riverbed / pebbles / piers / submerged carriage). No 2D
+      // water-surface decal and no per-frame local-light pool slot contention.
+      if (uNightMix > 0.12 && uBio3DCount > 0.5) {
+        vec3 hkBioGlow = vec3(0.0);
+        vec3 hkBioN = normalize(vWorldN);
+        for (int bi = 0; bi < 16; bi++) {
+          if (float(bi) >= uBio3DCount) break;
+          vec4 hkBioP = uBio3DPos[bi];
+          vec4 hkBioC = uBio3DCol[bi];
+          vec3 hkBioTo = hkBioP.xyz - vSite;
+          float hkBioD = length(hkBioTo);
+          float hkBioFall = pow(clamp(1.0 - hkBioD / max(hkBioP.w, 0.001), 0.0, 1.0), 2.15);
+          float hkBioFacing = mix(0.28, 1.0, max(0.0, dot(hkBioN, hkBioTo / max(hkBioD, 0.0001))));
+          hkBioGlow += hkBioC.rgb * (hkBioC.a * hkBioFall * hkBioFacing);
+        }
+        hkBioGlow *= smoothstep(0.18, 0.78, uNightMix);
+        diffuseColor.rgb += hkBioGlow * 0.22;
+        outgoingLight += hkBioGlow;
+      }
     `;
     program.fragmentShader = program.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldN;\nuniform float uSnowCover;\nuniform float uWetness;\nuniform float uNightMix;\nuniform float uLowQuality;\nuniform float uRainLevel;\nuniform float uPaintMode;\nuniform float uNoSnow;\nuniform float uUseWorldShelters;\nuniform vec3 uShadowTint;\nuniform vec3 uRimColor;\nuniform float uRimStrength;\nuniform float uSunsetK;\nuniform sampler2D uShelterMap;\nuniform sampler2D uShelterSoftMap;\nuniform vec4 uShelterBounds;\nuniform float uHasShelterMap;\nuniform float uHasShelterSoftMap;\nuniform vec4 uSceneLightPos[6];\nuniform vec4 uSceneLightCol[6];\nuniform vec4 uRoadLightPos[6];\nuniform vec4 uRoadLightCol[6];\nuniform sampler2D uStreetReflMap;\nuniform mat4 uStreetReflMatrix;\nuniform float uStreetReflReady;\nuniform float uStreetReflMaxLod;\nuniform float uStreetReflY;\nuniform float uReflClipY;\nuniform float uReflectDebug;\n' + paintFunctions)
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldN;\nuniform float uSnowCover;\nuniform float uWetness;\nuniform float uNightMix;\nuniform float uLowQuality;\nuniform float uRainLevel;\nuniform float uPaintMode;\nuniform float uNoSnow;\nuniform float uUseWorldShelters;\nuniform vec3 uShadowTint;\nuniform vec3 uRimColor;\nuniform float uRimStrength;\nuniform float uSunsetK;\nuniform sampler2D uShelterMap;\nuniform sampler2D uShelterSoftMap;\nuniform vec4 uShelterBounds;\nuniform float uHasShelterMap;\nuniform float uHasShelterSoftMap;\nuniform vec4 uSceneLightPos[6];\nuniform vec4 uSceneLightCol[6];\nuniform vec4 uRoadLightPos[6];\nuniform vec4 uRoadLightCol[6];\nuniform sampler2D uStreetReflMap;\nuniform mat4 uStreetReflMatrix;\nuniform float uStreetReflReady;\nuniform float uStreetReflMaxLod;\nuniform float uStreetReflY;\nuniform float uReflClipY;\nuniform float uReflectDebug;\nuniform vec4 uBio3DPos[16];\nuniform vec4 uBio3DCol[16];\nuniform float uBio3DCount;\n' + paintFunctions)
       .replace('#include <lights_toon_pars_fragment>', _RE_DIRECT_LOCAL_SMOOTH_PARS)
       .replace('#include <lights_fragment_begin>', _SMOOTH_LOCAL_LIGHTS_BEGIN)
+      .replace('#include <shadowmap_pars_fragment>', _HK_HQ_SHADOW_PARS_FRAGMENT || '#include <shadowmap_pars_fragment>')
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + unifiedTreatment + unifiedSnow)
       .replace('#include <opaque_fragment>', unifiedFinish + '\n#include <opaque_fragment>');
   };

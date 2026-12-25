@@ -7799,18 +7799,18 @@ float hkCanopyNoise(vec3 p) {
     bladeGeo.setIndex(bIdx);
     bladeGeo.computeVertexNormals();
 
-    // 垂直自发光渐变贴图：严格 pow(v, 3.2) 的叶尖集中曲线 —— 底部 60% 几乎不发光，
+    // 垂直自发光渐变贴图：严格 pow(v, 2.8) 的叶尖集中曲线 —— 底部 60% 几乎不发光，
     // 仅最后 25% 叶尖呈宝石般清透翡翠微亮（Canvas 顶部对应 uv.y=1 叶尖）。
     let weedGradTex = null;
     if (typeof document !== 'undefined') {
-      if (!window.__hkBioWeedGradTexV2) {
+      if (!window.__hkBioWeedGradTexV3) {
         const gcv = document.createElement('canvas'); gcv.width = 8; gcv.height = 128;
         const gctx = gcv.getContext('2d');
         if (gctx) {
           const gg = gctx.createLinearGradient(0, 0, 0, 128);
           for (let s = 0; s <= 8; s++) {
             const v = 1 - s / 8;
-            const c = Math.round(255 * Math.pow(v, 3.2));
+            const c = Math.round(255 * Math.pow(v, 2.8));
             gg.addColorStop(s / 8, `rgb(${c},${c},${c})`);
           }
           gctx.fillStyle = gg; gctx.fillRect(0, 0, 8, 128);
@@ -7818,10 +7818,10 @@ float hkCanopyNoise(vec3 p) {
           gt.colorSpace = T.SRGBColorSpace;
           gt.wrapS = T.ClampToEdgeWrapping;
           gt.wrapT = T.ClampToEdgeWrapping;
-          window.__hkBioWeedGradTexV2 = gt;
+          window.__hkBioWeedGradTexV3 = gt;
         }
       }
-      weedGradTex = window.__hkBioWeedGradTexV2 || null;
+      weedGradTex = window.__hkBioWeedGradTexV3 || null;
     }
 
     const bladeMat = new T.MeshStandardMaterial({
@@ -7841,67 +7841,60 @@ float hkCanopyNoise(vec3 p) {
     bladeMesh.userData.noMerge = true;
     frondsG.add(bladeMesh);
 
-    // 3) 水下微光孢子泡 + 单层克制水底浅青光斑（移除强叠加竖向 billboard，中远景保留柔和呼吸浅青微光、绝不刺眼过曝）
-    const bubbleMat = new T.MeshBasicMaterial({ color: 0x62ece4, transparent: true, opacity: 0.42, toneMapped: true });
+    // 3) 真 3D 上升荧光微泡（沿水草立体水柱缓升，任意视角均有真实 3D 视差；夜间渐亮、白天近隐）。
+    //    底部不保留任何 2D 发光圆片，只保留真实 3D 球体微泡。
+    const bubbleMat = new T.MeshBasicMaterial({
+      color: 0x7df5e8,
+      transparent: true,
+      opacity: 0.03,
+      blending: T.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: true,
+    });
     const bubbles = [];
-    const bGeo = new T.SphereGeometry(0.015 * sc, 6, 5);
-    for (let bi = 0; bi < 8; bi++) {
+    const bGeo = new T.SphereGeometry(1, 7, 6);
+    for (let bi = 0; bi < 16; bi++) {
       const bm = new T.Mesh(bGeo, bubbleMat);
-      const bx = (rn() - 0.5) * 0.42 * sc;
-      const bz = (rn() - 0.5) * 0.42 * sc;
-      const by0 = (0.14 + rn() * 0.78) * maxH;
+      const bR = (0.005 + rn() * 0.0105) * sc * (bi < 4 ? 1.35 : 1.0);
+      bm.scale.setScalar(bR);
+      const bAng = rn() * TAU;
+      const bRad = Math.sqrt(rn()) * 0.30 * sc;
+      const bx = Math.cos(bAng) * bRad;
+      const bz = Math.sin(bAng) * bRad;
+      const by0 = (0.08 + rn() * 0.90) * maxH;
       bm.position.set(bx, by0, bz);
       bm.userData.noBatch = true;
       bm.userData.noMerge = true;
       bm.userData.noCollider = true;
       bm.userData.ignoreBounds = true;
       sporesG.add(bm);
-      bubbles.push({ m: bm, bx, bz, ph: rn() * TAU, spd: 0.16 + rn() * 0.14, hMax: maxH * 1.15 });
+      bubbles.push({
+        m: bm, bx, bz, ph: rn() * TAU,
+        spd: 0.07 + rn() * 0.09,
+        sway: 0.022 + rn() * 0.032,
+        hMax: maxH * (1.02 + rn() * 0.20),
+      });
     }
 
-    let bedGlowMat = null;
-    if (typeof document !== 'undefined') {
-      const bounceTex = _ensureBioGroundBounceTex();
-      if (bounceTex) {
-        bedGlowMat = new T.MeshBasicMaterial({
-          map: bounceTex,
-          color: 0x2fe0c8,
-          transparent: true,
-          opacity: 0.03,
-          blending: T.AdditiveBlending,
-          depthWrite: false,
-          side: T.DoubleSide,
-          toneMapped: true,
-          polygonOffset: true,
-          polygonOffsetFactor: -1,
-          polygonOffsetUnits: -1,
-        });
-        const bedDisc = new T.Mesh(new T.CircleGeometry(0.75 * sc, 28), bedGlowMat);
-        bedDisc.rotation.x = -Math.PI * 0.5;
-        bedDisc.position.set(0, 0.045, 0);
-        bedDisc.renderOrder = 5;
-        bedDisc.userData.noCollider = true;
-        bedDisc.userData.ignoreBounds = true;
-        bedDisc.userData.noBatch = true;
-        bedDisc.userData.noMerge = true;
-        sporesG.add(bedDisc);
-      }
-    }
-
-    // 水流摇曳 + 柔和呼吸浅青微光动画（中远景可辨柔和浅青光斑，严格弱于公路路灯主光）
+    // 水流摇曳 + 真实 3D 河床柔光（向 16 槽 HKBio3DLights 注册，点亮周围真实鹅卵石/沙床/桥墩）
+    const bioLightAnchor = group(root, 0, 0.28 * sc, 0, 'bw_bioLightAnchor');
     let bwPh = (seed * 0.91) % TAU;
-    let bioNight = 0;
+    let bioGlowK = 0;
     let bioPulse = 0.86;
     const bioLightId = `foliage_erosion:bioWaterweed:${seed}`;
     const registerBioWaterLight = () => {
-      if (typeof window === 'undefined' || !window.HKUnderwaterBioLights
-        || typeof window.HKUnderwaterBioLights.register !== 'function') return;
+      if (typeof window === 'undefined') return;
+      const reg = (window.HKBio3DLights && typeof window.HKBio3DLights.register === 'function')
+        ? window.HKBio3DLights
+        : ((window.HKUnderwaterBioLights && typeof window.HKUnderwaterBioLights.register === 'function')
+          ? window.HKUnderwaterBioLights : null);
+      if (!reg) return;
       try {
-        window.HKUnderwaterBioLights.register(bioLightId, root, {
+        reg.register(bioLightId, bioLightAnchor, {
           color: [0.14, 0.88, 0.84],
-          radius: 1.35 * sc,
+          radius: 1.75 * sc,
           intensity: 1.0,
-          getIntensity: () => 0.36 * bioNight * bioPulse,
+          getIntensity: () => 0.48 * bioGlowK * bioPulse,
           maxDistance: 48,
         });
       } catch (_e) {}
@@ -7917,26 +7910,36 @@ float hkCanopyNoise(vec3 p) {
       const uNight = (wx && wx.uNightMix) ? (Number(wx.uNightMix.value) || 0) : 0;
       const isStudio = (typeof window !== 'undefined') && !!(window.__HK_STUDIO_MODE || window.__hkStudio);
       const nMix = isStudio ? 0.90 : Math.max(0, Math.min(1, (uNight - 0.10) / 0.45));
+      const glowK = (() => {
+        const t = Math.max(0, Math.min(1, (nMix - 0.18) / 0.60));
+        return t * t * (3 - 2 * t);
+      })();
       const pulse = 0.84 + 0.16 * Math.sin(bwPh * 1.1);
-      bioNight = nMix;
+      bioGlowK = glowK;
       bioPulse = pulse;
 
-      bladeMat.emissiveIntensity = (0.04 + 0.34 * nMix) * pulse;
-      bubbleMat.opacity = (0.08 + 0.42 * nMix) * pulse;
-      if (bedGlowMat) bedGlowMat.opacity = Math.min(0.07, 0.004 + 0.066 * nMix) * pulse;
+      // 白天 emissiveIntensity 严格为 0.0（自然水草）；夜间仅叶尖沿真实 3D 叶片轮廓泛出翡翠微光
+      bladeMat.emissiveIntensity = 0.88 * glowK * pulse;
+      // 夜间细腻微泡渐亮、白天近隐
+      bubbleMat.opacity = (0.025 + 0.62 * glowK) * (0.84 + 0.16 * pulse);
       registerBioWaterLight();
 
       for (let i = 0; i < bubbles.length; i++) {
         const b = bubbles[i];
         let ny = b.m.position.y + stepDt * b.spd;
-        if (ny > b.hMax) ny = 0.08 * sc;
-        b.m.position.set(b.bx + Math.sin(bwPh * 1.4 + b.ph) * 0.04 * sc, ny, b.bz + Math.cos(bwPh * 1.1 + b.ph) * 0.04 * sc);
+        if (ny > b.hMax) ny = 0.05 * sc;
+        const swirl = bwPh * 1.15 + b.ph;
+        b.m.position.set(
+          b.bx + Math.sin(swirl) * b.sway * sc,
+          ny,
+          b.bz + Math.cos(swirl * 0.86) * b.sway * sc
+        );
       }
     };
 
     root.userData.glowBudget = {
-      maxBladeEmissive: 0.38,
-      maxHaloOpacity: 0.18,
+      maxBladeEmissive: 0.88,
+      maxHaloOpacity: 0.0,
       hasVerticalBillboard: false,
       toneMapped: true,
     };
@@ -8088,36 +8091,8 @@ float hkCanopyNoise(vec3 p) {
     }
     _buildTubeAccMesh(stemAcc, stemMat, stemsG, false);
 
-    // 水面柔和呼吸光环（超宽衰减、克制浅青/暖琥珀微光，绝不 HDR 过曝压过路灯）
-    let waterGlowMat = null;
-    if (typeof document !== 'undefined') {
-      const bounceTex = _ensureBioGroundBounceTex();
-      if (bounceTex) {
-        waterGlowMat = new T.MeshBasicMaterial({
-          map: bounceTex,
-          color: isAmber ? 0xffc464 : 0x3adcd4,
-          transparent: true,
-          opacity: 0.03,
-          blending: T.AdditiveBlending,
-          depthWrite: false,
-          side: T.DoubleSide,
-          toneMapped: true,
-          polygonOffset: true,
-          polygonOffsetFactor: -1,
-          polygonOffsetUnits: -1,
-        });
-        const disc = new T.Mesh(new T.CircleGeometry(baseR * 1.45, 28), waterGlowMat);
-        disc.rotation.x = -Math.PI * 0.5;
-        disc.position.set(0, 0.016, 0);
-        disc.renderOrder = 6;
-        disc.userData.noCollider = true;
-        disc.userData.ignoreBounds = true;
-        disc.userData.noBatch = true;
-        disc.userData.noMerge = true;
-        blossomG.add(disc);
-      }
-    }
-
+    // 水面发光仅由 3D 莲花花瓣/花蕊自发光与真实 3D 河床受光表达：
+    // 底部不贴任何 2D 平面光斑圆片。
     let wlPh = (seed * 1.17) % TAU;
     let bioNight = 0;
     let bioPulse = 0.86;
@@ -8147,7 +8122,6 @@ float hkCanopyNoise(vec3 p) {
       bioPulse = pulse;
       petalMat.emissiveIntensity = (0.04 + 0.34 * nMix) * pulse;
       stamenMat.emissiveIntensity = (0.04 + 0.34 * nMix) * pulse;
-      if (waterGlowMat) waterGlowMat.opacity = Math.min(0.06, 0.004 + 0.056 * nMix) * pulse;
       registerBioLilyLight();
     };
 
@@ -8184,13 +8158,13 @@ float hkCanopyNoise(vec3 p) {
         id: 'bioWaterweed', fnName: 'buildBioWaterweed', label: '水下冷青蓝荧光水草丛',
         variants: ['kelpRibbon', 'fanFrond', 'driftingCurtain'], approxSize: [0.76, 1.05, 0.76],
         parts: ['holdfast', 'fronds', 'spores'], mountType: 'ground',
-        usageNote: '卵石固着根基 + 多株 3D V脊波浪水草叶带 + 水流摇曳 + 夜晚冷青蓝荧光叶脉与上升微泡/水底透光盘，全实例一致性零分槽割裂。',
+        usageNote: '卵石固着根基 + 多株 3D V脊波浪水草叶带 + 水流摇曳 + 夜间叶尖 pow(v,2.8) 翡翠自发光与 3D 上升荧光微泡，并向 16 槽 3D 河床受光注册表投射真实柔光（无 2D 平面光斑/圆盘），全实例一致性零分槽割裂。',
       },
       {
         id: 'bioWaterLily', fnName: 'buildBioWaterLily', label: '水面夜光睡莲簇',
         variants: ['moonLotus', 'amberDew'], approxSize: [0.84, 0.16, 0.84],
         parts: ['pads', 'blossom', 'stems'], mountType: 'water',
-        usageNote: '3D 杯状叶脉浮叶 + 水下弯曲叶柄 + 三层重瓣立体莲花 + 夜晚荧光花蕊与水面柔光晕。',
+        usageNote: '3D 杯状叶脉浮叶 + 水下弯曲叶柄 + 三层重瓣立体莲花 + 夜晚荧光花蕊与真实 3D 河床受光（无 2D 水面发光圆盘）。',
       },
       {
         id: 'fireflySwarm', fnName: 'buildFireflySwarm', label: '夏夜萤火虫群（含配套微光与点击惊散交互）',

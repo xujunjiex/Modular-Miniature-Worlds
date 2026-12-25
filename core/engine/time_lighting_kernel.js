@@ -313,7 +313,7 @@
   /**
    * Compute camera-focus-aware Box3 fitted shadow camera bounds & world-origin texel-snapped light.
    * Rule 101: When zoomed into a local prop/area (`viewFocus`), tightens frustum to quantized 2m
-   * steps around the active camera target (~0.49-0.98cm/texel, matching Prop Studio clarity)
+   * steps around the active camera target (~0.3-0.5cm/texel on the 4096 map)
    * while keeping `dist` derived from full `worldBox` so off-screen tall casters never clip.
    */
   function fitShadowFrustum(sunLight, worldBox, shadowDirArr, mapRes, viewFocus) {
@@ -333,8 +333,10 @@
     let fitR = worldFitR;
     const center = worldCenter.clone();
     if (viewFocus && Number.isFinite(viewFocus.viewRadius) && viewFocus.viewRadius > 0) {
-      const rawFocusR = clamp(viewFocus.viewRadius, 8.0, worldFitR);
-      const quantR = Math.min(worldFitR, Math.ceil(rawFocusR / 2.0) * 2.0);
+      const rawFocusR = clamp(viewFocus.viewRadius, 6.0, worldFitR);
+      // 1.5m steps keep the camera-fitted frustum stable while letting close-ups
+      // reach ~0.3cm/texel on the 4096 High-tier shadow map.
+      const quantR = Math.min(worldFitR, Math.ceil(rawFocusR / 1.5) * 1.5);
       if (quantR < worldFitR * 0.95) {
         fitR = quantR;
         const vt = viewFocus.target;

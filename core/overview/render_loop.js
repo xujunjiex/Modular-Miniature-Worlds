@@ -19,7 +19,7 @@ if (typeof window.__syncLateZoneProps === 'function') {
 }
 // Build the unified static collider snapshot BEFORE batchStatic merges geometry away.
 if (window.HKColliderRegistry && typeof window.HKColliderRegistry.syncScene === 'function') {
-  try { window.HKColliderRegistry.syncScene((typeof scene !== 'undefined') ? scene : null); } catch (err) { console.error('[HKRenderLoop] collider sync error:', err); }
+  try { window.HKColliderRegistry.syncScene((typeof scene !== 'undefined') ? scene : null); } catch (err) { console.warn('[HKRenderLoop] collider sync error:', err); }
 }
 const _isStudioBoot = !!(window.HIKARI_STAGE_CONFIG && window.HIKARI_STAGE_CONFIG.kind === 'studio');
 // Local dev: snapshot every HKProps root's exact world Box3 BEFORE batchStatic merges static meshes away,
@@ -82,7 +82,7 @@ if (!_isStudioBoot && window.HIKARI_LOCAL_DEV && typeof world !== 'undefined' &&
 }
 // [Phase 4] Bake 256x256 world roof/eave/canopy shelter heightmap BEFORE batchStatic merges meshes away.
 if (!_isStudioBoot && window.HKShelterMap && typeof window.HKShelterMap.bake === 'function' && typeof world !== 'undefined' && world) {
-  try { window.HKShelterMap.bake(world); } catch (err) { console.error('[HKRenderLoop] shelter map bake error:', err); }
+  try { window.HKShelterMap.bake(world); } catch (err) { console.warn('[HKRenderLoop] shelter map bake error:', err); }
 }
 if (typeof batchStatic === 'function') {
   if (!_isStudioBoot && typeof world !== 'undefined' && world && world.children && world.children.length > 0) {
@@ -94,15 +94,15 @@ if (typeof batchStatic === 'function') {
 // Pre-initialize the fixed GPU light pool BEFORE the very first renderer.render()
 // so Frame 1 compiles shaders with constant NUM_POINT_LIGHTS / NUM_SPOT_LIGHTS (zero recompile stalls!).
 if (!_isStudioBoot && window.HKLightBudgetGovernor && typeof window.HKLightBudgetGovernor.collectLocalLights === 'function' && typeof scene !== 'undefined') {
-  try { window.HKLightBudgetGovernor.collectLocalLights(scene); } catch (_e) {}
+  try { window.HKLightBudgetGovernor.collectLocalLights(scene); } catch (err) { console.warn('[HKRenderLoop] light pool pre-init warning:', err); }
 }
 // [Batch 4] Pre-bake day/dusk/night PMREM sky IBL once BEFORE the very first render.
 if (window.HKSkyIBL && typeof window.HKSkyIBL.init === 'function' && typeof renderer !== 'undefined' && typeof scene !== 'undefined') {
-  try { window.HKSkyIBL.init(renderer, scene); } catch (err) { console.error('[HKRenderLoop] sky IBL init error:', err); }
+  try { window.HKSkyIBL.init(renderer, scene); } catch (err) { console.warn('[HKRenderLoop] sky IBL init error:', err); }
 }
 // [Phase 4b] Initialize real 3D world-space Sky Dome (replaces flat 2D screen-space backdrop).
 if (!_isStudioBoot && window.HKSkyDome && typeof window.HKSkyDome.init === 'function' && typeof scene !== 'undefined') {
-  try { window.HKSkyDome.init(scene); } catch (err) { console.error('[HKRenderLoop] HKSkyDome init error:', err); }
+  try { window.HKSkyDome.init(scene); } catch (err) { console.warn('[HKRenderLoop] HKSkyDome init error:', err); }
 }
 // [Phase 4c] Initialize real wet-road planar reflection ('street' plane ONLY by default; runs ONLY when wet!).
 // Water stays on clean P0 native transparent PBR (opt in water planar plane via ?reflect=water or ?reflect=only).
@@ -122,11 +122,11 @@ if (!_isStudioBoot && window.HKPlanarReflector && typeof window.HKPlanarReflecto
       }
       window.HKPlanarReflector.tagReflectable(scene);
     }
-  } catch (err) { console.error('[HKRenderLoop] HKPlanarReflector init error:', err); }
+  } catch (err) { console.warn('[HKRenderLoop] HKPlanarReflector init error:', err); }
 }
 // [Phase 4] Initialize multi-layer lit slanted rain curtain & ground/roof splash rings.
 if (!_isStudioBoot && window.HKWeatherFX && typeof window.HKWeatherFX.init === 'function') {
-  try { window.HKWeatherFX.init((typeof effects !== 'undefined' && effects) ? effects : scene); } catch (err) { console.error('[HKRenderLoop] HKWeatherFX init error:', err); }
+  try { window.HKWeatherFX.init((typeof effects !== 'undefined' && effects) ? effects : scene); } catch (err) { console.warn('[HKRenderLoop] HKWeatherFX init error:', err); }
 }
 // [Worker 3 / AO] Build optional HKContactShadows exactly once after the scene is ready.
 // Retried lazily on the first frames only if the module is loaded late.
@@ -141,13 +141,15 @@ function _tryBuildHKContactShadows() {
     _hkContactShadowsBuilt = true;
   } catch (err) {
     _hkContactShadowsBuilt = true;
-    console.error('[HKRenderLoop] HKContactShadows build error:', err);
+    console.warn('[HKRenderLoop] HKContactShadows build error:', err);
     try {
       if (!Array.isArray(window.__HK_LOOP_ERRORS)) window.__HK_LOOP_ERRORS = [];
       if (window.__HK_LOOP_ERRORS.length < 50) {
         window.__HK_LOOP_ERRORS.push(`HKContactShadows.build: ${err && err.message ? err.message : String(err)}`);
       }
-    } catch (_e) {}
+    } catch (logErr) {
+      console.warn('[HKRenderLoop] loop error log warning:', logErr);
+    }
   }
 }
 _tryBuildHKContactShadows();
@@ -158,6 +160,8 @@ if (typeof renderer !== 'undefined' && renderer && renderer.info) {
 let dirty = true;
 let _shadowFrustumFitted = false;
 let _shadowFittedZoom = NaN;
+let _shadowFittedTargetX = NaN, _shadowFittedTargetY = NaN, _shadowFittedTargetZ = NaN;
+let _shadowFittedViewR = NaN;
 let pixelRatio = 1;
 const _isStudioLoop = !!(window.HIKARI_STAGE_CONFIG && window.HIKARI_STAGE_CONFIG.kind === 'studio');
 const _isIntegratedGPU = (() => {
@@ -167,7 +171,7 @@ const _isIntegratedGPU = (() => {
     const dbg = gl.getExtension('WEBGL_debug_renderer_info');
     const ren = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : String(gl.getParameter(gl.RENDERER) || '');
     return /Intel|UHD|Iris|HD Graphics|SwiftShader|llvmpipe|Software/i.test(ren);
-  } catch (_e) { return false; }
+  } catch (err) { console.warn('[HKRenderLoop] GPU detect warning:', err); return false; }
 })();
 
 function _getQualityCfg() {
@@ -176,13 +180,13 @@ function _getQualityCfg() {
       const cfg = window.HKQuality.getConfig();
       if (cfg) return cfg;
     }
-  } catch (_e) {}
+  } catch (err) { console.warn('[HKRenderLoop] quality config warning:', err); }
   return { maxDpr: 1.5, maxDprIntegrated: 1.35, pxBudget: 2200000, shadowInterval: 4, resolutionScale: 1 };
 }
 
 function resize() {
   if (_isStudioLoop && typeof window.__hkStudioResize === 'function') {
-    try { window.__hkStudioResize(); } catch (_e) {}
+    try { window.__hkStudioResize(); } catch (err) { console.warn('[HKRenderLoop] studio resize warning:', err); }
     return;
   }
   const el = (typeof viewport !== 'undefined') ? viewport : null;
@@ -218,12 +222,12 @@ function resize() {
   dirty = true;
 }
 if (typeof ResizeObserver !== 'undefined' && typeof viewport !== 'undefined') {
-  try { new ResizeObserver(resize).observe(viewport); } catch (_e) {}
+  try { new ResizeObserver(resize).observe(viewport); } catch (err) { console.warn('[HKRenderLoop] ResizeObserver warning:', err); }
 }
 if (_isStudioLoop) {
   // Studio UI owns its ortho framing / resize; call its hook when available.
   if (typeof window.__hkStudioResize === 'function') {
-    try { window.__hkStudioResize(); } catch (_e) {}
+    try { window.__hkStudioResize(); } catch (err) { console.warn('[HKRenderLoop] studio resize init warning:', err); }
   } else { resize(); }
 } else {
   resize();
@@ -247,6 +251,8 @@ const started = performance.now();
 let lastRender = -Infinity;
 let _rafStarted = false;
 let _rafScheduled = false;
+let _rafId = 0;
+let _tabHidden = (typeof document !== 'undefined' && document.visibilityState === 'hidden');
 let _rafLastNow = -1;
 let _lastElapsed = 0;
 let _shadowFrameCounter = 0;
@@ -263,15 +269,61 @@ const _hkPerf = {
   fps: 0, frameMs: 0, cpuMs: 0,
   envMs: 0, lifecycleMs: 0, animatorsMs: 0, lightingFxMs: 0, governorMs: 0, renderMs: 0,
   drawCalls: 0, triangles: 0, programs: 0, shadowUpdatesPerSec: 0,
-  pixelRatio: 1, canvasW: 0, canvasH: 0, tier: 'medium',
+  pixelRatio: 1, canvasW: 0, canvasH: 0, tier: 'medium', tiltMode: 'off',
 };
 window.__HK_PERF = _hkPerf;
 
 function _scheduleFrame() {
+  if (_tabHidden) return false;
   if (_rafScheduled) return false;
   _rafScheduled = true;
-  requestAnimationFrame(frame);
+  _rafId = requestAnimationFrame(frame);
   return true;
+}
+
+// P0-2: Pause rendering/audio while the tab is backgrounded and reset timing
+// accumulators on return so the first resumed frame never sees a huge dt.
+function _handleVisibilityChange() {
+  if (typeof document === 'undefined') return;
+  const hidden = document.visibilityState === 'hidden';
+  const ae = window.AudioEngine || (typeof AudioEngine !== 'undefined' ? AudioEngine : null);
+  if (hidden) {
+    _tabHidden = true;
+    if (_rafScheduled && _rafId) {
+      try { cancelAnimationFrame(_rafId); } catch (err) { console.warn('[HKRenderLoop] cancelAnimationFrame warning:', err); }
+      _rafScheduled = false;
+      _rafId = 0;
+    } else if (_rafScheduled) {
+      // Some test harnesses stub requestAnimationFrame with id 0; still release the slot.
+      _rafScheduled = false;
+      _rafId = 0;
+    }
+    if (ae && typeof ae.suspendForBackground === 'function') {
+      try { ae.suspendForBackground(); } catch (err) { console.warn('[HKRenderLoop] audio background suspend warning:', err); }
+    }
+    return;
+  }
+  _tabHidden = false;
+  const now = performance.now();
+  lastRender = now;
+  _fpsWindowStart = now;
+  _fpsFrames = 0;
+  _fpsShadowUpdates = 0;
+  _perfEnvSum = 0; _perfLifeSum = 0; _perfAnimSum = 0; _perfFxSum = 0; _perfGovSum = 0; _perfRenderSum = 0; _perfFrameSum = 0;
+  if (ae && typeof ae.resumeFromBackground === 'function') {
+    try { ae.resumeFromBackground(); } catch (err) { console.warn('[HKRenderLoop] audio background resume warning:', err); }
+  }
+  if (!_isStudioLoop && !window.__HK_MODULAR_EDIT_PAUSED) {
+    const ts = (typeof TimeSystem !== 'undefined' && TimeSystem) || window.TimeSystem || (window.Hikarizaka && window.Hikarizaka.TimeSystem);
+    if (ts && typeof ts.applyContinuousLighting === 'function' && typeof ts.getHour === 'function') {
+      try { ts.applyContinuousLighting(ts.getHour()); } catch (err) { console.warn('[HKRenderLoop] resume lighting warning:', err); }
+    }
+  }
+  dirty = true;
+  if (_rafStarted) _scheduleFrame();
+}
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  document.addEventListener('visibilitychange', _handleVisibilityChange);
 }
 window.HKRenderLoop = {
   start() {
@@ -378,7 +430,7 @@ function frame(now) {
   // ---- studio hook (stage weather FX / platter spin) ----
   let studioNeedsRender = false;
   if (typeof window.__hkStudioTick === 'function') {
-    try { studioNeedsRender = !!window.__hkStudioTick(now); } catch (err) { console.error('[HKRenderLoop] studio tick error:', err); }
+    try { studioNeedsRender = !!window.__hkStudioTick(now); } catch (err) { console.warn('[HKRenderLoop] studio tick error:', err); }
   }
 
   const _tsLoop = (typeof TimeSystem !== 'undefined' && TimeSystem) || window.TimeSystem || (window.Hikarizaka && window.Hikarizaka.TimeSystem);
@@ -468,17 +520,33 @@ function frame(now) {
       viewScale.value = clamp(vh / 230, 1.9, 6.4) * pixelRatio * Math.sqrt(camera.zoom || 1);
     }
     const _activeRenderCam = _binoActive ? window.__hkBinoCamera : camera;
-    // [P0 Speed Fix] Decouple shadow frustum & shadowMap updates from camera orbit/pan!
-    // Never force a 2048^2/4096^2 shadow re-render at 60Hz while the user drags the camera.
-    // Only refit on first boot or once settled after a major zoom change (>0.45).
-    if (!_isStudioLoop && RT && RT.envDirector && typeof RT.envDirector.syncShadowToCamera === 'function') {
+    // Camera-fitted shadow frustum: compute the live visible radius every frame and
+    // refit once the orbit/FP camera settles after a zoom or pan beyond threshold.
+    // High tier (shadowInterval=1) then keeps the 4096 map seamlessly camera-locked.
+    if (!_isStudioLoop && !(renderer && renderer.shadowMap && renderer.shadowMap.enabled === false)
+        && RT && RT.envDirector && typeof RT.envDirector.syncShadowToCamera === 'function') {
       const curZ = Number(_activeRenderCam && _activeRenderCam.zoom) || 1;
-      const majorZoomSettled = !moved && (!Number.isFinite(_shadowFittedZoom) || Math.abs(curZ - _shadowFittedZoom) > 0.45);
-      if (!_shadowFrustumFitted || majorZoomSettled) {
+      const focus = (typeof RT.envDirector.resolveViewFocus === 'function')
+        ? RT.envDirector.resolveViewFocus(_activeRenderCam, (typeof controls !== 'undefined') ? controls : null)
+        : null;
+      const fx = focus && focus.target ? Number(focus.target.x) : NaN;
+      const fy = focus && focus.target ? Number(focus.target.y) : NaN;
+      const fz = focus && focus.target ? Number(focus.target.z) : NaN;
+      const fr = focus ? Number(focus.viewRadius) : NaN;
+      const zoomChanged = !Number.isFinite(_shadowFittedZoom) || Math.abs(curZ - _shadowFittedZoom) > 0.06;
+      const targetMoved = !Number.isFinite(_shadowFittedTargetX) ||
+        Math.hypot(fx - _shadowFittedTargetX, fy - _shadowFittedTargetY, fz - _shadowFittedTargetZ) > 0.35;
+      const radiusChanged = !Number.isFinite(_shadowFittedViewR) || Math.abs(fr - _shadowFittedViewR) > 0.5;
+      const focusChanged = zoomChanged || targetMoved || radiusChanged;
+      if (!moved && (!_shadowFrustumFitted || focusChanged)) {
         try {
           if (RT.envDirector.syncShadowToCamera({ sun, world, camera: _activeRenderCam, controls, renderer })) {
             _shadowFrustumFitted = true;
             _shadowFittedZoom = curZ;
+            _shadowFittedTargetX = fx;
+            _shadowFittedTargetY = fy;
+            _shadowFittedTargetZ = fz;
+            _shadowFittedViewR = fr;
           }
         } catch (err) { _recordLoopError('syncShadowToCamera', err); }
       }
@@ -500,7 +568,7 @@ function frame(now) {
             shadowDirty = true;
           }
         }
-        const _shadowInterval = Math.max(4, Number(_getQualityCfg().shadowInterval) || 6);
+        const _shadowInterval = Math.max(1, Number(_getQualityCfg().shadowInterval) || 6);
         if (_shadowFrameCounter % _shadowInterval === 0) shadowDirty = true;
         if (shadowDirty) renderer.shadowMap.needsUpdate = true;
       }
@@ -511,9 +579,14 @@ function frame(now) {
     if (window.HKSkyDome && typeof window.HKSkyDome.tick === 'function') {
       try { window.HKSkyDome.tick(frameDt, _activeRenderCam); } catch (err) { _recordLoopError('HKSkyDome', err); }
     }
+    // World-space bio / underwater 3D lights: sync anchors + intensities into the
+    // shared uBio3DPos/uBio3DCol/uBio3DCount uniforms every frame (max 16 lights).
+    if (window.HKBio3DLights && typeof window.HKBio3DLights.tick === 'function') {
+      try { window.HKBio3DLights.tick(elapsed); } catch (err) { _recordLoopError('HKBio3DLights', err); }
+    }
     const _edSky = (window.HKRuntime && window.HKRuntime.envDirector) || window.EnvDirector;
     if (_edSky && typeof _edSky.tickNightSky === 'function') {
-      try { _edSky.tickNightSky(elapsed); } catch (_e) {}
+      try { _edSky.tickNightSky(elapsed); } catch (err) { console.warn('[HKRenderLoop] tickNightSky warning:', err); }
     }
     const _tGov1 = performance.now();
     const _willShadow = !!(renderer && renderer.shadowMap && (renderer.shadowMap.autoUpdate || renderer.shadowMap.needsUpdate));
@@ -533,16 +606,22 @@ function frame(now) {
     }
     // [Worker 3 / AO] Unified post path whenever Bloom OR GTAO is active; otherwise zero-overhead direct render.
     const _postBloom = window.HKPostBloom;
+    const _tiltActive = !!(!_isStudioLoop && !_binoActive && _postBloom && typeof _postBloom.isTiltEnabled === 'function' && _postBloom.isTiltEnabled());
     const _postBloomOn = !!(_postBloom && typeof _postBloom.render === 'function' && (
       (typeof _postBloom.isEnabled === 'function' && _postBloom.isEnabled()) ||
-      (typeof _postBloom.isAOEnabled === 'function' && _postBloom.isAOEnabled())
+      (typeof _postBloom.isAOEnabled === 'function' && _postBloom.isAOEnabled()) ||
+      _tiltActive
     ));
     if (_postBloomOn) {
       try {
-        _postBloom.render(renderer, scene, _activeRenderCam, _renderSceneMain);
+        _postBloom.render(renderer, scene, _activeRenderCam, _renderSceneMain, {
+          moving: moved,
+          focusTarget: (typeof controls !== 'undefined' && controls && controls.target) ? controls.target : null,
+          suppressTilt: _isStudioLoop || _binoActive,
+        });
       } catch (err) {
         _recordLoopError('HKPostBloom', err);
-        try { if (renderer && typeof renderer.setRenderTarget === 'function') renderer.setRenderTarget(null); } catch (_e) {}
+        try { if (renderer && typeof renderer.setRenderTarget === 'function') renderer.setRenderTarget(null); } catch (rtErr) { console.warn('[HKRenderLoop] render target reset warning:', rtErr); }
         _renderSceneMain();
       }
     } else {
@@ -585,6 +664,8 @@ function frame(now) {
       const qTier = (window.HKQuality && typeof window.HKQuality.getTier === 'function') ? window.HKQuality.getTier() : 'medium';
       const qLbl = qTier === 'low' ? '低' : (qTier === 'high' ? '高' : '中');
       _hkPerf.tier = qTier;
+      const pbPerf = window.HKPostBloom;
+      _hkPerf.tiltMode = (pbPerf && typeof pbPerf.getTiltMode === 'function') ? (pbPerf.getTiltMode() || 'off') : 'off';
       if (!_fpsMeterEl && typeof document !== 'undefined') _fpsMeterEl = document.getElementById('fpsMeterPill');
       if (_fpsMeterEl) {
         const triK = _hkPerf.triangles >= 1000 ? `${Math.round(_hkPerf.triangles / 1000)}k` : `${_hkPerf.triangles}`;

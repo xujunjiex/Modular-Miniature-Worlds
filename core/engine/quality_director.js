@@ -32,7 +32,7 @@
     high: Object.freeze({
       id: 'high', label: '高', shadowsEnabled: true, showOutlines: true, lowQualityShader: false,
       resolutionScale: 1.0, maxActive: 11, visiblePoints: 6, visibleShadowSpots: 2, visibleOpenSpots: 3,
-      shadowSpotLimit: 2, sunShadowRes: 4096, shadowInterval: 2,
+      shadowSpotLimit: 2, sunShadowRes: 4096, shadowInterval: 1,
       volumetricDepthPass: true, depthPrepassScale: 1.0, volumetricSteps: 36,
       maxDpr: 1.75, maxDprIntegrated: 1.5, pxBudget: 3100000, waterLod: 2, wildlifeTickDiv: 1,
     }),
@@ -40,6 +40,32 @@
 
   const VALID = ['low', 'medium', 'high'];
   const listeners = [];
+
+  // Device-class default tier (used only when neither ?quality= nor localStorage specifies one).
+  // Automation/CI is pinned to 'medium' so gates never drift with host hardware.
+  function detectDeviceDefaultTier() {
+    let ua = '';
+    let webdriver = false;
+    let deviceMemory = 0;
+    try {
+      const nav = (global.navigator && typeof global.navigator === 'object') ? global.navigator : {};
+      ua = String(nav.userAgent || '');
+      webdriver = nav.webdriver === true;
+      deviceMemory = Number(nav.deviceMemory);
+    } catch (_e) {}
+    if (webdriver || /HeadlessChrome|Playwright|Puppeteer|node-perf-gate/i.test(ua)) return 'medium';
+    let coarsePointer = false;
+    try {
+      if (typeof global.matchMedia === 'function') {
+        const mq = global.matchMedia('(pointer: coarse)');
+        coarsePointer = !!(mq && mq.matches === true);
+      }
+    } catch (_e) {}
+    const isMobileUa = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+    const lowMemory = Number.isFinite(deviceMemory) && deviceMemory > 0 && deviceMemory <= 4;
+    if (isMobileUa || coarsePointer || lowMemory) return 'low';
+    return 'medium';
+  }
 
   function _readInitialTier() {
     try {
@@ -52,7 +78,7 @@
         ? global.localStorage.getItem(STORAGE_KEY) : null;
       if (stored && VALID.includes(stored)) return stored;
     } catch (_e) {}
-    return 'medium';
+    return detectDeviceDefaultTier();
   }
 
   let _tier = _readInitialTier();
@@ -134,9 +160,13 @@
     }
 
     // 5) Low-quality shader uniform (paint_unified_v1 skips 3D paintNoise / snow noise)
+    //    + High-quality 16-tap Vogel-Disk PCF soft-shadow toggle.
     const wu = _getWeatherUniforms();
     if (wu && wu.uLowQuality && typeof wu.uLowQuality === 'object') {
       wu.uLowQuality.value = cfg.lowQualityShader ? 1.0 : 0.0;
+    }
+    if (wu && wu.uHighShadowPCF && typeof wu.uHighShadowPCF === 'object') {
+      wu.uHighShadowPCF.value = cfg.id === 'high' ? 1.0 : 0.0;
     }
 
     // 6) Decorative ink/outline lines hidden on low, restored on medium/high.
@@ -198,6 +228,7 @@
     getTier,
     setTier,
     getConfig,
+    detectDeviceDefaultTier,
     onChange,
     applyCurrent() { return _applyTier(_tier, { skipResize: true }); },
   };

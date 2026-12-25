@@ -15,6 +15,9 @@
     const seed = opts.seed ?? 101;
     const weathering = opts.weathering ?? 0.35;
     const variant = opts.variant || 'riverWasen';
+    // When an external scene (e.g. Z06) owns root.position.y for floating/beaching, the asset
+    // must never drive boatPiv.position.y or flip between grounded/floating internally.
+    const externalFloat = opts.externalFloat === true;
     const tier = HKP.getWearTier(weathering);
     const rnd = _iwRng(seed * 31 + tier * 89);
     const root = HKP.createPropRoot(parent, opts, `prop_woodenrowboat_${variant}_t${tier}`);
@@ -61,7 +64,20 @@
       const dm = root && root.userData && root.userData.__hkDeferredMount;
       return (dm && Number.isFinite(Number(dm.y))) ? Number(dm.y) : _placementY;
     };
-    const isBoatGrounded = () => ((curWaterY - readRootWorldY()) <= groundDepthEps());
+    // ±0.06m hysteresis dead-band: prevents water level hovering at the threshold from
+    // flipping the whole boat between beached and afloat every frame.
+    let _groundedLatch = null;
+    const isBoatGrounded = () => {
+      const eps = groundDepthEps();
+      const depth = curWaterY - readRootWorldY();
+      if (_groundedLatch == null) _groundedLatch = depth <= eps;
+      if (_groundedLatch) {
+        if (depth > eps + 0.06) _groundedLatch = false;
+      } else if (depth <= eps - 0.06) {
+        _groundedLatch = true;
+      }
+      return _groundedLatch;
+    };
     const _initialRelWater = curWaterY - _placementY;
     const baseLiftY = (_initialRelWater <= groundDepthEps()) ? 0.028 : (_initialRelWater - draftOffset);
     const setWaterY = (y) => {
@@ -291,12 +307,19 @@
     }
 
     // 4) mooringG: 扎根河床的高桩系泊木桩（底端向下扎入河床，无方形河床底板）+ 动态软质悬链麻绳
-    const bx = -0.84, bz = 1.12;
-    const postTopY = 0.92;
+    //    opts.mooringOffset: [dx, dz] 相对船体中心移动系泊桩（默认沿用原偏移）；
+    //    opts.mooringPostHeight: 桩顶高度（相对船体基准，默认 0.92m），便于贴岸浅水布置。
+    const _moorOff = Array.isArray(opts.mooringOffset) ? opts.mooringOffset : null;
+    const bx = (_moorOff && Number.isFinite(Number(_moorOff[0]))) ? Number(_moorOff[0]) : -0.84;
+    const bz = (_moorOff && Number.isFinite(Number(_moorOff[1]))) ? Number(_moorOff[1]) : 1.12;
+    const _moorH = Number(opts.mooringPostHeight);
+    const postTopY = (opts.mooringPostHeight != null && Number.isFinite(_moorH) && _moorH > 0)
+      ? _moorH
+      : 0.92;
     const postBottomY = -1.45;
     cylinder(mooringG, postMat, [bx, postBottomY, bz], [bx, postTopY, bz], 0.072, 12);
     cylinder(mooringG, ironMat, [bx, postTopY - 0.08, bz], [bx, postTopY - 0.03, bz], 0.077, 12);
-    const wrapBaseY = 0.68;
+    const wrapBaseY = Math.min(0.68, Math.max(0.10, postTopY - 0.24));
     for (let k = 0; k < 3; k++) {
       const wrap = mesh(new T.TorusGeometry(0.079, 0.013, 7, 14), ropeMat, mooringG, true, false);
       wrap.rotation.x = Math.PI / 2; wrap.position.set(bx, wrapBaseY + k * 0.026, bz);
@@ -477,29 +500,37 @@
         }
         const grounded = isBoatGrounded();
         const relWater = curWaterY - readRootWorldY();
-        const env = rockTimer > 0 ? Math.sin((rockTimer / 3.2) * Math.PI) : 0;
         const heavyK = tier >= 3 ? 0.65 : (tier >= 2 ? 0.85 : 1.0);
-        const amp = grounded ? 0.016 : (0.072 * heavyK);
-        // T3 破洞漏水：浮水时向右舷破洞侧自然微倾半沉（~0.12–0.16 rad 量级）+ 略微前倾
-        const floodListZ = tier >= 3 ? -0.145 : (tier >= 2 ? -0.075 : 0.0);
-        const floodPitchX = tier >= 3 ? 0.045 : (tier >= 2 ? 0.018 : 0.0);
-        const tgtTiltZ = grounded ? (tier >= 3 ? -0.14 : 0.16) : floodListZ;
-        const tgtPitchX = grounded ? (tier >= 3 ? 0.035 : 0.0) : floodPitchX;
-        const bobY = Math.sin(localT * 1.55 * heavyK) * (0.007 * heavyK) + env * Math.sin(localT * 4.6 * heavyK) * (0.014 * heavyK);
-        const tgtY = grounded ? 0.028 : (relWater - draftOffset + bobY);
-        const rz = tgtTiltZ + Math.sin(localT * 1.9 * heavyK) * (grounded ? 0.003 : (0.016 * heavyK)) + env * Math.sin(localT * 5.2 * heavyK) * amp;
-        const rx = tgtPitchX + Math.cos(localT * 1.4 * heavyK) * (grounded ? 0.002 : (0.009 * heavyK)) + env * Math.cos(localT * 4.1 * heavyK) * (amp * 0.45);
-        const sm = Math.min(1, cdt * 5.5);
-        [boatPiv, seatPiv, oarPiv, detPiv].forEach(g => {
-          g.rotation.z += (rz - g.rotation.z) * sm;
-          g.rotation.x += (rx - g.rotation.x) * sm;
-          g.position.y += (tgtY - g.position.y) * sm;
-        });
+        // Non-externalFloat: asset owns the hull bob/tilt. externalFloat: the host scene owns
+        // root.position.y (float/beach), so the asset must not touch boatPiv.position.y or drive
+        // a competing grounded/floating state machine (the old double-animation jitter).
+        if (!externalFloat) {
+          const env = rockTimer > 0 ? Math.sin((rockTimer / 3.2) * Math.PI) : 0;
+          const amp = grounded ? 0.016 : (0.072 * heavyK);
+          // T3 破洞漏水：浮水时向右舷破洞侧自然微倾半沉（~0.12–0.16 rad 量级）+ 略微前倾
+          const floodListZ = tier >= 3 ? -0.145 : (tier >= 2 ? -0.075 : 0.0);
+          const floodPitchX = tier >= 3 ? 0.045 : (tier >= 2 ? 0.018 : 0.0);
+          const tgtTiltZ = grounded ? (tier >= 3 ? -0.14 : 0.16) : floodListZ;
+          const tgtPitchX = grounded ? (tier >= 3 ? 0.035 : 0.0) : floodPitchX;
+          const bobY = Math.sin(localT * 1.55 * heavyK) * (0.007 * heavyK) + env * Math.sin(localT * 4.6 * heavyK) * (0.014 * heavyK);
+          const tgtY = grounded ? 0.028 : (relWater - draftOffset + bobY);
+          const rz = tgtTiltZ + Math.sin(localT * 1.9 * heavyK) * (grounded ? 0.003 : (0.016 * heavyK)) + env * Math.sin(localT * 5.2 * heavyK) * amp;
+          const rx = tgtPitchX + Math.cos(localT * 1.4 * heavyK) * (grounded ? 0.002 : (0.009 * heavyK)) + env * Math.cos(localT * 4.1 * heavyK) * (amp * 0.45);
+          const sm = Math.min(1, cdt * 5.5);
+          [boatPiv, seatPiv, oarPiv, detPiv].forEach(g => {
+            g.rotation.z += (rz - g.rotation.z) * sm;
+            g.rotation.x += (rx - g.rotation.x) * sm;
+            g.position.y += (tgtY - g.position.y) * sm;
+          });
+        }
         updateSoftRope(grounded ? 0.14 : (moored ? 0.16 : 0.22));
         // T3 进水船舱内断裂座板、断桨叶与碎木板真实浮力起伏与柔缓摇摆
+        // （externalFloat 下船体姿态由外部场景控制，舱内残板仍做轻柔 3D 摇摆）
         if (tier >= 3) {
-          const floatBaseY = grounded ? 0.092 : (relWater - 0.002);
-          const waveK = grounded ? 0.0 : 1.0;
+          const floatBaseY = externalFloat
+            ? (boatPiv.position.y + 0.092)
+            : (grounded ? 0.092 : (relWater - 0.002));
+          const waveK = externalFloat ? 1.0 : (grounded ? 0.0 : 1.0);
           if (typeof _brkMidSeat !== 'undefined' && _brkMidSeat) {
             _brkMidSeat.position.y = floatBaseY + Math.sin(localT * 2.15 + 0.4) * 0.0075 * waveK;
             _brkMidSeat.position.x = 0.08 + Math.sin(localT * 0.72) * 0.018 * waveK;

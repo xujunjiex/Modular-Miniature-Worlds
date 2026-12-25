@@ -1636,9 +1636,10 @@
   // 河岸石系船桩（建筑）+ HKProps 原版木质和船（自带精确船舷多分段碰撞、双桨与动态系泊缆绳）
   cylinder(northScene, WP.stone, [-6.05, bedY, -18.85], [-6.05, -1.58, -18.85], 0.16, 10);
   cylinder(northScene, WP.stoneLight, [-6.05, -1.58, -18.85], [-6.05, -1.48, -18.85], 0.21, 10);
-  const boatState = { bx: -2.65, bz: -21.35, ox: 0, oz: 0, vx: 0, vz: 0, rock: 0, vRock: 0, grounded: false };
+  const boatState = { bx: -4.15, bz: -19.90, ox: 0, oz: 0, vx: 0, vz: 0, rock: 0, vRock: 0, grounded: false };
   const boatProp = zone06Adopt(northDynamic, HKProps.buildWoodenRowboat(northDynamic, {
-    variant: 'riverWasen', x: boatState.bx, y: curWaterY - 0.015, z: boatState.bz, ry: -0.94,
+    variant: 'riverWasen', x: boatState.bx, y: curWaterY - 0.015, z: boatState.bz, ry: -0.68,
+    externalFloat: true, // [Worker2 契约] 由 layout 单循环统一驱动浮沉，关闭资产内部浮力动画，杜绝上下鬼畜
     seed: 631, weathering: 0.92, waterLevel: curWaterY, waterY: curWaterY, name: '北岸旧和船',
   }));
   const boatG = boatProp.root;
@@ -1656,7 +1657,8 @@
   bikeG.position.set(bikePos.x, curWaterY - 0.16, bikePos.z);
 
   // 老旧木质系船桩群 + 可俯冲捕鱼翠鸟 + 半沉轮胎/路牌
-  _pushObsBox(boatState.bx, boatState.bz, 1.38, 0.50, -3.70, -1.20, 'wooden_boat', false);
+  // 和船船艏自带木桩世界落点 (bx-1.357, bz+0.342) ≈ (-5.51, -19.56)，位于末级石阶北缘(z=-19.31)以北 0.25m、西翼墙(z=-19.40)以北 0.16m，避让灰石系船桩 0.89m，零穿模。
+  _pushObsBox(boatState.bx - 0.18, boatState.bz + 0.03, 1.32, 1.28, -3.70, -1.20, 'wooden_boat', false);
   _pushObsBox(5.15, -20.80, 0.42, 0.42, riverBedY(5.15, -20.80) - 0.10, riverBedY(5.15, -20.80) + 0.55, 'sunken_tire', false);
   // [v3.5 sunken_sign 改为在构造后基于真实世界坐标精确注册共享碰撞盒]
   for (const [px, pz, h, tilt] of [
@@ -1728,8 +1730,13 @@
     : new T.MeshPhysicalMaterial({
         color: 0x2b7e86, roughness: 0.185, metalness: 0.0, ior: 1.33,
         specularIntensity: 0.31, envMapIntensity: 0.52, transparent: true,
-        opacity: 0.56, depthWrite: false, side: T.DoubleSide, forceSinglePass: true,
+        opacity: 0.56, depthWrite: false, side: T.FrontSide, forceSinglePass: true,
       });
+  // 水平河面仅渲染正面（朝上）：杜绝侧视低角度时背面与垂直水断面叠出双倍 Alpha 深蓝横带。
+  if (riverTopMat) {
+    riverTopMat.side = T.FrontSide;
+    riverTopMat.needsUpdate = true;
+  }
 
   const riverSideMat = ((window.HKWaterSystem && typeof window.HKWaterSystem.createWaterSectionMaterial === 'function')
     ? window.HKWaterSystem.createWaterSectionMaterial('river', { topY: curWaterY, bottomY: -4.4 })
@@ -1752,6 +1759,65 @@
     return rb;
   }
   sharedZone06.bedAt = bedAt;
+  // 垂直水幕分段贴合河床高程：顶边始终跟随 curWaterY，底边逐顶点取 Math.min(top - 0.02, bedAt(x,z) - 0.05)，
+  // 绝不把水断面硬直垂入 y=-4.40 的地下泥土层导致侧面出现双层深蓝横带。
+  function _bedFittedCurtainBottom(x, z, topY) {
+    const bed = bedAt(x, z);
+    const safeBed = Number.isFinite(bed) ? bed : bedY;
+    return Math.min(topY - 0.02, safeBed - 0.05);
+  }
+  function buildBedFittedWaterCurtain(axis, fixed, a0, a1, segs) {
+    const n = Math.max(2, Math.floor(segs) + 1);
+    const pos = new Float32Array(n * 2 * 3);
+    const uv = new Float32Array(n * 2 * 2);
+    const idx = [];
+    for (let i = 0; i < n; i++) {
+      const u = i / (n - 1);
+      const s = a0 + (a1 - a0) * u;
+      const x = axis === 'x' ? s : fixed;
+      const z = axis === 'x' ? fixed : s;
+      const top = curWaterY;
+      const bot = _bedFittedCurtainBottom(x, z, top);
+      const p = i * 6;
+      pos[p] = x; pos[p + 1] = top; pos[p + 2] = z;
+      pos[p + 3] = x; pos[p + 4] = bot; pos[p + 5] = z;
+      const q = i * 4;
+      uv[q] = u; uv[q + 1] = 1; uv[q + 2] = u; uv[q + 3] = 0;
+      if (i < n - 1) {
+        const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
+        idx.push(a, b, c, b, d, c);
+      }
+    }
+    const geo = new T.BufferGeometry();
+    geo.setAttribute('position', new T.BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new T.BufferAttribute(uv, 2));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    geo.userData.__hkBedCurtain = { axis, fixed, a0, a1, count: n, topY: curWaterY };
+    return geo;
+  }
+  function updateBedFittedWaterCurtain(meshObj, topY) {
+    if (!meshObj || !meshObj.geometry) return;
+    const geo = meshObj.geometry;
+    const meta = geo.userData && geo.userData.__hkBedCurtain;
+    const attr = geo.attributes && geo.attributes.position;
+    if (!meta || !attr) return;
+    const yTop = Number(topY);
+    if (!Number.isFinite(yTop)) return;
+    meta.topY = yTop;
+    for (let i = 0; i < meta.count; i++) {
+      const u = i / (meta.count - 1);
+      const s = meta.a0 + (meta.a1 - meta.a0) * u;
+      const x = meta.axis === 'x' ? s : meta.fixed;
+      const z = meta.axis === 'x' ? meta.fixed : s;
+      attr.setY(i * 2, yTop);
+      attr.setY(i * 2 + 1, _bedFittedCurtainBottom(x, z, yTop));
+    }
+    attr.needsUpdate = true;
+    geo.computeVertexNormals();
+    geo.computeBoundingBox();
+    geo.computeBoundingSphere();
+  }
   // 统一合并为单张贯穿东西全河道的连续水面与北侧水断面（原生 PBR 透明受影，从根源消除接缝与华夫格！）
   const wPlaneGeo = new T.PlaneGeometry(fullWaterW - 0.04, waterLen, 24, 12);
   function applyRiverEdgeDist() {
@@ -1773,9 +1839,16 @@
   if (window.HKWaterSystem && typeof window.HKWaterSystem.registerExternalWater === 'function') {
     window.HKWaterSystem.registerExternalWater(riverTopMat, wPlane);
   }
-  const wNorth = mesh(new T.PlaneGeometry(fullWaterW - 0.04, 1), riverSideMat, northDynamic, false, false);
-  const wEast  = mesh(new T.PlaneGeometry(17.40, 1), riverSideMat, northDynamic, false, false); wEast.rotation.y = Math.PI / 2;
-  const wWest  = mesh(new T.PlaneGeometry(11.40, 1), riverSideMat, northDynamic, false, false); wWest.rotation.y = -Math.PI / 2;
+  const wNorth = mesh(buildBedFittedWaterCurtain('x', zNorth + 0.01, xMin + 0.02, fullWaterX1 - 0.02, 124), riverSideMat, northDynamic, false, false);
+  wNorth.name = 'zone06_river_section_north';
+  const wWest = mesh(buildBedFittedWaterCurtain('z', xMin + 0.01, zNorth, zNorth + 11.40, 44), riverSideMat, northDynamic, false, false);
+  wWest.name = 'zone06_river_section_west';
+  sharedZone06.buildBedFittedWaterCurtain = buildBedFittedWaterCurtain;
+  sharedZone06.updateBedFittedWaterCurtain = updateBedFittedWaterCurtain;
+  sharedZone06.refreshRiverCurtains = () => {
+    updateBedFittedWaterCurtain(wNorth, curWaterY);
+    updateBedFittedWaterCurtain(wWest, curWaterY);
+  };
 
   // [严格限定在 06 区北界至南界 z <= -7.25 内的动态波动暗渠水体；书店地下室积水、3D体积瀑布与地下室旧书/木箱已全部归位至 02_east_shops]
   const floodUniforms = {
@@ -1810,10 +1883,10 @@
     const h = Math.max(0.05, curWaterY - bedY);
     const midY = (curWaterY + bedY) * 0.5;
     wPlane.position.y = curWaterY;
-    wNorth.scale.y = h; wNorth.position.set(fullWaterCX, midY, zNorth + 0.01);
-    wEast.visible = false;
+    // 分段水幕仅更新顶/底顶点高程，不再整片 scale.y 硬拉成直墙。
+    updateBedFittedWaterCurtain(wNorth, curWaterY);
+    updateBedFittedWaterCurtain(wWest, curWaterY);
     if (typeof sharedZone06.onEastWaterLevel === 'function') sharedZone06.onEastWaterLevel(curWaterY, bedY, h, midY);
-    wWest.scale.y  = h; wWest.position.set(xMin + 0.01, midY, -29.05);
 
     const overCulvert = curWaterY > culFloorY + 0.04;
     culvertWater.visible = overCulvert;
@@ -3015,7 +3088,7 @@
       boatState.oz = clamp(boatState.oz + boatState.vz * dt, -0.85, 0.85);
       boatState.vRock += -boatState.rock * 6.5 * dt; boatState.vRock *= Math.exp(-2.2 * dt);
       boatState.rock += boatState.vRock * dt;
-      const boatY = curWaterY - 0.015 + Math.sin(t * 1.45) * 0.028;
+      const boatY = curWaterY - 0.015 + Math.sin(t * 1.30) * 0.014;
       boatG.position.set(boatState.bx + boatState.ox, boatY, boatState.bz + boatState.oz);
       boatG.rotation.z = mix(boatG.rotation.z, Math.sin(t * 1.15 + 0.8) * 0.032 + boatState.rock * 0.16, Math.min(1, dt * 8));
       boatG.rotation.x = mix(boatG.rotation.x, Math.cos(t * 0.95) * 0.020 + boatState.rock * 0.08, Math.min(1, dt * 8));
@@ -3352,6 +3425,8 @@ staticRoots.push(eastScene);
   }
   window.__eastBankY = eastBankY;
   if (typeof sharedZone06.refreshRiverEdgeDist === 'function') sharedZone06.refreshRiverEdgeDist();
+  // 东岸高程函数就绪后，重算北侧分段水幕东段底边，保证逐顶点贴合真实东岸河床。
+  if (typeof sharedZone06.refreshRiverCurtains === 'function') sharedZone06.refreshRiverCurtains();
 
   // 构建 64×64 高密连续顶点着色东岸湿地地形网格（西缘微嵌 8cm 进原河墙杜绝缝隙 + 撕裂斑驳泥土着色！）
   (function buildEastBankMesh() {
@@ -4835,10 +4910,10 @@ staticRoots.push(eastScene);
   if (sharedZone06.riverShared) {
     const rs = sharedZone06.riverShared;
     const initY = rs.getWaterY();
-    const ewEast = mesh(new T.PlaneGeometry(rs.waterLen, 1), rs.riverSideMat, eastDynamic, false, false);
-    ewEast.rotation.y = Math.PI / 2;
+    const ewEast = mesh(sharedZone06.buildBedFittedWaterCurtain('z', eX1 - 0.01, rs.waterCZ - rs.waterLen * 0.5, rs.waterCZ + rs.waterLen * 0.5, 48), rs.riverSideMat, eastDynamic, false, false);
+    ewEast.name = 'zone06_river_section_east';
     const syncEastWater = (wy, by, h, midY) => {
-      ewEast.scale.y = h; ewEast.position.set(eX1 - 0.01, midY, rs.waterCZ);
+      sharedZone06.updateBedFittedWaterCurtain(ewEast, wy);
       if (sharedZone06.noseWaterG) sharedZone06.noseWaterG.position.y = wy + 0.02;
     };
     const h0 = Math.max(0.05, initY - rs.bedY);
