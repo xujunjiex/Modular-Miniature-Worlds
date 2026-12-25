@@ -11,7 +11,7 @@
  *   G: foliage canopy cover (0..255 -> 0..1) for partial under-tree shelter
  *   B: highest solid walkable/exposed surface Y (ground, road, pond, roof,
  *      footbridge) encoded over [-2.0, 18.0] for accurate raindrop splashes
- *   A: feather-soft roof coverage (separable 5-texel Gaussian blur of the binary
+ *   A: feather-soft roof coverage (separable 9-texel Gaussian blur of the binary
  *      roof mask, 0 = open sky, 255 = fully sheltered), mirrored by the
  *      lightweight standalone `uShelterSoftMap` DataTexture (R/G/B = coverage)
  */
@@ -26,10 +26,10 @@
   const CANOPY_MIN_Y = 2.15;
   const MIN_ROOF_FOOTPRINT_AREA = 0.42;
   const MIN_ROOF_FOOTPRINT_SIDE = 0.34;
-  // [Soft-edge] Roof coverage is blurred across XZ with a separable 5-texel-radius
+  // [Soft-edge] Roof coverage is blurred across XZ with a separable 9-texel-radius
   // Gaussian so wetness / planar reflections feather organically under eaves and bridges
-  // instead of ending at a razor-sharp rectangular mask.
-  const SOFT_BLUR_RADIUS = 5;
+  // instead of ending at a razor-sharp rectangular mask (~1.8m soft horizontal feather).
+  const SOFT_BLUR_RADIUS = 9;
 
   let _ready = false;
   let _texture = null;
@@ -266,7 +266,7 @@
       _stampCanopyBox(canopyBoxes[ci], minX, minZ, invSpanX, invSpanZ, canopyGrid);
     }
 
-    // Pass 4: Separable XZ Gaussian blur (radius 5 texels) of the binary roof mask.
+    // Pass 4: Separable XZ Gaussian blur (radius 9 texels) of the binary roof mask.
     //   - keeps the sharp `R` roof-height channel untouched for rain particle clipping
     //   - writes soft roof coverage into the free `A` channel (0..255)
     //   - mirrors it into a dedicated lightweight `uShelterSoftMap` RGBA DataTexture
@@ -276,7 +276,7 @@
       const kR = SOFT_BLUR_RADIUS;
       const kW = new Float32Array(kR * 2 + 1);
       let wSum = 0;
-      const sigma = Math.max(1.0, kR * 0.58);
+      const sigma = Math.max(2.0, kR * 0.62);
       for (let o = -kR; o <= kR; o++) {
         const w = Math.exp(-(o * o) / (2 * sigma * sigma));
         kW[o + kR] = w;

@@ -173,6 +173,71 @@
     }
   }
 
+  // 通用周缘地形深埋：采样中心点与半径 radius*0.65 的 8 点圆周，取最低地形再额外下埋 extraEmbed
+  function embedOnTerrain(heightFn, cx, cz, radius, extraEmbed) {
+    let minY = heightFn(cx, cz);
+    const rr = Math.max(0, radius) * 0.65;
+    for (let i = 0; i < 8; i++) {
+      const a = i * Math.PI * 0.25;
+      const hy = heightFn(cx + Math.cos(a) * rr, cz + Math.sin(a) * rr);
+      if (hy < minY) minY = hy;
+    }
+    return minY - extraEmbed;
+  }
+  // reedClump 候选点避让全部可踩踏河石 __walkableRiverRocks（半径外扩 0.52m，杜绝芦苇从石头肚子里长出）
+  function reedBlockedByRock(x, z) {
+    const rocks = window.__walkableRiverRocks || [];
+    for (let i = 0; i < rocks.length; i++) {
+      const rk = rocks[i];
+      if (Math.hypot(x - rk.cx, z - rk.cz) < Math.max(rk.rx, rk.rz) + 0.52) return true;
+    }
+    return false;
+  }
+  // 候选点周边 8 向坡度（用于沙洲/小岛周缘避开陡峭竖向跌坡）
+  function reedSlopeAt(heightFn, x, z, r = 0.28) {
+    const h0 = heightFn(x, z);
+    let maxDelta = 0;
+    for (let i = 0; i < 8; i++) {
+      const a = i * Math.PI * 0.25;
+      const d = Math.abs(heightFn(x + Math.cos(a) * r, z + Math.sin(a) * r) - h0);
+      if (d > maxDelta) maxDelta = d;
+    }
+    return maxDelta / r;
+  }
+  // 综合解析芦苇落点：避让岩石 + 可选平缓坡度 + 换角度/偏移重试，均不满足则返回 null 跳过
+  function resolveReedSpot(heightFn, x0, z0, opt = {}) {
+    const attempts = opt.attempts || 10;
+    const slopeMax = opt.slopeMax != null ? opt.slopeMax : 0;
+    const minGroundY = opt.minGroundY != null ? opt.minGroundY : -Infinity;
+    const cx = Number.isFinite(opt.centerX) ? opt.centerX : (Number.isFinite(opt.cx) ? opt.cx : NaN);
+    const cz = Number.isFinite(opt.centerZ) ? opt.centerZ : (Number.isFinite(opt.cz) ? opt.cz : NaN);
+    for (let i = 0; i < attempts; i++) {
+      let x = x0, z = z0;
+      if (i > 0) {
+        if (Number.isFinite(cx) && Number.isFinite(cz)) {
+          const dx = cx - x0, dz = cz - z0;
+          const dl = Math.hypot(dx, dz);
+          if (dl > 1e-4) {
+            const dir = (i % 2 === 1) ? 1 : -1;
+            const dist = 0.22 * Math.ceil(i / 2);
+            x = x0 + (dx / dl) * dir * dist;
+            z = z0 + (dz / dl) * dir * dist;
+          }
+        } else {
+          const a = i * 2.3999632297;
+          const dist = 0.16 + 0.09 * i;
+          x = x0 + Math.cos(a) * dist;
+          z = z0 + Math.sin(a) * dist;
+        }
+      }
+      if (heightFn(x, z) < minGroundY) continue;
+      if (reedBlockedByRock(x, z)) continue;
+      if (slopeMax > 0 && reedSlopeAt(heightFn, x, z, 0.28) > slopeMax) continue;
+      return { x, z };
+    }
+    return null;
+  }
+
 (function buildNorthWhitebox() {
   const { WP, sculptedRock } = _westKit;
   const northScene = group(world, 0, 0, 0, '北侧水岸、西北里山与跨河断桥_静态');
@@ -1572,8 +1637,8 @@
   for (let i = 0; i < 42; i++) {
     const rx = -6.8 + ((i * 1.6180339) % 1) * 25.2;
     const rz = -18.8 - ((i * 0.7548776) % 1) * 15.2;
-    const ry = riverBedY(rx, rz);
     const sc = 0.24 + (i % 5) * 0.14;
+    const ry = embedOnTerrain(riverBedY, rx, rz, sc, 0.10);
     const mossy = i % 3 === 0;
     zone06Adopt(northScene, HKProps.buildLandscapeRocks(northScene, {
       variant: mossy ? 'mossBoulder' : 'rubbleStone', climbable: mossy,
@@ -1583,7 +1648,7 @@
     __walkRocks.push({ cx: rx, cz: rz, rx: sc * 0.65, rz: sc * 0.55, baseY: ry, topY: ry + sc * 0.50 });
   }
   for (const [si, [sx, sz, sc]] of [[-2.3, -28.6, 0.55], [-0.4, -29.8, 0.68], [1.2, -28.9, 0.48], [-1.5, -30.2, 0.42], [0.5, -27.9, 0.36]].entries()) {
-    const sry = riverBedY(sx, sz);
+    const sry = embedOnTerrain(riverBedY, sx, sz, sc, 0.12);
     const mossy = sx <= 0;
     zone06Adopt(northScene, HKProps.buildLandscapeRocks(northScene, {
       variant: mossy ? 'mossBoulder' : 'rubbleStone', climbable: mossy,
@@ -2305,62 +2370,6 @@
   }
   window.__nwBankY = nwBankY;
 
-  // [v46 低水位裸露河滩生态装饰] 统一改用 HKProps 原版岩石 / 芦苇丛 / 草簇（严格接入 __walkRocks 共享可踩踏高度场）
-  (function decorateExposedShoals() {
-    let sd = 131;
-    const rnd = () => { sd = (sd * 16807) % 2147483647; return (sd - 1) / 2147483646; };
-    const bedAt = (x, z) => (x < -5.88 ? nwBankY(x, z) : riverBedY(x, z));
-    const shoalSpecs = [
-      { cx:  5.15, cz: -22.25, rx: 1.35, rz: 1.25, rocks: 4, reeds: 3, grasses: 8 },
-      { cx: 12.60, cz: -29.60, rx: 2.10, rz: 1.65, rocks: 6, reeds: 5, grasses: 11 },
-      { cx: -3.20, cz: -33.75, rx: 1.75, rz: 0.95, rocks: 4, reeds: 4, grasses: 8 },
-      { cx: -10.75, cz: -26.85, rx: 1.55, rz: 1.55, rocks: 5, reeds: 4, grasses: 9 },
-      { cx: -15.80, cz: -30.80, rx: 1.65, rz: 1.35, rocks: 4, reeds: 3, grasses: 7 },
-    ];
-    let spIdx = 0;
-    for (const sp of shoalSpecs) {
-      for (let i = 0; i < sp.rocks; i++) {
-        const a = (i / sp.rocks) * TAU + rnd() * 0.9;
-        const rr = 0.28 + rnd() * 0.58;
-        const rx = sp.cx + Math.cos(a) * sp.rx * rr;
-        const rz = sp.cz + Math.sin(a) * sp.rz * rr;
-        const ry = bedAt(rx, rz);
-        const sx = 0.24 + rnd() * 0.28, sy = 0.14 + rnd() * 0.16, sz = 0.22 + rnd() * 0.24;
-        const rockRot = rnd() * TAU;
-        const mossy = i % 3 === 0;
-        zone06Adopt(northScene, HKProps.buildLandscapeRocks(northScene, {
-          variant: mossy ? 'mossBoulder' : 'rubbleStone', climbable: mossy,
-          x: rx, y: ry, z: rz, ry: rockRot, sx, sy, sz,
-          seed: 820 + spIdx++, weathering: 0.78, name: '浅滩可踩踏河石',
-        }));
-        __walkRocks.push({ cx: rx, cz: rz, rx: sx * 0.48, rz: sz * 0.48, baseY: ry - 0.04, topY: ry + sy * 0.72 });
-      }
-      for (let c = 0; c < sp.reeds; c++) {
-        const a = (c / sp.reeds) * TAU + 0.5 + rnd() * 0.6;
-        const rr = 0.18 + rnd() * 0.48;
-        const cx = sp.cx + Math.cos(a) * sp.rx * rr;
-        const cz = sp.cz + Math.sin(a) * sp.rz * rr;
-        const sy = bedAt(cx, cz);
-        zone06Adopt(northScene, HKProps.buildRiverbankProps(northScene, {
-          variant: 'reedClump', x: cx, y: sy, z: cz, ry: rnd() * TAU,
-          scale: 0.52 + rnd() * 0.28, seed: 850 + spIdx++, weathering: 0.74, name: '浅滩挺水芦苇丛',
-        }));
-      }
-      for (let g = 0; g < sp.grasses; g++) {
-        const a = rnd() * TAU, rr = rnd() * 0.72;
-        const gx = sp.cx + Math.cos(a) * sp.rx * rr;
-        const gz = sp.cz + Math.sin(a) * sp.rz * rr;
-        const gy = bedAt(gx, gz);
-        const gyaw = rnd() * TAU;
-        if (g % 2 !== 0) continue;
-        zone06Adopt(northScene, HKProps.buildGroundFlora(northScene, {
-          variant: g % 4 === 0 ? 'dandelion' : 'grassTuft', x: gx, y: gy, z: gz, ry: gyaw,
-          scale: 0.42 + (g % 3) * 0.08, seed: 880 + spIdx++, weathering: 0.74, name: '浅滩低矮水草',
-        }));
-      }
-    }
-  })();
-
   (function buildNWMountainFinished() {
     // [v59 零缝隙水密焊接] nx=54, x1=-5.75 使 dx 严格等于 0.25m（与 westTopGeo nx=48, x:-19.25..-7.25 逐点重合），z1 精准收口在 -7.25！
     const nx = 54, nz = 72;
@@ -2682,19 +2691,38 @@
 
   ellipsoid(northScene, WP.woodAged, _postTops[0][0], _postTops[0][1], _postTops[0][2], 0.038, 0.038, 0.038, smoothStone);
 
-  // 破败风化观景石台（多块石板拼铺 + 东前角塌陷裂板 + 边缘风化护石与青苔）
+  // [低水位精修] 破败风化观景石台（多块石板拼铺 + 东前角塌陷裂板 + 边缘风化护石与青苔）
+  // 基础按周缘 nwBankY 最低点深埋收拢，四面砌石逐块独立扎根并补嵌挡土护石，彻底消除底部悬挑缺口
   const platY = nwBankY(-10.30, -19.60);
-  box(northScene, WP.rockDark, -10.30, (platY + bedY) * 0.5 - 0.02, -19.60, 2.74, Math.max(1.2, platY - bedY + 0.06), 2.22, false);
-  // 侧面粗砌块石镶边
-  for (let i = 0; i < 4; i++) {
-    const bx = -11.35 + i * 0.70;
-    const stF = rounded(northScene, i % 2 === 0 ? WP.stoneMoss : WP.stone, bx, platY - 0.16, -20.66, 0.66, 0.34, 0.24, 0.04);
-    stF.rotation.z = Math.sin(i * 2.1) * 0.03; outline(stF, lineInk, 34);
+  const platHalfX = 1.37, platHalfZ = 1.11;
+  let platSkirtMin = platY;
+  for (let k = 0; k < 8; k++) {
+    const a = k * Math.PI * 0.25;
+    platSkirtMin = Math.min(platSkirtMin, nwBankY(-10.30 + Math.cos(a) * (platHalfX + 0.10), -19.60 + Math.sin(a) * (platHalfZ + 0.10)));
   }
-  for (let i = 0; i < 3; i++) {
-    const bz = -18.75 - i * 0.68;
-    const stE = rounded(northScene, i % 2 === 0 ? WP.stone : WP.stoneMoss, -8.92, platY - 0.16, bz, 0.24, 0.34, 0.64, 0.04);
-    stE.rotation.x = Math.cos(i * 1.9) * 0.03; outline(stE, lineInk, 34);
+  const platCoreTop = platY - 0.02;
+  const platCoreBot = platSkirtMin - 0.26;
+  box(northScene, WP.rockDark, -10.30, (platCoreTop + platCoreBot) * 0.5, -19.60, 2.80, Math.max(0.42, platCoreTop - platCoreBot), 2.26, false);
+  // 四面粗砌块石基础镶边：逐块按所在 nwBankY 独立扎根（低侧自然收坡，高侧埋入土中）
+  const addPlatMasonry = (px, pz, w, d, mat, tiltZ = 0, tiltX = 0) => {
+    const gy = nwBankY(px, pz);
+    const top = platY - 0.005;
+    const bot = Math.min(gy - 0.26, top - 0.24);
+    const h = Math.max(0.24, top - bot);
+    const st = rounded(northScene, mat, px, bot + h * 0.5, pz, w, h, d, 0.04);
+    st.rotation.z = tiltZ;
+    st.rotation.x = tiltX;
+    outline(st, lineInk, 34);
+  };
+  for (let i = 0; i < 5; i++) {
+    const bx = -11.40 + i * 0.55;
+    addPlatMasonry(bx, -20.66, 0.54, 0.26, i % 2 === 0 ? WP.stoneMoss : WP.stone, Math.sin(i * 2.1) * 0.02, 0);
+    addPlatMasonry(bx, -18.54, 0.54, 0.24, i % 2 === 0 ? WP.stone : WP.stoneMoss, Math.cos(i * 1.7) * 0.02, 0);
+  }
+  for (let i = 0; i < 4; i++) {
+    const bz = -20.22 + i * 0.40;
+    addPlatMasonry(-11.62, bz, 0.22, 0.38, i % 2 === 0 ? WP.stone : WP.stoneMoss, 0, Math.cos(i * 1.9) * 0.02);
+    addPlatMasonry(-8.98, bz, 0.22, 0.38, i % 2 === 0 ? WP.stoneMoss : WP.stone, 0, Math.sin(i * 2.3) * 0.02);
   }
   // 6 块风化石板铺面（东前角石板微裂下沉，缝隙长出青苔与野草）
   for (const [ox, oz, pw, pd, dy, rx, rz, mat] of [
@@ -2710,11 +2738,27 @@
   nwMossSpots.push([-9.18, platY + 0.08, -20.42, 0.24], [-11.42, platY + 0.08, -18.72, 0.22]);
   _nwStepCreviceGrass.push([-9.68, platY + 0.05, -19.58, 0.20], [-9.12, platY + 0.04, -20.38, 0.22]);
 
+  // 观景台基底四周补嵌深埋挡土护石（按周缘地形深埋，封住低侧悬挑与阴影缝隙）
+  for (const [ri, [rx, rz, rsx, rsy, rsz, mIdx]] of [
+    [-11.52, -20.86, 0.56, 0.38, 0.48, 0], [-10.30, -20.94, 0.64, 0.42, 0.50, 1],
+    [-9.10, -20.88, 0.56, 0.36, 0.46, 0], [-11.88, -20.25, 0.48, 0.32, 0.44, 1],
+    [-8.72, -20.20, 0.48, 0.32, 0.44, 0], [-10.30, -18.24, 0.56, 0.34, 0.42, 1],
+  ].entries()) {
+    const rY = embedOnTerrain(nwBankY, rx, rz, Math.max(rsx, rsz), 0.10);
+    zone06Adopt(northScene, HKProps.buildLandscapeRocks(northScene, {
+      variant: mIdx === 0 ? 'mossBoulder' : 'rubbleStone',
+      climbable: mIdx === 0, x: rx, y: rY, z: rz, ry: rx * 0.9,
+      sx: rsx * 1.25, sy: rsy, sz: rsz * 1.10, seed: 1160 + ri, weathering: 0.82,
+      name: '西北观景台基底挡土护石' + (ri + 1),
+    }));
+    __walkRocks.push({ cx: rx, cz: rz, rx: rsx * 0.50, rz: rsz * 0.50, baseY: rY, topY: rY + rsy * 0.56 });
+  }
+
   for (const [rx, rz, rsx, rsy, rsz, sd] of [
     [-6.65, -16.85, 1.28, 0.82, 1.18, 11], [-6.95, -18.25, 1.18, 0.74, 1.08, 17],
     [-8.65, -19.95, 1.12, 0.72, 1.02, 23], [-12.05, -20.15, 1.08, 0.68, 0.94, 29],
   ]) {
-    const ry = nwBankY(rx, rz);
+    const ry = embedOnTerrain(nwBankY, rx, rz, Math.max(rsx, rsz), 0.14);
     const cy = ry - rsy * 0.20;
     zone06Adopt(northScene, HKProps.buildLandscapeRocks(northScene, {
       variant: 'mossBoulder', climbable: true, x: rx, y: ry - rsy * 0.16, z: rz, ry: 0.4 + sd,
@@ -2729,15 +2773,17 @@
     seed: 615, weathering: 0.62, name: '西北亲水石灯笼',
   }));
 
-  // v51: 下段延伸至 8 级入水破败古石阶（自然没入正常河道水位，且内收核心体彻底消除共面闪烁！）
+  // v51: 下段延伸至 8 级入水破败古石阶（逐级按真实坡面独立扎根，低水位自然过渡融入卵石河床）
   for (let s = 0; s < 8; s++) {
     const sx = -10.55 - s * 0.13, sz = -20.55 - s * 0.44;
-    const topY = Math.max(-3.18, platY - 0.06 - s * 0.25), h = Math.max(0.42, topY - bedY);
+    const topY = Math.max(-3.18, platY - 0.06 - s * 0.25);
     const stepYaw = 0.22 + Math.sin(s * 1.9) * 0.022;
     const cosY = Math.cos(stepYaw), sinY = Math.sin(stepYaw);
-    // 暗色石阶核心承重体（宽高均内收，顶面低于踏板 0.12m，100% 零 Z-fighting！）
-    const coreH = Math.max(0.28, h - 0.16);
-    const core = box(northScene, s >= 5 ? WP.rockDark : WP.stoneMoss, sx, bedY + coreH * 0.5, sz, 1.44, coreH, 0.38, false);
+    // 暗色石阶核心承重体：按本机 nwBankY(sx,sz)-0.15 独立扎根，不再统一伸到常值 bedY 露出 1.2m 高黑墙
+    const coreBottom = nwBankY(sx, sz) - 0.15;
+    const coreTop = topY - 0.16;
+    const coreH = Math.max(0.18, coreTop - coreBottom);
+    const core = box(northScene, s >= 5 ? WP.rockDark : WP.stoneMoss, sx, coreBottom + coreH * 0.5, sz, 1.44, coreH, 0.38, false);
     core.rotation.y = stepYaw;
     // 2 块风化踏面条石（留出 0.04m 自然拼缝 + 高度微差，杜绝相互穿模闪烁）
     const chipped = (s === 2 || s === 5);
@@ -2755,11 +2801,47 @@
     if (chipped) {
       const side = (s === 2) ? 1 : -1;
       const rx = sx + side * 0.96 * cosY, rz = sz - side * 0.96 * sinY;
-      const ry = nwBankY(rx, rz);
+      const ry = embedOnTerrain(nwBankY, rx, rz, 0.36, 0.08);
       zone06Adopt(northScene, HKProps.buildLandscapeRocks(northScene, {
         variant: 'rubbleStone', x: rx, y: ry, z: rz, ry: stepYaw + 0.4,
         sx: 0.36, sy: 0.18, sz: 0.30, seed: 1090 + s, weathering: 0.84, name: '入水古石阶碎块',
       }));
+    }
+    if (s >= 4) {
+      // 前缘与两侧阶梯式收坡石台护裙：逐块按 nwBankY 独立深埋，遮住暗色核心底部并向河床自然过渡
+      const addStepSkirt = (lx, lz, w, d, topTarget, mat) => {
+        const wx = sx + lx * cosY + lz * sinY;
+        const wz = sz - lx * sinY + lz * cosY;
+        const gy = nwBankY(wx, wz);
+        const topK = Math.max(topTarget, gy + 0.16);
+        const botK = Math.min(gy - 0.22, topK - 0.20);
+        const sk = rounded(northScene, mat, wx, (topK + botK) * 0.5, wz, w, Math.max(0.20, topK - botK), d, 0.035);
+        sk.rotation.y = stepYaw;
+        outline(sk, lineInk, 34);
+      };
+      addStepSkirt(0, -0.34, 1.40, 0.28, topY - 0.20, s % 2 === 0 ? WP.stone : WP.stoneMoss);
+      addStepSkirt(0, -0.62, 1.30, 0.30, topY - 0.46, s % 2 === 0 ? WP.stoneMoss : WP.stoneLight);
+      addStepSkirt(-0.80, -0.04, 0.28, 0.54, topY - 0.24, WP.stoneMoss);
+      addStepSkirt( 0.80, -0.04, 0.28, 0.54, topY - 0.24, WP.stone);
+      addStepSkirt(-1.04, -0.20, 0.30, 0.36, topY - 0.50, WP.stone);
+      addStepSkirt( 1.04, -0.20, 0.30, 0.36, topY - 0.50, WP.stoneMoss);
+      // 自然深埋河卵石 / 护脚石（前缘与两侧）
+      for (const [ci, [lx, lz, rsc, mossy]] of [
+        [-0.56, -0.94, 0.30, 0], [ 0.52, -0.90, 0.27, 1],
+        [-1.30, -0.14, 0.26, 1], [ 1.28, -0.18, 0.24, 0],
+      ].entries()) {
+        const rx2 = sx + lx * cosY + lz * sinY;
+        const rz2 = sz - lx * sinY + lz * cosY;
+        const rY = embedOnTerrain(nwBankY, rx2, rz2, rsc, 0.10);
+        zone06Adopt(northScene, HKProps.buildLandscapeRocks(northScene, {
+          variant: mossy ? 'mossBoulder' : 'rubbleStone',
+          climbable: !!mossy, x: rx2, y: rY, z: rz2, ry: stepYaw + ci * 0.83,
+          sx: rsc * 1.35, sy: rsc * 0.56, sz: rsc * 1.10,
+          seed: 1180 + s * 5 + ci, weathering: 0.84,
+          name: `古石阶护脚卵石_${s + 1}_${ci + 1}`,
+        }));
+        __walkRocks.push({ cx: rx2, cz: rz2, rx: rsc * 0.48, rz: rsc * 0.48, baseY: rY, topY: rY + rsc * 0.46 });
+      }
     }
     if (s <= 4) nwMossSpots.push([sx - 0.70 * cosY, topY + 0.022, sz + 0.70 * sinY, 0.15]);
   }
@@ -2838,17 +2920,129 @@
     return false;
   }
 
+  // 水岸弯弧与坡面沿线散落湿润卵石与青苔岸石：严格贴合坡面法线并半埋入土，告别浮石
+  // （先于全部芦苇落点注册进 __walkRocks，确保芦苇避让表包含全部河石）
+  for (const [ri, [rx, rz, sc, mat]] of [
+    [-6.32, -16.65, 0.34, WP.stoneMoss], [-6.78, -17.15, 0.28, WP.stone],
+    [-7.28, -17.65, 0.38, WP.stoneMoss], [-7.72, -18.35, 0.32, WP.rockDark],
+    [-8.08, -19.05, 0.42, WP.stoneMoss], [-8.50, -19.85, 0.36, WP.stone],
+    [-8.95, -20.45, 0.44, WP.stoneMoss], [-6.45, -15.65, 0.26, WP.stoneLight],
+    [-7.15, -16.20, 0.24, WP.stoneMoss], [-7.75, -17.25, 0.26, WP.stoneLight],
+    [-6.95, -14.85, 0.28, WP.stoneMoss],
+  ].entries()) {
+    const ry = embedOnTerrain(nwBankY, rx, rz, sc, 0.10);
+    const cy = ry - sc * 0.04;
+    zone06Adopt(northScene, HKProps.buildLandscapeRocks(northScene, {
+      variant: mat === WP.stoneMoss ? 'mossBoulder' : 'rubbleStone', climbable: mat === WP.stoneMoss,
+      x: rx, y: ry, z: rz, ry: rx * 0.9,
+      sx: sc * 1.25, sy: sc * 0.54, sz: sc * 1.08, seed: 890 + ri, weathering: 0.72,
+      name: '西北水岸湿卵石' + (ri + 1),
+    }));
+    __walkRocks.push({ cx: rx, cz: rz, rx: sc * 0.62, rz: sc * 0.54, baseY: ry - 0.08, topY: cy + sc * 0.27 });
+  }
+  for (const [bi, [rx, rz, sx, sy, sz, mIdx]] of [
+    [-9.35,  -21.85, 1.25, 0.82, 1.15, 0], [-10.75, -22.95, 1.42, 0.96, 1.32, 1],
+    [-13.10, -22.80, 1.88, 1.26, 1.68, 0], [-14.85, -23.65, 1.55, 1.04, 1.40, 2],
+    [-16.45, -21.95, 1.98, 1.32, 1.78, 0], [-17.65, -23.05, 1.52, 1.05, 1.44, 1],
+    [-15.90, -29.80, 1.42, 0.88, 1.28, 0], [-17.55, -31.30, 1.55, 0.96, 1.38, 2],
+    [-12.10, -24.50, 1.02, 0.64, 0.94, 1], [-13.95, -25.45, 1.12, 0.70, 1.02, 0],
+    [-17.85, -33.10, 1.28, 0.78, 1.16, 1], [-9.90,  -24.20, 0.88, 0.56, 0.82, 0],
+  ].entries()) {
+    const ry = embedOnTerrain(nwBankY, rx, rz, Math.max(sx, sz), 0.14);
+    const cy = ry - sy * 0.14;
+    zone06Adopt(northScene, HKProps.buildLandscapeRocks(northScene, {
+      variant: mIdx === 0 ? 'mossBoulder' : (mIdx === 1 ? 'rubbleStone' : 'landslideRock'),
+      climbable: true, x: rx, y: ry - sy * 0.12, z: rz, ry: rx * 0.7,
+      sx, sy, sz, seed: 1140 + bi, weathering: 0.74, name: '西北岸青苔巨石' + (bi + 1),
+    }));
+    __walkRocks.push({ cx: rx, cz: rz, rx: sx * 0.50, rz: sz * 0.50, baseY: cy - sy * 0.35, topY: cy + sy * 0.46 });
+  }
+
+  // [v46 低水位裸露河滩生态装饰] 统一改用 HKProps 原版岩石 / 芦苇丛 / 草簇（严格接入 __walkRocks 共享可踩踏高度场）
+  // （放在全部河石注册之后执行，确保芦苇候选点能避让整个 __walkRocks 集合）
+  (function decorateExposedShoals() {
+    let sd = 131;
+    const rnd = () => { sd = (sd * 16807) % 2147483647; return (sd - 1) / 2147483646; };
+    const bedAt = (x, z) => (x < -5.88 ? nwBankY(x, z) : riverBedY(x, z));
+    const shoalSpecs = [
+      { cx:  5.15, cz: -22.25, rx: 1.35, rz: 1.25, rocks: 4, reeds: 3, grasses: 8 },
+      { cx: 12.60, cz: -29.60, rx: 2.10, rz: 1.65, rocks: 6, reeds: 5, grasses: 11 },
+      { cx: -3.20, cz: -33.75, rx: 1.75, rz: 0.95, rocks: 4, reeds: 4, grasses: 8 },
+      { cx: -10.75, cz: -26.85, rx: 1.55, rz: 1.55, rocks: 5, reeds: 4, grasses: 9 },
+      { cx: -15.80, cz: -30.80, rx: 1.65, rz: 1.35, rocks: 4, reeds: 3, grasses: 7 },
+    ];
+    let spIdx = 0;
+    for (const sp of shoalSpecs) {
+      for (let i = 0; i < sp.rocks; i++) {
+        const a = (i / sp.rocks) * TAU + rnd() * 0.9;
+        const rr = 0.28 + rnd() * 0.58;
+        const rx = sp.cx + Math.cos(a) * sp.rx * rr;
+        const rz = sp.cz + Math.sin(a) * sp.rz * rr;
+        const sx = 0.24 + rnd() * 0.28, sy = 0.14 + rnd() * 0.16, sz = 0.22 + rnd() * 0.24;
+        const ry = embedOnTerrain(bedAt, rx, rz, Math.max(sx, sz), 0.10);
+        const rockRot = rnd() * TAU;
+        const mossy = i % 3 === 0;
+        zone06Adopt(northScene, HKProps.buildLandscapeRocks(northScene, {
+          variant: mossy ? 'mossBoulder' : 'rubbleStone', climbable: mossy,
+          x: rx, y: ry, z: rz, ry: rockRot, sx, sy, sz,
+          seed: 820 + spIdx++, weathering: 0.78, name: '浅滩可踩踏河石',
+        }));
+        __walkRocks.push({ cx: rx, cz: rz, rx: sx * 0.48, rz: sz * 0.48, baseY: ry - 0.04, topY: ry + sy * 0.72 });
+      }
+    }
+    for (const sp of shoalSpecs) {
+      for (let c = 0; c < sp.reeds; c++) {
+        let rX = 0, rZ = 0, rY = 0;
+        let placed = false;
+        for (let attempt = 0; attempt < 12 && !placed; attempt++) {
+          const a = (c / sp.reeds) * TAU + 0.5 + rnd() * 0.6 + attempt * 0.47;
+          const rr = 0.18 + rnd() * 0.48;
+          const tx = sp.cx + Math.cos(a) * sp.rx * rr;
+          const tz = sp.cz + Math.sin(a) * sp.rz * rr;
+          if (reedBlockedByRock(tx, tz)) continue;
+          if (reedSlopeAt(bedAt, tx, tz, 0.28) > 0.72) continue;
+          rX = tx; rZ = tz; rY = embedOnTerrain(bedAt, tx, tz, 0.24, 0.05);
+          placed = true;
+        }
+        if (!placed) continue;
+        zone06Adopt(northScene, HKProps.buildRiverbankProps(northScene, {
+          variant: 'reedClump', x: rX, y: rY, z: rZ, ry: rnd() * TAU,
+          scale: 0.52 + rnd() * 0.28, seed: 850 + spIdx++, weathering: 0.74, name: '浅滩挺水芦苇丛',
+        }));
+      }
+      for (let g = 0; g < sp.grasses; g++) {
+        const a = rnd() * TAU, rr = rnd() * 0.72;
+        const gx = sp.cx + Math.cos(a) * sp.rx * rr;
+        const gz = sp.cz + Math.sin(a) * sp.rz * rr;
+        const gy = bedAt(gx, gz);
+        const gyaw = rnd() * TAU;
+        if (g % 2 !== 0) continue;
+        zone06Adopt(northScene, HKProps.buildGroundFlora(northScene, {
+          variant: g % 4 === 0 ? 'dandelion' : 'grassTuft', x: gx, y: gy, z: gz, ry: gyaw,
+          scale: 0.42 + (g % 3) * 0.08, seed: 880 + spIdx++, weathering: 0.74, name: '浅滩低矮水草',
+        }));
+      }
+    }
+  })();
+
   let nwReedIdx = 0;
-  for (const [sx, sz, isShoal] of [
+  for (const [px0, pz0, isShoal] of [
     [-15.2, -21.5, false], [-13.6, -22.8, false], [-17.4, -22.4, false], [-16.1, -30.5, false],
     [-18.0, -32.2, false], [-11.8, -21.2, false],
-    // 沙洲大石与浅滩四周茂密挺水芦苇丛（供蜻蜓自然停落歇脚，且严格避开漂流木主干）
+    // 沙洲大石与浅滩四周茂密挺水芦苇丛（供蜻蜓自然停落歇脚，且严格避开漂流木主干与全部河石）
     [-2.35, -29.65, true], [-1.78, -29.88, true], [-1.05, -30.08, true], [-0.15, -30.18, true],
     [ 0.38, -29.95, true], [ 0.96, -29.52, true], [ 1.48, -29.15, true], [-2.22, -28.72, true],
     [ 0.92, -28.48, true], [-2.78, -28.15, true], [ 1.72, -28.75, true],
   ]) {
-    const sy = isShoal ? riverBedY(sx, sz) : nwBankY(sx, sz);
-    if (sy < curWaterY - 0.52) continue;
+    const bedAt = isShoal ? riverBedY : nwBankY;
+    // 沙洲周缘芦苇避开陡峭竖向跌坡，向平顶/平缓下裙边重试；全部芦苇避让 __walkRocks 并深埋贴地
+    const spot = resolveReedSpot(bedAt, px0, pz0, isShoal
+      ? { attempts: 14, centerX: -0.80, centerZ: -29.10, slopeMax: 0.55, minGroundY: curWaterY - 0.52 }
+      : { attempts: 8, minGroundY: curWaterY - 0.52 });
+    if (!spot) continue;
+    const sx = spot.x, sz = spot.z;
+    const sy = bedAt(sx, sz);
+    const reedY = embedOnTerrain(bedAt, sx, sz, 0.24, 0.05);
     let bestTip = null;
     for (let k = 0; k < 8; k++) {
       const a = k * (TAU / 8) + sx, h = Math.max(0.72, curWaterY - sy + 0.72) + (k % 3) * 0.22;
@@ -2858,7 +3052,7 @@
       window.__sandbarPerches.push({ x: bestTip.x, y: bestTip.y + 0.015, z: bestTip.z });
     }
     zone06Adopt(northScene, HKProps.buildRiverbankProps(northScene, {
-      variant: isShoal ? 'reedClump' : 'susukiClump', x: sx, y: sy, z: sz, ry: sx * 1.3,
+      variant: isShoal ? 'reedClump' : 'susukiClump', x: sx, y: reedY, z: sz, ry: sx * 1.3,
       scale: isShoal ? 0.66 : 0.72, seed: 910 + nwReedIdx, weathering: 0.62,
       name: isShoal ? '沙洲浅滩挺水芦苇' : '西北水岸芒草丛',
     }));
@@ -2963,25 +3157,7 @@
       seed: 1040 + gi, weathering: 0.66, name: '石阶缝隙野草' + (gi + 1),
     }));
   }
-  // 水岸弯弧与坡面沿线散落湿润卵石与青苔岸石：严格贴合坡面法线并半埋入土，告别浮石
-  for (const [ri, [rx, rz, sc, mat]] of [
-    [-6.32, -16.65, 0.34, WP.stoneMoss], [-6.78, -17.15, 0.28, WP.stone],
-    [-7.28, -17.65, 0.38, WP.stoneMoss], [-7.72, -18.35, 0.32, WP.rockDark],
-    [-8.08, -19.05, 0.42, WP.stoneMoss], [-8.50, -19.85, 0.36, WP.stone],
-    [-8.95, -20.45, 0.44, WP.stoneMoss], [-6.45, -15.65, 0.26, WP.stoneLight],
-    [-7.15, -16.20, 0.24, WP.stoneMoss], [-7.75, -17.25, 0.26, WP.stoneLight],
-    [-6.95, -14.85, 0.28, WP.stoneMoss],
-  ].entries()) {
-    const ry = nwBankY(rx, rz);
-    const cy = ry - sc * 0.04;
-    zone06Adopt(northScene, HKProps.buildLandscapeRocks(northScene, {
-      variant: mat === WP.stoneMoss ? 'mossBoulder' : 'rubbleStone', climbable: mat === WP.stoneMoss,
-      x: rx, y: ry, z: rz, ry: rx * 0.9,
-      sx: sc * 1.25, sy: sc * 0.54, sz: sc * 1.08, seed: 890 + ri, weathering: 0.72,
-      name: '西北水岸湿卵石' + (ri + 1),
-    }));
-    __walkRocks.push({ cx: rx, cz: rz, rx: sc * 0.62, rz: sc * 0.54, baseY: ry - 0.08, topY: cy + sc * 0.27 });
-  }
+  // 水岸弯弧与坡面沿线散落湿润卵石与青苔岸石已在芦苇落点前注册入 __walkRocks
   for (const [gi, [cx, cy, cz]] of [[5.4, -1.30, -15.70], [12.4, -1.30, -15.72]].entries()) {
     zone06Adopt(northScene, HKProps.buildGroundFlora(northScene, {
       variant: 'grassTuft', x: cx, y: cy, z: cz, ry: gi * 1.7, scale: 0.48,
@@ -3009,23 +3185,7 @@
     }
   }
 
-  for (const [bi, [rx, rz, sx, sy, sz, mIdx]] of [
-    [-9.35,  -21.85, 1.25, 0.82, 1.15, 0], [-10.75, -22.95, 1.42, 0.96, 1.32, 1],
-    [-13.10, -22.80, 1.88, 1.26, 1.68, 0], [-14.85, -23.65, 1.55, 1.04, 1.40, 2],
-    [-16.45, -21.95, 1.98, 1.32, 1.78, 0], [-17.65, -23.05, 1.52, 1.05, 1.44, 1],
-    [-15.90, -29.80, 1.42, 0.88, 1.28, 0], [-17.55, -31.30, 1.55, 0.96, 1.38, 2],
-    [-12.10, -24.50, 1.02, 0.64, 0.94, 1], [-13.95, -25.45, 1.12, 0.70, 1.02, 0],
-    [-17.85, -33.10, 1.28, 0.78, 1.16, 1], [-9.90,  -24.20, 0.88, 0.56, 0.82, 0],
-  ].entries()) {
-    const ry = nwBankY(rx, rz);
-    const cy = ry - sy * 0.14;
-    zone06Adopt(northScene, HKProps.buildLandscapeRocks(northScene, {
-      variant: mIdx === 0 ? 'mossBoulder' : (mIdx === 1 ? 'rubbleStone' : 'landslideRock'),
-      climbable: true, x: rx, y: ry - sy * 0.12, z: rz, ry: rx * 0.7,
-      sx, sy, sz, seed: 1140 + bi, weathering: 0.74, name: '西北岸青苔巨石' + (bi + 1),
-    }));
-    __walkRocks.push({ cx: rx, cz: rz, rx: sx * 0.50, rz: sz * 0.50, baseY: cy - sy * 0.35, topY: cy + sy * 0.46 });
-  }
+  // 西北岸青苔巨石已在芦苇落点前注册入 __walkRocks
 
   // ---------- 5. 北侧全套交互功能（漂浮/搁浅双态和船、半浮自行车、两栖野鸭、盘旋飞翔白鹭、俯冲翠鸟、圆形防水门！） ----------
   function interactBike(pusher) {
@@ -3528,9 +3688,13 @@ staticRoots.push(eastScene);
         seed: v63FloraSeed++, weathering: 0.74, name: '东岸湿地野草',
       }));
     };
-    const addReedClump = (x, y, z) => {
+    const addReedClump = (x, z) => {
+      // 东岸 reedClump：避让全部河石、避开陡峭坡面，并以周缘最低地形深埋贴地
+      const spot = resolveReedSpot(eastBankY, x, z, { attempts: 8, slopeMax: 0.72 });
+      if (!spot) return;
+      const reedY = embedOnTerrain(eastBankY, spot.x, spot.z, 0.24, 0.05);
       zone06Adopt(eastScene, HKProps.buildRiverbankProps(eastScene, {
-        variant: 'reedClump', x, y: eastBankY(x, z), z, ry: rnd() * TAU, scale: 0.62 + rnd() * 0.24,
+        variant: 'reedClump', x: spot.x, y: reedY, z: spot.z, ry: rnd() * TAU, scale: 0.62 + rnd() * 0.24,
         seed: v63FloraSeed++, weathering: 0.74, name: '东岸湿地芦苇丛',
       }));
     };
@@ -3552,8 +3716,8 @@ staticRoots.push(eastScene);
         name: '东岸拐角护岸块石' + (ci + 1),
       }));
     }
-    addReedClump(20.12, eastBankY(20.12, -16.38), -16.38);
-    addReedClump(20.65, eastBankY(20.65, -16.95), -16.95);
+    addReedClump(20.12, -16.38);
+    addReedClump(20.65, -16.95);
     addGrassTuft(19.85, eastBankY(19.85, -16.05), -16.05);
 
     // 2) 图3 东岸低水位裸露棕色泥坡生态过渡带（避开破木栈桥 x:27.55..30.15 与脱轨电车车体）
@@ -3580,7 +3744,7 @@ staticRoots.push(eastScene);
           variant: 'rubbleStone', x, y, z, ry: ryn, sx: sxn, sy: syn, sz: szn,
           seed: v63RockSeed++, weathering: 0.80, name: '东岸低水位卵石',
         }));
-        if (rnd() < 0.45) addReedClump(x + (rnd() - 0.5) * 0.3, y, z + (rnd() - 0.5) * 0.3);
+        if (rnd() < 0.45) addReedClump(x + (rnd() - 0.5) * 0.3, z + (rnd() - 0.5) * 0.3);
       }
     }
     for (const [li, [lx, lz, len, rad, yaw]] of [
@@ -3597,7 +3761,7 @@ staticRoots.push(eastScene);
       addGrassTuft(lx - Math.cos(yaw) * len * 0.2, ly, lz - Math.sin(yaw) * len * 0.2);
     }
     for (const [rx, rz] of [[31.2, -19.2], [32.6, -19.9], [33.8, -19.5], [26.2, -20.4], [24.4, -20.8], [22.4, -19.9]]) {
-      addReedClump(rx, eastBankY(rx, rz), rz);
+      addReedClump(rx, rz);
     }
 
     // 3) 河水下方水下土坡沉水水草 + 水下青苔卵石（HKProps 原版草簇与 rubbleStone，低水位下清晰可见且绝不穿出水面）
@@ -4558,8 +4722,15 @@ staticRoots.push(eastScene);
     for (let sub = 0; sub < 2; sub++) {
       const ox = (sub === 0 ? -0.26 : 0.26) * ((ri % 2) ? 1 : -1);
       const ox2 = rx + ox, oz2 = rz + ox * 0.4;
+      // 东北生态沙洲周缘芦苇避开陡峭竖向跌坡，向平顶/平缓下裙边重试；全部芦苇避让河石并深埋贴地
+      const isletNear = Math.hypot((ox2 - 32.85) / 2.6, (oz2 + 30.25) / 2.8) < 1.25;
+      const spot = resolveReedSpot(eastBankY, ox2, oz2, isletNear
+        ? { attempts: 16, centerX: 32.85, centerZ: -30.25, slopeMax: 0.55 }
+        : { attempts: 8, slopeMax: 0.72 });
+      if (!spot) continue;
+      const reedY = embedOnTerrain(eastBankY, spot.x, spot.z, 0.24, 0.05);
       zone06Adopt(eastScene, HKProps.buildRiverbankProps(eastScene, {
-        variant: 'reedClump', x: ox2, y: eastBankY(ox2, oz2), z: oz2,
+        variant: 'reedClump', x: spot.x, y: reedY, z: spot.z,
         ry: ri * 1.1 + sub * 0.9, scale: (sub === 0 ? 0.80 : 0.66) + (ri % 3) * 0.05,
         seed: 1680 + ri * 2 + sub, weathering: 0.72, name: '东岸芦苇丛' + (ri + 1) + (sub ? 'B' : 'A'),
       }));
@@ -4810,17 +4981,11 @@ staticRoots.push(eastScene);
     [ 8.35, -19.20, 'fanFrond',        1.12,  1.65],
   ].entries()) {
     const bedElev = wx >= 19.5 ? Math.min(-3.45, eastBankY(wx, wz)) : -3.58;
-    const builtWeed = zone06Adopt(eastDynamic, HKProps.buildBioWaterweed(eastDynamic, {
+    // 3D 生物光已在 foliage_erosion.js 的 buildBioWaterweed 内自动注册（禁止此处重复 register 占用生物光槽位）
+    zone06Adopt(eastDynamic, HKProps.buildBioWaterweed(eastDynamic, {
       variant: wv, x: wx, y: bedElev, z: wz, ry: wry, scale: wsc,
       seed: 940 + wi * 7, weathering: 0.40, name: `河底荧光水草_${wi + 1}`,
     }));
-    // [水下植物体积光] 注册为水体次表面散射光源（冷青蓝，随水波向上折射焦散）
-    const weedRoot = builtWeed && builtWeed.root ? builtWeed.root : builtWeed;
-    if (weedRoot && window.HKUnderwaterBioLights && typeof window.HKUnderwaterBioLights.register === 'function') {
-      window.HKUnderwaterBioLights.register(`z06:bioWeed:${wi + 1}`, weedRoot, {
-        color: [0.20, 0.95, 0.80], radius: 2.35, intensity: 0.95,
-      });
-    }
   }
 
   // [HKProps] 水面夜光睡莲簇（3 簇：随实时水位起伏漂浮）
@@ -4842,13 +5007,7 @@ staticRoots.push(eastScene);
     }));
     if (builtLily && builtLily.root) {
       _bioLilies.push({ root: builtLily.root, ph: li * 2.1 });
-      // [水下植物体积光] 夜光睡莲：moonLotus 冷青白 / amberDew 暖琥珀，随水面漂浮实时更新
-      if (window.HKUnderwaterBioLights && typeof window.HKUnderwaterBioLights.register === 'function') {
-        window.HKUnderwaterBioLights.register(`z06:bioLily:${li + 1}`, builtLily.root, {
-          color: lv === 'amberDew' ? [1.0, 0.72, 0.28] : [0.42, 0.86, 1.0],
-          radius: 2.05, intensity: 0.85, getIntensity: _bioNightGate,
-        });
-      }
+      // 3D 生物光已在 foliage_erosion.js 的 buildBioWaterLily 内自动注册（禁止重复 register）
     }
   }
 

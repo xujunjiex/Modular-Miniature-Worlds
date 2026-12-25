@@ -193,7 +193,7 @@ const globalWeatherUniforms = {
   uShelterMap:    { value: _defaultShelterTex },
   uShelterBounds: { value: new T.Vector4(-20, -20, 0.025, 0.025) },
   uHasShelterMap: { value: 0.0 },
-  // [Soft-edge] 5-texel feather-blurred roof coverage (R channel) for organic wetness / reflection boundaries
+  // [Soft-edge] 9-texel feather-blurred roof coverage (R channel) for organic wetness / reflection boundaries
   uShelterSoftMap:    { value: _defaultShelterSoftTex },
   uHasShelterSoftMap: { value: 0.0 },
   // [Phase 4b] 实时 6 盏动态场景光源反射数组（与 HKWaterSystem 同源同步，驱动雨夜湿路水洼各向异性拉丝倒影）
@@ -517,7 +517,7 @@ float hkPaintNoise(vec3 p) {
   return paintNoise(p);
 }
 // [Phase 4] 全世界屋檐/建筑/桥梁遮蔽采样: x = openToSky (0=室内/屋檐下, 1=露天), y = canopyCover (0..1)
-// z = horizontal feather-soft roof open-sky (5-texel blurred coverage, used for wetness/reflection edges).
+// z = horizontal feather-soft roof open-sky (9-texel blurred coverage, used for wetness/reflection/AO edges).
 // Single-return form prevents D3D11 FXC X4000 uninitialized-var warnings & speeds up shader compilation.
 vec3 hkSampleShelter(vec3 pos) {
   vec3 res = vec3(1.0, 0.0, 1.0);
@@ -750,10 +750,14 @@ function toon(color, options = {}) {
                           * smoothstep(-3.45, -2.80, vSite.y);
         float sAbove = clamp(smoothstep(-3.6, -2.5, vSite.y) + inZ05Crater, 0.0, 1.0);
         float sShelter = 1.0;
+        float sWetShelter = 1.0;
         float sCanopyMul = 1.0;
         if (uHasShelterMap > 0.5) {
           vec3 shInfo = hkSampleShelter(vSite);
           sShelter = shInfo.x;
+          // [Soft-edge] Wet darkening uses the 9-texel blurred roof coverage (soft feather)
+          // while snow keeps the razor-exact roof mask for crisp dry/snow-hidden boundaries.
+          sWetShelter = shInfo.z;
           sCanopyMul = mix(1.0, 0.42, shInfo.y);
         } else {
           float inOrigRoof = uUseWorldShelters * smoothstep(-5.75, -5.25, vSite.x) * (1.0 - smoothstep(0.95, 1.45, vSite.x))
@@ -766,11 +770,15 @@ function toon(color, options = {}) {
                            * smoothstep(8.45, 8.70, vSite.z) * (1.0 - smoothstep(11.15, 11.40, vSite.z))
                            * (1.0 - smoothstep(1.85, 2.20, vSite.y));
           sShelter = 1.0 - clamp(inOrigRoof + inEastRoof + inSubCan, 0.0, 1.0);
+          sWetShelter = sShelter;
           float sUnderTree = (1.0 - smoothstep(3.2, 6.8, length((vSite.xz - vec2(-1.45, -0.40)) * vec2(1.0, 0.78))))
                            * (1.0 - smoothstep(4.6, 5.5, vSite.y));
           sCanopyMul = mix(1.0, 0.36, sUnderTree);
         }
         float sNoise     = hkPaintNoise(vSite * 1.18);
+        // Low-frequency organic feathering keeps the soft roof mask from cutting a ruler line
+        float sWetFeather = hkPaintNoise(vSite * vec3(0.62, 0.09, 0.62) + 2.7);
+        sWetShelter      = smoothstep(0.06, 0.94, sWetShelter + (sWetFeather - 0.5) * 0.30);
         // 放宽山坡/陡坡草皮与塌方泥坡的法线积雪阈值（0.18..0.50），立面直墙(n.y≈0)仍严格无雪，消除陡坡绿/棕缺雪空洞
         float sUp        = (uPaintMode > 6.5 && uPaintMode < 8.5)
           ? smoothstep(0.08, 0.65, vWorldN.y + 0.34 + (sNoise - 0.5) * 0.25) * 0.76
@@ -780,7 +788,7 @@ function toon(color, options = {}) {
         // road_paint (mode 9, zebra stripes & yellow lines) darkens only 8% so markings stay crisp!
         float dampDark = smoothstep(0.04, 0.65, uWetness);
         float wetStr = (uPaintMode > 8.5) ? 0.08 : ((uPaintMode > 1.5 && uPaintMode < 3.5) ? 0.28 : 0.20);
-        diffuseColor.rgb *= 1.0 - wetStr * dampDark * sAbove * sShelter * (1.0 - snowAmt);
+        diffuseColor.rgb *= 1.0 - wetStr * dampDark * sAbove * sWetShelter * (1.0 - snowAmt);
         diffuseColor.rgb  = mix(diffuseColor.rgb, vec3(0.95, 0.97, 1.00), snowAmt);
       }
     `;
@@ -805,8 +813,8 @@ function toon(color, options = {}) {
       }
       // [0-Lag Painterly Planar Reflection — Restrained Anime Wet Street]
       //  - Real synchronized street-plane reflection (rendered BEFORE main frame, 0-frame orbit lag!)
-      //  - Tight 1.5-texel bilinear smoothing (ZERO 5-tap stacked ghost copies!)
-      //  - Subtle brushstroke & raindrop UV breakup + restrained blend (0.18-0.32) + atmospheric tint harmony
+      //  - 5-tap softened filter (UV ±0.0042) + wide brushstroke/ripple jitter -> watercolor, not CAD rectangles
+      //  - Multi-frequency organic puddle mask carves curved rain puddles instead of ruler-cut roof shadows
       //  - Luminance-masked real emissive/lamp reflections (never tints night sky neon-blue!)
       //  - Zebra road_paint (mode 9) stays completely outside this block so lane stripes stay razor-crisp!
       bool hkReflDebug = false;
@@ -814,10 +822,15 @@ function toon(color, options = {}) {
       if ((uWetness > 0.015 || uReflectDebug > 0.5) && uSnowCover < 0.35 && vWorldN.y > 0.68 && (uPaintMode > 1.5 && uPaintMode < 3.5)) {
         vec3 hkShelterInfo = hkSampleShelter(vSite);
         float softOpenSky = hkShelterInfo.z;
-        // [Soft-edge] Feathered wetness boundary: 5-texel shelter blur + 1.2–2.0m organic puddle noise,
+        // [Organic Puddles] Multi-frequency curve mask + low/mid noise feathering breaks the
+        // bridge's 90-degree straight roof-shadow edge into natural curved rain puddles.
+        float pLow = hkPaintNoise(vSite * vec3(0.24, 0.05, 0.24) - 1.7);
+        float pMid = hkPaintNoise(vSite * vec3(0.68, 0.10, 0.68) + 4.1);
+        float pFine = hkPaintNoise(vSite * vec3(1.55, 0.18, 1.55) - 3.2);
+        float roadPuddle = smoothstep(0.32, 0.72, pLow * 0.60 + pMid * 0.28 + pFine * 0.12);
+        // [Soft-edge] Feathered wetness boundary: 9-texel shelter blur + strong low/mid organic noise,
         // with a >=0.12 damp base so eaves/bridges never end in a razor-cut straight dry/reflection line!
-        float hkWetNoise = hkPaintNoise(vSite * vec3(0.58, 0.09, 0.58) + 5.3);
-        float hkWetFeather = smoothstep(0.08, 0.92, softOpenSky + (hkWetNoise - 0.5) * 0.34);
+        float hkWetFeather = smoothstep(0.08, 0.92, softOpenSky + (pLow - 0.5) * 0.52 + (pMid - 0.5) * 0.22);
         float wetAmt = smoothstep(0.22, 0.94, uWetness)
                      * max(hkWetFeather, 0.12 * smoothstep(0.02, 0.34, softOpenSky));
         if (uStreetReflReady > 0.5 && (softOpenSky > 0.02 || uReflectDebug > 0.5)) {
@@ -827,18 +840,20 @@ function toon(color, options = {}) {
             ? hkRoadRainRipple(vSite.xz, uTime)
             : vec3(0.0);
           // Hand-painted brushstroke + raindrop micro-perturbation (softens rigid photoreal edges into watercolor!)
-          vec2 reflOff = vec2(brushN - 0.5, hkPaintNoise(vSite * vec3(3.4, 0.5, 3.4) + 7.1) - 0.5) * 0.036
+          vec2 reflOff = vec2(brushN - 0.5, hkPaintNoise(vSite * vec3(3.4, 0.5, 3.4) + 7.1) - 0.5) * 0.065
                        + roadRip.xy * (0.14 * rainVis);
           vec4 reflClip = uStreetReflMatrix * vec4(vSite.x + reflOff.x, uStreetReflY, vSite.z + reflOff.y, 1.0);
           vec2 uvR = reflClip.xy / max(reflClip.w, 1e-4);
           float border = smoothstep(0.0, 0.04, uvR.x) * smoothstep(0.0, 0.04, 1.0 - uvR.x)
                        * smoothstep(0.0, 0.04, uvR.y) * smoothstep(0.0, 0.04, 1.0 - uvR.y);
           vec2 uvC = clamp(uvR, vec2(0.002), vec2(0.998));
-          // Tight ~1.5-texel bilinear smoothing (ZERO wide-spread multi-tap ghosting, ZERO mipmap stall!)
+          // 5-tap softened cross filter (UV ±0.0042): dissolves CAD-sharp bridge/tram reflections into watercolor ripples
           vec3 r0 = texture2D(uStreetReflMap, uvC).rgb;
-          vec3 r1 = texture2D(uStreetReflMap, clamp(uvC + vec2(0.0018, 0.0032), vec2(0.002), vec2(0.998))).rgb;
-          vec3 r2 = texture2D(uStreetReflMap, clamp(uvC - vec2(0.0018, 0.0032), vec2(0.002), vec2(0.998))).rgb;
-          vec3 reflRaw = r0 * 0.50 + (r1 + r2) * 0.25;
+          vec3 r1 = texture2D(uStreetReflMap, clamp(uvC + vec2(0.0042, 0.0), vec2(0.002), vec2(0.998))).rgb;
+          vec3 r2 = texture2D(uStreetReflMap, clamp(uvC - vec2(0.0042, 0.0), vec2(0.002), vec2(0.998))).rgb;
+          vec3 r3 = texture2D(uStreetReflMap, clamp(uvC + vec2(0.0, 0.0042), vec2(0.002), vec2(0.998))).rgb;
+          vec3 r4 = texture2D(uStreetReflMap, clamp(uvC - vec2(0.0, 0.0042), vec2(0.002), vec2(0.998))).rgb;
+          vec3 reflRaw = r0 * 0.36 + (r1 + r2 + r3 + r4) * 0.16;
           if (uReflectDebug > 0.5) {
             hkReflDebugCol = reflRaw * border;
             hkReflDebug = true;
@@ -851,13 +866,15 @@ function toon(color, options = {}) {
             vec3 atmoTint = mix(vec3(0.46, 0.56, 0.62), clamp(uShadowTint * 1.15, vec3(0.05), vec3(0.32)), uNightMix);
             vec3 reflStyled = mix(reflRaw, mix(reflRaw, atmoTint, 0.24), 1.0 - smoothstep(0.28, 0.68, dot(reflRaw, vec3(0.299, 0.587, 0.114))));
             // Restrained painterly mirror weight (0.16..0.32 -> unmistakable real reflection, NEVER glossy black glass!)
-            float reflK = clamp(wetAmt * dampVar * (0.16 + 0.20 * wetF), 0.0, 0.34) * border;
+            // Only the curved puddle mask (roadPuddle) retains full reflection; 14% stays as damp sheen.
+            float reflK = clamp(wetAmt * dampVar * (0.16 + 0.20 * wetF), 0.0, 0.34) * border * mix(0.14, 1.0, roadPuddle);
             outgoingLight = mix(outgoingLight, reflStyled, reflK);
             // Vivid luminous lamp / traffic-signal / shop-sign highlights via luminance mask (zero blue-sky glow!)
+            // High luminance threshold (0.68..0.98) rejects night-sky stars so they never dot the road as pixel blocks.
             float rLum = dot(reflRaw, vec3(0.299, 0.587, 0.114));
-            vec3 emRefl = reflRaw * smoothstep(0.38, 0.74, rLum);
+            vec3 emRefl = reflRaw * smoothstep(0.68, 0.98, rLum);
             emRefl = emRefl / (vec3(1.0) + emRefl * 0.50);
-            outgoingLight += emRefl * wetAmt * dampVar * border * (0.32 + 0.68 * wetF) * mix(0.28, 0.92, uNightMix);
+            outgoingLight += emRefl * wetAmt * dampVar * border * mix(0.14, 1.0, roadPuddle) * (0.32 + 0.68 * wetF) * mix(0.28, 0.40, uNightMix);
             // Delicate raindrop ripple glint in wet street reflection (kept on low tier too, rainVis-driven)
             if (rainVis > 0.01) {
               vec3 ripC = mix(vec3(0.55, 0.68, 0.76), vec3(0.22, 0.36, 0.54), uNightMix);
@@ -943,7 +960,10 @@ function toon(color, options = {}) {
       float hkAOShelter = 0.0;
       if (uHasShelterMap > 0.5) {
         vec3 shAO = hkSampleShelter(vSite);
-        hkAOShelter += (1.0 - clamp(shAO.x, 0.0, 1.0)) * 0.24;
+        // Horizontal ground (vWorldN.y > 0.65) uses the 9-texel soft roof feather (shAO.z) so
+        // bridge/eave shadow AO never ends in a straight ruler-cut edge; walls keep crisp shAO.x.
+        float aoRoof = (vWorldN.y > 0.65) ? shAO.z : shAO.x;
+        hkAOShelter += (1.0 - clamp(aoRoof, 0.0, 1.0)) * 0.24;
         hkAOShelter += clamp(shAO.y, 0.0, 1.0) * 0.14;
       }
       float hkAOUnder = (1.0 - smoothstep(-0.15, 0.55, vWorldN.y)) * 0.15;

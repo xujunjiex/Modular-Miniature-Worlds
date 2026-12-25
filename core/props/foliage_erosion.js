@@ -6424,6 +6424,8 @@ float hkCanopyNoise(vec3 p) {
     const root = HKP.createPropRoot(parent, opts, 'prop_riverbankProps_' + variant, 'foliage_erosion/riverbankProps');
     const bodyG = group(root, 0, 0, 0);
     const detailG = group(root, 0, 0, 0);
+    // 默认按整株最低点贴地；reedClump 的深埋根团刻意低于 y=0 埋入坡体，必须保留名义根高不被整体抬起
+    let emitGroundSnap = true;
 
     if (variant === 'driftwood') {
       const dwColliders = [];
@@ -6641,6 +6643,8 @@ float hkCanopyNoise(vec3 p) {
         });
       };
     } else if (variant === 'reedClump') {
+      // 深埋根团已延伸至 y<0，跳过整株最低点贴地抬升，保持 y=0 名义根高与坡面齐平
+      emitGroundSnap = false;
       // ==================== 2. 水岸芦苇丛（真实多枝羽状蓬松苇穗 + 分层弯折苇秆 + 3D带状拱叶 + 顶点波浪风场 + 共享风动材质缓存） ====================
       const _rbCache = _getVineStemWindMat._rbCache || (_getVineStemWindMat._rbCache = new Map());
       const _getRbWindMat = (key, spec) => {
@@ -6655,13 +6659,62 @@ float hkCanopyNoise(vec3 p) {
       const leafMat = _getRbWindMat('reed_leaf_vc', { vertexColors: true, side: T.DoubleSide, gradientMap: toonRamp });
       const plumeMat = _getRbWindMat('reed_plume_vc', { vertexColors: true, side: T.DoubleSide, gradientMap: toonRamp });
 
-      // 湿润水岸淤泥苔藓土丘 + 河滩卵石
+      // 湿润水岸淤泥苔藓根团：紧凑顶部 (0.26×0.24) + 向下收窄深埋裙根至 y=-0.285m 以下，
+      // 在 35° 陡坡或低水位裸露沙洲上整个裙根都埋入坡体，彻底杜绝扁平泥饼悬空翘边。
       const mudMat = _wMat('mat_reed_mud', 0x4e483c, weathering, { roughness: 0.94, metalness: 0, rustWeight: 0, mossWeight: 0.46, stainWeight: 0.12, seed: seed + 13 });
-      mesh(_buildOrganicMoundGeo(0.56, 0.068, 0.52, rn, 2, 8), mudMat, detailG, false, true);
+      const buildReedRootClodGeo = () => {
+        const RX = 0.26, RZ = 0.24;
+        // 顶部微拱 -> 地表最宽裙沿 -> 下方向内收窄 -> 底心 y=-0.285m 闭合（水密）
+        const rings = [
+          [0.070, 0.10], [0.046, 0.19], [0.010, 0.255], [0.000, 0.260],
+          [-0.060, 0.268], [-0.145, 0.205], [-0.225, 0.125],
+        ];
+        const segs = 10;
+        const ph1 = rn() * TAU, ph2 = rn() * TAU, ph3 = rn() * TAU;
+        const pos = [], uv = [], idx = [];
+        pos.push(0, 0.078, 0); uv.push(0.5, 0.5);
+        for (let ri = 0; ri < rings.length; ri++) {
+          const ry = rings[ri][0], rr = rings[ri][1];
+          for (let s = 0; s < segs; s++) {
+            const ang = (s / segs) * TAU;
+            const radialNoise = 1.0
+              + Math.sin(ang * 2.0 + ph1) * 0.10
+              + Math.cos(ang * 3.0 + ph2) * 0.07
+              + Math.sin(ang * 5.0 + ph3) * 0.04;
+            const yJit = ri < 3 ? Math.sin(ang * 3.0 + ph2) * 0.010 * (1 - ri / 3) : 0;
+            pos.push(Math.cos(ang) * RX * (rr / 0.26) * radialNoise, ry + yJit, Math.sin(ang) * RZ * (rr / 0.26) * radialNoise);
+            uv.push(0.5 + Math.cos(ang) * (rr / 0.26) * 0.5, 0.5 + Math.sin(ang) * (rr / 0.26) * 0.5);
+          }
+        }
+        const bottomIdx = pos.length / 3;
+        pos.push(0, -0.285, 0); uv.push(0.5, 0.5);
+        // 顶扇
+        for (let s = 0; s < segs; s++) idx.push(0, 1 + ((s + 1) % segs), 1 + s);
+        // 侧环带
+        for (let ri = 0; ri < rings.length - 1; ri++) {
+          const rowA = 1 + ri * segs, rowB = 1 + (ri + 1) * segs;
+          for (let s = 0; s < segs; s++) {
+            const sn = (s + 1) % segs;
+            idx.push(rowA + s, rowA + sn, rowB + sn, rowA + s, rowB + sn, rowB + s);
+          }
+        }
+        // 底扇（封闭底面）
+        const lastRow = 1 + (rings.length - 1) * segs;
+        for (let s = 0; s < segs; s++) idx.push(bottomIdx, lastRow + s, lastRow + ((s + 1) % segs));
+        const geo = new T.BufferGeometry();
+        geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
+        geo.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
+        geo.setIndex(idx);
+        geo.computeVertexNormals();
+        return geo;
+      };
+      mesh(buildReedRootClodGeo(), mudMat, detailG, false, true);
+      // 伴生小卵石收紧并下沉入根团（sd = 0.10..0.20, y = -0.025），不再外扩成漂浮碎石圈
       const stoneMat = _wMat('mat_reed_stone', 0x7c7a72, weathering, { roughness: 0.88, metalness: 0, rustWeight: 0, mossWeight: 0.28, stainWeight: 0.15, seed: seed + 37 });
       for (let st = 0; st < 3; st++) {
-        const sa = st * 2.08 + rn() * 0.45, sd = 0.24 + rn() * 0.34;
-        makeGroundedCobble(detailG, stoneMat, Math.cos(sa) * sd, Math.sin(sa) * sd, 0.07 + rn() * 0.055, 0.034 + rn() * 0.025, 0.06 + rn() * 0.045, rn() * TAU, st + seed);
+        const sa = st * 2.08 + rn() * 0.45, sd = 0.10 + rn() * 0.10;
+        const cobble = makeGroundedCobble(detailG, stoneMat, Math.cos(sa) * sd, Math.sin(sa) * sd, 0.07 + rn() * 0.055, 0.034 + rn() * 0.025, 0.06 + rn() * 0.045, rn() * TAU, st + seed);
+        cobble.position.y = -0.025;
       }
 
       const stemAcc = { pos: [], norm: [], uv: [], sway: [], idx: [] };
@@ -7275,7 +7328,7 @@ float hkCanopyNoise(vec3 p) {
     }
 
     if (!Array.isArray(root.userData.colliders)) root.userData.colliders = [];
-    if (variant !== 'lilyPadCluster') HKP.snapToGround(root, 0);
+    if (variant !== 'lilyPadCluster' && emitGroundSnap) HKP.snapToGround(root, 0);
     return HKP.finalizeProp(root, { body: bodyG, detail: detailG }, 'foliage_erosion/riverbankProps', seed, weathering);
   }
 
