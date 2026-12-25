@@ -146,6 +146,15 @@ const _defaultShelterTex = (() => {
   tex.needsUpdate = true;
   return tex;
 })();
+// [Soft-edge] 1x1 dummy soft roof-coverage map until HKShelterMap.bake publishes its live texture.
+const _defaultShelterSoftTex = (() => {
+  const tex = new T.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, T.RGBAFormat, T.UnsignedByteType);
+  tex.minFilter = T.LinearFilter;
+  tex.magFilter = T.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+})();
 // [Planar Reflection] 1x1 black dummy until HKPlanarReflector publishes its live target.
 const _defaultStreetReflTex = (() => {
   const tex = new T.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, T.RGBAFormat, T.UnsignedByteType);
@@ -175,6 +184,9 @@ const globalWeatherUniforms = {
   uShelterMap:    { value: _defaultShelterTex },
   uShelterBounds: { value: new T.Vector4(-20, -20, 0.025, 0.025) },
   uHasShelterMap: { value: 0.0 },
+  // [Soft-edge] 5-texel feather-blurred roof coverage (R channel) for organic wetness / reflection boundaries
+  uShelterSoftMap:    { value: _defaultShelterSoftTex },
+  uHasShelterSoftMap: { value: 0.0 },
   // [Phase 4b] 实时 6 盏动态场景光源反射数组（与 HKWaterSystem 同源同步，驱动雨夜湿路水洼各向异性拉丝倒影）
   uSceneLightPos: { value: Array.from({ length: 6 }, () => new T.Vector4(0, -999, 0, 1)) },
   uSceneLightCol: { value: Array.from({ length: 6 }, () => new T.Vector4(0, 0, 0, 0)) },
@@ -355,9 +367,10 @@ float hkPaintNoise(vec3 p) {
   return paintNoise(p);
 }
 // [Phase 4] 全世界屋檐/建筑/桥梁遮蔽采样: x = openToSky (0=室内/屋檐下, 1=露天), y = canopyCover (0..1)
+// z = horizontal feather-soft roof open-sky (5-texel blurred coverage, used for wetness/reflection edges).
 // Single-return form prevents D3D11 FXC X4000 uninitialized-var warnings & speeds up shader compilation.
-vec2 hkSampleShelter(vec3 pos) {
-  vec2 res = vec2(1.0, 0.0);
+vec3 hkSampleShelter(vec3 pos) {
+  vec3 res = vec3(1.0, 0.0, 1.0);
   if (uHasShelterMap > 0.5) {
     vec2 sUv = (pos.xz - uShelterBounds.xy) * uShelterBounds.zw;
     if (sUv.x >= 0.0 && sUv.x <= 1.0 && sUv.y >= 0.0 && sUv.y <= 1.0) {
@@ -365,7 +378,9 @@ vec2 hkSampleShelter(vec3 pos) {
       float roofY = mix(-2.0, 18.0, sh.r);
       float underRoof = (sh.r > 0.008) ? (1.0 - smoothstep(roofY - 0.42, roofY - 0.14, pos.y)) : 0.0;
       float underCanopy = sh.g * (1.0 - smoothstep(4.2, 6.2, pos.y));
-      res = vec2(1.0 - underRoof, underCanopy);
+      float softCover = (sh.r > 0.008) ? 1.0 : 0.0;
+      if (uHasShelterSoftMap > 0.5) softCover = texture2D(uShelterSoftMap, sUv).r;
+      res = vec3(1.0 - underRoof, underCanopy, 1.0 - softCover);
     }
   }
   return res;
@@ -463,6 +478,8 @@ function toon(color, options = {}) {
     program.uniforms.uShelterMap = globalWeatherUniforms.uShelterMap;
     program.uniforms.uShelterBounds = globalWeatherUniforms.uShelterBounds;
     program.uniforms.uHasShelterMap = globalWeatherUniforms.uHasShelterMap;
+    program.uniforms.uShelterSoftMap = globalWeatherUniforms.uShelterSoftMap;
+    program.uniforms.uHasShelterSoftMap = globalWeatherUniforms.uHasShelterSoftMap;
     program.uniforms.uSceneLightPos = globalWeatherUniforms.uSceneLightPos;
     program.uniforms.uSceneLightCol = globalWeatherUniforms.uSceneLightCol;
     program.uniforms.uRoadLightPos = globalRoadLightUniforms.uRoadLightPos;
@@ -482,15 +499,15 @@ function toon(color, options = {}) {
         vWorldN = normalize(mat3(modelMatrix) * objectNormal);
         if (uWindAmp > 0.0001) {
           float wStr = 0.65 + max(0.0, uWindStrength) * 1.15;
-          float travel = dot(vSite.xz, uWindDir) * 0.62;
-          float branchHash = fract(sin(dot(floor(vSite * 1.35), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
-          float fMul = 0.84 + branchHash * 0.32;
-          float pOff = branchHash * 6.28318;
-          float sway = sin(uTime * (.95 * fMul) - travel + pOff)
-                     + .42 * sin(uTime * (1.62 * fMul) - travel * 0.55 + vSite.y * 0.95);
-          float crossF = sin(uTime * (1.35 * fMul) + pOff * 1.3 + vSite.y * 1.1) * 0.24;
+          // [Tri-tear fix] Continuous traveling wave (no cell-quantized phase hash jump across triangles!)
+          float travelPhase = dot(vSite.xz, uWindDir) * 0.65;
+          float branchHash = 0.5 + 0.5 * sin(travelPhase * 0.37 + vSite.y * 0.55);
+          float fMul = 0.86 + branchHash * 0.24;
+          float sway = sin(uTime * (.95 * fMul) + travelPhase)
+                     + .35 * sin(uTime * (1.72 * fMul) + travelPhase * 0.62 + vSite.y * 0.85);
+          float crossF = sin(uTime * (1.35 * fMul) + travelPhase * 1.15 + vSite.y * 1.1) * 0.20;
           float windWeight = uWindAmp > 0.04 ? smoothstep(6.4, 10.4, vSite.y) : smoothstep(0.0, .9, position.y + .16);
-          float amp = uWindAmp * wStr * (.20 + .80 * windWeight);
+          float amp = clamp(uWindAmp * wStr * (.20 + .80 * windWeight), 0.0, 0.14);
           vec2 wOff = uWindDir * (sway * amp) + vec2(-uWindDir.y, uWindDir.x) * (crossF * amp);
           transformed.x += wOff.x;
           transformed.z += wOff.y;
@@ -532,11 +549,11 @@ function toon(color, options = {}) {
         float inZ05Crater = smoothstep(-19.8, -19.2, vSite.x) * (1.0 - smoothstep(-11.6, -10.8, vSite.x))
                           * smoothstep(12.0, 12.6, vSite.z) * (1.0 - smoothstep(18.0, 18.6, vSite.z))
                           * smoothstep(-3.45, -2.80, vSite.y);
-        float sAbove = clamp(smoothstep(-0.22, -0.02, vSite.y) + inZ05Crater, 0.0, 1.0);
+        float sAbove = clamp(smoothstep(-3.6, -2.5, vSite.y) + inZ05Crater, 0.0, 1.0);
         float sShelter = 1.0;
         float sCanopyMul = 1.0;
         if (uHasShelterMap > 0.5) {
-          vec2 shInfo = hkSampleShelter(vSite);
+          vec3 shInfo = hkSampleShelter(vSite);
           sShelter = shInfo.x;
           sCanopyMul = mix(1.0, 0.42, shInfo.y);
         } else {
@@ -569,6 +586,7 @@ function toon(color, options = {}) {
       }
     `;
     const unifiedFinish = `
+      float rainVis = sqrt(clamp(uRainLevel / 0.45, 0.0, 1.0));
       if (uUseWorldShelters > 0.5 && ((uPaintMode > 0.5 && uPaintMode < 3.5) || (uPaintMode > 5.5 && uPaintMode < 6.5))) {
         vec2 hkBncD = vSite.xz - vec2(-.8, -.92);
         float hkBncD2 = dot(hkBncD, hkBncD);
@@ -595,17 +613,23 @@ function toon(color, options = {}) {
       bool hkReflDebug = false;
       vec3 hkReflDebugCol = vec3(0.0);
       if ((uWetness > 0.015 || uReflectDebug > 0.5) && uSnowCover < 0.35 && vWorldN.y > 0.68 && (uPaintMode > 1.5 && uPaintMode < 3.5)) {
-        float openSky = hkSampleShelter(vSite).x;
-        if (uStreetReflReady > 0.5 && (openSky > 0.02 || uReflectDebug > 0.5)) {
-          float wetAmt = smoothstep(0.22, 0.94, uWetness) * openSky;
+        vec3 hkShelterInfo = hkSampleShelter(vSite);
+        float softOpenSky = hkShelterInfo.z;
+        // [Soft-edge] Feathered wetness boundary: 5-texel shelter blur + 1.2–2.0m organic puddle noise,
+        // with a >=0.12 damp base so eaves/bridges never end in a razor-cut straight dry/reflection line!
+        float hkWetNoise = hkPaintNoise(vSite * vec3(0.58, 0.09, 0.58) + 5.3);
+        float hkWetFeather = smoothstep(0.08, 0.92, softOpenSky + (hkWetNoise - 0.5) * 0.34);
+        float wetAmt = smoothstep(0.22, 0.94, uWetness)
+                     * max(hkWetFeather, 0.12 * smoothstep(0.02, 0.34, softOpenSky));
+        if (uStreetReflReady > 0.5 && (softOpenSky > 0.02 || uReflectDebug > 0.5)) {
           float brushN = hkPaintNoise(vSite * vec3(3.4, 0.5, 3.4) + 1.3);
           float dampVar = 0.74 + 0.26 * smoothstep(0.20, 0.80, hkPaintNoise(vSite * vec3(0.45, 0.08, 0.45) - 1.7));
-          vec3 roadRip = (uLowQuality < 0.5 && uRainLevel > 0.03)
+          vec3 roadRip = (uRainLevel > 0.03)
             ? hkRoadRainRipple(vSite.xz, uTime)
             : vec3(0.0);
           // Hand-painted brushstroke + raindrop micro-perturbation (softens rigid photoreal edges into watercolor!)
           vec2 reflOff = vec2(brushN - 0.5, hkPaintNoise(vSite * vec3(3.4, 0.5, 3.4) + 7.1) - 0.5) * 0.036
-                       + roadRip.xy * (0.14 * uRainLevel);
+                       + roadRip.xy * (0.14 * rainVis);
           vec4 reflClip = uStreetReflMatrix * vec4(vSite.x + reflOff.x, uStreetReflY, vSite.z + reflOff.y, 1.0);
           vec2 uvR = reflClip.xy / max(reflClip.w, 1e-4);
           float border = smoothstep(0.0, 0.04, uvR.x) * smoothstep(0.0, 0.04, 1.0 - uvR.x)
@@ -621,7 +645,7 @@ function toon(color, options = {}) {
             hkReflDebug = true;
           } else {
             vec3 wViewDir = normalize((vec4(vViewPosition, 0.0) * viewMatrix).xyz);
-            vec3 wetN = normalize(vec3((brushN - 0.5) * 0.04 + roadRip.x * 0.14 * uRainLevel, 1.0, (brushN - 0.5) * 0.04 + roadRip.y * 0.14 * uRainLevel));
+            vec3 wetN = normalize(vec3((brushN - 0.5) * 0.04 + roadRip.x * 0.14 * rainVis, 1.0, (brushN - 0.5) * 0.04 + roadRip.y * 0.14 * rainVis));
             float NdotV = clamp(dot(wetN, wViewDir), 0.0, 1.0);
             float wetF = 0.20 + 0.80 * pow(1.0 - NdotV, 2.4);
             // Harmonize reflected darks/midtones 22% toward scene atmosphere so reflection matches hand-painted cel look!
@@ -635,15 +659,14 @@ function toon(color, options = {}) {
             vec3 emRefl = reflRaw * smoothstep(0.38, 0.74, rLum);
             emRefl = emRefl / (vec3(1.0) + emRefl * 0.50);
             outgoingLight += emRefl * wetAmt * dampVar * border * (0.32 + 0.68 * wetF) * mix(0.28, 0.92, uNightMix);
-            // Delicate raindrop ripple glint in wet street reflection
-            if (uLowQuality < 0.5 && uRainLevel > 0.03) {
+            // Delicate raindrop ripple glint in wet street reflection (kept on low tier too, rainVis-driven)
+            if (rainVis > 0.01) {
               vec3 ripC = mix(vec3(0.55, 0.68, 0.76), vec3(0.22, 0.36, 0.54), uNightMix);
-              outgoingLight += ripC * roadRip.z * wetAmt * uRainLevel * (0.06 + 0.10 * wetF);
+              outgoingLight += ripC * roadRip.z * wetAmt * rainVis * (0.06 + 0.10 * wetF);
             }
           }
-        } else if (openSky > 0.05 && uWetness > 0.015) {
+        } else if (softOpenSky > 0.02 && uWetness > 0.015) {
           // Low-tier fallback (planar RT off): subtle clean satin wet sheen, ZERO fake grey cloud blobs!
-          float wetAmt = smoothstep(0.22, 0.94, uWetness) * openSky;
           vec3 wViewDir = normalize((vec4(vViewPosition, 0.0) * viewMatrix).xyz);
           float NdotV = clamp(wViewDir.y, 0.0, 1.0);
           float wetF = 0.06 + 0.36 * pow(1.0 - NdotV, 2.8);
@@ -652,15 +675,15 @@ function toon(color, options = {}) {
         }
         // [Phase 5] 雨夜湿路真实灯光倒影柱：各向异性 GGX 垂直拉丝高光 + 有机积水洼遮罩（6 盏同步局部动态灯）
         // 无宽幅橙色漫反射地毯；只有成片水洼内才显影细窄（0.4–0.6m）的垂直灯影丝。
-        if (openSky > 0.05 && uWetness > 0.015) {
-          float lWetAmt = smoothstep(0.22, 0.94, uWetness) * openSky;
+        if (softOpenSky > 0.02 && uWetness > 0.015) {
+          float lWetAmt = wetAmt;
           float lPuddle = smoothstep(0.36, 0.72, hkPaintNoise(vSite * vec3(0.38, 0.08, 0.38) - 1.7));
           float lDampVar = 0.74 + 0.26 * smoothstep(0.20, 0.80, hkPaintNoise(vSite * vec3(0.45, 0.08, 0.45) - 1.7));
-          vec3 lRip = (uLowQuality < 0.5 && uRainLevel > 0.03)
+          vec3 lRip = (uRainLevel > 0.03)
             ? hkRoadRainRipple(vSite.xz, uTime)
             : vec3(0.0);
           float lBrush = hkPaintNoise(vSite * vec3(3.4, 0.5, 3.4) + 1.3);
-          vec3 lWetN = normalize(vec3((lBrush - 0.5) * 0.05 + lRip.x * 0.16 * uRainLevel, 1.0, (lBrush - 0.5) * 0.05 + lRip.y * 0.16 * uRainLevel));
+          vec3 lWetN = normalize(vec3((lBrush - 0.5) * 0.05 + lRip.x * 0.16 * rainVis, 1.0, (lBrush - 0.5) * 0.05 + lRip.y * 0.16 * rainVis));
           vec3 lViewDir = normalize((vec4(vViewPosition, 0.0) * viewMatrix).xyz);
           float lNdotV = clamp(dot(lWetN, lViewDir), 0.001, 1.0);
           float lFres = 0.22 + 0.78 * pow(1.0 - lNdotV, 2.4);
@@ -720,7 +743,7 @@ function toon(color, options = {}) {
       float hkAOGround = hkGroundBand * hkFoldK * 0.24;
       float hkAOShelter = 0.0;
       if (uHasShelterMap > 0.5) {
-        vec2 shAO = hkSampleShelter(vSite);
+        vec3 shAO = hkSampleShelter(vSite);
         hkAOShelter += (1.0 - clamp(shAO.x, 0.0, 1.0)) * 0.24;
         hkAOShelter += clamp(shAO.y, 0.0, 1.0) * 0.14;
       }
@@ -743,7 +766,7 @@ function toon(color, options = {}) {
       if (hkReflDebug) outgoingLight = hkReflDebugCol;
     `;
     program.fragmentShader = program.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldN;\nuniform float uSnowCover;\nuniform float uWetness;\nuniform float uNightMix;\nuniform float uLowQuality;\nuniform float uRainLevel;\nuniform float uPaintMode;\nuniform float uNoSnow;\nuniform float uUseWorldShelters;\nuniform vec3 uShadowTint;\nuniform vec3 uRimColor;\nuniform float uRimStrength;\nuniform float uSunsetK;\nuniform sampler2D uShelterMap;\nuniform vec4 uShelterBounds;\nuniform float uHasShelterMap;\nuniform vec4 uSceneLightPos[6];\nuniform vec4 uSceneLightCol[6];\nuniform vec4 uRoadLightPos[6];\nuniform vec4 uRoadLightCol[6];\nuniform sampler2D uStreetReflMap;\nuniform mat4 uStreetReflMatrix;\nuniform float uStreetReflReady;\nuniform float uStreetReflMaxLod;\nuniform float uStreetReflY;\nuniform float uReflClipY;\nuniform float uReflectDebug;\n' + paintFunctions)
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldN;\nuniform float uSnowCover;\nuniform float uWetness;\nuniform float uNightMix;\nuniform float uLowQuality;\nuniform float uRainLevel;\nuniform float uPaintMode;\nuniform float uNoSnow;\nuniform float uUseWorldShelters;\nuniform vec3 uShadowTint;\nuniform vec3 uRimColor;\nuniform float uRimStrength;\nuniform float uSunsetK;\nuniform sampler2D uShelterMap;\nuniform sampler2D uShelterSoftMap;\nuniform vec4 uShelterBounds;\nuniform float uHasShelterMap;\nuniform float uHasShelterSoftMap;\nuniform vec4 uSceneLightPos[6];\nuniform vec4 uSceneLightCol[6];\nuniform vec4 uRoadLightPos[6];\nuniform vec4 uRoadLightCol[6];\nuniform sampler2D uStreetReflMap;\nuniform mat4 uStreetReflMatrix;\nuniform float uStreetReflReady;\nuniform float uStreetReflMaxLod;\nuniform float uStreetReflY;\nuniform float uReflClipY;\nuniform float uReflectDebug;\n' + paintFunctions)
       .replace('#include <lights_toon_pars_fragment>', _RE_DIRECT_LOCAL_SMOOTH_PARS)
       .replace('#include <lights_fragment_begin>', _SMOOTH_LOCAL_LIGHTS_BEGIN)
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + unifiedTreatment + unifiedSnow)

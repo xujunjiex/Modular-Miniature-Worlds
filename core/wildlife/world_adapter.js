@@ -598,6 +598,10 @@
   // 接入主场景帧循环（逐动物异常隔离，防止单个物种报错拖垮电线麻雀状态机）
   const _loggedAnimErr = new Set();
   let _wildTickCounter = 0;
+  // 全物种 onStall 看门狗：移动连续受阻/位移停滞 > 2.5s（且非 rest/perch/preen 等主动静止）自动脱困
+  const _entityStallWatch = (typeof W.createEntityStallWatchdog === 'function')
+    ? W.createEntityStallWatchdog({ stallSeconds: 2.5, cooldown: 1.0, minSpeed: 0.035 })
+    : null;
   _MAIN_ANIMATORS.push((t) => {
     syncEnvState();
     // [Batch 3] Low-tier wildlife throttle: step AI every 2 frames; species compute dt from
@@ -624,6 +628,10 @@
           console.error('[WildlifeV3] animator[' + i + '] error:', err);
         }
       }
+    }
+    // 动画器更新完位置后统一巡检停滞看门狗（onStall 脱困回调）
+    if (_entityStallWatch) {
+      try { _entityStallWatch.tick(entities, t); } catch (_e) {}
     }
   });
 
@@ -688,6 +696,7 @@
   window.__HIKARI_WILDLIFE_V3__ = {
     entities, wildlifeRoot, EnvState, water, mainMap, hitMeshes, dynamicAgents, HK, STATIC_OBSTACLES, HKAnimalCtx,
     internalAnimators: animators,
+    stallWatchdog: _entityStallWatch,
   };
   if (window.HikarizakaZoneAPI) window.HikarizakaZoneAPI._notifyWildlifeReady(window.__HIKARI_WILDLIFE_V3__);
 })(T, scene, animators);

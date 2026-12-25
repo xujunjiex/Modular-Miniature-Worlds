@@ -115,6 +115,14 @@
     if (hi && typeof hi.registerClickTarget === 'function') hi.registerClickTarget(id, spec);
   }
 
+  // Preserve the unified paint_unified_v1 shader (snow / wetness / reflection clip) on cloned toon materials.
+  function zone06CloneToon(src) {
+    if (window.HKProps && typeof window.HKProps.cloneToonMaterial === 'function') {
+      return window.HKProps.cloneToonMaterial(src);
+    }
+    return (src && typeof src.clone === 'function') ? src.clone() : src;
+  }
+
   // Self-contained fallbacks so preview_06_north_river_east_wetland.html boots alone
   // (split previews load split_runtime_shim AFTER zone layout scripts).
   const _westKit = window.__westKit || (() => {
@@ -126,7 +134,7 @@
       woodLight: toon(0xae8d6a, { paint: 'wood' }), ropeStraw: toon(0xc8b27c, { paint: 'wood' }),
       rustMetal: toon(0x884e35, { paint: 'rust' }),
       strata: toon(0xffffff, { paint: 'soil', vertices: true, noSnow: true }),
-      terrain: new T.MeshToonMaterial({ vertexColors: true, gradientMap: toonRamp, side: T.DoubleSide }),
+      terrain: toon(0xffffff, { paint: 'soil', vertices: true, side: T.DoubleSide, unique: true }),
     };
     const sculptedRock = function (parent, x, y, z, sx, sy, sz, seed, mat, rotY = 0, addInk = false) {
       const geo = new T.IcosahedronGeometry(0.5, 1);
@@ -203,7 +211,7 @@
   trussTex.repeat.set(2, 1);
   // 精修统一材质表
   const WB = {
-    truss:       new T.MeshToonMaterial({ map: trussTex, gradientMap: toonRamp }),
+    truss:       (() => { const m = toon(0xffffff, { paint: 'plain', unique: true }); m.map = trussTex; return m; })(),
     trussRust:   toon(0x884831, { paint: 'rust',   noSnow: true }),
     bikeFrame:   toon(0x588292, { paint: 'plain',  noSnow: true }),
     bikeDark:    toon(0x3a3e40, { paint: 'plain',  noSnow: true }),
@@ -321,6 +329,9 @@
 
   // [v58 精雕级全 3D 公路、日式井盖、阶梯碎石剥落坑、细节底土与零穿模昭和人行道]
   const _R57 = (() => {
+    const cloneToon = (src) => (window.HKProps && typeof window.HKProps.cloneToonMaterial === 'function')
+      ? window.HKProps.cloneToonMaterial(src)
+      : (src && typeof src.clone === 'function' ? src.clone() : src);
     const mkRng = (seed) => {
       let s = (Math.abs(Math.floor(seed)) * 9973 + 137) % 2147483647;
       if (s <= 0) s = 137;
@@ -656,7 +667,7 @@
       apGeo.setAttribute('color', new T.Float32BufferAttribute(apCol, 3));
       apGeo.setIndex(apIdx);
       apGeo.computeVertexNormals();
-      const apMat = mats.roadSculpt.clone(); apMat.side = T.DoubleSide;  const apM = mesh(apGeo, apMat, parent, false, true);
+      const apMat = cloneToon(mats.roadSculpt); apMat.side = T.DoubleSide;  const apM = mesh(apGeo, apMat, parent, false, true);
       apM.userData.noMerge = true;
 
       // 2) 真实 3D 沥青断裂内立壁（从锐利坑口向下陡降 2.8~4.8cm，flatShading 呈现真实撕裂断面受光与背阴暗面！）
@@ -678,7 +689,7 @@
       wGeo.setAttribute('color', new T.Float32BufferAttribute(wCol, 3));
       wGeo.setIndex(wIdx);
       wGeo.computeVertexNormals();
-      const wM = mesh(wGeo, mats.craterBed, parent, false, true); wM.material = mats.craterBed.clone(); wM.material.side = T.DoubleSide;
+      const wM = mesh(wGeo, mats.craterBed, parent, false, true); wM.material = cloneToon(mats.craterBed); wM.material.side = T.DoubleSide;
       wM.userData.noMerge = true;
 
       // 3) 真正下凹 -4cm 的无极点网格化压实碎石基床（14×10 不规则方格网裁切并缝合到 botPts，绝无星芒中心极点，绝无扁平卡纸片！）
@@ -947,7 +958,7 @@
       const dummy = new T.Object3D();
       const emit = (arr, geo, mat, scaleFn) => {
         if (!arr.length) return;
-        const uniqueMat = mat.clone();
+        const uniqueMat = cloneToon(mat);
         const im = new T.InstancedMesh(geo, uniqueMat, arr.length);
         im.castShadow = true; im.receiveShadow = true;
         im.frustumCulled = false;
@@ -1315,7 +1326,8 @@
     tex.colorSpace = T.SRGBColorSpace;
     return tex;
   }
-  const weatheredWallMat = new T.MeshToonMaterial({ map: makeWeatheredWallTex(), color: 0xe2e4dc, gradientMap: toonRamp });
+  const weatheredWallMat = toon(0xe2e4dc, { paint: 'plain', unique: true });
+  weatheredWallMat.map = makeWeatheredWallTex();
   box(northScene, weatheredWallMat, 8.575, -0.645, -15.50, 13.35, 1.51, 0.32, true);
   box(northScene, M.concrete, 8.575, 0.10, -15.50, 13.35, 0.08, 0.38, true);
   // 墙面两处局部水泥剥落露出暗灰骨料与微露锈蚀钢筋细节 + 下层步道碎石/裂板做旧
@@ -1516,16 +1528,14 @@
                   cClay.r, cClay.g, cClay.b, cBedrock.r, cBedrock.g, cBedrock.b, cBedrock.r, cBedrock.g, cBedrock.b);
       }
     }
-    const nPts = [], ePts = [];
+    const nPts = [];
     for (let ix = 0; ix <= nx; ix++) { const x = x0 + (x1 - x0) * (ix / nx); nPts.push([x, riverBedY(x, z0), z0]); }
-    for (let iz = 0; iz <= nz; iz++) { const z = z0 + (z1 - z0) * (iz / nz); ePts.push([x1, riverBedY(x1, z), z]); }
     addStrataEdge([...nPts].reverse());
-    addStrataEdge(ePts);
     const wg = new T.BufferGeometry();
     wg.setAttribute('position', new T.Float32BufferAttribute(wPos, 3));
     wg.setAttribute('color', new T.Float32BufferAttribute(wCol, 3));
     wg.computeVertexNormals();
-    const wm = mesh(wg, WP.strata.clone(), northScene, true, true);
+    const wm = mesh(wg, zone06CloneToon(WP.strata), northScene, true, true);
     wm.material.side = T.DoubleSide;
   })();
 
@@ -1628,50 +1638,12 @@
   cylinder(northScene, WP.stoneLight, [-6.05, -1.58, -18.85], [-6.05, -1.48, -18.85], 0.21, 10);
   const boatState = { bx: -2.65, bz: -21.35, ox: 0, oz: 0, vx: 0, vz: 0, rock: 0, vRock: 0, grounded: false };
   const boatProp = zone06Adopt(northDynamic, HKProps.buildWoodenRowboat(northDynamic, {
-    variant: 'riverWasen', x: boatState.bx, y: curWaterY - 0.08, z: boatState.bz, ry: -0.94,
-    seed: 631, weathering: 0.82, waterLevel: curWaterY, name: '北岸旧和船',
+    variant: 'riverWasen', x: boatState.bx, y: curWaterY - 0.015, z: boatState.bz, ry: -0.94,
+    seed: 631, weathering: 0.92, waterLevel: curWaterY, waterY: curWaterY, name: '北岸旧和船',
   }));
   const boatG = boatProp.root;
-  torus(boatG, WP.rustMetal, -1.42, 0.36, 0.18, 0.055, 0.014, 8);
-
-  const bollardTop = new T.Vector3(-6.05, -1.53, -18.85);
-  const ROPE_SEGS = 14;
-  const ropeSegGeo = new T.CylinderGeometry(0.023, 0.023, 1, 5);
-  const ropeSegs = [];
-  for (let i = 0; i < ROPE_SEGS; i++) {
-    const seg = new T.Mesh(ropeSegGeo, WP.ropeStraw);
-    northDynamic.add(seg);
-    ropeSegs.push(seg);
-  }
-  const _rpA = new T.Vector3(), _rpB = new T.Vector3(), _rpDir = new T.Vector3(), _rpUp = new T.Vector3(0, 1, 0);
-  function updateSoftMooringRope(t) {
-    const bowWorld = V(-1.42, 0.36, 0.18).applyMatrix4(boatG.matrixWorld);
-    const dist = bollardTop.distanceTo(bowWorld);
-    const sagBase = boatState.grounded ? 0.52 : clamp((4.8 - dist) * 0.30 + 0.24, 0.14, 0.58);
-    for (let i = 0; i < ROPE_SEGS; i++) {
-      const f0 = i / ROPE_SEGS, f1 = (i + 1) / ROPE_SEGS;
-      _rpA.lerpVectors(bollardTop, bowWorld, f0);
-      _rpB.lerpVectors(bollardTop, bowWorld, f1);
-      const droop0 = Math.sin(f0 * Math.PI) * sagBase + (boatState.grounded ? 0 : Math.sin(t * 2.1 + f0 * 5.0) * 0.025 * Math.sin(f0 * Math.PI));
-      const droop1 = Math.sin(f1 * Math.PI) * sagBase + (boatState.grounded ? 0 : Math.sin(t * 2.1 + f1 * 5.0) * 0.025 * Math.sin(f1 * Math.PI));
-      _rpA.y = Math.max(bedY + 0.05, _rpA.y - droop0);
-      _rpB.y = Math.max(bedY + 0.05, _rpB.y - droop1);
-      if (_rpA.x >= -6.05 && _rpA.x <= 2.15 && _rpA.z >= -19.45 && _rpA.z <= -15.30) {
-        _rpA.y = Math.max(_rpA.y, 0.04 - clamp((-15.52 - _rpA.z) / 0.36, 0, 10) * 0.30 + 0.08);
-      }
-      if (_rpB.x >= -6.05 && _rpB.x <= 2.15 && _rpB.z >= -19.45 && _rpB.z <= -15.30) {
-        _rpB.y = Math.max(_rpB.y, 0.04 - clamp((-15.52 - _rpB.z) / 0.36, 0, 10) * 0.30 + 0.08);
-      }
-      _rpDir.subVectors(_rpB, _rpA);
-      const segLen = Math.max(0.001, _rpDir.length());
-      const seg = ropeSegs[i];
-      seg.position.copy(_rpA).addScaledVector(_rpDir, 0.5);
-      seg.scale.set(1, segLen + 0.012, 1);
-      seg.quaternion.setFromUnitVectors(_rpUp, _rpDir.normalize());
-    }
-  }
+  // 岸边灰石系船桩仅作独立复古码头遗迹保留；和船自带的“船艏铁环—木桩—动态麻绳”系泊由 HKProps 统一驱动。
   boatG.updateMatrixWorld(true);
-  updateSoftMooringRope(0);
 
   // [半浮在水面上的雾蓝旧自行车] 使用全局公共资产工厂 HKProps.buildBicycle，归属 #6 且单区独立不缺失
   // 浮具以默认水位 (-2.15 - 0.16 = -2.31) 作为初始静浮高度；下一行按实时 curWaterY 校正，不改变原有漂浮逻辑。
@@ -1759,52 +1731,41 @@
         opacity: 0.56, depthWrite: false, side: T.DoubleSide, forceSinglePass: true,
       });
 
-  const riverSideMat = new T.ShaderMaterial({
-    transparent: true, depthWrite: false, side: T.DoubleSide,
-    uniforms: riverUniforms,
-    vertexShader: `
-      varying vec2 vUv;
-      varying vec3 vW;
-      void main() {
-        vUv = uv;
-        vec4 wp = modelMatrix * vec4(position, 1.0);
-        vW = wp.xyz;
-        gl_Position = projectionMatrix * viewMatrix * wp;
-      }
-    `,
-    fragmentShader: `
-      uniform float uTime, uNightK;
-      varying vec2 vUv;
-      varying vec3 vW;
-      void main() {
-        vec3 topC = mix(vec3(0.40, 0.76, 0.76), vec3(0.16, 0.34, 0.42), uNightK);
-        vec3 botC = mix(vec3(0.15, 0.40, 0.46), vec3(0.06, 0.15, 0.22), uNightK);
-        vec3 col = mix(botC, topC, smoothstep(0.0, 1.0, vUv.y));
-        // 水下斜射微弱日光束
-        float ray = smoothstep(0.65, 0.95, sin((vW.x + vW.z) * 0.55 + vUv.y * 2.2 + uTime * 0.35) * 0.5 + 0.5);
-        col += vec3(0.14, 0.22, 0.20) * ray * vUv.y * (1.0 - uNightK * 0.7);
-        // 顶部清亮水膜高光边缘
-        float meniscus = smoothstep(0.955, 0.995, vUv.y);
-        col = mix(col, vec3(0.88, 0.97, 0.96), meniscus * 0.75);
-        gl_FragColor = vec4(col, mix(0.54, 0.38, vUv.y) + meniscus * 0.30);
-      }
-    `
-  });
+  const riverSideMat = ((window.HKWaterSystem && typeof window.HKWaterSystem.createWaterSectionMaterial === 'function')
+    ? window.HKWaterSystem.createWaterSectionMaterial('river', { topY: curWaterY, bottomY: -4.4 })
+    : null) || new T.MeshPhysicalMaterial({
+      color: 0x145a6e, roughness: 0.22, metalness: 0.0, ior: 1.33,
+      envMapIntensity: 0.35, specularIntensity: 0.31,
+      transparent: true, opacity: 0.58, depthWrite: false, side: T.DoubleSide, forceSinglePass: true,
+    });
 
   const waterLen = 18.55, waterCZ = -25.475;
   const fullWaterX1 = 35.50, fullWaterW = fullWaterX1 - xMin, fullWaterCX = (xMin + fullWaterX1) * 0.5;
   sharedZone06.riverShared = { riverTopMat, riverSideMat, bedY, zNorth, waterLen, waterCZ, getWaterY: () => curWaterY };
+  // 统一河床高程：河床 + 西北岸 + 东岸（x=18.50..19.50 平滑过渡，消除 0.38m 重叠区的深度接缝）
+  function bedAt(x, z) {
+    if (x < -5.88) return nwBankY(x, z);
+    const rb = riverBedY(x, z);
+    if (x > 18.50 && typeof window.__eastBankY === 'function') {
+      return mix(rb, window.__eastBankY(x, z), smoothstep(18.50, 19.50, x));
+    }
+    return rb;
+  }
+  sharedZone06.bedAt = bedAt;
   // 统一合并为单张贯穿东西全河道的连续水面与北侧水断面（原生 PBR 透明受影，从根源消除接缝与华夫格！）
   const wPlaneGeo = new T.PlaneGeometry(fullWaterW - 0.04, waterLen, 24, 12);
-  if (window.HKWaterSystem && typeof window.HKWaterSystem.attachEdgeDistAttr === 'function') {
+  function applyRiverEdgeDist() {
+    if (!window.HKWaterSystem || typeof window.HKWaterSystem.attachEdgeDistAttr !== 'function') return;
     window.HKWaterSystem.attachEdgeDistAttr(T, wPlaneGeo, (vx, vy) => {
       // PlaneGeometry 未旋转前本地 y 旋转 -PI/2 后对应世界 z = waterCZ - vy
       const wz = waterCZ - vy;
       const wx = fullWaterCX + vx;
-      const bed = riverBedY(wx, wz);
+      const bed = bedAt(wx, wz);
       return Math.max(0.0, Math.min(1.0, (curWaterY - bed) / 1.55));
     });
   }
+  applyRiverEdgeDist();
+  sharedZone06.refreshRiverEdgeDist = applyRiverEdgeDist;
   const wPlane = mesh(wPlaneGeo, riverTopMat, northDynamic, false, true);
   wPlane.rotation.x = -Math.PI / 2; wPlane.position.set(fullWaterCX, curWaterY, waterCZ);
   wPlane.renderOrder = 2;
@@ -1832,9 +1793,9 @@
         float flow = sin(vUv.y * 28.0 - uTime * 5.2 + sin(vUv.x * 9.0) * 1.2) * 0.5 + 0.5;
         float streak = smoothstep(0.68, 0.92, flow);
         float edge = smoothstep(0.0, 0.16, vUv.x) * smoothstep(1.0, 0.84, vUv.x);
-        vec3 col = mix(vec3(0.24, 0.58, 0.62), vec3(0.10, 0.25, 0.32), uNightK);
-        col = mix(col, vec3(0.84, 0.96, 0.95), streak * 0.34 + (1.0 - edge) * 0.28);
-        gl_FragColor = vec4(col, 0.68);
+        vec3 col = mix(vec3(0.16, 0.44, 0.50), vec3(0.05, 0.15, 0.22), uNightK);
+        col = mix(col, vec3(0.58, 0.78, 0.80), (streak * 0.20 + (1.0 - edge) * 0.12) * (1.0 - uNightK * 0.45));
+        gl_FragColor = vec4(col, mix(0.50, 0.38, uNightK));
       }
     `
   });
@@ -2440,12 +2401,12 @@
     for (let ix = 0; ix <= nx; ix++) { const x = x0 + (x1 - x0) * (ix / nx); northPts.push([x, nwBankY(x, z0), z0]); }
     addStrataWall(westPts);
     addStrataWall([...northPts].reverse());
-    if (eastPts.length > 1) addStrataWall([...eastPts].reverse());
+    // 东缘 x=-5.75 深入水下与中央河床衔接，不再生成竖向土层断面墙以免透过水面露出笔直暗缝。
     const wGeo = new T.BufferGeometry();
     wGeo.setAttribute('position', new T.Float32BufferAttribute(wPos, 3));
     wGeo.setAttribute('color', new T.Float32BufferAttribute(wCol, 3));
     wGeo.computeVertexNormals();
-    const wm = mesh(wGeo, WP.strata.clone(), northScene, true, true);
+    const wm = mesh(wGeo, zone06CloneToon(WP.strata), northScene, true, true);
     wm.material.side = T.DoubleSide;
     outline(wm, lineInk, 30);
   })();
@@ -3054,13 +3015,13 @@
       boatState.oz = clamp(boatState.oz + boatState.vz * dt, -0.85, 0.85);
       boatState.vRock += -boatState.rock * 6.5 * dt; boatState.vRock *= Math.exp(-2.2 * dt);
       boatState.rock += boatState.vRock * dt;
-      const boatY = curWaterY - 0.08 + Math.sin(t * 1.45) * 0.032;
+      const boatY = curWaterY - 0.015 + Math.sin(t * 1.45) * 0.028;
       boatG.position.set(boatState.bx + boatState.ox, boatY, boatState.bz + boatState.oz);
       boatG.rotation.z = mix(boatG.rotation.z, Math.sin(t * 1.15 + 0.8) * 0.032 + boatState.rock * 0.16, Math.min(1, dt * 8));
       boatG.rotation.x = mix(boatG.rotation.x, Math.cos(t * 0.95) * 0.020 + boatState.rock * 0.08, Math.min(1, dt * 8));
     }
     boatG.updateMatrixWorld(true);
-    updateSoftMooringRope(t);
+    if (boatProp && typeof boatProp.setWaterY === 'function') boatProp.setWaterY(curWaterY);
 
     // 2) v51 统一水面浮体物理（雾蓝旧自行车：平滑冲量碰撞、限速推离零瞬移、入池与动物/玩家双向交互！）
     if (bikePos.bobBoost > 0) bikePos.bobBoost = Math.max(0, bikePos.bobBoost - dt * 1.4);
@@ -3320,7 +3281,7 @@ staticRoots.push(eastScene);
     woodAged:  toon(0x88694c, { paint: 'wood' }),
     woodDark:  toon(0x573f2c, { paint: 'wood' }),
     woodLight: toon(0xae8d6a, { paint: 'wood' }),
-    terrain:   new T.MeshToonMaterial({ vertexColors: true, gradientMap: toonRamp, side: T.DoubleSide }),
+    terrain:   toon(0xffffff, { paint: 'soil', vertices: true, side: T.DoubleSide, unique: true }),
   };
   window.__EP = EP;
   window.__WP2 = WP;
@@ -3390,6 +3351,7 @@ staticRoots.push(eastScene);
     return y;
   }
   window.__eastBankY = eastBankY;
+  if (typeof sharedZone06.refreshRiverEdgeDist === 'function') sharedZone06.refreshRiverEdgeDist();
 
   // 构建 64×64 高密连续顶点着色东岸湿地地形网格（西缘微嵌 8cm 进原河墙杜绝缝隙 + 撕裂斑驳泥土着色！）
   (function buildEastBankMesh() {
@@ -3917,11 +3879,11 @@ staticRoots.push(eastScene);
     bwGeo.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
     bwGeo.setIndex(idx);
     bwGeo.computeVertexNormals();
-    const bellowsMat = new T.MeshToonMaterial({ color: 0x3b4847, gradientMap: toonRamp, side: T.DoubleSide });
+    const bellowsMat = toon(0x3b4847, { paint: 'plain', side: T.DoubleSide });
     mesh(bwGeo, bellowsMat, eastScene, true, true);
     // 6 道清晰立体外凸手风琴橡胶折棱（亮灰/深炭交替，强光影层次，告别纯黑平板块！）
-    const ribLiteMat = new T.MeshToonMaterial({ color: 0x566462, gradientMap: toonRamp });
-    const ribDarkMat = new T.MeshToonMaterial({ color: 0x252f2e, gradientMap: toonRamp });
+    const ribLiteMat = toon(0x566462, { paint: 'plain' });
+    const ribDarkMat = toon(0x252f2e, { paint: 'plain' });
     for (let r = 1; r < nSeg; r++) {
       const f = r / nSeg;
       const rm = (r % 2 === 1) ? ribLiteMat : ribDarkMat;
@@ -4548,12 +4510,20 @@ staticRoots.push(eastScene);
       st.rotation.set((s - 1) * 0.02, (s === 1 ? -0.03 : 0.02), s === 3 ? 0.04 : 0);
     }
   }
-  // 纵梁（近岸平直，远端 z<-22.2 向水面塌陷下沉！）
+  // 纵梁（近岸平直，远端 z<-22.2 向水面塌陷下沉；长度 <= 2.34m，末端止于最后一块桥板 z=-24.75 之前）
   for (const ox of [-0.78, 0.78]) {
     box(eastScene, WP.woodDark, dockX + ox, dockY - 0.10, -20.60, 0.14, 0.16, 3.50, true);
-    const sagBeam = box(eastScene, WP.woodDark, dockX + ox, dockY - 0.28, -23.65, 0.14, 0.16, 2.75, true);
-    sagBeam.rotation.x = 0.13; // 远端向北(-Z)塌入水中
+    const sagBeam = box(eastScene, WP.woodDark, dockX + ox, dockY - 0.25, -23.55, 0.14, 0.16, 2.34, true);
+    sagBeam.rotation.x = -0.13; // 远端向北(-Z)自然塌落
     if (ox > 0) sagBeam.rotation.z = -0.06;
+  }
+  // 末端横向承托残梁 + 落底短木桩（承住两根纵梁断端，不再悬空）
+  const sagCross = box(eastScene, WP.woodDark, dockX, -1.79, -24.66, 1.94, 0.14, 0.15, true);
+  sagCross.rotation.z = 0.035; sagCross.rotation.x = -0.045;
+  for (const px of [dockX - 0.56, dockX + 0.56]) {
+    const bedBaseY = Math.min(-2.15, eastBankY(px, -24.66) - 0.08);
+    cylinder(eastScene, WP.woodDark, [px, bedBaseY, -24.66], [px, -1.80, -24.66], 0.075, 7);
+    cylinder(eastScene, WP.stoneMoss, [px, -2.30, -24.66], [px, -2.06, -24.66], 0.082, 7);
   }
   // 破损倾斜的木桩与残缺护栏（告别全新笔直栏杆！）
   const postSpecs = [
@@ -4570,14 +4540,14 @@ staticRoots.push(eastScene);
     cylinder(eastScene, WP.woodDark,  [dockX + ox, -3.95, pz], [dockX + ox + leanX, topY, pz + leanZ], 0.086, 7);
     cylinder(eastScene, WP.stoneMoss, [dockX + ox, -2.35, pz], [dockX + ox + leanX * 0.35, -2.00, pz + leanZ * 0.35], 0.094, 7);
   }
-  // 西侧扶手：第1跨基本完好，第2跨折断斜垂至桥面，第3跨缺失！
+  // 西侧扶手：第1跨基本完好，第2跨折落并斜搭在矮断桩上，第3跨缺失！
   cylinder(eastScene, WP.woodAged, [dockX - 0.78, dockY + 0.78, -19.0], [dockX - 0.84, dockY + 0.74, -20.98], 0.042, 5);
   cylinder(eastScene, WP.woodAged, [dockX - 0.78, dockY + 0.40, -19.0], [dockX - 0.82, dockY + 0.38, -20.95], 0.030, 5);
-  cylinder(eastScene, WP.woodAged, [dockX - 0.84, dockY + 0.72, -20.98], [dockX - 0.66, dockY + 0.08, -22.45], 0.040, 5); // 断落斜挂扶手
-  // 东侧扶手：第1跨微歪，第2跨断裂一半垂向芦苇水面，远端全缺！
+  cylinder(eastScene, WP.woodAged, [dockX - 0.84, dockY + 0.72, -20.98], [dockX - 0.64, dockY + 0.36, -22.96], 0.040, 5); // 断落斜搭至矮断桩
+  // 东侧扶手：第1跨微歪，第2跨断落斜搭至桥面板，远端全缺！
   cylinder(eastScene, WP.woodAged, [dockX + 0.82, dockY + 0.78, -19.0], [dockX + 0.90, dockY + 0.72, -20.74], 0.042, 5);
   cylinder(eastScene, WP.woodAged, [dockX + 0.82, dockY + 0.40, -19.0], [dockX + 0.88, dockY + 0.36, -20.74], 0.030, 5);
-  cylinder(eastScene, WP.woodAged, [dockX + 0.90, dockY + 0.70, -20.74], [dockX + 1.18, dockY - 0.16, -21.92], 0.038, 5);
+  cylinder(eastScene, WP.woodAged, [dockX + 0.90, dockY + 0.70, -20.74], [dockX + 0.68, dockY + 0.02, -21.90], 0.038, 5);
   // 老化残缺桥面板（缺板、断裂半板、远端塌陷倾入水中！）
   const missingPlanks = new Set([5, 11, 12, 16, 19]);
   for (let i = 0; i < 21; i++) {
@@ -4597,14 +4567,15 @@ staticRoots.push(eastScene);
   // v51: 实时水面漂浮旧木板与浮木（支持实时随水位起伏/枯水搁浅、水波摇晃、人物涉水推动、木板互碰与障碍平滑反弹，零瞬移！）
   const _floatWoods = [];
   const _floatWoodSpecs = [
-    { id: 'float_plank_east', x: dockX + 1.42, z: -23.35, len: 1.24, w: 0.24, h: 0.065, yaw:  0.58, mat: WP.woodAged, ph: 0.3 },
-    { id: 'float_plank_west', x: dockX - 1.38, z: -24.25, len: 1.16, w: 0.22, h: 0.060, yaw: -0.72, mat: WP.woodDark, ph: 2.1 },
+    { id: 'float_plank_east', x: dockX + 2.35, z: -23.15, len: 1.18, w: 0.22, h: 0.062, yaw:  0.62, mat: WP.woodAged, ph: 0.3 },
+    { id: 'float_plank_west', x: dockX - 2.25, z: -24.55, len: 1.12, w: 0.21, h: 0.058, yaw: -0.78, mat: WP.woodDark, ph: 2.1 },
     { id: 'float_log_tram1',  x: 27.65,        z: -21.25, len: 0.98, w: 0.18, h: 0.070, yaw:  0.42, mat: WP.woodDark, ph: 3.7 },
     { id: 'float_log_tram2',  x: 25.15,        z: -21.75, len: 0.92, w: 0.17, h: 0.065, yaw: -0.68, mat: WP.woodAged, ph: 5.2 },
   ];
   for (const sp of _floatWoodSpecs) {
     const wy0 = sharedZone06.riverShared ? sharedZone06.riverShared.getWaterY() : -2.15;
     const wg = group(eastDynamic, sp.x, wy0 - 0.01, sp.z, sp.id);
+    wg.rotation.y = sp.yaw;
     const plank = rounded(wg, sp.mat, 0, 0, 0, sp.len, sp.h, sp.w, 0.015);
     outline(plank, lineInk, 32);
     // 木板端头断茬与湿水暗边细节
@@ -4778,6 +4749,11 @@ staticRoots.push(eastScene);
   }
 
   // [HKProps] 水面夜光睡莲簇（3 簇：随实时水位起伏漂浮）
+  const _bioNightGate = () => {
+    const u = window.HKWeatherUniforms && window.HKWeatherUniforms.uNightMix;
+    const nMix = (u && Number.isFinite(Number(u.value))) ? Number(u.value) : 0;
+    return smoothstep(0.18, 0.78, nMix);
+  };
   const _bioLilies = [];
   const _initWY = sharedZone06.riverShared ? sharedZone06.riverShared.getWaterY() : -2.15;
   for (const [li, [lx, lz, lv, lsc]] of [
@@ -4795,7 +4771,7 @@ staticRoots.push(eastScene);
       if (window.HKUnderwaterBioLights && typeof window.HKUnderwaterBioLights.register === 'function') {
         window.HKUnderwaterBioLights.register(`z06:bioLily:${li + 1}`, builtLily.root, {
           color: lv === 'amberDew' ? [1.0, 0.72, 0.28] : [0.42, 0.86, 1.0],
-          radius: 2.05, intensity: 0.85,
+          radius: 2.05, intensity: 0.85, getIntensity: _bioNightGate,
         });
       }
     }
@@ -4817,7 +4793,7 @@ staticRoots.push(eastScene);
       // [水下植物体积光] 浅水发光鱼：游动中的水下微光，让水体随波泛起翡翠柔光
       if (window.HKUnderwaterBioLights && typeof window.HKUnderwaterBioLights.register === 'function') {
         window.HKUnderwaterBioLights.register(`z06:bioFish:${fi + 1}`, builtFish.root, {
-          color: [0.32, 1.0, 0.84], radius: 1.9, intensity: 0.8, maxDistance: 36,
+          color: [0.32, 1.0, 0.84], radius: 0.72, intensity: 0.30, maxDistance: 36, getIntensity: _bioNightGate,
         });
       }
     }

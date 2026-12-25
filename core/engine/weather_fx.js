@@ -365,14 +365,16 @@
           // Layer styling: far mist widest/softest, mid fine, near crisp glint.
           float layerWidthMul = (layer < 0.5) ? 1.35 : ((layer < 1.5) ? 1.0 : 0.86);
           float layerLenMul = (layer < 0.5) ? 1.14 : ((layer < 1.5) ? 1.0 : 1.10);
-          float physW = aStyle.x * layerWidthMul * (0.80 + 0.30 * stormK) * (0.96 + 0.08 * rainK) * uZoomScale * 0.78;
+          float physW = aStyle.x * layerWidthMul * (0.80 + 0.30 * stormK) * (0.96 + 0.08 * rainK) * uZoomScale * 0.88;
 
           // Screen-space minimum pixel width guard (at least 1.45px wide). When the authored
           // physical width is thinner than the minimum, spread the ribbon wider and attenuate
           // alpha by physW/finalW to conserve luminous energy (zero aliased broken dashes).
+          // Drizzle never collapses below 0.72 alpha compensation (keeps fine rain readable yet soft).
           float minW = max(0.0001, uMinWorldWidth);
           float finalW = max(physW, minW);
-          vAlphaMul *= pow(clamp(physW / finalW, 0.0, 1.0), mix(0.68, 0.44, stormK));
+          float widthComp = pow(clamp(physW / finalW, 0.0, 1.0), mix(0.68, 0.44, stormK));
+          vAlphaMul *= max(widthComp, 0.72);
 
           float h = aStyle.y * layerLenMul * (0.76 + 0.30 * rainK + 0.38 * stormK);
           vec3 worldPos = centerW + sideAxis * (position.x * finalW) - fallAxis * (position.y * h);
@@ -432,7 +434,7 @@
           if (shelterVis < 0.015) discard;
 
           // 24h atmospheric rain color
-          vec3 dayCol = mix(vec3(0.78, 0.88, 0.96), uSkyRefl * 1.10, 0.45);
+          vec3 dayCol = mix(vec3(0.90, 0.95, 1.00), uSkyRefl * 1.18, 0.35);
           vec3 duskCol = mix(vec3(0.78, 0.74, 0.88), uSunCol, 0.32);
           vec3 nightCol = vec3(0.58, 0.76, 0.96);
           vec3 baseCol = mix(mix(dayCol, duskCol, uSunsetK), nightCol, uNightMix);
@@ -461,11 +463,11 @@
           float localGain = layerFar * 0.30 + layerMid * 0.90 + layerNear * 1.35;
           vec3 finalCol = baseCol + localGlow * mix(0.35, 1.15, uNightMix) * localGain;
 
-          float layerAlpha = layerFar * mix(0.34, 0.62, stormK)
-                           + layerMid * mix(0.70, 0.95, stormK)
-                           + layerNear * mix(0.88, 1.10, stormK);
-          float baseAlpha = mix(0.42, 0.36, uNightMix) * vAlphaMul * layerAlpha * (0.52 + 0.34 * rainK + 0.42 * stormK);
-          float finalAlpha = clamp((baseAlpha + localBoost * mix(0.12, 0.42, uNightMix) * localGain) * shape * shelterVis, 0.0, mix(0.46, 0.76, stormK));
+          float layerAlpha = layerFar * mix(0.40, 0.62, stormK)
+                           + layerMid * mix(0.76, 0.95, stormK)
+                           + layerNear * mix(0.90, 1.10, stormK);
+          float baseAlpha = mix(0.56, 0.44, uNightMix) * vAlphaMul * layerAlpha * (0.85 + 0.15 * rainK + 0.25 * stormK);
+          float finalAlpha = clamp((baseAlpha + localBoost * mix(0.14, 0.42, uNightMix) * localGain) * shape * shelterVis, 0.0, mix(0.58, 0.80, stormK));
           if (finalAlpha < 0.01) discard;
 
           gl_FragColor = vec4(finalCol, finalAlpha);
@@ -499,8 +501,8 @@
         cycleIdx: -1,
         phase0: Math.random(),
         period: 0.22 + Math.random() * 0.16,
-        // Delicate miniature droplet splash radius (~2.6-4.6cm, NOT giant 12cm white O stickers!)
-        radius: 0.026 + Math.random() * 0.020,
+        // Delicate miniature droplet splash radius (4.5-8.5cm, soft ring ripple for drizzle & river surfaces)
+        radius: 0.045 + Math.random() * 0.040,
       };
       posArr[i * 3] = 0;
       posArr[i * 3 + 1] = -999;
@@ -627,7 +629,7 @@
       const rz = vol.cz + (Math.random() - 0.5) * vol.sz * 0.92;
       if (sm && sm.isReady()) {
         const sy = sm.sampleSurfaceY(rx, rz);
-        if (sy > -0.15 && sy < 16.0) {
+        if (sy > -3.5 && sy < 16.0) {
           // Slight random skip under dense tree canopy
           const can = sm.sampleCanopy(rx, rz);
           if (can > 0.55 && Math.random() < 0.55) continue;
@@ -690,14 +692,14 @@
     const splashCap = tier === 'low' ? 60 : (tier === 'high' ? MAX_SPLASHES : 150);
 
     // Particle count mapping:
-    //   drizzle (rain 0.45, storm 0) -> ~30% of cap (~252 of 840 on medium)
+    //   drizzle (rain 0.45, storm 0) -> ~52% of cap (~437 of 840 on medium)
     //   thunderstorm (rain 1.0, storm 1) -> 100% of cap
-    const drizzleFrac = Math.max(0.0, Math.min(1.0, (rainLvl / 0.45) * 0.30));
+    const drizzleFrac = Math.max(0.0, Math.min(1.0, (rainLvl / 0.45) * 0.52));
     const activeFrac = Math.max(0.0, Math.min(1.0, drizzleFrac + (1.0 - drizzleFrac) * stormLvl));
     const activeStreaks = Math.max(16, Math.min(streakCap, Math.round(streakCap * activeFrac)));
 
-    // Splash activity: drizzle ~35%, thunderstorm 100%.
-    const splashDrizzle = Math.max(0.0, Math.min(1.0, (rainLvl / 0.45) * 0.35));
+    // Splash activity: drizzle 65% (>=75 visible on medium), thunderstorm 100%.
+    const splashDrizzle = Math.max(0.0, Math.min(1.0, (rainLvl / 0.45) * 0.65));
     const splashFrac = Math.max(0.0, Math.min(1.0, splashDrizzle + (1.0 - splashDrizzle) * stormLvl));
     const activeSplashes = Math.max(8, Math.min(splashCap, Math.round(splashCap * splashFrac)));
 

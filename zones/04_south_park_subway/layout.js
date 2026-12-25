@@ -490,7 +490,7 @@ box(subwayG, EM.subwayDark,  6.600, -0.81, 14.60,  4.40, 0.22,  6.80, true);
   const tileWallTex = subwayTileWallTexture();
   tileWallTex.wrapS = T.RepeatWrapping;
   tileWallTex.repeat.set(22.05 / 26.70 * 5, 1);
-  const backWallMat = new T.MeshToonMaterial({ map: tileWallTex, gradientMap: toonRamp });
+  const backWallMat = HKProps.makeToonMat({ color: 0xffffff, map: tileWallTex });
 mesh(new T.PlaneGeometry(22.05, 2.45), backWallMat, subwayG, false, true).position.set(3.775, -2.14, 7.76);
 box(subwayG, M.cold, 3.775, -2.14, 7.62, 22.05, 2.46, 0.24);
 // 背墙张贴的复古地铁线路图与旧海报

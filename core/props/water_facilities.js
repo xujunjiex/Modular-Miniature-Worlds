@@ -37,19 +37,42 @@
     const seatPiv = group(seatsG, 0, 0, 0);
     const oarPiv  = group(oarsG, 0, 0, 0);
     const detPiv  = group(detailsG, 0, 0, 0);
-    const baseTiltZ = tier >= 3 ? -0.26 : (tier >= 2 ? -0.075 : 0);
-    const basePitchX = tier >= 3 ? 0.065 : (tier >= 2 ? 0.018 : 0);
-    // 接入全局河道水位系统（WorldState.waterLevel / HKProps.Water.getWaterLevel），opts.waterLevel 仅作场景级显式覆写
-    const hasExplicitWater = typeof opts.waterLevel === 'number';
+    // T3 破损废舟自然微倾半沉（~0.12–0.16 rad），不再夸张侧翻
+    const baseTiltZ = tier >= 3 ? -0.145 : (tier >= 2 ? -0.075 : 0);
+    const basePitchX = tier >= 3 ? 0.045 : (tier >= 2 ? 0.018 : 0);
+    // 水位真相：优先 opts.waterY（绝对世界 Y），兼容旧 opts.waterLevel / 全局水位；外部可经 setWaterY 实时更新
+    let hasExplicitWater = typeof opts.waterLevel === 'number' || (typeof opts.waterY === 'number' && Number.isFinite(opts.waterY));
+    let absoluteWaterMode = (typeof opts.waterY === 'number' && Number.isFinite(opts.waterY));
     const readGlobalWaterY = () => (window.HKProps && window.HKProps.Water && typeof window.HKProps.Water.getWaterLevel === 'function')
       ? window.HKProps.Water.getWaterLevel()
       : ((window.WorldState && typeof window.WorldState.waterLevel === 'number') ? window.WorldState.waterLevel : 0.24);
-    const defaultWaterY = hasExplicitWater ? opts.waterLevel : readGlobalWaterY();
+    const defaultWaterY = absoluteWaterMode ? Number(opts.waterY)
+      : (typeof opts.waterLevel === 'number' ? Number(opts.waterLevel) : readGlobalWaterY());
     let targetWaterY = defaultWaterY;
     let curWaterY = defaultWaterY;
     const WATER_Y = defaultWaterY;
     const draftOffset = tier >= 3 ? 0.155 : (tier >= 2 ? 0.125 : 0.105);
-    const baseLiftY = curWaterY <= 0.13 ? 0.028 : Math.max(0.028, curWaterY - draftOffset);
+    const _placementY = Number(opts.y) || 0;
+    // 绝对水位模式（负水位河道）以相对吃水深度判定浮/搁浅；通用模式保留 13cm 浅水阈值
+    const groundDepthEps = () => (absoluteWaterMode ? 0.04 : 0.13);
+    const readRootWorldY = () => {
+      const ry = (root && root.position) ? Number(root.position.y) : NaN;
+      if (Number.isFinite(ry)) return ry;
+      const dm = root && root.userData && root.userData.__hkDeferredMount;
+      return (dm && Number.isFinite(Number(dm.y))) ? Number(dm.y) : _placementY;
+    };
+    const isBoatGrounded = () => ((curWaterY - readRootWorldY()) <= groundDepthEps());
+    const _initialRelWater = curWaterY - _placementY;
+    const baseLiftY = (_initialRelWater <= groundDepthEps()) ? 0.028 : (_initialRelWater - draftOffset);
+    const setWaterY = (y) => {
+      const n = Number(y);
+      if (!Number.isFinite(n)) return;
+      absoluteWaterMode = true;
+      hasExplicitWater = true;
+      targetWaterY = n;
+      curWaterY = n;
+    };
+    root.userData.setWaterY = setWaterY;
     [boatPiv, seatPiv, oarPiv, detPiv].forEach(g => {
       g.rotation.z = baseTiltZ;
       g.rotation.x = basePitchX;
@@ -118,8 +141,43 @@
         for (const bz of [-0.08, 0.14]) {
           cylinder(boatPiv, trimMat, [halfBeam(bz) * 0.72, 0.032, bz], [halfBeam(bz) * 0.84, 0.155, bz], 0.016, 6);
         }
+        // 破口锯齿断茬（参差撕裂木刺紧贴缺口边缘）
+        const tornMat = HKP.makeToonMat({ map: _iwPlankTex(seed + 53, 3, 0x6b4a2c, 5, false), color: 0xffffff });
+        for (const [tz, ty, rz] of [
+          [-0.105, 0.172, 0.42], [-0.035, 0.152, -0.36], [0.035, 0.168, 0.48],
+          [0.105, 0.150, -0.30], [0.175, 0.178, 0.40], [0.245, 0.154, -0.34], [0.315, 0.176, 0.38],
+        ]) {
+          const stub = box(boatPiv, tornMat, side * halfBeam(tz) * 0.88, ty, tz, 0.014, 0.080, 0.032, true);
+          stub.rotation.z = side * rz;
+        }
+        // 破口内侧深色湿木内衬残板（遮住外侧河床，强化半沉破损层次）
+        const lining = box(boatPiv, trimMat, side * halfBeam(0.12) * 0.72, 0.112, 0.12, 0.016, 0.165, 0.335, true);
+        lining.rotation.z = side * -0.13;
       } else {
         curve(boatPiv, trimMat, zSamples.map(z => [side * halfBeam(z), sheerY(z), z]), 0.022, 18, 6);
+      }
+    }
+    // 船体湿润水渍色带（吃水线）+ T3 青苔斑（贴附船壳/舱底，强化废舟半沉湿润感）
+    if (tier >= 2) {
+      const stainMat = toon(tier >= 3 ? 0x2c3527 : 0x3a3a2a);
+      for (const side of [-1, 1]) {
+        if (tier >= 3 && side > 0) {
+          curve(boatPiv, stainMat, zSamples.slice(0, 8).map(z => [side * halfBeam(z) * 0.795, 0.105, z]), 0.018, 10, 5);
+          curve(boatPiv, stainMat, zSamples.slice(10).map(z => [side * halfBeam(z) * 0.795, 0.105, z]), 0.018, 8, 5);
+        } else {
+          curve(boatPiv, stainMat, zSamples.map(z => [side * halfBeam(z) * 0.795, 0.105, z]), 0.018, 18, 5);
+        }
+      }
+    }
+    if (tier >= 3) {
+      const mossMat = toon(0x3f5f31);
+      for (const [mx, my, mz, rx, ry, rz] of [
+        [-halfBeam(-0.72) * 0.86, 0.16, -0.72, 0.055, 0.022, 0.10],
+        [halfBeam(-0.32) * 0.74, 0.10, -0.32, 0.045, 0.018, 0.085],
+        [-0.06, 0.043, 0.86, 0.08, 0.012, 0.06],
+        [halfBeam(0.44) * 0.86, 0.115, 0.44, 0.038, 0.016, 0.07],
+      ]) {
+        ellipsoid(boatPiv, mossMat, mx, my, mz, rx, ry, rz);
       }
     }
     // 艉封板 + 艏尖护铁柱 + 船艏小三角甲板（breasthook）
@@ -143,6 +201,26 @@
     for (const dx of [-0.15, -0.05, 0.05, 0.15]) {
       box(boatPiv, cedarMat, dx, 0.062, -0.14, 0.065, 0.014, 1.48);
     }
+    // 深色湿润不透明内船底板/压舱底板：彻底封住船底透蓝水的视觉误解
+    {
+      const bilgeFloorMat = HKP.makeToonMat({
+        map: _iwPlankTex(seed + 37, Math.max(1, tier), 0x33291d, 5, false),
+        color: 0xffffff, side: T.DoubleSide,
+      });
+      const floorZs = [];
+      for (let i = 0; i <= 14; i++) floorZs.push(-1.10 + (2.12 * i) / 14);
+      const floorShape = new T.Shape();
+      floorZs.forEach((z, i) => {
+        const x = halfBeam(z) * 0.69;
+        if (i === 0) floorShape.moveTo(x, z); else floorShape.lineTo(x, z);
+      });
+      for (let i = floorZs.length - 1; i >= 0; i--) floorShape.lineTo(-halfBeam(floorZs[i]) * 0.69, floorZs[i]);
+      floorShape.closePath();
+      const floorGeo = new T.ShapeGeometry(floorShape, 6);
+      floorGeo.rotateX(Math.PI / 2);
+      const floorMesh = mesh(floorGeo, bilgeFloorMat, boatPiv, false, true);
+      floorMesh.position.y = 0.0345;
+    }
 
     // 艏部紧箍船艏柱的锻铁系泊座 + 实心铁耳 + 贯穿系泊环（零悬空、零脱节！）
     const ringY = sheerY(1.24) - 0.065;
@@ -153,6 +231,14 @@
     const bowRing = mesh(new T.TorusGeometry(0.028, 0.0075, 8, 16), ironMat, boatPiv, true, false);
     bowRing.rotation.y = Math.PI / 2;
     bowRing.position.set(0, ringY, postZAtRing + 0.052);
+    // 暴露船艏系泊环真实世界坐标（供外部系泊绳/码头对齐复用，避免重复悬空绳）
+    const _bowRingWorld = new T.Vector3();
+    const getBowRingWorld = (targetVec) => {
+      const out = (targetVec && typeof targetVec.set === 'function') ? targetVec : _bowRingWorld;
+      bowRing.updateWorldMatrix(true, false);
+      return bowRing.getWorldPosition(out);
+    };
+    root.userData.getBowRingWorld = getBowRingWorld;
 
     // 2) seatsG: 三道横坐板（T3 中段坐板折断，一截斜落船底！）+ U 形黄铜桨架
     for (const sz of [-0.74, -0.02, 0.62]) {
@@ -252,28 +338,29 @@
     let bilgeWaterMat = null;
     let bilgeMesh = null;
     if (tier >= 2) {
-      if (tier === 2) {
-        bilgeWaterMat = HKP.Water.createSurfaceMaterial('basin', {
-          shape: 2,
-          dirty: 0.22,
-          opacity: 0.68,
-          foamRim: 0.0,
-          depthScale: 0.85,
-        });
-        const bilgeZs = [];
-        for (let i = 0; i <= 12; i++) bilgeZs.push(-0.96 + (1.76 * i) / 12);
-        const bilgeShape = new T.Shape();
-        bilgeZs.forEach((z, i) => {
-          const x = halfBeam(z) * 0.66;
-          if (i === 0) bilgeShape.moveTo(x, z); else bilgeShape.lineTo(x, z);
-        });
-        for (let i = bilgeZs.length - 1; i >= 0; i--) bilgeShape.lineTo(-halfBeam(bilgeZs[i]) * 0.66, bilgeZs[i]);
-        bilgeShape.closePath();
-        const bilgeGeo = new T.ShapeGeometry(bilgeShape, 8);
-        bilgeGeo.rotateX(Math.PI / 2);
-        bilgeMesh = mesh(bilgeGeo, bilgeWaterMat, detPiv, false, false);
-        bilgeMesh.position.set(0, 0.048, 0);
-      }
+      // 船艉低洼处一小滩深暗浑浊积水（仅覆盖局部舱底，绝不铺满脚栅下方形成大片亮蓝水面）
+      bilgeWaterMat = HKP.Water.createSurfaceMaterial('basin', {
+        shape: 2,
+        dirty: tier >= 3 ? 0.92 : 0.78,
+        opacity: tier >= 3 ? 0.58 : 0.54,
+        tint: 0x2a241b,
+        tintMix: tier >= 3 ? 0.62 : 0.48,
+        foamRim: 0.0,
+        depthScale: 0.55,
+      });
+      const bilgeZs = [];
+      for (let i = 0; i <= 8; i++) bilgeZs.push(-0.92 + (0.42 * i) / 8);
+      const bilgeShape = new T.Shape();
+      bilgeZs.forEach((z, i) => {
+        const x = halfBeam(z) * (0.34 + (i % 2 ? 0.025 : 0.0));
+        if (i === 0) bilgeShape.moveTo(x, z); else bilgeShape.lineTo(x, z);
+      });
+      for (let i = bilgeZs.length - 1; i >= 0; i--) bilgeShape.lineTo(-halfBeam(bilgeZs[i]) * (0.34 + (i % 2 ? 0.025 : 0.0)), bilgeZs[i]);
+      bilgeShape.closePath();
+      const bilgeGeo = new T.ShapeGeometry(bilgeShape, 8);
+      bilgeGeo.rotateX(Math.PI / 2);
+      bilgeMesh = mesh(bilgeGeo, bilgeWaterMat, detPiv, false, false);
+      bilgeMesh.position.set(-0.025, 0.071, 0);
       // 真实尖叶造型落叶（轻落于垫脚木栅顶面 y=0.072，绝不悬空）
       const leafShape = new T.Shape();
       leafShape.moveTo(0, -0.024);
@@ -372,7 +459,7 @@
           api.statusText = moored ? '已将麻绳重新系紧于河岸木桩' : '松开系泊余量，和船顺着水流轻晃漂移…';
         } else {
           rockTimer = 3.2;
-          const grounded = curWaterY <= 0.13;
+          const grounded = isBoatGrounded();
           api.statusText = grounded
             ? `当前全局水位 ${curWaterY.toFixed(2)}m 偏低，木舟搁浅河床发出吱呀声（拉高底部「🌊 河道水位」滑块可重新浮起）`
             : `当前全局水位 ${curWaterY.toFixed(2)}m：轻推浮水木舟，船身荡开层层水波，软缆绳微微拉直又垂回…`;
@@ -388,17 +475,18 @@
         if (Math.abs(curWaterY - targetWaterY) > 0.0004) {
           curWaterY += (targetWaterY - curWaterY) * Math.min(1, cdt * 6.5);
         }
-        const grounded = curWaterY <= 0.13;
+        const grounded = isBoatGrounded();
+        const relWater = curWaterY - readRootWorldY();
         const env = rockTimer > 0 ? Math.sin((rockTimer / 3.2) * Math.PI) : 0;
         const heavyK = tier >= 3 ? 0.65 : (tier >= 2 ? 0.85 : 1.0);
         const amp = grounded ? 0.016 : (0.072 * heavyK);
-        // T3 破洞漏水：浮水时向右舷破洞侧明显重度横倾 (-15°) + 略微前倾 (+3.7°) + 吃水加深半沉！
-        const floodListZ = tier >= 3 ? -0.26 : (tier >= 2 ? -0.075 : 0.0);
-        const floodPitchX = tier >= 3 ? 0.065 : (tier >= 2 ? 0.018 : 0.0);
-        const tgtTiltZ = grounded ? (tier >= 3 ? -0.25 : 0.16) : floodListZ;
-        const tgtPitchX = grounded ? (tier >= 3 ? 0.03 : 0.0) : floodPitchX;
+        // T3 破洞漏水：浮水时向右舷破洞侧自然微倾半沉（~0.12–0.16 rad 量级）+ 略微前倾
+        const floodListZ = tier >= 3 ? -0.145 : (tier >= 2 ? -0.075 : 0.0);
+        const floodPitchX = tier >= 3 ? 0.045 : (tier >= 2 ? 0.018 : 0.0);
+        const tgtTiltZ = grounded ? (tier >= 3 ? -0.14 : 0.16) : floodListZ;
+        const tgtPitchX = grounded ? (tier >= 3 ? 0.035 : 0.0) : floodPitchX;
         const bobY = Math.sin(localT * 1.55 * heavyK) * (0.007 * heavyK) + env * Math.sin(localT * 4.6 * heavyK) * (0.014 * heavyK);
-        const tgtY = grounded ? 0.028 : Math.max(0.028, curWaterY - draftOffset + bobY);
+        const tgtY = grounded ? 0.028 : (relWater - draftOffset + bobY);
         const rz = tgtTiltZ + Math.sin(localT * 1.9 * heavyK) * (grounded ? 0.003 : (0.016 * heavyK)) + env * Math.sin(localT * 5.2 * heavyK) * amp;
         const rx = tgtPitchX + Math.cos(localT * 1.4 * heavyK) * (grounded ? 0.002 : (0.009 * heavyK)) + env * Math.cos(localT * 4.1 * heavyK) * (amp * 0.45);
         const sm = Math.min(1, cdt * 5.5);
@@ -410,8 +498,8 @@
         updateSoftRope(grounded ? 0.14 : (moored ? 0.16 : 0.22));
         // T3 进水船舱内断裂座板、断桨叶与碎木板真实浮力起伏与柔缓摇摆
         if (tier >= 3) {
-          const floatBaseY = curWaterY <= 0.13 ? 0.092 : (curWaterY - 0.002);
-          const waveK = curWaterY <= 0.13 ? 0.0 : 1.0;
+          const floatBaseY = grounded ? 0.092 : (relWater - 0.002);
+          const waveK = grounded ? 0.0 : 1.0;
           if (typeof _brkMidSeat !== 'undefined' && _brkMidSeat) {
             _brkMidSeat.position.y = floatBaseY + Math.sin(localT * 2.15 + 0.4) * 0.0075 * waveK;
             _brkMidSeat.position.x = 0.08 + Math.sin(localT * 0.72) * 0.018 * waveK;
@@ -444,9 +532,13 @@
 
     root.userData.allowSubGround = true; // 系泊桩底端向下入河床：主世界埋入河道，Studio 展厅以 y=0 路面/转盘基准齐平显示
     HKP.bindColliders(root, colliders);
-    return HKP.finalizeProp(root, {
+    const prop = HKP.finalizeProp(root, {
       hull: hullG, seats: seatsG, oars: oarsG, mooring: mooringG, details: detailsG,
     }, 'scene_interiors_waterfront/woodenRowboat', seed, weathering);
+    prop.setWaterY = setWaterY;
+    prop.getBowRingWorld = getBowRingWorld;
+    prop.getGrounded = isBoatGrounded;
+    return prop;
   }
 
   // ==========================================================================
@@ -4215,26 +4307,46 @@
     const glowG = group(root, 0, 0, 0, 'glow');
 
     const isKoi = variant === 'goldenKoi';
-    const bodyDayCol = new T.Color(isKoi ? 0xffc864 : 0x62f4e2);
-    const bodyNightCol = new T.Color(isKoi ? 0xffe08a : 0x8cfff4);
-    const stripeDayCol = new T.Color(isKoi ? 0xff7c30 : 0xa8fff6);
-    const stripeNightCol = new T.Color(isKoi ? 0xffb866 : 0xe0ffff);
+    // 白天自然半透明青银溪鱼色（不再荧光过曝）；夜晚转为清透青翠自发光
+    const bodyDayCol = new T.Color(isKoi ? 0xc39a5c : 0x8fb6bc);
+    const bodyNightCol = new T.Color(isKoi ? 0xffd27e : 0x7ef7e6);
+    const stripeDayCol = new T.Color(isKoi ? 0xb9783c : 0x6f9299);
+    const stripeNightCol = new T.Color(isKoi ? 0xffc06a : 0xc9fff7);
+    const finDayCol = new T.Color(isKoi ? 0xd8b476 : 0x7fa7ad);
     const finCol = isKoi ? 0xffe8a8 : 0x98fff2;
     const haloHex = isKoi ? 0xffc45e : 0x52fff0;
+    const haloCol = new T.Color(haloHex);
+    const smoothstep = (a, b, x) => {
+      const t = Math.max(0, Math.min(1, (x - a) / (b - a || 1e-6)));
+      return t * t * (3 - 2 * t);
+    };
 
-    const bodyMat = new T.MeshBasicMaterial({
+    const bodyMat = new T.MeshStandardMaterial({
       color: bodyDayCol.clone(),
+      roughness: 0.44,
+      metalness: 0.04,
       transparent: !isKoi,
-      opacity: isKoi ? 0.98 : 0.92,
-      toneMapped: false,
+      opacity: isKoi ? 0.96 : 0.88,
+      emissive: new T.Color(isKoi ? 0xffc25e : 0x52f5e4),
+      emissiveIntensity: 0.0,
     });
-    const stripeMat = new T.MeshBasicMaterial({ color: stripeDayCol.clone(), toneMapped: false });
-    const finMat = new T.MeshBasicMaterial({
-      color: finCol,
+    const stripeMat = new T.MeshStandardMaterial({
+      color: stripeDayCol.clone(),
+      roughness: 0.50,
+      metalness: 0.0,
+      emissive: new T.Color(isKoi ? 0xffb04a : 0x8cfff2),
+      emissiveIntensity: 0.0,
+    });
+    const finMat = new T.MeshStandardMaterial({
+      color: finDayCol.clone(),
+      roughness: 0.48,
+      metalness: 0.0,
       transparent: true,
-      opacity: isKoi ? 0.90 : 0.82,
+      opacity: isKoi ? 0.90 : 0.78,
       side: T.DoubleSide,
-      toneMapped: false,
+      depthWrite: false,
+      emissive: new T.Color(haloHex),
+      emissiveIntensity: 0.0,
     });
     const eyeMat = new T.MeshBasicMaterial({ color: 0x0d1b24 });
 
@@ -4321,38 +4433,23 @@
         map: window.__hkBioFishHaloTex,
         color: haloHex,
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.0,
         blending: T.AdditiveBlending,
         depthWrite: false,
-        toneMapped: false,
       });
+      // 精致贴身鱼影柔辉：白天完全隐藏，夜间极低透明度小额精灵（彻底移除刺眼平面青色圆盘）
       const haloSp = new T.Sprite(haloMat);
       haloSp.position.set(0, 0.06 * sc, 0);
-      haloSp.scale.set(0.68 * sc, 0.34 * sc, 1);
+      haloSp.scale.set(0.22 * sc, 0.10 * sc, 1);
       haloSp.renderOrder = 12;
+      haloSp.visible = false;
       glowG.add(haloSp);
-      // 水下柔光波纹反光盘（随鱼游动，不受 GPU 6 槽预算淘汰，每条鱼 100% 一致照亮水面）
-      const waterGlowMat = new T.MeshBasicMaterial({
-        map: window.__hkBioFishHaloTex,
-        color: haloHex,
-        transparent: true,
-        opacity: 0.58,
-        blending: T.AdditiveBlending,
-        depthWrite: false,
-        toneMapped: false,
-        side: T.DoubleSide,
-      });
-      const waterGlowDisc = new T.Mesh(new T.CircleGeometry(0.32 * sc, 16), waterGlowMat);
-      waterGlowDisc.rotation.x = -Math.PI * 0.5;
-      waterGlowDisc.position.set(0, 0.03 * sc, 0);
-      waterGlowDisc.renderOrder = 11;
-      glowG.add(waterGlowDisc);
-      glowG.userData.__waterGlowMat = waterGlowMat;
+      glowG.userData.__haloSp = haloSp;
     }
 
-    // 4b) Tier-1 集群水生发光资产解耦：默认依靠自发光+水下光晕+水面柔光盘实现全群 100% 一致照明，
-    // 仅在显式传 opts.forceLocalLight === true 时才挂载独立 GPU 实光。
-    if (opts.forceLocalLight === true) {
+    // 4b) Tier-1 集群水生发光资产解耦：默认依靠夜间门控自发光+贴身柔辉实现一致表现，
+    // 仅在未显式 noLocalLight 且 opts.forceLocalLight === true 时才挂载独立 GPU 实光。
+    if (opts.noLocalLight !== true && opts.forceLocalLight === true) {
       const fLightOpts = {
         pos: [0, 0.14 * sc, 0],
         color: haloHex,
@@ -4402,13 +4499,22 @@
         ? window.HKRuntime.envDirector.getSnapshot() : null;
       const nMix = isStudio ? 0.92 : Math.max(nK || 0, rtSnap && Number(rtSnap.nightK) || 0);
       const pulse = 0.88 + 0.12 * Math.sin(simT * 2.8);
-      bodyMat.color.copy(bodyDayCol).lerp(bodyNightCol, nMix).multiplyScalar(1.0 + 0.55 * nMix * pulse);
-      stripeMat.color.copy(stripeDayCol).lerp(stripeNightCol, nMix).multiplyScalar(1.0 + 0.85 * nMix * pulse);
+      const glowK = smoothstep(0.20, 0.80, nMix);
+      // 白天自然青银溪鱼色，夜间仅在 glowK 门控下自发光（0.78 封顶，绝不 1.55× 过曝）
+      bodyMat.color.copy(bodyDayCol).lerp(bodyNightCol, nMix * 0.40);
+      bodyMat.emissiveIntensity = 0.78 * glowK * pulse;
+      stripeMat.color.copy(stripeDayCol).lerp(stripeNightCol, nMix);
+      stripeMat.emissiveIntensity = 0.72 * glowK * pulse;
+      finMat.color.copy(finDayCol).lerp(haloCol, nMix * 0.85);
+      finMat.emissiveIntensity = 0.52 * glowK * pulse;
       if (haloMat) {
-        haloMat.opacity = Math.min(1.0, (0.20 + 0.80 * nMix) * pulse);
-      }
-      if (glowG.userData.__waterGlowMat) {
-        glowG.userData.__waterGlowMat.opacity = Math.min(0.85, (0.08 + 0.65 * nMix) * pulse);
+        const haloOn = nMix > 0.15;
+        haloMat.opacity = 0.16 * glowK * pulse;
+        const haloSp = glowG.userData.__haloSp;
+        if (haloSp) {
+          haloSp.visible = haloOn;
+          haloSp.scale.set(0.22 * sc, 0.10 * sc, 1);
+        }
       }
     };
 

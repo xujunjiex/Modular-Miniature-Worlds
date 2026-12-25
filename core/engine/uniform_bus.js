@@ -26,6 +26,8 @@
     skyRefl: 0xcde2ec,
     playerPos: { x: 0, y: -999, z: 0 },
     playerVel: { x: 0, y: 0, z: 0 },
+    // null = auto-detect (pointer lock / world FP flags), true/false = explicit patch override.
+    firstPerson: null,
     // Vector4 contract: { x, y, z, w }; NEVER overwrite a THREE.Vector4 uniform with a scalar number.
     brushDrop: { x: 0, y: 0, z: 0, w: 0 },
   };
@@ -146,8 +148,26 @@
     }
   }
 
+  function _resolveFirstPersonActive() {
+    if (state.firstPerson === true) return true;
+    if (state.firstPerson === false) return false;
+    try {
+      if (global.__hkFpActive === true || global.__hkFirstPerson === true) return true;
+      const fpc = global.fp || (global.__hkWorldRuntime && global.__hkWorldRuntime.fp);
+      if (fpc && fpc.active === true) return true;
+      const wr = global.__hkWorldRuntime;
+      if (wr && (wr.fpActive === true || wr.firstPersonActive === true || wr.firstPersonMode === true)) return true;
+      const doc = global.document;
+      if (doc && doc.pointerLockElement) return true;
+    } catch (_) {}
+    return false;
+  }
+
   function _syncWeatherUniforms() {
-    const p = { x: state.playerPos.x, y: state.playerPos.y, z: state.playerPos.z, w: 0.95 };
+    const isFP = _resolveFirstPersonActive();
+    // Orbit overview mode MUST keep w = 0 so the OrbitControls focus point never
+    // inflates/pushes canopy vertices; only real first-person enables the parting radius.
+    const p = { x: state.playerPos.x, y: state.playerPos.y, z: state.playerPos.z, w: isFP ? 0.95 : 0.0 };
     const v = { x: state.playerVel.x, y: state.playerVel.y, z: state.playerVel.z, w: 0 };
     const bd = state.brushDrop;
 
@@ -171,7 +191,7 @@
       if (wx.uWindDir) _syncVec2Uniform(wx.uWindDir, state.windDir.x, state.windDir.y);
       // Preserve Vector4 uniform object identity via .set(); never assign scalar numbers.
       if (!wx.uPlayerPos) wx.uPlayerPos = { value: null };
-      _syncVec4Uniform(wx.uPlayerPos, p.x, p.y, p.z, 0.95);
+      _syncVec4Uniform(wx.uPlayerPos, p.x, p.y, p.z, p.w);
       if (!wx.uPlayerVel) wx.uPlayerVel = { value: null };
       _syncVec4Uniform(wx.uPlayerVel, v.x, v.y, v.z, v.w);
       if (!wx.uBrushDrop) wx.uBrushDrop = { value: null };
@@ -213,6 +233,9 @@
       if (patch.sunDir) _readVec3(patch.sunDir, state.sunDir);
       if (patch.playerPos) _readVec3(patch.playerPos, state.playerPos);
       if (patch.playerVel) _readVec3(patch.playerVel, state.playerVel);
+      if (patch.firstPerson !== undefined) state.firstPerson = patch.firstPerson === null ? null : !!patch.firstPerson;
+      else if (patch.fpActive !== undefined) state.firstPerson = !!patch.fpActive;
+      else if (patch.firstPersonMode !== undefined) state.firstPerson = !!patch.firstPersonMode;
       // Vector4 contract: only accept vector-like brushDrop objects (never scalar numbers).
       if (patch.brushDrop && typeof patch.brushDrop === 'object') _readVec4(patch.brushDrop, state.brushDrop);
       if (patch.sunCol !== undefined && patch.sunCol !== null) {

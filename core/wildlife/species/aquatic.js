@@ -94,7 +94,11 @@ var __fish_exports = (function (ctx, scene, EnvState, WorldState, animators, Stu
       }
     });
     const bodyMat = cfg.isGlow
-      ? new T.MeshBasicMaterial({ map: fishTex, color: 0xd8fff8 })
+      ? new T.MeshStandardMaterial({
+          map: fishTex, color: 0x4f8388, roughness: 0.46, metalness: 0.02,
+          emissive: new T.Color(0x66f7e4), emissiveIntensity: 0.0,
+          transparent: true, opacity: 0.90,
+        })
       : (fishTex ? toon(0xffffff, { map: fishTex }) : toon(cfg.backInt || 0xeb7838)).clone();
     if (!cfg.isGlow) {
       // 夜间水下环境散射微亮：极弱自发光让背脊可读，但绝不把普通鱼变成发光体
@@ -117,7 +121,11 @@ var __fish_exports = (function (ctx, scene, EnvState, WorldState, animators, Stu
 
     // 3. 半透流线纱鳍（分叉尾鳍 + 柔美背鳍 + 左右可划水胸鳍）
     const finMat = cfg.isGlow
-      ? new T.MeshBasicMaterial({ color: 0xaefcf0, transparent: true, opacity: 0.68, side: T.DoubleSide, depthWrite: false })
+      ? new T.MeshStandardMaterial({
+          color: 0x5b8f93, roughness: 0.48, metalness: 0.0,
+          emissive: new T.Color(0x66f7e4), emissiveIntensity: 0.0,
+          transparent: true, opacity: 0.64, side: T.DoubleSide, depthWrite: false,
+        })
       : toon(cfg.finInt || 0xf8f1e4, { transparent: true, opacity: 0.84, side: T.DoubleSide });
 
     // 三类鱼彻底差异化尾鳍（koi_fan 宽圆蝶扇尾 / minnow_fork 锐利深叉燕尾 / glow_veil 飘逸长纱丝尾）
@@ -248,6 +256,9 @@ var __fish_exports = (function (ctx, scene, EnvState, WorldState, animators, Stu
       };
     });
     const lead = members[0];
+    // 发光鱼昼夜渐变（白天自然暗青，夜间清透微光）颜色缓存，避免逐帧 new Color
+    const _glowBodyDay = new T.Color(0x4f8388), _glowBodyNight = new T.Color(0xaefcf0);
+    const _glowFinDay = new T.Color(0x5b8f93), _glowFinNight = new T.Color(0x9ffff0);
     // 每个鱼群一份脱同步器（种子由池心坐标派生 → 两群不同步；同一群内三只也不会同拍换向）
     const fishDs = HK.Motion.createGroupDesync({ count: members.length, seed: 7.1 + centerX * 3.7 + centerZ * 9.3, gap: 0.60 });
     const pickTarget = (me) => {
@@ -283,10 +294,12 @@ var __fish_exports = (function (ctx, scene, EnvState, WorldState, animators, Stu
       const _fishNight = (_fishWx && _fishWx.uNightMix)
         ? Math.max(0, Math.min(1, Number(_fishWx.uNightMix.value) || 0)) : 0;
       const _fishGlowLights = (typeof window !== 'undefined') ? window.HKUnderwaterBioLights : null;
+      // 发光鱼严格夜间门控：smoothstep(0.18, 0.78, uNightMix)，白天光强归零（彻底去掉 0.30 白天底光）
+      const _fishGlowK = HK.math.smoothstep(0.18, 0.78, _fishNight);
       // 发光鱼游动光痕：每帧安全注册/更新水体次表面散射光源（小半径 1.1m 柔和青蓝）
       if (_fishGlowLights && typeof _fishGlowLights.register === 'function') {
         const _glowPulse = 0.84 + 0.16 * Math.sin(t * 1.4);
-        const _glowBase = (0.30 + 0.70 * _fishNight) * _glowPulse;
+        const _glowBase = _fishGlowK * _glowPulse;
         for (let gi = 0; gi < members.length; gi++) {
           const gm = members[gi];
           if (!gm.cfg || !gm.cfg.isGlow) continue;
@@ -298,6 +311,20 @@ var __fish_exports = (function (ctx, scene, EnvState, WorldState, animators, Stu
               maxDistance: 34,
             });
           } catch (_e) {}
+        }
+      }
+      // 发光鱼鱼身/鳍材质昼夜渐变：白天自然暗青，夜间清透微光（emissive 与 light 同步门控）
+      for (let gi = 0; gi < members.length; gi++) {
+        const gm = members[gi];
+        if (!gm.cfg || !gm.cfg.isGlow || !gm.fish) continue;
+        const _gmPulse = 0.88 + 0.12 * Math.sin(t * 1.6 + gm.idx * 1.3);
+        if (gm.fish.bodyMat) {
+          if (gm.fish.bodyMat.color) gm.fish.bodyMat.color.copy(_glowBodyDay).lerp(_glowBodyNight, _fishGlowK * 0.82);
+          gm.fish.bodyMat.emissiveIntensity = 0.68 * _fishGlowK * _gmPulse;
+        }
+        if (gm.fish.finMat) {
+          if (gm.fish.finMat.color) gm.fish.finMat.color.copy(_glowFinDay).lerp(_glowFinNight, _fishGlowK * 0.85);
+          gm.fish.finMat.emissiveIntensity = 0.46 * _fishGlowK * _gmPulse;
         }
       }
       const auto = (EnvState.mode === 'auto');

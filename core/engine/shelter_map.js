@@ -11,7 +11,9 @@
  *   G: foliage canopy cover (0..255 -> 0..1) for partial under-tree shelter
  *   B: highest solid walkable/exposed surface Y (ground, road, pond, roof,
  *      footbridge) encoded over [-2.0, 18.0] for accurate raindrop splashes
- *   A: 255
+ *   A: feather-soft roof coverage (separable 5-texel Gaussian blur of the binary
+ *      roof mask, 0 = open sky, 255 = fully sheltered), mirrored by the
+ *      lightweight standalone `uShelterSoftMap` DataTexture (R/G/B = coverage)
  */
 (function () {
   if (typeof window === 'undefined' || window.HKShelterMap) return;
@@ -24,10 +26,16 @@
   const CANOPY_MIN_Y = 2.15;
   const MIN_ROOF_FOOTPRINT_AREA = 0.42;
   const MIN_ROOF_FOOTPRINT_SIDE = 0.34;
+  // [Soft-edge] Roof coverage is blurred across XZ with a separable 5-texel-radius
+  // Gaussian so wetness / planar reflections feather organically under eaves and bridges
+  // instead of ending at a razor-sharp rectangular mask.
+  const SOFT_BLUR_RADIUS = 5;
 
   let _ready = false;
   let _texture = null;
   let _data = null;
+  let _softTexture = null;
+  let _softData = null;
   let _bounds = { minX: -20, maxX: 20, minZ: -20, maxZ: 20, spanX: 40, spanZ: 40 };
   let _stats = { roofCoverage: 0, canopyCoverage: 0, meshCount: 0, bakeMs: 0 };
 
@@ -258,8 +266,51 @@
       _stampCanopyBox(canopyBoxes[ci], minX, minZ, invSpanX, invSpanZ, canopyGrid);
     }
 
-    // Pass 4: Pack RGBA8 DataTexture
+    // Pass 4: Separable XZ Gaussian blur (radius 5 texels) of the binary roof mask.
+    //   - keeps the sharp `R` roof-height channel untouched for rain particle clipping
+    //   - writes soft roof coverage into the free `A` channel (0..255)
+    //   - mirrors it into a dedicated lightweight `uShelterSoftMap` RGBA DataTexture
+    const softGrid = new Float32Array(RES * RES);
+    const softTmp = new Float32Array(RES * RES);
+    {
+      const kR = SOFT_BLUR_RADIUS;
+      const kW = new Float32Array(kR * 2 + 1);
+      let wSum = 0;
+      const sigma = Math.max(1.0, kR * 0.58);
+      for (let o = -kR; o <= kR; o++) {
+        const w = Math.exp(-(o * o) / (2 * sigma * sigma));
+        kW[o + kR] = w;
+        wSum += w;
+      }
+      for (let i = 0; i < kW.length; i++) kW[i] /= wSum;
+      // Horizontal pass (X)
+      for (let gz = 0; gz < RES; gz++) {
+        const row = gz * RES;
+        for (let gx = 0; gx < RES; gx++) {
+          let acc = 0;
+          for (let o = -kR; o <= kR; o++) {
+            const sx = Math.max(0, Math.min(RES - 1, gx + o));
+            acc += (roofGrid[row + sx] > -900 ? 1.0 : 0.0) * kW[o + kR];
+          }
+          softTmp[row + gx] = acc;
+        }
+      }
+      // Vertical pass (Z)
+      for (let gz = 0; gz < RES; gz++) {
+        for (let gx = 0; gx < RES; gx++) {
+          let acc = 0;
+          for (let o = -kR; o <= kR; o++) {
+            const sz = Math.max(0, Math.min(RES - 1, gz + o));
+            acc += softTmp[sz * RES + gx] * kW[o + kR];
+          }
+          softGrid[gz * RES + gx] = acc;
+        }
+      }
+    }
+
+    // Pass 5: Pack RGBA8 DataTexture
     if (!_data) _data = new Uint8Array(RES * RES * 4);
+    if (!_softData) _softData = new Uint8Array(RES * RES * 4);
     let roofHits = 0;
     let canopyHits = 0;
     for (let i = 0; i < RES * RES; i++) {
@@ -277,28 +328,47 @@
       _data[o + 1] = cByte;
       if (cByte > 20) canopyHits++;
       _data[o + 2] = sY > -900 ? _encodeY(sY) : 0;
-      _data[o + 3] = 255;
+      // Soft roof coverage: A channel (0 = open sky, 255 = fully under roof)
+      const softByte = Math.max(0, Math.min(255, Math.round(softGrid[i] * 255)));
+      _data[o + 3] = softByte;
+      // Dedicated lightweight soft map (R = coverage; G/B/A mirror the same coverage for safe sampling)
+      _softData[o] = softByte;
+      _softData[o + 1] = softByte;
+      _softData[o + 2] = softByte;
+      _softData[o + 3] = 255;
     }
 
+    const T2 = T;
     if (!_texture) {
-      _texture = new T.DataTexture(_data, RES, RES, T.RGBAFormat, T.UnsignedByteType);
-      _texture.minFilter = T.LinearFilter;
-      _texture.magFilter = T.LinearFilter;
-      _texture.wrapS = T.ClampToEdgeWrapping;
-      _texture.wrapT = T.ClampToEdgeWrapping;
+      _texture = new T2.DataTexture(_data, RES, RES, T2.RGBAFormat, T2.UnsignedByteType);
+      _texture.minFilter = T2.LinearFilter;
+      _texture.magFilter = T2.LinearFilter;
+      _texture.wrapS = T2.ClampToEdgeWrapping;
+      _texture.wrapT = T2.ClampToEdgeWrapping;
       _texture.generateMipmaps = false;
     }
     _texture.needsUpdate = true;
+    if (!_softTexture) {
+      _softTexture = new T2.DataTexture(_softData, RES, RES, T2.RGBAFormat, T2.UnsignedByteType);
+      _softTexture.minFilter = T2.LinearFilter;
+      _softTexture.magFilter = T2.LinearFilter;
+      _softTexture.wrapS = T2.ClampToEdgeWrapping;
+      _softTexture.wrapT = T2.ClampToEdgeWrapping;
+      _softTexture.generateMipmaps = false;
+    }
+    _softTexture.needsUpdate = true;
     _ready = true;
 
     // Publish to globalWeatherUniforms so every paint_unified_v1 & weather shader reads it immediately
     const wu = window.HKWeatherUniforms;
     if (wu) {
       if (wu.uShelterMap) wu.uShelterMap.value = _texture;
+      if (wu.uShelterSoftMap) wu.uShelterSoftMap.value = _softTexture;
       if (wu.uShelterBounds && wu.uShelterBounds.value) {
         wu.uShelterBounds.value.set(minX, minZ, invSpanX, invSpanZ);
       }
       if (wu.uHasShelterMap) wu.uHasShelterMap.value = 1.0;
+      if (wu.uHasShelterSoftMap) wu.uHasShelterSoftMap.value = 1.0;
     }
 
     const dtMs = ((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now()) - t0;
@@ -340,14 +410,23 @@
     return _decodeY(_data[o + 2]);
   }
 
+  // Horizontal feather-soft roof coverage (0 = open sky, 1 = fully under roof).
+  function sampleSoftRoof(x, z) {
+    const o = _sampleTexel(x, z);
+    if (o === null) return 0;
+    return _data[o + 3] / 255.0;
+  }
+
   window.HKShelterMap = {
     bake,
     isReady() { return _ready; },
     getTexture() { return _texture; },
+    getSoftTexture() { return _softTexture; },
     getBounds() { return Object.assign({}, _bounds); },
     getStats() { return Object.assign({}, _stats); },
     sampleShelterY,
     sampleCanopy,
     sampleSurfaceY,
+    sampleSoftRoof,
   };
 })();

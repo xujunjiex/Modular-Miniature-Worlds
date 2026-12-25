@@ -561,7 +561,7 @@ window.__westTerrainY = westTerrainY;
   wallGeo.setAttribute('position', new T.Float32BufferAttribute(wallPos, 3));
   wallGeo.setAttribute('color', new T.Float32BufferAttribute(wallCol, 3));
   wallGeo.computeVertexNormals();
-  const wallMat = WP.strata.clone(); wallMat.side = T.DoubleSide;
+  const wallMat = HKProps.cloneToonMaterial(WP.strata); wallMat.side = T.DoubleSide;
   const wallMesh = mesh(wallGeo, wallMat, westScene, true, true);
   outline(wallMesh, lineInk, 30);
 })();

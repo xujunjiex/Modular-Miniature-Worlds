@@ -131,7 +131,7 @@
   const railTileTex = subwayTileWallTexture();
   railTileTex.wrapS = T.RepeatWrapping;
   railTileTex.repeat.set(4.70 / 26.70 * 5, 1);
-  const railBackWallMat = new T.MeshToonMaterial({ map: railTileTex, gradientMap: toonRamp });
+  const railBackWallMat = HKProps.makeToonMat({ color: 0xffffff, map: railTileTex });
   mesh(new T.PlaneGeometry(4.70, 2.45), railBackWallMat, railSubwayG, false, true).position.set(17.15, -2.14, 7.76);
   box(railSubwayG, M.cold, 17.15, -2.14, 7.62, 4.70, 2.46, 0.24);
   box(railSubwayG, M.slab, 17.15, -3.88, 11.18, 4.70, 1.06, 6.85, true);

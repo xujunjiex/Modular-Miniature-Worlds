@@ -353,16 +353,20 @@ float getWallSignedDist(vec3 wp) {
 
 vec3 calcPlayerBend(vec3 wSample, vec3 rootW, float bW) {
   if (uPlayerPos.w <= 0.01 || uFoliageCfg.x <= 0.001) return vec3(0.0);
-  vec2 pDiff = wSample.xz - uPlayerPos.xz;
+  // [Tri-tear fix] Push direction, distance and height band are evaluated from the plant ROOT,
+  // never per-vertex: every vertex of a canopy shares one coherent push vector. This kills the
+  // opposite-direction vertex pull that tore large foliage triangles apart when straddling it.
+  vec2 pDiff = rootW.xz - uPlayerPos.xz;
   float pDist = length(pDiff);
-  float vSpan = smoothstep(-0.08, 0.12, wSample.y - uPlayerPos.y) * (1.0 - smoothstep(1.75, 2.35, wSample.y - uPlayerPos.y));
+  float rootBand = rootW.y - uPlayerPos.y;
+  float vSpan = smoothstep(-2.10, -1.50, rootBand) * (1.0 - smoothstep(1.75, 2.35, rootBand));
   if (pDist >= uPlayerPos.w || vSpan <= 0.001) return vec3(0.0);
 
   // Singularity-free direction (zero sign-flip ripping when straddling player!)
   float softLen = sqrt(pDist * pDist + 0.20 * 0.20);
   vec2 pushDir = pDiff / softLen;
   float arch = uFoliageCfg.y;
-  float maxAng = uFoliageCfg.x;
+  float maxAng = min(max(uFoliageCfg.x, 0.0), 0.18);
   float localH = wSample.y - rootW.y;
   vec3 disp = vec3(0.0);
 
@@ -371,7 +375,7 @@ vec3 calcPlayerBend(vec3 wSample, vec3 rootW, float bW) {
     float yTop = uFoliageCfg.z;
     float h = clamp(yTop - localH, 0.0, 2.4);
     float u = clamp(h / max(0.4, yTop - 0.15), 0.0, 1.0);
-    float k = smoothstep(uPlayerPos.w, 0.10, pDist) * vSpan * smoothstep(0.02, 0.18, u);
+    float k = (1.0 - smoothstep(0.10, max(0.15, uPlayerPos.w), pDist)) * vSpan * smoothstep(0.02, 0.18, u);
     float ang = maxAng * k * pow(u, 1.15);
     disp.xz = pushDir * (h * sin(ang));
     disp.y = h * (1.0 - cos(ang));
@@ -381,7 +385,7 @@ vec3 calcPlayerBend(vec3 wSample, vec3 rootW, float bW) {
     vec2 tang = pushDir;
     float fn = dot(tang, wN);
     if (fn < 0.0) tang -= wN * fn;
-    float k = smoothstep(uPlayerPos.w, 0.12, pDist) * vSpan * clamp(bW * 1.4 + 0.25, 0.0, 1.0);
+    float k = (1.0 - smoothstep(0.10, max(0.15, uPlayerPos.w), pDist)) * vSpan * clamp(bW * 1.4 + 0.25, 0.0, 1.0);
     float slideAmt = min(0.055, k * 0.065);
     float outFlutter = k * (0.012 + 0.008 * sin(uWindTime * 12.0 + localH * 8.0 + wSample.x * 6.0));
     disp.xz = tang * slideAmt + wN * outFlutter;
@@ -391,7 +395,7 @@ vec3 calcPlayerBend(vec3 wSample, vec3 rootW, float bW) {
     float h = max(0.0, localH);
     float rootLock = smoothstep(0.015, 0.10, h);
     float flex = max(clamp(bW * 1.45, 0.0, 1.0), rootLock * 0.72);
-    float k = smoothstep(uPlayerPos.w, 0.10, pDist) * vSpan * rootLock * flex;
+    float k = (1.0 - smoothstep(0.10, max(0.15, uPlayerPos.w), pDist)) * vSpan * rootLock * flex;
     float ang = maxAng * k;
     disp.xz = pushDir * (h * sin(ang));
     disp.y = -h * (1.0 - cos(ang));
@@ -448,7 +452,8 @@ vec3 calcTreeAsyncShake(vec3 wSample, vec3 rootW, vec2 dir, float elT, float int
 }
 
 float sampleWindWave(float waveCoord, float freqMul, float phaseOff) {
-  float w = max(0.05, uWindStrength) * mix(1.0, 0.48, uSnowCover);
+  // Cap effective wind at 0.72 so storm gusts never shred canopy triangles.
+  float w = clamp(uWindStrength, 0.05, 0.72) * mix(1.0, 0.48, uSnowCover);
   float spd = (1.15 + w * 1.45) * freqMul;
   float mainWave = sin(uWindTime * spd - waveCoord + phaseOff);
   float gustEnv = 0.65 + 0.35 * sin(uWindTime * (spd * 0.42) - waveCoord * 0.45 + phaseOff * 0.5);
@@ -464,7 +469,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
   float travelPhase = dot(rootW.xz, uWindDir) * 0.58;
   float f = sampleWindWave(waveCoord + travelPhase, freqMul, phaseOff);
   float d = f * 0.24 * bW;
-  float w = max(0.05, uWindStrength) * mix(1.0, 0.48, uSnowCover);
+  float w = clamp(uWindStrength, 0.05, 0.72) * mix(1.0, 0.48, uSnowCover);
   float crossFlut = sin(uWindTime * (1.65 * freqMul) + phaseOff * 1.37 - waveCoord * 0.7) * 0.045 * bW * w;
   float snowSag = 0.042 * uSnowCover * bW;
   vec2 perp = vec2(-uWindDir.y, uWindDir.x);
@@ -519,7 +524,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
         float restEnd = fallDur + 3.2;
         float bareEnd = restEnd + 2.0;
         float growEnd = bareEnd + 4.0;
-        float driftMax = 0.28 + uWindStrength * 0.55;
+        float driftMax = min(0.45, 0.28 + uWindStrength * 0.55);
         float spinDir = mod(aDrop.z * 100.0, 2.0) > 1.0 ? 1.0 : -1.0;
         if (el < fallDur) {
           // Stage A: Fall all the way to ground y=0.012m at 100% full size (NEVER vanishes mid-air!)
@@ -560,7 +565,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
       // 阶段 A：脱离叶柄，顺风螺旋飘落并在接地前柔缓消失
       float t = ph / 0.22;
       float t2 = t * t;
-      float drift = (0.35 + uWindStrength * 1.45) * t;
+      float drift = min(0.45, 0.35 + uWindStrength * 1.45) * t;
       float flutter = sin(t * 14.0 + aDrop.z * 20.0) * 0.12 * t;
       ${floatUp
         ? 'float rise = 0.58 * t + sin(t * 7.5 + aDrop.z * 16.0) * 0.11 * t; dropOffset = vec3(uWindDir.x * drift * 1.35 + flutter, rise, uWindDir.y * drift * 1.15 + cos(t * 9.0 + aDrop.z * 12.0) * 0.09 * t);'
@@ -589,7 +594,8 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
     if (pBendMag > 0.002) {
       vec3 pDir3 = normalize(vec3(pBendLocal.x, 0.0, pBendLocal.z) + vec3(1e-4, 0.0, 0.0));
       vec3 tiltAxis = normalize(cross(vec3(0.0, 1.0, 0.0), pDir3));
-      float tiltAng = clamp(pBendMag * 2.1, 0.0, 0.48) + sin(uWindTime * 11.0 + aPivot.x * 9.0 + aPivot.z * 7.0) * min(0.12, pBendMag * 0.8);
+      float tiltAng = clamp(pBendMag * 1.2, 0.0, 0.10) + sin(uWindTime * 11.0 + aPivot.x * 9.0 + aPivot.z * 7.0) * min(0.035, pBendMag * 0.35);
+      tiltAng = clamp(tiltAng, 0.0, 0.15);
       rel = rotAroundAxis(rel, tiltAxis, tiltAng);
     }
     if (uTreeImpact.w > 0.01) {
@@ -609,7 +615,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
     if (tiltK > 0.001) {
       float pHashL = fract(sin(dot(rootW.xz, vec2(12.9898, 78.233))) * 43758.5453);
       float f = sampleWindWave(waveCoord + dot(rootW.xz, uWindDir) * 0.58, 0.82 + pHashL * 0.36, pHashL * 6.28318);
-      float ang = f * 0.36 * tiltK + spinAng;
+      float ang = clamp(f * 0.24 * tiltK, -0.15, 0.15) + spinAng;
       float rainWeight = uRainLevel * 0.06 * tiltK;
       float ca = cos(ang);
       float sa = sin(ang);
@@ -5317,14 +5323,16 @@ float hkCanopyNoise(vec3 p) {
     };
 
     const pickLeafDropParams = (isDry, isOuter) => {
+      // Healthy leaves only detach under extreme gusts/typhoon-grade storm (>=0.85);
+      // ordinary breeze/windy weather must never strip a whole crown.
       if (tier >= 3) {
-        // 废土态晴朗微风(0.16)下不漫天浮叶，仅在起风(>=0.24)时大面积凋零且极慢再生
-        if (rn() < (isOuter ? 0.42 : 0.24)) return [0.22 + rn() * 0.18, 42.0 + rn() * 22.0, rn()];
+        // 废土态仅在极强阵风(>=0.88)时少量凋零且极慢再生
+        if (rn() < (isOuter ? 0.30 : 0.16)) return [0.88 + rn() * 0.16, 42.0 + rn() * 22.0, rn()];
         return [0, 0, 0];
       }
-      const dropChance = isDry ? 0.45 : isOuter ? (0.26 + weathering * 0.16) : 0.10;
+      const dropChance = isDry ? 0.32 : isOuter ? (0.10 + weathering * 0.08) : 0.04;
       if (rn() < dropChance) {
-        return [isDry ? (0.22 + rn() * 0.14) : (0.28 + rn() * 0.26), 16.0 + rn() * 14.0, rn()];
+        return [isDry ? (0.86 + rn() * 0.12) : (0.85 + rn() * 0.13), 16.0 + rn() * 14.0, rn()];
       }
       return [0, 0, 0];
     };
@@ -6348,13 +6356,13 @@ float hkCanopyNoise(vec3 p) {
             api.state = 'idle';
           }
         }
-        // 强风 / 雷暴天气自动持续飘落树叶（所有英雄树统一行为！）
+        // 强风 / 雷暴天气自动持续飘落树叶（仅极强阵风，长间隔少量飘叶）
         const curWind = (typeof _vineWeatherUniforms !== 'undefined' && _vineWeatherUniforms.uWindStrength) ? _vineWeatherUniforms.uWindStrength.value : 0;
-        if (curWind >= 0.45) {
+        if (curWind >= 0.85) {
           windDropCooldown -= dt;
           if (windDropCooldown <= 0) {
-            spawnFallingBatch(3);
-            windDropCooldown = curWind >= 0.75 ? 0.35 : 0.75;
+            spawnFallingBatch(1);
+            windDropCooldown = curWind >= 1.0 ? 1.15 : 1.55;
           }
         }
         for (const fl of fallingLeaves) {

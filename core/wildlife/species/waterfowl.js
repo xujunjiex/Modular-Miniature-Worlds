@@ -1434,6 +1434,61 @@ var __egret_exports = (function (ctx, scene, EnvState, animators, StudioVFX, sho
       [-0.85, -28.35],
       [-1.40, -28.25]
     ];
+    // ── 白鹭真实河岸水深协议（彻底废弃池塘椭圆公式，杜绝 0.24..0.34 水深死区）──
+    const EGRET_SHALLOW_DEPTH = 0.22;  // 选点：干滩/浅滩目标最大水深
+    const EGRET_SHORE_DEPTH = 0.26;    // 啄水站位允许最大水深
+    const EGRET_WADE_DEPTH = 0.30;     // 涉水行走守卫最大水深（>0.30 拒绝进入）
+    const _egWaterSurf = () => ((ctx.water && typeof ctx.water.surfaceY === 'function') ? ctx.water.surfaceY() : ctx.poolY);
+    const _egDepthAt = (x, z) => {
+      const surf = _egWaterSurf();
+      const bed = (typeof pondDepthAt === 'function') ? pondDepthAt(x, z) : surf;
+      return surf - bed;
+    };
+    const _egClearAt = (x, z) => {
+      if (typeof HK === 'undefined' || !HK.Collide || !HK.Collide.built) return true;
+      const bed = (typeof pondDepthAt === 'function') ? pondDepthAt(x, z) : 0;
+      return !HK.Collide.penetration({ x, z, y: bed + 0.08, r: 0.26, h: 0.85 });
+    };
+    const _egFindWaterYaw = (x, z) => {
+      let bestYaw = null, bestDepth = 0.08;
+      for (let k = 0; k < 16; k++) {
+        const a = (k / 16) * TAU;
+        const d = _egDepthAt(x + Math.sin(a) * 0.55, z + Math.cos(a) * 0.55);
+        if (d > bestDepth) { bestDepth = d; bestYaw = a; }
+      }
+      return bestYaw;
+    };
+    let _egPickSeq = 0;
+    // 在沙洲/真实河岸附近扫描 depth <= 0.22 的安全干滩/浅滩点，并给出临水朝向
+    const _egPickShallowTarget = (fromX, fromZ, minDist) => {
+      const minD = (typeof minDist === 'number') ? minDist : 0.26;
+      const bases = [[BANK.x, BANK.z], [fromX, fromZ]];
+      for (let wi = 0; wi < wps.length; wi++) bases.push(wps[wi]);
+      const salt = _egPickSeq++;
+      let best = null;
+      for (let bi = 0; bi < bases.length; bi++) {
+        const base = bases[bi];
+        for (let ri = 0; ri < 6; ri++) {
+          const r = ri === 0 ? 0 : (0.34 + ri * 0.36);
+          const steps = ri === 0 ? 1 : 16;
+          for (let k = 0; k < steps; k++) {
+            const a = ri === 0 ? 0 : (((k + salt) % steps) / steps) * TAU;
+            const x = base[0] + Math.cos(a) * r;
+            const z = base[1] + Math.sin(a) * r;
+            const depth = _egDepthAt(x, z);
+            if (depth > EGRET_SHALLOW_DEPTH || depth < -0.9) continue;
+            const dist = Math.hypot(x - fromX, z - fromZ);
+            if (dist < minD) continue;
+            if (!_egClearAt(x, z)) continue;
+            const yaw = _egFindWaterYaw(x, z);
+            if (yaw == null) continue;
+            const score = dist + Math.abs(depth - 0.08) * 0.5 + (((k + ri * 3 + salt) % 5) * 0.08);
+            if (!best || score < best.score) best = { x, z, yaw, score, depth };
+          }
+        }
+      }
+      return best;
+    };
     /**
      * 验收探针：把「这一帧真正写进骨骼的数值」记下来。
      * 用途：腿/颈/机身的连贯性是可测量的 —— 相邻两帧同一个通道的差值一大就是跳变。
@@ -1472,21 +1527,17 @@ var __egret_exports = (function (ctx, scene, EnvState, animators, StudioVFX, sho
   if (!st._dbgInit) {
     st._dbgInit = true;
     window.__egretPeckNow = () => {
-      const shorePts = [[-0.85, -28.35], [0.85, -28.60], [-1.40, -28.25], [0.75, -29.15]];
-      let bx = shorePts[0][0], bz = shorePts[0][1], bl = 1e9;
-      for (const [px, pz] of shorePts) {
-        const dd = Math.hypot(px - st.x, pz - st.z);
-        if (dd < bl) { bl = dd; bx = px; bz = pz; }
-      }
-      st.bankTrip = true; st.btx = bx; st.btz = bz; st.timer = 30; st._peckCd = 0;
-      return { tx: +bx.toFixed(2), tz: +bz.toFixed(2), dist: +bl.toFixed(2) };
+      const tgt = _egPickShallowTarget(st.x, st.z, 0.2);
+      if (!tgt) return { tx: +st.x.toFixed(2), tz: +st.z.toFixed(2), dist: 0 };
+      st.bankTrip = true; st.btx = tgt.x; st.btz = tgt.z; st.byaw = tgt.yaw;
+      st.tx = tgt.x; st.tz = tgt.z; st.timer = 30; st._peckCd = 0;
+      return { tx: +tgt.x.toFixed(2), tz: +tgt.z.toFixed(2), dist: +Math.hypot(tgt.x - st.x, tgt.z - st.z).toFixed(2) };
     };
     window.__egretDbg = () => ({ x: +st.x.toFixed(2), z: +st.z.toFixed(2), agx: +agent.x.toFixed(2), agz: +agent.z.toFixed(2), act: st.action, rr: st._rr, facing: st._facing, bank: !!st.bankTrip, bankTarget: !!st._bankTarget, dist: +(st._dist || 0).toFixed(2), gait: st._gait, block: st._block || null, timer: +(st.timer || 0).toFixed(1) });
   }
   st._gx = st.x; st._gz = st.z;
   st._avoid = false; st._bankTarget = false;
   {
-    const _PA = (typeof HKSceneMap !== 'undefined' && HKSceneMap.MAP && HKSceneMap.MAP.pond) || null;
     const _ps = (typeof window.__fpState === 'function') ? window.__fpState() : null;
     if (_ps && _ps.active && !st.bankTrip) {
       const ax = st.x - _ps.x, az = st.z - _ps.z, ad = Math.hypot(ax, az);
@@ -1502,26 +1553,31 @@ var __egret_exports = (function (ctx, scene, EnvState, animators, StudioVFX, sho
       }
     }
     if (st.bankTrip) {
-      if (!_PA) st.bankTrip = false;
-      else {
-        // 真实水深梯度岸线判定：脚下为浅水/干岸(depth <= 0.24)且正前方 0.55m 有水(frontDepth > 0.08)即可刺水捕鱼
-        const _egSurf = (ctx.water && typeof ctx.water.surfaceY === 'function') ? ctx.water.surfaceY() : ctx.poolY;
-        const _egDepth = (typeof pondDepthAt === 'function') ? (_egSurf - pondDepthAt(st.x, st.z)) : 0;
-        const _egFrontDepth = (typeof pondDepthAt === 'function')
-          ? (_egSurf - pondDepthAt(st.x + Math.sin(st.yaw) * 0.55, st.z + Math.cos(st.yaw) * 0.55)) : 0.2;
-        const rr = Math.hypot((st.x - _PA.cx) / _PA.swim.rx, (st.z - _PA.cz) / _PA.swim.rz);
-        const dxp = _PA.cx - st.x, dzp = _PA.cz - st.z, dlp = Math.hypot(dxp, dzp) || 1;
-        const facing = (Math.sin(st.yaw) * dxp + Math.cos(st.yaw) * dzp) / dlp;
-        st._rr = rr; st._facing = facing;
-        const _atRealShore = (_egDepth <= 0.24 && _egFrontDepth > 0.08) || (rr >= 0.98 && rr <= 1.30 && facing > 0.50);
-        if ((st._peckCd || 0) <= 0 && _atRealShore) {
-          st.bankTrip = false; st.peckWant = false;
-          st.action = 'strike_peck'; st.timer = 3.4; st._pecked = (st._pecked || 0) + 1; st._peckCd = 9;
-        } else if ((st._peckCd || 0) > 0) {
-          st.bankTrip = false;                      // 啄水冷却中：别在岸边站桩，回去巡逻
-        } else if (st.btx !== undefined) {
-          st.tx = st.btx; st.tz = st.btz; st._bankTarget = true;
+      // 真实河岸水深判定（废弃池塘椭圆公式）：脚下为浅水/干岸(<=0.26)且正前方 0.55m 有水(>0.08)即可刺水捕鱼
+      const _egDepth = _egDepthAt(st.x, st.z);
+      const _egFrontDepth = _egDepthAt(st.x + Math.sin(st.yaw) * 0.55, st.z + Math.cos(st.yaw) * 0.55);
+      st._rr = _egDepth; st._facing = _egFrontDepth;
+      const _atRealShore = (_egDepth <= EGRET_SHORE_DEPTH && _egFrontDepth > 0.08);
+      if ((st._peckCd || 0) <= 0 && _atRealShore) {
+        st.bankTrip = false; st.peckWant = false;
+        st.action = 'strike_peck'; st.timer = 3.4; st._pecked = (st._pecked || 0) + 1; st._peckCd = 9;
+      } else if ((st._peckCd || 0) > 0) {
+        st.bankTrip = false;                      // 啄水冷却中：别在岸边站桩，回去巡逻
+      } else if (st.btx !== undefined) {
+        st.tx = st.btx; st.tz = st.btz; st._bankTarget = true;
+        if (st.action !== 'strike_peck') st.action = 'stalk_walk';
+        // 到达浅滩目标后若尚未面朝水面，平滑转向临水方向（否则站在浅滩也永远无法开啄）
+        if (st.byaw !== undefined && Math.hypot(st.x - st.btx, st.z - st.btz) < 0.36) {
+          st.yaw = HK.Face.turnYaw(st.yaw, st.byaw, 3.4, 0.03);
+        }
+      } else {
+        const _bt = _egPickShallowTarget(st.x, st.z);
+        if (_bt) {
+          st.bankTrip = true; st.btx = _bt.x; st.btz = _bt.z; st.byaw = _bt.yaw;
+          st.tx = _bt.x; st.tz = _bt.z; st._bankTarget = true;
           if (st.action !== 'strike_peck') st.action = 'stalk_walk';
+        } else {
+          st.bankTrip = false;
         }
       }
     }
@@ -1762,12 +1818,20 @@ var __egret_exports = (function (ctx, scene, EnvState, animators, StudioVFX, sho
             _tUseX = st.x + Math.sin(_turn) * 1.1; _tUseZ = st.z + Math.cos(_turn) * 1.1;
           }
           const res = steerAndResolveMove(agent, _tUseX, _tUseZ, dt * _spd, dt, true);   // 涉禽：不受池塘禁区限制
-          // 涉禽水深约束：若下一步踏入深度 > 0.36m 的深水区，原地平滑改换沙洲浅滩路点，绝不来回拉扯颤抖
-          const _wSurf = (ctx.water && typeof ctx.water.surfaceY === 'function') ? ctx.water.surfaceY() : ctx.poolY;
+          // 涉禽水深约束：统一 EGRET_WADE_DEPTH (0.30m)。若下一步踏入更深水域，
+          // 必须同步清除 bankTrip/_bankTarget，并重选真实河岸有效浅滩路点（消除 0.24..0.34 死区）
+          const _wSurf = _egWaterSurf();
           const _nxtBed = (typeof pondDepthAt === 'function') ? pondDepthAt(res.x, res.z) : _wSurf;
-          if ((_wSurf - _nxtBed) > 0.34) {
-            const nxt = pickFreeWaypoint(wps, agent, st.wpIdx);
-            st.wpIdx = nxt.idx; st.tx = nxt.x; st.tz = nxt.z;
+          if ((_wSurf - _nxtBed) > EGRET_WADE_DEPTH) {
+            st.bankTrip = false;
+            st._bankTarget = false;
+            const _alt = _egPickShallowTarget(st.x, st.z, 0.3);
+            if (_alt) {
+              st.tx = _alt.x; st.tz = _alt.z; st.byaw = _alt.yaw;
+            } else {
+              const nxt = pickFreeWaypoint(wps, agent, st.wpIdx);
+              st.wpIdx = nxt.idx; st.tx = nxt.x; st.tz = nxt.z;
+            }
             st._avoid = false; st._avoiding = false;
             res.x = st.x; res.z = st.z;
           }
@@ -1853,46 +1917,44 @@ var __egret_exports = (function (ctx, scene, EnvState, animators, StudioVFX, sho
         }
 
       }
-      // 每帧校验（放在动作分支之外，act=strike_peck 时才会执行到）
+            // 每帧校验（放在动作分支之外，act=strike_peck 时才会执行到）
 if (st.action === 'strike_peck') {
-  const _PD3 = (typeof HKSceneMap !== 'undefined' && HKSceneMap.MAP && HKSceneMap.MAP.pond) || null;
-  let _ok3 = false;
-  if (_PD3) {
-    const _r3 = Math.hypot((st.x - _PD3.cx) / _PD3.swim.rx, (st.z - _PD3.cz) / _PD3.swim.rz);
-    const _x3 = _PD3.cx - st.x, _z3 = _PD3.cz - st.z, _l3 = Math.hypot(_x3, _z3) || 1;
-    const _d3 = (Math.sin(st.yaw) * _x3 + Math.cos(st.yaw) * _z3) / _l3;
-    _ok3 = _r3 >= 0.96 && _r3 <= 1.34 && _d3 > 0.45;
+  // 真实河岸水深校验（彻底废弃池塘椭圆判定）：必须站在 <=0.26m 干滩/浅滩且正前方有水面
+  const _dep3 = _egDepthAt(st.x, st.z);
+  const _fDep3 = _egDepthAt(st.x + Math.sin(st.yaw) * 0.55, st.z + Math.cos(st.yaw) * 0.55);
+  const _ok3 = (_dep3 <= EGRET_SHORE_DEPTH + 0.02) && (_fDep3 > 0.08);
+  if (!_ok3) {
+    st.action = 'stalk_walk'; st.timer = 1.2; st.peckWant = false;
+    st.bankTrip = false; st._bankTarget = false;
+    const _t3 = _egPickShallowTarget(st.x, st.z, 0.3);
+    if (_t3) {
+      st.bankTrip = true; st.btx = _t3.x; st.btz = _t3.z; st.byaw = _t3.yaw;
+      st.tx = _t3.x; st.tz = _t3.z; st._bankTarget = true;
+    }
   }
-  if (!_ok3) { st.action = 'stalk_walk'; st.timer = 1.2; st.peckWant = false; if (st.btx !== undefined) st.bankTrip = true; }
 }
 if (auto) {
         st.timer -= dt;
         st._peckCd = Math.max(0, (st._peckCd || 0) - dt);
         if (st.timer <= 0) {
-          // 「S 颈闪电刺水」只有在**站在河滩、且朝水面**时才许触发。
+          // 「S 颈闪电刺水」只有在**站在真实河岸浅滩、且朝水面**时才许触发（不再用池塘椭圆公式）。
         // 以前纯随机：它可能背对池塘对着草地啄，看起来像在啃地面。
-        const _PD = (typeof HKSceneMap !== 'undefined' && HKSceneMap.MAP && HKSceneMap.MAP.pond) || null;
         const canPeck = (function () {
-          if (!_PD) return false;
-          const r = Math.hypot((st.x - _PD.cx) / _PD.swim.rx, (st.z - _PD.cz) / _PD.swim.rz);
-          if (r < 0.96 || r > 1.34) return false;                       // 必须站在河滩一圈内（岸线附近）
-          const dx = _PD.cx - st.x, dz = _PD.cz - st.z, dl = Math.hypot(dx, dz) || 1;
-          const fx = Math.sin(st.yaw), fz = Math.cos(st.yaw);           // 朝向 → 世界方向
-          return (fx * dx + fz * dz) / dl > 0.55;                       // 面朝水面 ±57°
+          if (typeof pondDepthAt !== 'function') return false;
+          const dep = _egDepthAt(st.x, st.z);
+          const fdep = _egDepthAt(st.x + Math.sin(st.yaw) * 0.55, st.z + Math.cos(st.yaw) * 0.55);
+          return dep <= EGRET_SHORE_DEPTH && fdep > 0.08;
         })();
         const _pick = egretLoopActions[Math.floor(Math.random() * egretLoopActions.length)];
         if (_pick === 'strike_peck' && (!canPeck || (st._peckCd || 0) > 0)) {
-          // 不满足条件时**不是**静默丢弃，而是把「最近的水边点」设成目的地走过去，
-          // 到了岸带自动开啄 —— 白鹭本来就该站在河滩上。
-          let bx = st.x, bz = st.z, bl = 1e9;
-          for (let _i = 0; _i < 24; _i++) {
-            const _a = (_i / 24) * Math.PI * 2;
-            const _px = _PD.cx + Math.cos(_a) * _PD.swim.rx * 1.12;
-            const _pz = _PD.cz + Math.sin(_a) * _PD.swim.rz * 1.12;
-            const _dd = Math.hypot(_px - st.x, _pz - st.z);
-            if (_dd < bl) { bl = _dd; bx = _px; bz = _pz; }
+          // 扫描沙洲/真实河岸 depth <= 0.22 的安全干滩/浅滩点走过去，到达后自动转向临水并开啄
+          const _pt = _egPickShallowTarget(st.x, st.z);
+          if (_pt) {
+            st.bankTrip = true; st.btx = _pt.x; st.btz = _pt.z; st.byaw = _pt.yaw;
+            st.tx = _pt.x; st.tz = _pt.z; st.timer = 30;
+          } else {
+            st.timer = 1.5;
           }
-          st.bankTrip = true; st.btx = bx; st.btz = bz; st.timer = 30;
           st.action = 'stalk_walk';
         } else { st.action = _pick; st.peckWant = false; }
           st.timer = st.action === 'one_leg_rest' ? 6.0 : st.action === 'strike_peck' ? 3.4 : (4.2 + Math.random() * 2.5);
@@ -1976,12 +2038,18 @@ if (auto) {
       loopActions: egretLoopActions, interactActions: egretInteractActions,
       actions: [...egretLoopActions, ...egretInteractActions],
       root: egret, camOffset: V(1.65, 1.32, 1.85),
-      // 位移停滞看门狗：潜行途中被挡住就不再高抬腿走原地，改成单脚独立歇着并换点
+      // 位移停滞看门狗：潜行途中被挡住就不再高抬腿走原地，清除岸滩目标并换向重选真实浅滩路点
       onStall: (state) => {
         if (state !== 'stalk_walk') return;
+        st.bankTrip = false; st._bankTarget = false; st.peckWant = false;
         st.action = 'one_leg_rest'; st.timer = 3.0;
-        const nxt = pickFreeWaypoint(wps, agent, st.wpIdx);
-        st.wpIdx = nxt.idx; st.tx = nxt.x; st.tz = nxt.z;
+        const _alt = _egPickShallowTarget(st.x, st.z, 0.6);
+        if (_alt) {
+          st.tx = _alt.x; st.tz = _alt.z; st.byaw = _alt.yaw;
+        } else {
+          const nxt = pickFreeWaypoint(wps, agent, st.wpIdx);
+          st.wpIdx = nxt.idx; st.tx = nxt.x; st.tz = nxt.z;
+        }
       },
       getInfo: () => ({ state: st.flyT >= 0 ? 'soar_circle' : (EnvState.mode !== 'auto' && EnvState.activeId === 'egret_river' && EnvState.lockedAction ? EnvState.lockedAction : st.action), pos: [egret.position.x, egret.position.y, egret.position.z] }),
       // 验收探针：盘旋的起飞朝向/朝向连续性/是否落回原点

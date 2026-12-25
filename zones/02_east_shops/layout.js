@@ -851,18 +851,46 @@ window.HKRuntime.zoneAssembly.registerZoneLight(baseG, basementCulvertGlow, { zo
   const z2FloodU = {
     uTime: typeof clockUniform !== 'undefined' ? clockUniform : { value: 0 },
     uNightK: typeof globalNightK !== 'undefined' ? globalNightK : { value: 0 },
+    uSunsetK: typeof globalSunsetK !== 'undefined' ? globalSunsetK : { value: 0 },
     uFlowStr: { value: 0.0 },
     uImpactXZ: { value: new T.Vector2(culX, -6.42) },
   };
 
-  // 地下室积水面：纯三渲二焦散 + 落水区柔和漫射水光（移除廉价同心圆贴图环）
+  // 统一水色调色板：与 HKWaterSystem.PRESETS 同源（白天/黄昏/夜晚 + 透明度区间），消除裸 Shader 发白失调
+  const _z2WSPresets = (typeof window !== 'undefined' && window.HKWaterSystem && window.HKWaterSystem.PRESETS) || {};
+  const _z2Palette = (key, fallback) => {
+    const p = _z2WSPresets[key] || {};
+    return {
+      shallowDay: p.shallowDay != null ? p.shallowDay : fallback.shallowDay,
+      deepDay: p.deepDay != null ? p.deepDay : fallback.deepDay,
+      shallowNight: p.shallowNight != null ? p.shallowNight : fallback.shallowNight,
+      deepNight: p.deepNight != null ? p.deepNight : fallback.deepNight,
+      alphaRange: Array.isArray(p.alphaRange) ? p.alphaRange : fallback.alphaRange,
+    };
+  };
+  const _z2WaterPal = _z2Palette('pond', {
+    shallowDay: 0x7dd6c8, deepDay: 0x196e7d, shallowNight: 0x265d75, deepNight: 0x07263f, alphaRange: [0.24, 0.56],
+  });
+  const _z2FallPal = _z2Palette('stream', {
+    shallowDay: 0x8be0d4, deepDay: 0x2f8e98, shallowNight: 0x28627a, deepNight: 0x0d3048, alphaRange: [0.28, 0.48],
+  });
+  const _z2PalUniforms = (pal) => ({
+    uShallowDay: { value: new T.Color(pal.shallowDay) },
+    uDeepDay: { value: new T.Color(pal.deepDay) },
+    uShallowNight: { value: new T.Color(pal.shallowNight) },
+    uDeepNight: { value: new T.Color(pal.deepNight) },
+    uAlphaRange: { value: new T.Vector2(pal.alphaRange[0], pal.alphaRange[1]) },
+  });
+
+  // 地下室积水面：统一昼夜透视水色 + 焦散 + 落水扰动（不再用大块发白高光，输出经 tonemapping/colorspace）
   const z2WaterMat = new T.ShaderMaterial({
     transparent: true, depthWrite: false, side: T.DoubleSide,
-    uniforms: z2FloodU,
+    uniforms: Object.assign({}, z2FloodU, _z2PalUniforms(_z2WaterPal)),
     vertexShader: `varying vec3 vW; void main(){ vec4 wp = modelMatrix * vec4(position, 1.0); vW = wp.xyz; gl_Position = projectionMatrix * viewMatrix * wp; }`,
     fragmentShader: `
-      uniform float uTime, uNightK, uFlowStr;
-      uniform vec2 uImpactXZ;
+      uniform float uTime, uNightK, uSunsetK, uFlowStr;
+      uniform vec2 uImpactXZ, uAlphaRange;
+      uniform vec3 uShallowDay, uDeepDay, uShallowNight, uDeepNight;
       varying vec3 vW;
       void main() {
         vec2 p = vW.xz;
@@ -871,10 +899,18 @@ window.HKRuntime.zoneAssembly.registerZoneLight(baseG, basementCulvertGlow, { zo
         float c2 = sin((p.x + p.y) * 3.1 - uTime * 1.45) * 0.5 + 0.5;
         float caustic = smoothstep(0.58, 0.88, (c1 * 0.5 + 0.5) * 0.65 + c2 * 0.35);
         float churn = exp(-d * 1.45) * (0.55 + 0.45 * sin(uTime * 6.5 - d * 5.0 + p.x * 4.0)) * uFlowStr;
-        vec3 baseCol = mix(vec3(0.18, 0.49, 0.56), vec3(0.07, 0.25, 0.33), uNightK);
-        vec3 glintCol = mix(vec3(0.78, 0.96, 0.95), vec3(0.28, 0.64, 0.74), uNightK);
-        vec3 col = mix(baseCol, glintCol, clamp(caustic * 0.24 + churn * 0.36, 0.0, 0.68));
-        gl_FragColor = vec4(col, clamp(0.64 + churn * 0.18, 0.60, 0.86));
+        vec3 shallow = mix(uShallowDay, uShallowNight, uNightK);
+        vec3 deep = mix(uDeepDay, uDeepNight, uNightK);
+        vec3 warm = vec3(1.12, 0.95, 0.86);
+        shallow = mix(shallow, shallow * warm, uSunsetK * 0.45);
+        deep = mix(deep, deep * warm, uSunsetK * 0.45);
+        // 浅水清透 -> 落水暗流/焦散区自然加深；不再叠加发白高光片
+        float deepMix = clamp(caustic * 0.38 + churn * 0.32, 0.0, 0.72);
+        vec3 col = mix(shallow, deep, 0.30 + 0.55 * deepMix);
+        float alpha = clamp(mix(uAlphaRange.x, uAlphaRange.y, clamp(0.32 + deepMix * 0.62 + churn * 0.22, 0.0, 1.0)), 0.0, 0.92);
+        gl_FragColor = vec4(col, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
   });
@@ -897,7 +933,7 @@ window.HKRuntime.zoneAssembly.registerZoneLight(baseG, basementCulvertGlow, { zo
     transparent: true,
     depthWrite: false,
     side: T.FrontSide,
-    uniforms: z2FloodU,
+    uniforms: Object.assign({}, z2FloodU, _z2PalUniforms(_z2FallPal)),
     vertexShader: `
       uniform float uTime;
       varying vec3 vN;
@@ -914,7 +950,9 @@ window.HKRuntime.zoneAssembly.registerZoneLight(baseG, basementCulvertGlow, { zo
       }
     `,
     fragmentShader: `
-      uniform float uTime, uNightK;
+      uniform float uTime, uNightK, uSunsetK;
+      uniform vec2 uAlphaRange;
+      uniform vec3 uShallowDay, uDeepDay, uShallowNight, uDeepNight;
       varying vec3 vN;
       varying vec3 vW;
       varying vec2 vUv;
@@ -930,13 +968,18 @@ window.HKRuntime.zoneAssembly.registerZoneLight(baseG, basementCulvertGlow, { zo
         float streak2 = sin(flowT * 2.1 + vUv.x * 12.5663) * 0.5 + 0.5;
         float foamStreak = smoothstep(0.62, 0.90, streak1 * 0.55 + streak2 * 0.55);
         float baseAeration = smoothstep(0.66, 1.0, vUv.y);
-        vec3 deepC = mix(vec3(0.20, 0.56, 0.66), vec3(0.08, 0.24, 0.34), uNightK);
-        vec3 litC  = mix(vec3(0.46, 0.82, 0.88), vec3(0.16, 0.42, 0.54), uNightK);
-        vec3 foamC = mix(vec3(0.92, 0.99, 1.00), vec3(0.38, 0.66, 0.76), uNightK);
+        vec3 deepC = mix(uDeepDay, uDeepNight, uNightK);
+        vec3 litC  = mix(uShallowDay, uShallowNight, uNightK);
+        vec3 warm  = vec3(1.12, 0.95, 0.86);
+        litC = mix(litC, litC * warm, uSunsetK * 0.45);
+        // 白沫用同色系浅水提亮（绝不再叠加纯白高光片）
+        vec3 foamC = mix(litC * 1.10 + vec3(0.015, 0.03, 0.03), deepC, 0.18);
         vec3 col = mix(deepC, litC, celBand);
-        col = mix(col, foamC, clamp(fresnel * 0.52 + foamStreak * 0.38 + baseAeration * 0.44, 0.0, 0.86));
-        float alpha = clamp(0.78 + fresnel * 0.14 + baseAeration * 0.08, 0.72, 0.95);
+        col = mix(col, foamC, clamp(fresnel * 0.40 + foamStreak * 0.30 + baseAeration * 0.36, 0.0, 0.78));
+        float alpha = clamp(mix(uAlphaRange.x, uAlphaRange.y, clamp(0.50 + fresnel * 0.22 + baseAeration * 0.22, 0.0, 1.0)), 0.0, 0.92);
         gl_FragColor = vec4(col, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
   });

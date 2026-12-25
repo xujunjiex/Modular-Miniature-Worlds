@@ -25,7 +25,7 @@
   const WP = window.__WP2 || {
     ironDark: toon(0x3a4042, { paint: 'metal', noSnow: true }),
     stone: toon(0x969388, { paint: 'stone' }), stoneMoss: toon(0x748662, { paint: 'stone' }),
-    terrain: new T.MeshToonMaterial({ vertexColors: true, gradientMap: toonRamp, side: T.DoubleSide }),
+    terrain: toon(0xffffff, { vertices: true, side: T.DoubleSide }),
   };
 
   const eastScene = group(world, 0, 0, 0, '东侧校园_静态');
@@ -1027,7 +1027,7 @@
     g.fillStyle = 'rgba(78,98,54,0.34)'; g.fillRect(0, h - 30, w, 30);
   });
   brickTex.wrapS = brickTex.wrapT = T.RepeatWrapping;
-  const brickMatFor = (rx, ry) => { const t = brickTex.clone(); t.needsUpdate = true; t.repeat.set(rx, ry); return new T.MeshToonMaterial({ map: t, gradientMap: toonRamp }); };
+  const brickMatFor = (rx, ry) => { const t = brickTex.clone(); t.needsUpdate = true; t.repeat.set(rx, ry); return HKProps.makeToonMat({ color: 0xffffff, map: t }); };
   const bedGrassCols = [new T.Color(0x4c743a), new T.Color(0x638a44), new T.Color(0x7e9a4e), new T.Color(0x9a8c50)];
   for (const [fx, fz, fw, fd] of [[21.45, -5.92, 2.20, 1.12], [32.35, -5.92, 4.35, 1.12]]) {
     box(eastScene, brickMatFor(fw * 1.1, 1.0), fx, 0.28, fz, fw, 0.40, fd, true);
@@ -1393,7 +1393,7 @@
     fallenPts.push([lx, ly, lz, lx * 2.1, 1.05, Math.round(lx * 10) % 4]);
   }
   if (fallenPts.length > 0) {
-    const instMat = new T.MeshToonMaterial({ color: 0xffffff, gradientMap: toonRamp, side: T.DoubleSide });
+    const instMat = toon(0xffffff, { side: T.DoubleSide });
     const instLeaves = new T.InstancedMesh(fallLeafGeo, instMat, fallenPts.length);
     const dummy = new T.Object3D();
     for (let idx = 0; idx < fallenPts.length; idx++) {

@@ -280,7 +280,28 @@
     return out;
   }
 
-  function tagReflectable(scene) {
+  // 真实水面高度（用于 role:'water' 反射层过滤完全位于水下的地形/河床子网格）
+  function _getTagWaterY(role) {
+    try {
+      let hasWaterPlane = false;
+      for (let i = 0; i < _planeList.length; i++) {
+        const p = _planeList[i];
+        if (p && p.role === 'water') { hasWaterPlane = true; break; }
+      }
+      if (role && role !== 'water') return null;
+      if (!role && !hasWaterPlane) return null;
+      for (let i = 0; i < _planeList.length; i++) {
+        const p = _planeList[i];
+        if (p && p.role === 'water' && Number.isFinite(Number(p.y))) return Number(p.y);
+      }
+      const wu = window.HKWeatherUniforms || null;
+      if (wu && wu.uWaterReflY && Number.isFinite(Number(wu.uWaterReflY.value))) return Number(wu.uWaterReflY.value);
+      if (typeof window.__hkRiverWaterY === 'number' && Number.isFinite(window.__hkRiverWaterY)) return window.__hkRiverWaterY;
+    } catch (_e) {}
+    return null;
+  }
+
+  function tagReflectable(scene, role) {
     const sc = scene || _scene;
     const T = _getThree();
     if (!sc || typeof sc.traverse !== 'function' || !T) return 0;
@@ -288,6 +309,7 @@
     const box = new T.Box3();
     const size = new T.Vector3();
     const waterVolumes = _collectWaterVolumes(T);
+    const tagWaterY = _getTagWaterY(role);
     let tagged = 0;
     sc.traverse((obj) => {
       if (!obj) return;
@@ -304,6 +326,14 @@
       }
       if (!obj.isMesh || obj.isSprite || obj.isPoints || obj.isLine) return;
       if (obj.visible === false) return;
+      // [Water Reflection Clean-up] role:'water' 时过滤完全沉在水面以下的地形/河床子网格，
+      // 防止水下背面遮挡天空/岸景倒影；仅保留跨过水线或高于水面的网格。
+      if (tagWaterY != null) {
+        try {
+          box.setFromObject(obj);
+          if (Number.isFinite(box.max.y) && box.max.y <= tagWaterY - 0.012) return;
+        } catch (_e) {}
+      }
       // Explicit opt-in from a prop/group (and its descendants): half-sunk trams, docks, bridges...
       if (ud.hkReflectAlways || ud.hkReflect) {
         obj.layers.enable(REFLECT_LAYER);
@@ -327,12 +357,17 @@
         const op = (m.opacity != null && Number.isFinite(Number(m.opacity))) ? Number(m.opacity) : 1.0;
         if (m.blending === T.AdditiveBlending) { skip = true; break; }
         if (m.transparent && op < 0.35) { skip = true; break; }
+        // MeshToonMaterial 默认 emissiveIntensity=1 但 emissive 为纯黑；必须同时检查 emissive 亮度，
+        // 否则所有普通受光材质都会被误判为“自发光体”而强制进入倒影层。
+        const em = m.emissive;
+        const emBright = em
+          ? Math.abs(Number(em.r) || 0) + Math.abs(Number(em.g) || 0) + Math.abs(Number(em.b) || 0)
+          : 0;
         const ei = Number(m.emissiveIntensity);
-        if (Number.isFinite(ei) && ei >= 0.35) hasEmissive = true;
+        if (Number.isFinite(ei) && ei >= 0.35 && emBright > 0.05) hasEmissive = true;
         // Dynamic lamp covers (set emissive color at build time, intensity driven per frame) must
         // enter REFLECT_LAYER even while their current intensity is still 0.
-        const em = m.emissive;
-        if (em && (Number(em.r) + Number(em.g) + Number(em.b)) > 0.08) hasEmissive = true;
+        if (emBright > 0.08) hasEmissive = true;
         const paint = (m.userData && m.userData.__toonOpts && m.userData.__toonOpts.paint)
           || (m.userData && m.userData.paint);
         if (paint) hasPaint = true;

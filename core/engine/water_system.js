@@ -390,8 +390,8 @@
                   hkBioAcc += hkBc.rgb * hkAtt;
                 }
               }
-              // Only true night / late dusk wakes the scatter (uNightMix < 0.25 stays near zero).
-              float hkBioNight = mix(0.035, 1.0, smoothstep(0.20, 0.88, uNightK));
+              // Only true night / late dusk wakes the scatter (white-day baseline is exactly 0.0).
+              float hkBioNight = smoothstep(0.18, 0.78, uNightK);
               vec3 hkBioGlow = hkBioAcc * hkBioNight;
               hkBioGlow = hkBioGlow / (vec3(1.0) + hkBioGlow * 1.35);
               outgoingLight += hkBioGlow * 0.82;
@@ -402,6 +402,118 @@
     };
     material.onBeforeRender = _onWaterBeforeRender;
 
+    _materials.push(material);
+    return material;
+  }
+
+  // ===========================================================================
+  // createWaterSectionMaterial(kind, opts) — 全图统一垂直水断面材质
+  //   opts: { topY, bottomY, side, autoBounds }
+  //   复用 PRESETS[kind] 的浅/深水色、alphaRange 与共享 uTime/uNightK/uSunsetK，
+  //   沿 topY -> bottomY 平滑过渡到同一套清透蓝青水色与透明度，彻底取代乳白磨砂白条。
+  // ===========================================================================
+  let _sectionBox = null;
+  function createWaterSectionMaterial(kind, opts) {
+    const T = _getTHREE();
+    if (!T) return null;
+    const o = opts || {};
+    const shared = _ensureSharedUniforms();
+    const preset = PRESETS[kind] || PRESETS.pond;
+    const alphaRange = Array.isArray(o.alphaRange) ? o.alphaRange : preset.alphaRange;
+    const topY = Number.isFinite(Number(o.topY)) ? Number(o.topY) : 0.0;
+    const bottomY = Number.isFinite(Number(o.bottomY)) ? Number(o.bottomY) : (topY - 1.0);
+    const sideVal = typeof o.side === 'string'
+      ? (o.side === 'double' ? T.DoubleSide : (o.side === 'back' ? T.BackSide : T.FrontSide))
+      : (o.side != null ? o.side : T.DoubleSide);
+
+    const uniforms = {
+      uTime: shared.uTime,
+      uNightK: shared.uNightK,
+      uSunsetK: shared.uSunsetK,
+      uShallowDay: { value: new T.Color(o.shallowDay != null ? o.shallowDay : preset.shallowDay) },
+      uDeepDay: { value: new T.Color(o.deepDay != null ? o.deepDay : preset.deepDay) },
+      uShallowNight: { value: new T.Color(o.shallowNight != null ? o.shallowNight : preset.shallowNight) },
+      uDeepNight: { value: new T.Color(o.deepNight != null ? o.deepNight : preset.deepNight) },
+      uAlphaRange: { value: new T.Vector2(alphaRange[0], alphaRange[1]) },
+      uHkSecTopY: { value: topY },
+      uHkSecBottomY: { value: bottomY },
+    };
+
+    const MatCtor = T.MeshPhysicalMaterial || T.MeshStandardMaterial;
+    const matOpts = {
+      color: 0xffffff,
+      roughness: o.roughness != null ? Number(o.roughness) : preset.roughness,
+      metalness: 0.0,
+      envMapIntensity: o.envMapIntensity != null ? Number(o.envMapIntensity) : preset.envMapIntensity,
+      transparent: true,
+      depthWrite: false,
+      side: sideVal,
+      forceSinglePass: true,
+    };
+    if (T.MeshPhysicalMaterial) {
+      matOpts.ior = 1.33;
+      matOpts.specularIntensity = 0.31;
+    }
+    const material = new MatCtor(matOpts);
+    material.name = `hk_water_section_${kind || 'pond'}`;
+    material.userData = material.userData || {};
+    material.userData.__hkWaterSectionMat = true;
+    material.userData.hkReceiveShadow = true;
+    material.userData.receiveShadow = true;
+    material.userData.waterUniforms = uniforms;
+    material.userData.setSectionBounds = (tY, bY) => {
+      const tn = Number(tY), bn = Number(bY);
+      if (Number.isFinite(tn)) uniforms.uHkSecTopY.value = tn;
+      if (Number.isFinite(bn)) uniforms.uHkSecBottomY.value = bn;
+    };
+    material.customProgramCacheKey = () => 'hk_water_section_v1';
+
+    material.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, uniforms);
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', `#include <common>\nvarying vec3 vHkSectionWorld;`)
+        .replace('#include <project_vertex>', `#include <project_vertex>\nvHkSectionWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>
+          varying vec3 vHkSectionWorld;
+          uniform float uTime, uNightK, uSunsetK;
+          uniform vec3 uShallowDay, uDeepDay, uShallowNight, uDeepNight;
+          uniform vec2 uAlphaRange;
+          uniform float uHkSecTopY, uHkSecBottomY;
+        `)
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          float hkSecT = clamp((vHkSectionWorld.y - uHkSecBottomY) / max(0.001, uHkSecTopY - uHkSecBottomY), 0.0, 1.0);
+          hkSecT = smoothstep(0.0, 1.0, hkSecT);
+          vec3 hkSecShallow = mix(uShallowDay, uShallowNight, uNightK);
+          vec3 hkSecDeep = mix(uDeepDay, uDeepNight, uNightK);
+          vec3 hkSecWarm = vec3(1.12, 0.95, 0.86);
+          hkSecShallow = mix(hkSecShallow, hkSecShallow * hkSecWarm, uSunsetK * 0.45);
+          hkSecDeep = mix(hkSecDeep, hkSecDeep * hkSecWarm, uSunsetK * 0.45);
+          // 顶清透浅蓝青 -> 底浓郁深水青，与水平水面同一套 PRESETS 发色/透明度，无乳白白条
+          diffuseColor.rgb = mix(hkSecDeep, hkSecShallow, hkSecT);
+          diffuseColor.a = mix(uAlphaRange.y, uAlphaRange.x, hkSecT);
+        `)
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+          totalEmissiveRadiance += mix(hkSecDeep, hkSecShallow, hkSecT) * (0.015 + uNightK * 0.14);
+        `);
+    };
+    // 自动跟踪被渲染网格的真实上下沿（水体涨落/平面缩放时渐变永远贴合水面到河床）
+    const autoBounds = o.autoBounds !== false;
+    material.onBeforeRender = function (_renderer, _scene, _camera, _geometry, object) {
+      if (object && object.isMesh && object.receiveShadow !== true) object.receiveShadow = true;
+      if (!autoBounds || !object || !object.isMesh) return;
+      const TT = _getTHREE();
+      if (!TT || !TT.Box3) return;
+      if (!_sectionBox) _sectionBox = new TT.Box3();
+      try {
+        _sectionBox.setFromObject(object);
+        if (Number.isFinite(_sectionBox.min.y) && Number.isFinite(_sectionBox.max.y)
+            && _sectionBox.max.y > _sectionBox.min.y + 0.002) {
+          uniforms.uHkSecTopY.value = _sectionBox.max.y;
+          uniforms.uHkSecBottomY.value = _sectionBox.min.y;
+        }
+      } catch (_e) {}
+    };
     _materials.push(material);
     return material;
   }
@@ -888,6 +1000,7 @@
     WATER_LAYER,
     PRESETS,
     createWaterMaterial,
+    createWaterSectionMaterial,
     createPolygonWater,
     attachEdgeDistAttr: _attachEdgeDistAttr,
     registerExternalWater,

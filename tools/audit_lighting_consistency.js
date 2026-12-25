@@ -169,8 +169,24 @@ function runGateL3Tier1Parity() {
   if (!/if\s*\(\s*isBio(?:\s*&&\s*!opts\.noLocalLight)?\s*\)\s*\{[\s\S]{0,1100}registerEmitter\s*\(\s*root\s*,\s*['"]bio_mushroom['"]/.test(foliageSrc)) {
     violations.push('foliage_erosion/bioMushrooms 未原生绑定真实 3D PointLight，无法照亮周边立体岩壁/物体');
   }
-  if (!/glowG\.userData\.__waterGlowMat\s*=/.test(waterSrc)) {
-    violations.push('water_facilities/bioFish 缺少水下柔光波纹反光盘 (__waterGlowMat)，夜间水面可见度不足');
+  // 发光鱼：必须夜间门控（无刺眼平面青色大圆盘 / 无永亮 toneMapped:false / 鱼身走受光标准材质）
+  const bioFishFnMatch = waterSrc.match(/function\s+buildBioFish\b[\s\S]*?return\s+HKP\.finalizeProp/);
+  if (!bioFishFnMatch) {
+    violations.push('water_facilities/bioFish 缺失 buildBioFish 资产实现');
+  } else {
+    const bf = bioFishFnMatch[0];
+    if (/__waterGlowMat|CircleGeometry\(\s*0\.32\s*\*\s*sc/.test(bf)) {
+      violations.push('water_facilities/bioFish 仍渲染刺眼平面青色大圆盘光斑 (__waterGlowMat / waterGlowDisc)，违反夜间门控与写实发光一致性');
+    }
+    if (!/glowK\s*=\s*smoothstep\(\s*0\.20\s*,\s*0\.80\s*,\s*nMix\s*\)/.test(bf)) {
+      violations.push('water_facilities/bioFish 缺少夜间门控 glowK = smoothstep(0.20, 0.80, nMix)，发光鱼可能在白天发光');
+    }
+    if (!/MeshStandardMaterial/.test(bf)) {
+      violations.push('water_facilities/bioFish 鱼身/背纹/鱼鳍未升级为 MeshStandardMaterial，白天无法呈自然青银溪鱼色');
+    }
+    if (/toneMapped\s*:\s*false/.test(bf)) {
+      violations.push('water_facilities/bioFish 仍使用 toneMapped:false 永亮材质，导致过曝失调');
+    }
   }
   if (/function\s+buildBioFish[\s\S]*?if\s*\(\s*!opts\.noLocalLight\s*\)/.test(waterSrc)) {
     violations.push('water_facilities/bioFish 仍默认挂独立 GPU PointLight，会导致鱼群预算抽签分裂');

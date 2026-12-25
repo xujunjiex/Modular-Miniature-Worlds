@@ -476,6 +476,102 @@
   }
 
   // ---------------------------------------------------------------------------
+  // 实体级位移停滞看门狗（统一接入各物种已定义的 onStall 回调）
+  //   - 只统计“本应移动”的动作：主动静止动作（rest / perch / sit / preen / huddle / ...）立即清零；
+  //   - 实体世界位移连续 2.5s 不足 minSpeed*dt 时自动调用 entity.onStall(state, memberIndex)；
+  //   - 触发后进入短暂冷却，避免每帧重复打断脱困动作。
+  // ---------------------------------------------------------------------------
+  function createEntityStallWatchdog(cfg) {
+    cfg = cfg || {};
+    var stallSeconds = Number.isFinite(Number(cfg.stallSeconds)) ? Number(cfg.stallSeconds) : 2.5;
+    var cooldown = Number.isFinite(Number(cfg.cooldown)) ? Number(cfg.cooldown) : 1.0;
+    var minSpeed = Number.isFinite(Number(cfg.minSpeed)) ? Number(cfg.minSpeed) : 0.035;
+    var stationaryRe = cfg.stationaryPattern
+      || /(rest|perch|preen|sit|sleep|nap|loaf|laze|huddle|fluff|tilt|bob|lookout|watch|yawn|shiver|groom|scratch|hover_pause|stand_alert|chirp)/i;
+    var mem = new WeakMap();
+    var fallbackMem = [];
+    var lastT = null;
+    var _tmp = null;
+    var TT = (typeof T !== 'undefined' && T) || (root && (root.T || root.THREE)) || null;
+    var stats = { ticks: 0, calls: 0, byState: {}, errors: [] };
+
+    function readPos(ent) {
+      var r = ent && ent.root;
+      if (r) {
+        if (typeof r.getWorldPosition === 'function' && TT && TT.Vector3) {
+          if (!_tmp) _tmp = new TT.Vector3();
+          r.getWorldPosition(_tmp);
+          if (Number.isFinite(_tmp.x) && Number.isFinite(_tmp.z)) return { x: _tmp.x, z: _tmp.z };
+        }
+        if (r.position && Number.isFinite(Number(r.position.x)) && Number.isFinite(Number(r.position.z))) {
+          return { x: Number(r.position.x), z: Number(r.position.z) };
+        }
+      }
+      return null;
+    }
+    function readState(ent) {
+      try {
+        if (ent && typeof ent.getInfo === 'function') {
+          var info = ent.getInfo();
+          if (info && info.state !== undefined && info.state !== null) return String(info.state);
+        }
+      } catch (_e) {}
+      return '';
+    }
+    function getRec(ent) {
+      if (mem.has(ent)) return mem.get(ent);
+      var r = { x: 0, z: 0, stallT: 0, cd: 0, seen: false };
+      try { mem.set(ent, r); } catch (_e) { fallbackMem.push({ ent: ent, rec: r }); }
+      return r;
+    }
+    function tick(entities, t) {
+      if (!Array.isArray(entities) || !entities.length) return 0;
+      var now = Number(t);
+      if (!Number.isFinite(now)) return 0;
+      if (lastT === null) { lastT = now; return 0; }
+      var dt = Math.min(0.35, Math.max(0, now - lastT));
+      lastT = now;
+      if (!(dt > 0)) return 0;
+      stats.ticks++;
+      var calls = 0;
+      for (var i = 0; i < entities.length; i++) {
+        var ent = entities[i];
+        if (!ent || typeof ent.onStall !== 'function') continue;
+        var pos = readPos(ent);
+        if (!pos) continue;
+        var rec = getRec(ent);
+        rec.cd = Math.max(0, rec.cd - dt);
+        if (!rec.seen) { rec.seen = true; rec.x = pos.x; rec.z = pos.z; rec.stallT = 0; continue; }
+        var moved = Math.hypot(pos.x - rec.x, pos.z - rec.z);
+        rec.x = pos.x; rec.z = pos.z;
+        var state = readState(ent);
+        if (stationaryRe.test(state)) { rec.stallT = 0; continue; }
+        // 正常迈步/游动（含瞬移回正）重置停滞计时
+        if (moved > Math.max(0.004, minSpeed * dt)) { rec.stallT = 0; continue; }
+        rec.stallT += dt;
+        if (rec.stallT >= stallSeconds && rec.cd <= 0) {
+          rec.stallT = 0; rec.cd = cooldown;
+          calls++; stats.calls++;
+          stats.byState[state || ''] = (stats.byState[state || ''] || 0) + 1;
+          try {
+            ent.onStall(state, 0);
+          } catch (err) {
+            if (stats.errors.length < 8) stats.errors.push({ state: state, message: err && err.message });
+          }
+        }
+      }
+      return calls;
+    }
+    function reset() {
+      mem = new WeakMap();
+      fallbackMem.length = 0;
+      lastT = null;
+      stats.ticks = 0; stats.calls = 0; stats.byState = {}; stats.errors.length = 0;
+    }
+    return { tick: tick, reset: reset, stats: stats, stallSeconds: stallSeconds, cooldown: cooldown };
+  }
+
+  // ---------------------------------------------------------------------------
   // 12. HK.Motion —— 盘旋轨迹：「沿当前朝向起飞、绕一圈、落回原地」
   // ---------------------------------------------------------------------------
   // 为什么需要这一层：
@@ -679,6 +775,7 @@
 
   HK.Motion = {
     createStallWatch: createStallWatch,
+    createEntityStallWatchdog: createEntityStallWatchdog,
     createOrbit: createOrbit,
     createGroupDesync: createGroupDesync,
     insidePoly: insidePoly,
@@ -4136,6 +4233,12 @@
     listActorRecipes,
     getActorRecipe,
     createStudioHost,
+    createEntityStallWatchdog: HK.Motion.createEntityStallWatchdog,
+    // 只读实体列表访问器（自动化验证/调试用；返回浅拷贝，外部改动不影响运行时实体表）
+    getEntities: function () {
+      var v3 = global.__HIKARI_WILDLIFE_V3__;
+      return (v3 && Array.isArray(v3.entities)) ? v3.entities.slice() : [];
+    },
     getDefaultWorldRoam: () => JSON.parse(JSON.stringify(_WORLD_ROAM_DEFAULTS)),
   };
 })(typeof window !== 'undefined' ? window : globalThis);
