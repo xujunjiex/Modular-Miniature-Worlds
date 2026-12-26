@@ -212,7 +212,23 @@
     return true;
   }
 
-  const api = { getStats, detachProp };
+  function getInteractiveEntries() {
+    const out = [];
+    records.forEach((rec) => {
+      if (!rec || rec.detached || !rec.root || !rec.bounds || !rec.batches || !rec.batches.size) return;
+      const ud = rec.root.userData;
+      if (!ud) return;
+      if (ud.electronic || ud.electronicInteract ||
+          (Array.isArray(ud.interactables) && ud.interactables.length > 0) ||
+          (Array.isArray(ud.pickupables) && ud.pickupables.length > 0) ||
+          ud.seatSpec || ud.containerSpec || ud.handsetTether) {
+        out.push({ root: rec.root, bounds: rec.bounds, batches: Array.from(rec.batches) });
+      }
+    });
+    return out;
+  }
+
+  const api = { getStats, detachProp, getInteractiveEntries };
   global.HKBatchProxy = api;
   global.HKRuntime = global.HKRuntime || {};
   global.HKRuntime.batchProxy = api;
@@ -378,6 +394,10 @@ function __hkCanBakeVertexColor(mat) {
   if (mat.emissive && emI > 0 && mat.emissive.getHex() !== 0) return false;
   if (mat.userData && mat.userData.noColorBake) return false;
   const pk = (typeof mat.customProgramCacheKey === 'function') ? mat.customProgramCacheKey() : '';
+  // Shared vine/foliage wind shaders (all weather uniforms are global) can safely multiply
+  // their tint into vertex colors just like plain toon materials. Alpha-tested leaves stay
+  // un-baked so their atlas + alphaTest survive untouched.
+  if (mat.isMeshToonMaterial && pk.startsWith('vine_wave_')) return true;
   if (mat.isMeshToonMaterial) {
     if (pk === 'paint_unified_v1' && mat.userData && mat.userData.__toonOpts) return true;
     return __hkIsDefaultCompile(mat);
@@ -396,6 +416,10 @@ function __hkMatDedupKey(mat) {
   const noSn = (mat.userData && mat.userData.noSnow) ? 1 : 0;
   const mapId = mat.map ? mat.map.uuid : '';
   if (__hkCanBakeVertexColor(mat)) {
+    if (mat.isMeshToonMaterial && pk.startsWith('vine_wave_')) {
+      // Preserve the exact custom shader variant + atlas + face culling + snow flags.
+      return `vcol:toon:${pk}:${mapId}:${mat.side}:${noSn}`;
+    }
     if (mat.isMeshToonMaterial && pk === 'paint_unified_v1' && mat.userData && mat.userData.__toonOpts) {
       const o = mat.userData.__toonOpts;
       return `vcol:toon:${mapId}|${o.paint}|${o.wind}|${o.side}|${o.noSnow ? 1 : 0}`;
@@ -590,12 +614,13 @@ function __hkSafeMergeMeshes(items, getMatrixFn, doBake) {
   return merged;
 }
 
-function __hkMergePropStaticSiblings(root) {
-  if (!root || !root.isObject3D || typeof T === 'undefined' || !T.Mesh || !T.BufferGeometry) return 0;
-  const ud = root.userData || {};
-  root.updateMatrixWorld(true);
-  // [Factory Merge Engine v2] Guard only nodes that genuinely move/interact/emit.
-  // Every remaining static shell can flatten into its nearest guard context (root or guard node).
+// [Factory Merge Engine v2] Shared guard discovery for both construction-time sibling
+// merging and global static-shell batching of interactive props. Every node that is
+// referenced as an interactable/pickup/electronic/collider/dynamic/contract anchor is
+// kept 100% intact (together with its descendants).
+function __hkCollectPropGuardInfo(root, opts) {
+  const skipStaticColliderGuards = Boolean(opts && opts.skipStaticColliderGuards);
+  const ud = (root && root.userData) || {};
   const animatedRoot = (typeof ud.update === 'function' || typeof ud.__streetTick === 'function' ||
     typeof ud.__tabletopExtraTick === 'function' || !!ud.electronic || !!ud.electronicInteract);
   // [Rule 100] Closure-driven assets stay conservative unless the builder explicitly
@@ -636,7 +661,7 @@ function __hkMergePropStaticSiblings(root) {
   if (_elec && Array.isArray(_elec.animatedNodes)) {
     for (let i = 0; i < _elec.animatedNodes.length; i++) addGuardRoot(_elec.animatedNodes[i]);
   }
-  if (Array.isArray(ud.colliders)) {
+  if (!skipStaticColliderGuards && Array.isArray(ud.colliders)) {
     for (let i = 0; i < ud.colliders.length; i++) {
       const c = ud.colliders[i];
       if (!c) continue;
@@ -676,7 +701,13 @@ function __hkMergePropStaticSiblings(root) {
     }
   });
   // Protect contract-referenced interactive/tether/detachable/anchor nodes.
-  for (const key of ['detachables', 'handsetTether', 'climbableLadder', 'wireAnchors', 'containerSpec', 'seatSpec', 'clickTarget', 'clickTargets']) {
+  // For immovable roots being globally shell-batched, static anchor-only specs (seatSpec,
+  // containerSpec, wireAnchors) keep their Group transforms intact in the scene graph without
+  // blocking static casing meshes underneath them.
+  const _contractKeys = skipStaticColliderGuards
+    ? ['detachables', 'handsetTether', 'climbableLadder', 'clickTarget', 'clickTargets']
+    : ['detachables', 'handsetTether', 'climbableLadder', 'wireAnchors', 'containerSpec', 'seatSpec', 'clickTarget', 'clickTargets'];
+  for (const key of _contractKeys) {
     if (ud[key]) _collectGuardRefs(ud[key], new Set(), 0);
   }
   // Physics metadata often lives below a movable pivot; protect every referenced Object3D.
@@ -701,6 +732,21 @@ function __hkMergePropStaticSiblings(root) {
       gr.traverse((o) => { if (o && o.isMesh) guardMeshes.add(o); });
     });
   }
+  return { guardRoots, guardMeshes, animatedRoot, hasCustomUpdate, isPhysicsAsset, rootBulkNoBatch, rootBulkDynamic };
+}
+
+function __hkMergePropStaticSiblings(root) {
+  if (!root || !root.isObject3D || typeof T === 'undefined' || !T.Mesh || !T.BufferGeometry) return 0;
+  const ud = root.userData || {};
+  root.updateMatrixWorld(true);
+  const _guardInfo = __hkCollectPropGuardInfo(root);
+  const guardMeshes = _guardInfo.guardMeshes;
+  const guardRoots = _guardInfo.guardRoots;
+  const animatedRoot = _guardInfo.animatedRoot;
+  const hasCustomUpdate = _guardInfo.hasCustomUpdate;
+  const isPhysicsAsset = _guardInfo.isPhysicsAsset;
+  const rootBulkNoBatch = _guardInfo.rootBulkNoBatch;
+  const rootBulkDynamic = _guardInfo.rootBulkDynamic;
 
   const _onlyOutlineChildren = (mesh) => {
     if (!mesh.children.length) return true;
@@ -1096,7 +1142,9 @@ function batchStatic(roots) {
       if (Array.isArray(t.meshes)) for (let j = 0; j < t.meshes.length; j++) if (t.meshes[j]) protectedSet.add(t.meshes[j]);
     }
   }
-  const _skipPropSources = new Set(['foliage_erosion/wallVinesAndIvy', 'foliage_erosion/heroTrees']);
+  // wallVinesAndIvy shares global HKWeatherUniforms and aData wind buffers (no closure state),
+  // so its static meshes are batched like other passive foliage. heroTrees keeps its dedicated tree_detail pass.
+  const _skipPropSources = new Set(['foliage_erosion/heroTrees']);
   const _passiveFoliageSources = new Set(['foliage_erosion/groundFlora', 'foliage_erosion/riverbankProps', 'foliage_erosion/landscapeRocks']);
   const _dynUsage = (typeof T !== 'undefined' && T.DynamicDrawUsage !== undefined) ? T.DynamicDrawUsage : 35048;
   // Every node referenced by a prop's authored colliders (incl. child-mesh bindings) is
@@ -1134,15 +1182,24 @@ function batchStatic(roots) {
     }
   }
 
+  function _isImmovableAssetRoot(root) {
+    const ud = root && root.userData;
+    return Boolean(ud && ud.propSource && !ud.hkPortable &&
+      !(ud.hkBuoyancy && ud.hkBuoyancy.enabled !== false) &&
+      !ud.hkCutawayId && !ud.noBatch && !ud.dynamic &&
+      !ud.__swingPhysics && !ud.__vehiclePhysics && !ud.__movableRigid &&
+      !ud.__tabletopPhysics && !ud.__containerPhysics);
+  }
+
   function _isProtectedRuntimeNode(obj) {
     if (!obj || !obj.userData) return false;
     const ud = obj.userData;
-    // Authored colliders (incl. child-mesh node/bindTo bindings): protect the carrier mesh
-    // and every explicitly bound mesh, while allowing the rest of a static HKProps root to batch.
+    // Authored colliders (incl. child-mesh node/bindTo bindings): immovable prop meshes stay
+    // alive in the scene tree via _hkBakedCarrierMat (visible:true, 0 DC) so collider queries
+    // remain 100% accurate while their draw calls merge into the global static batch.
     const _authoredColliders = Array.isArray(ud.colliders) && ud.colliders.length > 0;
-    // [Factory Merge v2] __hkStaticColliderBaked means the collider owner is immutable and its
-    // primitives were captured before batching; the decorative mesh may join the static batch.
-    const _bakedCollider = ud.__hkStaticColliderBaked === true;
+    const _bakedCollider = ud.__hkStaticColliderBaked === true ||
+      (obj.isMesh && _isImmovableAssetRoot(_findAssetRoot(obj)));
     return Boolean(
       ud.noBatch || ud.hkCutawayId ||
       // v3.0 HKProps roots all carry noMerge=true for their own construction-time
@@ -1394,14 +1451,10 @@ function batchStatic(roots) {
 
   function _resolveLodTier(obj, box) {
     if (!obj || !obj.isMesh) return 'macro';
-    if (!box || box.isEmpty()) return 'macro';
-    const sx = box.max.x - box.min.x;
-    const sy = box.max.y - box.min.y;
-    const sz = box.max.z - box.min.z;
-    const maxDim = Math.max(sx, sy, sz);
-    if (!(maxDim < 1.25)) return 'macro';
-    if (_isStructuralLodObject(obj)) return 'macro';
-    return 'detail';
+    // render_loop.js only ever hides detail chunks for groundFlora-only batches.
+    // Everything else must stay macro so tiny architectural trim never splits into a
+    // second (always-visible) bucket and doubles draw calls.
+    return _resolvePropSource(obj) === 'foliage_erosion/groundFlora' ? 'detail' : 'macro';
   }
 
   function _notePendingLod(mesh, tier, spatialKey, zoneId, isGroundFloraOnly) {
@@ -1446,6 +1499,196 @@ function batchStatic(roots) {
     });
   }
 
+  // Global merge only preserves these vertex attributes; anything else means the mesh
+  // needs its bespoke shader path and must stay untouched.
+  const _batchableGeoAttrs = new Set(['position', 'normal', 'uv', 'color', 'aSway', 'aPivot', 'aDrop']);
+  function _hasUnsupportedBatchGeoAttrs(g) {
+    if (!g || !g.attributes) return true;
+    const keys = Object.keys(g.attributes);
+    for (let i = 0; i < keys.length; i++) {
+      if (!_batchableGeoAttrs.has(keys[i])) return true;
+    }
+    return false;
+  }
+
+  function _onlyOutlineChildren(mesh) {
+    if (!mesh || !mesh.children || !mesh.children.length) return true;
+    for (let i = 0; i < mesh.children.length; i++) {
+      const c = mesh.children[i];
+      if (!c || !c.isLine || c.children.length) return false;
+    }
+    return true;
+  }
+
+  function _isTransparentBatchingForbidden(obj) {
+    let cur = obj;
+    while (cur) {
+      const ud = cur.userData || {};
+      if (ud.__hkWater || ud.isWeatherFx || ud.hkVolumetricZone || ud.hkCanopyShaft || ud.hkCutawayId) return true;
+      if (cur.isSprite || cur.isPoints) return true;
+      cur = cur.parent;
+    }
+    return false;
+  }
+
+  // Queue one static object into the global buckets. `allowTransparent` is true only on the
+  // non-interactive static path; interactive shells and dynamics never enter transparent buckets.
+  function _enqueueStaticGeometry(object, lodBox, spatialKey, zoneId, allowTransparent) {
+    if (object.isLine && !object.isLineSegments && !object.isLineLoop && object.material && !Array.isArray(object.material)) {
+      const g = object.geometry;
+      const posAttr = g && g.attributes && g.attributes.position;
+      if (posAttr && posAttr.count >= 2 && posAttr.usage !== _dynUsage && !g.index) {
+        const key = _matBatchKey(object.material) + '|' + spatialKey;
+        if (!lineStripBuckets.has(key)) lineStripBuckets.set(key, { items: [], spatialKey: spatialKey, zoneId: zoneId });
+        lineStripBuckets.get(key).items.push(object);
+      }
+      return;
+    }
+    if (object.isLineSegments || (object.isMesh && !object.isInstancedMesh && !object.isSkinnedMesh && !Array.isArray(object.material) && object.material && !object.material.transparent)) {
+      const g = object.geometry;
+      const attrs = g && g.attributes;
+      const posAttr = attrs && attrs.position;
+      if (posAttr && posAttr.count > 0 && posAttr.usage !== _dynUsage) {
+        // Skip negative-scale mirrored meshes so triangle winding never inverts.
+        if (object.matrixWorld.determinant() > 0) {
+          const type = object.isMesh ? 'mesh' : 'line';
+          const lodTier = object.isMesh ? _resolveLodTier(object, lodBox) : 'outline';
+          const bakeCol = (type === 'mesh') && _isVertexColorBakeable(object.material);
+          const colSize = bakeCol ? 3 : (attrs.color ? attrs.color.itemSize : 0);
+          const swaySize = attrs.aSway ? attrs.aSway.itemSize : 0;
+          const pivSize = attrs.aPivot ? attrs.aPivot.itemSize : 0;
+          const dropSize = attrs.aDrop ? attrs.aDrop.itemSize : 0;
+          const depthId = object.customDepthMaterial ? object.customDepthMaterial.uuid : '';
+          const pKey = _localPropSplit ? _resolvePropSource(object) : '';
+          const looseKey = [_matBatchKey(object.material), depthId, type, object.castShadow ? 1 : 0, object.receiveShadow ? 1 : 0, colSize, swaySize, pivSize, dropSize, pKey, zoneId].join('/');
+          const key = looseKey + '/' + spatialKey + '/' + lodTier;
+          if (!buckets.has(key)) {
+            buckets.set(key, { items: [], lodTier: lodTier, spatialKey: spatialKey, zoneId: zoneId, looseKey: looseKey });
+          }
+          buckets.get(key).items.push(object);
+        }
+      }
+      return;
+    }
+    if (!allowTransparent || !object.isMesh || object.isInstancedMesh || object.isSkinnedMesh) return;
+    const mat = object.material;
+    if (!mat || Array.isArray(mat) || !mat.isMaterial || mat.transparent !== true) return;
+    if (mat.blending !== T.NormalBlending || mat.depthWrite !== false) return;
+    if (mat.emissive && mat.emissive.getHex() !== 0) return;
+    if (mat.emissiveMap) return;
+    const pkT = (typeof mat.customProgramCacheKey === 'function') ? mat.customProgramCacheKey() : '';
+    if (!__hkIsDefaultCompile(mat) && pkT !== 'paint_unified_v1') return;
+    if (_isTransparentBatchingForbidden(object)) return;
+    if (!_onlyOutlineChildren(object)) return;
+    const g = object.geometry;
+    const posAttr = g && g.attributes && g.attributes.position;
+    if (!posAttr || posAttr.count <= 0 || posAttr.usage === _dynUsage) return;
+    if (g.morphAttributes && Object.keys(g.morphAttributes).length) return;
+    if (object.matrixWorld.determinant() <= 0) return;
+    if (_hasUnsupportedBatchGeoAttrs(g)) return;
+    if (object.children.length) {
+      for (let ci = 0; ci < object.children.length; ci++) {
+        const c = object.children[ci];
+        if (!c || !c.isLine || c.children.length || protectedSet.has(c) || _isProtectedRuntimeNode(c)) return;
+      }
+    }
+    const transKey = 'TR|' + mat.uuid + '|' + (object.renderOrder || 0) + '|' + mat.side + '|' + spatialKey;
+    if (!buckets.has(transKey)) {
+      buckets.set(transKey, {
+        items: [], lodTier: 'macro', spatialKey: spatialKey, zoneId: zoneId,
+        looseKey: transKey, transparent: true, renderOrder: object.renderOrder || 0,
+      });
+    }
+    buckets.get(transKey).items.push(object);
+  }
+
+  // Interactive static shells: keep every guard subtree intact, move only fully static
+  // opaque leaf meshes into the global buckets. All original mesh nodes remain attached
+  // (hidden) so detachProp() / Studio editing restores them losslessly.
+  function _isInteractiveAssetRoot(root) {
+    const ud = root && root.userData;
+    return !!(ud && (ud.electronic || ud.electronicInteract ||
+      (Array.isArray(ud.interactables) && ud.interactables.length > 0) ||
+      (Array.isArray(ud.pickupables) && ud.pickupables.length > 0) ||
+      ud.seatSpec || ud.containerSpec || ud.handsetTether));
+  }
+
+  function _canBatchInteractiveShell(root) {
+    const ud = root && root.userData;
+    if (!ud) return false;
+    const ps = ud.propSource || '';
+    if (!ps || _skipPropSources.has(ps) || ps === 'foliage_erosion/heroTrees') return false;
+    if (typeof _findAssetRoot === 'function' && _findAssetRoot(root) !== root) return false;
+    if (ud.hkPortable || (ud.hkBuoyancy && ud.hkBuoyancy.enabled !== false) || ud.hkCutawayId ||
+        ud.noBatch || ud.dynamic || ud.__swingPhysics || ud.__vehiclePhysics || ud.__movableRigid ||
+        ud.__tabletopPhysics || ud.__containerPhysics || protectedSet.has(root) || ud.clickTarget) return false;
+    const hasCustomUpdate = (typeof ud.update === 'function' || typeof ud.__streetTick === 'function' ||
+      typeof ud.__tabletopExtraTick === 'function');
+    if (hasCustomUpdate && ud.__hkAllowGuardedFlatten !== true) return false;
+    return true;
+  }
+
+  function _collectInteractiveShell(root) {
+    const info = __hkCollectPropGuardInfo(root, { skipStaticColliderGuards: true });
+    const guardRoots = info.guardRoots;
+    const shellMeshEligible = (mesh) => {
+      if (!mesh || !mesh.isMesh || mesh.isInstancedMesh || mesh.isSkinnedMesh) return false;
+      if (Array.isArray(mesh.material) || !mesh.material || !mesh.material.isMaterial) return false;
+      const mat = mesh.material;
+      if (mat.transparent || mat.blending === T.AdditiveBlending || mat.depthWrite === false) return false;
+      const emI = Number(mat.emissiveIntensity) || 0;
+      if (mat.emissive && emI > 0 && mat.emissive.getHex() !== 0) return false;
+      const ud = mesh.userData || {};
+      if (ud.clickTarget || ud.interactTag) return false;
+      if (mesh.name && _movingPartNameRe.test(mesh.name)) return false;
+      if (!_onlyOutlineChildren(mesh)) return false;
+      const g = mesh.geometry;
+      if (!g || !g.attributes || !g.attributes.position) return false;
+      const posAttr = g.attributes.position;
+      if (posAttr.count <= 0 || posAttr.usage === _dynUsage) return false;
+      if (g.morphAttributes && Object.keys(g.morphAttributes).length) return false;
+      if (_hasUnsupportedBatchGeoAttrs(g)) return false;
+      if (mesh.matrixWorld.determinant() <= 0) return false;
+      if (!_findAssetRoot(mesh)) return false;
+      if (mesh.children.length) {
+        for (let ci = 0; ci < mesh.children.length; ci++) {
+          const c = mesh.children[ci];
+          if (!c || !c.isLine || c.children.length) return false;
+          if (guardRoots.has(c) || protectedSet.has(c) || _isProtectedRuntimeNode(c)) return false;
+        }
+      }
+      return true;
+    };
+    const walk = (node, isRoot) => {
+      if (!node || node.visible === false) return;
+      if (!isRoot) {
+        const nud = node.userData || {};
+        if (guardRoots.has(node)) return;
+        if (protectedSet.has(node)) return;
+        if (_isProtectedRuntimeNode(node)) return;
+        if (nud.dynamic || nud.noBatch || nud.clickTarget) return;
+        if (nud.__hkDynamicPart === true) return;
+        if (node.isMesh && node.name && _movingPartNameRe.test(node.name)) return;
+      }
+      if (!isRoot && node.isMesh) {
+        if (shellMeshEligible(node)) {
+          const lodBox = (node.geometry && _tmpLodBox) ? _worldBoxOf(node, _tmpLodBox) : null;
+          const spatialKey = _resolveSpatialKey(node, _worldSpanMax, lodBox);
+          _enqueueStaticGeometry(node, lodBox, spatialKey, _resolveZoneId(node) || '', false);
+          return;
+        }
+        if (!_onlyOutlineChildren(node)) {
+          const ch = node.children || [];
+          for (let i = 0; i < ch.length; i++) walk(ch[i], false);
+        }
+        return;
+      }
+      const ch = node.children || [];
+      for (let i = 0; i < ch.length; i++) walk(ch[i], false);
+    };
+    walk(root, true);
+  }
+
   function collect(object, inHeroDetail) {
     if (!object || object.visible === false) return;
     if (object.name === 'wildlife_v3_root' || object.name === '共享水、阳光和微风' || object.name === '静态场景几何') return;
@@ -1469,9 +1712,10 @@ function batchStatic(roots) {
       return;
     }
     if (!inHeroDetail && isInteractiveSubtree(object)) {
-      // [Rule 100 / Studio-Scene Parity] Never run collectLocalSiblings on interactive/animated subtrees:
-      // heuristic name-regex merging strips unnamed closure-animated meshes (Verlet chains, gauges, faucets, wheels)
-      // and causes Studio-vs-Scene divergence. Static props & architecture still batch at 100% efficiency.
+      // [Rule 100 / Studio-Scene Parity] Interactive/dynamic props are never flattened wholesale.
+      // Only their fully static, unguarded opaque leaf shells may join global batches; every
+      // guard/interactable/animated/collider subtree stays attached & unmodified.
+      if (_canBatchInteractiveShell(object)) _collectInteractiveShell(object);
       return;
     }
 
@@ -1479,40 +1723,7 @@ function batchStatic(roots) {
     const _spatialKey = _resolveSpatialKey(object, _worldSpanMax, _lodBox);
     const _zoneId = _resolveZoneId(object) || '';
 
-    if (object.isLine && !object.isLineSegments && !object.isLineLoop && object.material && !Array.isArray(object.material)) {
-      const g = object.geometry;
-      const posAttr = g && g.attributes && g.attributes.position;
-      if (posAttr && posAttr.count >= 2 && posAttr.usage !== _dynUsage && !g.index) {
-        const key = _matBatchKey(object.material) + '|' + _spatialKey;
-        if (!lineStripBuckets.has(key)) lineStripBuckets.set(key, { items: [], spatialKey: _spatialKey, zoneId: _zoneId });
-        lineStripBuckets.get(key).items.push(object);
-      }
-    } else if (object.isLineSegments || (object.isMesh && !object.isInstancedMesh && !object.isSkinnedMesh && !Array.isArray(object.material) && object.material && !object.material.transparent)) {
-      const g = object.geometry;
-      const attrs = g && g.attributes;
-      const posAttr = attrs && attrs.position;
-      if (posAttr && posAttr.count > 0 && posAttr.usage !== _dynUsage) {
-        // Skip negative-scale mirrored meshes so triangle winding never inverts.
-        if (object.matrixWorld.determinant() > 0) {
-          const type = object.isMesh ? 'mesh' : 'line';
-          const lodTier = object.isMesh ? _resolveLodTier(object, _lodBox) : 'outline';
-          const bakeCol = (type === 'mesh') && _isVertexColorBakeable(object.material);
-          const colSize = bakeCol ? 3 : (attrs.color ? attrs.color.itemSize : 0);
-          const swaySize = attrs.aSway ? attrs.aSway.itemSize : 0;
-          const pivSize = attrs.aPivot ? attrs.aPivot.itemSize : 0;
-          const dropSize = attrs.aDrop ? attrs.aDrop.itemSize : 0;
-          const isIdx = Boolean(g.index);
-          const depthId = object.customDepthMaterial ? object.customDepthMaterial.uuid : '';
-          const pKey = _localPropSplit ? _resolvePropSource(object) : '';
-          const looseKey = [_matBatchKey(object.material), depthId, type, object.castShadow ? 1 : 0, object.receiveShadow ? 1 : 0, colSize, swaySize, pivSize, dropSize, isIdx ? 1 : 0, pKey, _zoneId].join('/');
-          const key = looseKey + '/' + _spatialKey + '/' + lodTier;
-          if (!buckets.has(key)) {
-            buckets.set(key, { items: [], lodTier: lodTier, spatialKey: _spatialKey, zoneId: _zoneId, looseKey: looseKey });
-          }
-          buckets.get(key).items.push(object);
-        }
-      }
-    }
+    _enqueueStaticGeometry(object, _lodBox, _spatialKey, _zoneId, true);
     for (let i = 0; i < object.children.length; i++) collect(object.children[i], inHeroDetail);
   }
 
@@ -1541,7 +1752,9 @@ function batchStatic(roots) {
     const swaySize = (firstG.attributes && firstG.attributes.aSway) ? firstG.attributes.aSway.itemSize : 0;
     const pivSize = (firstG.attributes && firstG.attributes.aPivot) ? firstG.attributes.aPivot.itemSize : 0;
     const dropSize = (firstG.attributes && firstG.attributes.aDrop) ? firstG.attributes.aDrop.itemSize : 0;
-    const isIdx = Boolean(firstG.index);
+    // Indexed and non-indexed same-material meshes now share one bucket; synthesize an
+    // implicit sequential index for any non-indexed source (see iCount / iStart below).
+    const anyIdx = items.some((it) => Boolean(it.geometry && it.geometry.index));
 
     let totalVerts = 0;
     let totalIdx = 0;
@@ -1549,7 +1762,7 @@ function batchStatic(roots) {
       const g = items[i].geometry;
       const vc = g.attributes.position.count;
       totalVerts += vc;
-      if (isIdx) totalIdx += g.index.count;
+      if (anyIdx) totalIdx += g.index ? g.index.count : vc;
     }
     if (totalVerts === 0) return false;
 
@@ -1560,7 +1773,7 @@ function batchStatic(roots) {
     const outSway = swaySize > 0 ? new Float32Array(totalVerts * swaySize) : null;
     const outPivot = pivSize === 3 ? new Float32Array(totalVerts * 3) : null;
     const outDrop = dropSize > 0 ? new Float32Array(totalVerts * dropSize) : null;
-    const outIdx = isIdx ? (totalVerts > 65535 ? new Uint32Array(totalIdx) : new Uint16Array(totalIdx)) : null;
+    const outIdx = anyIdx ? (totalVerts > 65535 ? new Uint32Array(totalIdx) : new Uint16Array(totalIdx)) : null;
 
     let vOff = 0;
     let iOff = 0;
@@ -1716,18 +1929,24 @@ function batchStatic(roots) {
         }
       }
 
-      if (outIdx) {
-        const ia = g.index.array;
-        const ic = g.index.count;
-        for (let j = 0; j < ic; j++) outIdx[iOff + j] = ia[j] + vOff;
-        iOff += ic;
+      if (anyIdx) {
+        if (g.index) {
+          const ia = g.index.array;
+          const ic = g.index.count;
+          for (let j = 0; j < ic; j++) outIdx[iOff + j] = ia[j] + vOff;
+          iOff += ic;
+        } else {
+          // Implicit non-indexed triangle list: every vertex participates sequentially.
+          for (let j = 0; j < vc; j++) outIdx[iOff + j] = j + vOff;
+          iOff += vc;
+        }
       }
       itemRanges.push({
         item: obj,
         vStart: rangeVStart,
         vCount: vc,
         iStart: rangeIStart,
-        iCount: isIdx ? g.index.count : 0,
+        iCount: anyIdx ? (g.index ? g.index.count : vc) : 0,
       });
       vOff += vc;
     }
@@ -1774,9 +1993,17 @@ function batchStatic(roots) {
       batch.userData.__hkLodTier = (meta && meta.lodTier) || 'macro';
     }
     if (meta && meta.spatialKey) batch.userData.__hkSpatialKey = meta.spatialKey;
+    if (meta && meta.transparent) {
+      // Transparent/decal batches keep the original material uuid and renderOrder; they
+      // never cast shadows and are never part of the groundFlora hide logic.
+      batch.castShadow = false;
+      batch.renderOrder = meta.renderOrder || 0;
+    } else if (first.renderOrder) {
+      batch.renderOrder = first.renderOrder;
+    }
     // Only batches whose every source mesh belongs to groundFlora may ever be
     // hidden by far/tilt LOD. Paving tiles, curbs and building bricks must stay.
-    const isGroundFloraOnly = items.length > 0 &&
+    const isGroundFloraOnly = !(meta && meta.transparent) && items.length > 0 &&
       items.every((it) => _resolvePropSource(it) === 'foliage_erosion/groundFlora');
     if (!useLocalMatrix) {
       _notePendingLod(
@@ -1812,23 +2039,29 @@ function batchStatic(roots) {
         batch.userData.__hkBatchProxy = { ranges: proxyRanges };
         keepSet = new Set();
         const internal = (typeof window !== 'undefined' && window.__HKBatchProxyInternal) || null;
+        let batchHasInteractive = false;
         proxyGroups.forEach((meshList, root) => {
           for (let i = 0; i < meshList.length; i++) keepSet.add(meshList[i]);
+          if (!batchHasInteractive && _isInteractiveAssetRoot(root)) batchHasInteractive = true;
           if (internal && typeof internal.registerProp === 'function') {
             internal.registerProp(root, meshList, batch);
           }
         });
+        if (batchHasInteractive) batch.userData.__hkBatchProxy.hasInteractive = true;
       }
     }
 
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
       if (keepSet && keepSet.has(item)) {
-        // Immutable collider carriers (__hkStaticColliderBaked) must stay logically visible
-        // for collider/wildlife queries; hide only their draw call with a shared invisible material.
+        // Immutable collider carriers must stay logically visible for collider/wildlife queries;
+        // hide only their draw call with a shared invisible material (0 DC, exact geometry/matrix).
         const _assetRoot = _findAssetRoot(item);
-        const _bakedCarrier = item.isMesh && _assetRoot && _assetRoot.userData &&
-          _assetRoot.userData.__hkStaticColliderBaked === true;
+        const _bakedCarrier = item.isMesh && (
+          (_assetRoot && _assetRoot.userData && _assetRoot.userData.__hkStaticColliderBaked === true) ||
+          _colliderBoundNodes.has(item) ||
+          (item.userData && Array.isArray(item.userData.colliders) && item.userData.colliders.length > 0)
+        );
         if (_bakedCarrier) {
           if (!_hkBakedCarrierMat) {
             _hkBakedCarrierMat = new T.MeshBasicMaterial({ visible: false });

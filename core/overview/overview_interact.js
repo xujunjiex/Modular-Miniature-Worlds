@@ -195,8 +195,38 @@
     return false;
   }
 
-  function findPropRoot(obj) {
+  // ##HKPROXY: resolve a merged batch triangle back to its authored asset root.
+  // Ranges are emitted in ascending vStart order by the global static batcher.
+  function _resolveBatchProxyRoot(obj, hit) {
+    const meta = obj && obj.userData && obj.userData.__hkBatchProxy;
+    const ranges = meta && Array.isArray(meta.ranges) ? meta.ranges : null;
+    if (!ranges || !ranges.length) return null;
+    if (!hit || !hit.face || !Number.isFinite(hit.face.a)) return null;
+    const v = hit.face.a;
+    let lo = 0, hi = ranges.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const r = ranges[mid];
+      if (!r || !Number.isFinite(r.vStart) || !Number.isFinite(r.vCount)) return null;
+      if (v < r.vStart) hi = mid - 1;
+      else if (v >= r.vStart + r.vCount) lo = mid + 1;
+      else return r.root || null;
+    }
+    return null;
+  }
+
+  function findPropRoot(obj, hit) {
     let cur = obj;
+    if (cur && cur.userData && cur.userData.__hkBatchProxy) {
+      const batchRoot = _resolveBatchProxyRoot(cur, hit);
+      if (batchRoot) {
+        cur = batchRoot;
+      } else if (hit && hit.face) {
+        // Hit triangle belongs to anonymous architecture welded into this batch —
+        // never misattribute it to the batch's arbitrary first-item propSource.
+        return null;
+      }
+    }
     let best = null;
     let sourceBest = null;
     while (cur) {
@@ -289,9 +319,9 @@
    * Classify a direct raycast hit (object) into a resolved action.
    * Returns { kind, root, target, tag?, label, ... } or null.
    */
-  function classifyHit(hitObject) {
+  function classifyHit(hitObject, hit) {
     if (!hitObject) return null;
-    const root = findPropRoot(hitObject);
+    const root = findPropRoot(hitObject, hit);
     if (root && root.userData) {
       const ud = root.userData;
       const elec = _getElec(ud);
@@ -445,9 +475,47 @@
       if (Array.isArray(entry.objects)) for (let i = 0; i < entry.objects.length; i++) if (entry.objects[i]) set.add(entry.objects[i]);
       if (Array.isArray(entry.meshes)) for (let i = 0; i < entry.meshes.length; i++) if (entry.meshes[i]) set.add(entry.meshes[i]);
     }
+    // Do NOT unconditionally push giant merged 静态场景几何 meshes into _hoverTargets:
+    // CPU raycasting 500k+ merged triangles on every mousemove costs ~40ms/call.
+    // Instead, _raycastAtClientXY pre-filters HKBatchProxy interactive prop AABBs (~0.03ms)
+    // and only raycasts the 1-2 specific batches whose interactive prop box the ray hits.
     _hoverTargets = Array.from(set);
     _hoverTargetsAt = now;
     return _hoverTargets;
+  }
+
+  let _hoverProxyEntries = null, _hoverProxyEntriesAt = 0;
+  let _hoverTmpBox = null;
+  function _getHoverProxyBatches(rc) {
+    const bp = window.HKBatchProxy;
+    if (!bp || typeof bp.getInteractiveEntries !== 'function' || !rc || !rc.ray) return null;
+    const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    if (!_hoverProxyEntries || now - _hoverProxyEntriesAt > 2500) {
+      _hoverProxyEntries = bp.getInteractiveEntries() || [];
+      _hoverProxyEntriesAt = now;
+    }
+    if (!_hoverProxyEntries.length) return null;
+    const TT = (typeof THREE !== 'undefined' && THREE)
+      || (window.DioramaThree && window.DioramaThree.THREE)
+      || window.THREE || null;
+    if (!TT || !TT.Box3) return null;
+    if (!_hoverTmpBox) _hoverTmpBox = new TT.Box3();
+    let matched = null;
+    for (let i = 0; i < _hoverProxyEntries.length; i++) {
+      const e = _hoverProxyEntries[i];
+      if (!e || !e.bounds || !e.root || e.root.visible === false) continue;
+      const mn = e.bounds.min, mx = e.bounds.max;
+      _hoverTmpBox.min.set(mn[0], mn[1], mn[2]);
+      _hoverTmpBox.max.set(mx[0], mx[1], mx[2]);
+      if (rc.ray.intersectsBox(_hoverTmpBox)) {
+        if (!matched) matched = new Set();
+        for (let bi = 0; bi < e.batches.length; bi++) {
+          const b = e.batches[bi];
+          if (b && b.visible) matched.add(b);
+        }
+      }
+    }
+    return matched ? Array.from(matched) : null;
   }
 
   function _isInteractionBlocked() {
@@ -486,7 +554,13 @@
     rc.near = 0.05;
     rc.far = 400;
     rc.setFromCamera(_ndc, _camera);
-    const targets = (interactiveOnly && !_isStudio) ? _getHoverTargets() : _scene.children;
+    let targets = (interactiveOnly && !_isStudio) ? _getHoverTargets() : _scene.children;
+    if (interactiveOnly && !_isStudio) {
+      const proxyBatches = _getHoverProxyBatches(rc);
+      if (proxyBatches && proxyBatches.length) {
+        targets = targets && targets.length ? targets.concat(proxyBatches) : proxyBatches;
+      }
+    }
     if (!targets || !targets.length) return null;
     let hits = [];
     try { hits = rc.intersectObjects(targets, true) || []; } catch (_e) { return null; }
@@ -495,7 +569,13 @@
       if (!h || !Number.isFinite(h.distance)) continue;
       if (_isSkippedNode(h.object)) continue;
       if (interactiveOnly && !_isStudio) {
-        const cls = classifyHit(h.object);
+        const isBatch = !!(h.object && h.object.userData && h.object.userData.__hkBatchProxy);
+        const cls = classifyHit(h.object, h);
+        if (isBatch && !cls) {
+          // Mixed batch triangle from a non-interactive prop: it is an opaque wall/trim
+          // in front, so nothing behind it may become the hover target.
+          return null;
+        }
         if (cls && cls.kind === 'registered' && _isOccludedByOpaqueScene(rc, h.object, h.distance)) continue;
       }
       return h;
@@ -552,7 +632,7 @@
     if (dx * dx + dy * dy > 36) return; // drag, not a click
     const hit = _raycastAtClientXY(e.clientX, e.clientY, false);
     if (!hit) return;
-    const cls = classifyHit(hit.object);
+    const cls = classifyHit(hit.object, hit);
     if (!cls) return;
     const handled = _performClassified(cls, hit.object, hit);
     if (handled) _hideTip();
@@ -565,7 +645,7 @@
     if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) { _hideTip(); return null; }
     const hit = _raycastAtClientXY(clientX, clientY, true);
     if (!hit) { _hideTip(); return null; }
-    const cls = classifyHit(hit.object);
+    const cls = classifyHit(hit.object, hit);
     if (!cls) { _hideTip(); return null; }
     let label = cls.label || '';
     if (cls.kind === 'electronicPart') {
@@ -586,14 +666,14 @@
   }
 
   function _onPointerMove(e) {
-    if (_isInteractionBlocked()) { _hideTip(); return; }
+    if (_isInteractionBlocked() || window.__hkCameraMoving === true) { _hideTip(); return; }
     if (_downActive && (Math.abs(e.clientX - _downX) > 6 || Math.abs(e.clientY - _downY) > 6)) {
       // dragging orbit: hide hover tooltip while moving camera
       _hideTip();
       return;
     }
     const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
-    if (now - _lastHoverT < 55) return;
+    if (now - _lastHoverT < 110) return;
     _lastHoverT = now;
     hoverAt(e.clientX, e.clientY);
   }
@@ -617,7 +697,7 @@
     if (_isInteractionBlocked()) { _hideTip(); return null; }
     const hit = _raycastAtClientXY(clientX, clientY, false);
     if (!hit) return null;
-    const cls = classifyHit(hit.object);
+    const cls = classifyHit(hit.object, hit);
     if (!cls) return null;
     const ok = _performClassified(cls, hit.object, hit);
     if (ok) _hideTip();

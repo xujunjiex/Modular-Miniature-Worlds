@@ -102,6 +102,37 @@ if (typeof batchStatic === 'function') {
     batchStatic(staticRoots);
   }
 }
+// [P0 Perf Guard] Three.js MeshPhysicalMaterial.transmission > 0 triggers an internal
+// full-scene mipmapped renderTransmissionPass() inside WebGLRenderer.render() (+2x DC,
+// +2x tris, +145ms/frame on Intel UHD, PLUS nested inside planar reflections!).
+// Convert any transmissive material in multi-zone world to native alpha-blended PBR.
+if (!_isStudioBoot && typeof scene !== 'undefined' && scene && typeof scene.traverse === 'function') {
+  try {
+    let _sanitizedTrans = 0;
+    const _seenMats = new Set();
+    scene.traverse((o) => {
+      if (!o || !o.material) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (let i = 0; i < mats.length; i++) {
+        const m = mats[i];
+        if (!m || _seenMats.has(m)) continue;
+        _seenMats.add(m);
+        if (typeof m.transmission === 'number' && m.transmission > 0) {
+          m.transmission = 0;
+          m.transparent = true;
+          if (!(Number(m.opacity) < 0.99)) m.opacity = 0.72;
+          m.needsUpdate = true;
+          _sanitizedTrans++;
+        }
+      }
+    });
+    if (_sanitizedTrans > 0) {
+      console.info('[HKRenderLoop] Sanitized ' + _sanitizedTrans + ' transmissive material(s) to alpha PBR (prevents 2x full-scene renderTransmissionPass).');
+    }
+  } catch (err) {
+    console.warn('[HKRenderLoop] transmission sanitizer warning:', err);
+  }
+}
 // Pre-initialize the fixed GPU light pool BEFORE the very first renderer.render()
 // so Frame 1 compiles shaders with constant NUM_POINT_LIGHTS / NUM_SPOT_LIGHTS (zero recompile stalls!).
 if (!_isStudioBoot && window.HKLightBudgetGovernor && typeof window.HKLightBudgetGovernor.collectLocalLights === 'function' && typeof scene !== 'undefined') {
@@ -192,6 +223,7 @@ let _lodAppliedState = false;
 let _lodFarMode = false;
 let _lodMicroHidden = false;
 let _lodMedHidden = false;
+let _lodNanoHidden = false;
 let _lodLastTier = '';
 let _lodLastTiltMode = '';
 let _lodLastShowOutlines = true;
@@ -313,7 +345,8 @@ let _lastShadowCamX = NaN, _lastShadowCamY = NaN, _lastShadowCamZ = NaN;
 let _lastShadowTargetX = NaN, _lastShadowTargetY = NaN, _lastShadowTargetZ = NaN;
 let _lastShadowZoom = NaN;
 let _fpsMeterEl = null;
-let _fpsFrames = 0;
+let _fpsRenderedFrames = 0;
+let _fpsSkippedInWindow = 0;
 let _fpsWindowStart = started;
 let _fpsShadowUpdates = 0;
 let _perfEnvSum = 0, _perfLifeSum = 0, _perfAnimSum = 0, _perfFxSum = 0, _perfGovSum = 0, _perfRenderSum = 0, _perfFrameSum = 0;
@@ -324,7 +357,9 @@ const _hkPerf = {
   pixelRatio: 1, canvasW: 0, canvasH: 0, tier: 'medium', tiltMode: 'off',
   smartLod: _smartLodEnabledFlag(), lodScale: 0, lodDetailHidden: 0, lodOutlineHidden: 0,
   lodFiligreeMeshes: 0, lodTrisSaved: 0, shadowSkipped: 0,
+  gpuSkippedFrames: 0, fpsSkippedInWindow: 0,
   lodZonesCulled: 0, lodPropsFrustumCulled: 0, lodPropsSizeCulled: 0, lodPropsTotal: 0,
+  lodWildlifeCulled: 0,
 };
 window.__HK_PERF = _hkPerf;
 
@@ -365,6 +400,7 @@ function _zeroLodStats(smartLod) {
   _hkPerf.lodPropsFrustumCulled = 0;
   _hkPerf.lodPropsSizeCulled = 0;
   _hkPerf.lodPropsTotal = (_lodPropEntries && _lodPropEntries.length) || 0;
+  _hkPerf.lodWildlifeCulled = 0;
   _lodZonesCulledCount = 0;
 }
 
@@ -389,6 +425,16 @@ const _LOD_MICRO_FAMILIES = [
   'bottlesAndCans', 'produceItems', 'cafeDessertSet', 'frozenTreats', 'uwabakiShoes',
   'campusStationery', 'bioMushrooms', 'bioFish', 'bioWaterweed', 'fireflySwarm',
   'debrisScatter', 'cleaningAndPaper',
+];
+// Pure-zoom "nano" tier: tiny INDOOR / TABLETOP clutter only. Never include outdoor ground
+// flora, waterweed, mushrooms, benches, posts, signs or building parts here.
+const _LOD_NANO_PROP_SOURCES = [
+  'atomic_food_drink/bottlesAndCans',
+  'atomic_food_drink/dishesAndCutlery',
+  'atomic_food_drink/smallFood',
+  'station_campus/uwabakiShoes',
+  'station_campus/campusStationery',
+  'containers_debris/cleaningAndPaper',
 ];
 
 function _lodEnsureCore() {
@@ -535,7 +581,18 @@ function _lodPropMatchesAny(ps, families) {
   return false;
 }
 
+function _lodPropIsNanoSource(ps) {
+  if (!ps) return false;
+  for (let i = 0; i < _LOD_NANO_PROP_SOURCES.length; i++) {
+    if (ps === _LOD_NANO_PROP_SOURCES[i]) return true;
+  }
+  return false;
+}
+
 function _lodPropTierFor(ps, maxDim) {
+  // Nano (tiny indoor/tabletop clutter) is strictly zoom-gated by _lodNanoHidden and must be
+  // resolved before the generic micro-family list (bottlesAndCans / uwabakiShoes etc.).
+  if (_lodPropIsNanoSource(ps) && Number.isFinite(maxDim) && maxDim < 0.75) return 'nano';
   // Check explicit micro families FIRST so glow discs / multi-item clusters
   // (e.g. bioMushrooms 2.35m halo, fireflySwarm) never get promoted to macro!
   if (_lodPropMatchesAny(ps, _LOD_MICRO_FAMILIES)) return 'micro';
@@ -543,6 +600,38 @@ function _lodPropTierFor(ps, maxDim) {
   if (maxDim >= 3.6) return 'macro';
   if (maxDim < 0.95) return 'micro';
   return 'medium';
+}
+
+// Bounds of a prop's still-live geometry. Static shells already merged into the static scene
+// batch are marked `__hkBatchHidden` on their child meshes; skipping them keeps LOD centered
+// on the remaining dynamic parts. If every child was batch-hidden the box stays empty and the
+// caller drops the prop from LOD management entirely.
+function _lodComputeLivePropBox(root, box) {
+  const TT = _hkLoopTHREE();
+  if (!TT || !TT.Box3 || !box || !root) return false;
+  box.makeEmpty();
+  const tmp = new TT.Box3();
+  let found = false;
+  const visit = (node) => {
+    if (!node) return;
+    const ud = node.userData || {};
+    if (ud.__hkOutlineLine === true || ud.__hkBatchHidden === true) return;
+    if (node !== root && node.visible === false) return;
+    if (node.geometry && (node.isMesh || node.isLine || node.isPoints || node.isSprite)) {
+      try {
+        tmp.setFromObject(node);
+        if (!tmp.isEmpty()) { box.union(tmp); found = true; }
+      } catch (err) {
+        console.warn('[HKRenderLoop] prop LOD bounds warning:', err);
+      }
+    }
+    const ch = node.children;
+    if (ch && ch.length) {
+      for (let i = 0; i < ch.length; i++) visit(ch[i]);
+    }
+  };
+  visit(root);
+  return found && !box.isEmpty();
 }
 
 function _lodCollectProps(preList) {
@@ -602,8 +691,7 @@ function _lodCollectProps(preList) {
     if (_lodZoneRootMap && _lodZoneRootMap.has(root)) return;
     if (!root.parent) return;
     if (typeof root.updateMatrixWorld === 'function') root.updateMatrixWorld(true);
-    box.setFromObject(root);
-    if (box.isEmpty()) return;
+    if (!_lodComputeLivePropBox(root, box)) return;
     box.getBoundingSphere(sphere);
     const radius = Number(sphere.radius) || 0;
     if (!(radius > 0)) return;
@@ -791,8 +879,20 @@ function _lodApplyPropsFrame(cam, metersPerPx, viewSpanY, tiltMode) {
   // Pure zoom-driven global LOD thresholds (100% pan-invariant at constant camera height!).
   // Never tie prop visibility to screen-center distance or Tilt-Shift outer rings, so panning
   // horizontally at the same height can NEVER cause waterweed or small props to pop in/out.
-  _lodMicroHidden = viewSpanY > 48 ? true : (viewSpanY < 44 ? false : _lodMicroHidden);
-  _lodMedHidden = viewSpanY > 64 ? true : (viewSpanY < 58 ? false : _lodMedHidden);
+  // On medium/low tiers, activate micro clutter culling at overview zoom (>31m, restore <27m)
+  // so toggling SmartLOD ON vs OFF delivers a clear, crisp FPS boost while keeping 100% of
+  // buildings, sidewalk tiles, roads, bridges, trees, lamps, cars & benches intact.
+  const _lodTier = (window.HKQuality && typeof window.HKQuality.getTier === 'function') ? window.HKQuality.getTier() : 'medium';
+  const _isHighTier = _lodTier === 'high';
+  const _microHi = _isHighTier ? 48 : 31;
+  const _microLo = _isHighTier ? 44 : 27;
+  const _medHi = _isHighTier ? 64 : 48;
+  const _medLo = _isHighTier ? 58 : 43;
+  _lodMicroHidden = viewSpanY > _microHi ? true : (viewSpanY < _microLo ? false : _lodMicroHidden);
+  _lodMedHidden = viewSpanY > _medHi ? true : (viewSpanY < _medLo ? false : _lodMedHidden);
+  // Nano tier (indoor/tabletop clutter): pure zoom hysteresis, 100% pan-invariant.
+  // Default overview (~36m) hides it; zooming to street/indoor views (<26m) reveals everything.
+  _lodNanoHidden = viewSpanY > 29 ? true : (viewSpanY < 25 ? false : _lodNanoHidden);
   const shadowCutoff = viewSpanY > 36;
   for (let i = 0; i < entries.length; i++) {
     const pe = entries[i];
@@ -861,6 +961,7 @@ function _lodApplyPropsFrame(cam, metersPerPx, viewSpanY, tiltMode) {
     let sizeHide = false;
     if (pe.tier === 'micro') sizeHide = _lodMicroHidden;
     else if (pe.tier === 'medium') sizeHide = _lodMedHidden;
+    else if (pe.tier === 'nano') sizeHide = _lodNanoHidden;
     if (sizeHide) {
       root.visible = false;
       ud.__hkLodCulled = true;
@@ -929,10 +1030,15 @@ function _updateSmartLod(cam, moved) {
     _lodFarMode = false;
     _lodMicroHidden = false;
     _lodMedHidden = false;
+    _lodNanoHidden = false;
     _lodLastTier = '';
     _lodLastTiltMode = '';
     _lodLastShowOutlines = !showOutlines;
     _lodLastViewSpan = NaN;
+    const _wl = window.__HIKARI_WILDLIFE_V3__;
+    if (_wl && typeof _wl.applyCameraLod === 'function') {
+      try { _wl.applyCameraLod(null, 0, false); } catch (err) { console.warn('[HKRenderLoop] wildlife camera LOD restore warning:', err); }
+    }
     _zeroLodStats(false);
     return;
   }
@@ -983,6 +1089,37 @@ function _updateSmartLod(cam, moved) {
 
   // Zone frustum culling + unbatched HKProps pixel LOD, applied before chunk passes.
   _lodUpdateZonesAndProps(cam, metersPerPx, viewSpanY, tiltMode, periodic);
+
+  // Wildlife Camera LOD (Worker 1): feed the freshly rebuilt LOD frustum + pure-zoom span.
+  {
+    const _wl = window.__HIKARI_WILDLIFE_V3__;
+    if (_wl && typeof _wl.applyCameraLod === 'function') {
+      try {
+        _wl.applyCameraLod(_lodFrustum, viewSpanY, true);
+        if (typeof _wl.getLodStats === 'function') {
+          const _wlStats = _wl.getLodStats();
+          let _wlCulled = 0;
+          if (typeof _wlStats === 'number') {
+            _wlCulled = Number.isFinite(_wlStats) ? _wlStats : 0;
+          } else if (_wlStats) {
+            const _raw = (_wlStats.culled != null) ? _wlStats.culled
+              : (_wlStats.hidden != null) ? _wlStats.hidden
+              : (_wlStats.lodCulled != null) ? _wlStats.lodCulled
+              : (_wlStats.wildlifeCulled != null) ? _wlStats.wildlifeCulled
+              : (_wlStats.culledCount != null) ? _wlStats.culledCount
+              : (_wlStats.count != null) ? _wlStats.count : 0;
+            const _n = Number(_raw);
+            _wlCulled = Number.isFinite(_n) ? _n : 0;
+          }
+          _hkPerf.lodWildlifeCulled = _wlCulled;
+        } else {
+          _hkPerf.lodWildlifeCulled = 0;
+        }
+      } catch (err) {
+        console.warn('[HKRenderLoop] wildlife camera LOD warning:', err);
+      }
+    }
+  }
 
   const _isChunkCulled = (chunk) => {
     const _cz = (chunk && chunk.zoneId && _lodZoneById) ? _lodZoneById.get(chunk.zoneId) : null;
@@ -1074,7 +1211,9 @@ function _updateSmartLod(cam, moved) {
       }
     }
   } else {
-    _lodFarMode = viewSpanY > 48 ? true : (viewSpanY <= 44 ? false : _lodFarMode);
+    const _farHi = tier === 'high' ? 48 : 31;
+    const _farLo = tier === 'high' ? 44 : 27;
+    _lodFarMode = viewSpanY > _farHi ? true : (viewSpanY <= _farLo ? false : _lodFarMode);
     if (_lodFarMode) {
       const scale = metersPerPx * (viewSpanY > 85 ? 1.45 : 1.0);
       for (let i = 0; i < chunks.length; i++) {
@@ -1140,51 +1279,19 @@ function _applyDynPixelRatio() {
 }
 
 function _updateDynResolution(now, moved, frameSampleMs) {
-  if (!_smartLodEnabledFlag()) {
-    if (_dynResScale !== 1 || _dynStillScale !== 1) {
-      _dynResScale = 1;
-      _dynStillScale = 1;
-      _applyDynPixelRatio();
-      dirty = true;
-    }
-    if (_dynResSamples.length) _dynResSamples.length = 0;
-    _dynResFrameCounter = 0;
-    _dynResP60 = 0;
-    _dynResP80 = 0;
-    return;
-  }
-  if (moved) _lastCameraMoveAt = now;
-  if (frameSampleMs > 0 && frameSampleMs <= 250) {
-    _dynResSamples.push(frameSampleMs);
-    if (_dynResSamples.length > 36) _dynResSamples.shift();
-  }
-  _dynResFrameCounter++;
-  if (_dynResFrameCounter % 18 === 0 && _dynResSamples.length >= 26) {
-    const sorted = _dynResSamples.slice().sort((a, b) => a - b);
-    const p60 = sorted[Math.floor(0.6 * sorted.length)];
-    const p80 = sorted[Math.floor(0.8 * sorted.length)];
-    _dynResP60 = p60;
-    _dynResP80 = p80;
-    if (p60 > 26) {
-      _dynStillScale = Math.max(0.82, _dynStillScale * 0.92);
-    } else if (p80 < 17 && p60 < 16) {
-      _dynStillScale = Math.min(1.0, _dynStillScale * 1.06);
-    }
-  }
-  if (_dynResSamples.length < 26 && _dynStillScale === 1 && _dynResScale === 1) return;
-  const underPressure = _dynResP80 > 20 || _dynStillScale < 1;
-  const moving = !!moved || (now - _lastCameraMoveAt < 250);
-  let targetScale = _dynStillScale;
-  if (underPressure && moving) {
-    const tier = (window.HKQuality && typeof window.HKQuality.getTier === 'function') ? window.HKQuality.getTier() : 'medium';
-    const moveScale = tier === 'low' ? 0.75 : (tier === 'high' ? 0.85 : 0.80);
-    targetScale = Math.min(_dynStillScale, moveScale);
-  }
-  if (Math.abs(targetScale - _dynResScale) > 0.035) {
-    _dynResScale = targetScale;
+  // [Crisp Native Resolution Fix] Never crush DPR below native 1:1 under CPU draw-call load:
+  // sub-native scaling (0.75-0.82x) creates heavy staircase jaggies & drag-resize stutters
+  // while saving <2ms on integrated GPUs. Always keep _dynResScale at 1.0.
+  if (_dynResScale !== 1 || _dynStillScale !== 1) {
+    _dynResScale = 1;
+    _dynStillScale = 1;
     _applyDynPixelRatio();
     dirty = true;
   }
+  if (_dynResSamples.length) _dynResSamples.length = 0;
+  _dynResFrameCounter = 0;
+  _dynResP60 = 0;
+  _dynResP80 = 0;
 }
 
 // ---- WebGL2 fenceSync GPU in-flight frame limiter (queue <= 2) ----
@@ -1196,15 +1303,10 @@ function _getLoopGL() {
 }
 
 function _isGpuFenceEligible(gl) {
-  if (!gl || !_smartLodEnabledFlag()) return false;
-  let webgl2 = false;
-  try {
-    if (typeof renderer !== 'undefined' && renderer && renderer.capabilities) {
-      webgl2 = renderer.capabilities.isWebGL2 !== false;
-    }
-    if (!webgl2 && typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext) webgl2 = true;
-  } catch (err) { console.warn('[HKRenderLoop] WebGL2 detect warning:', err); }
-  return webgl2 && typeof gl.fenceSync === 'function' && typeof gl.clientWaitSync === 'function';
+  // Disabled: Chromium's out-of-process WebGL2 command buffer returns TIMEOUT_EXPIRED for
+  // 100-300ms on ANGLE D3D11 clientWaitSync(sync, 0, 0), throttling 24 FPS scenes down to 3 FPS.
+  // Chromium's compositor rAF swap-chain already enforces backpressure natively.
+  return false;
 }
 
 function _clearGpuSyncQueue() {
@@ -1289,7 +1391,8 @@ function _handleVisibilityChange() {
   const now = performance.now();
   lastRender = now;
   _fpsWindowStart = now;
-  _fpsFrames = 0;
+  _fpsRenderedFrames = 0;
+  _fpsSkippedInWindow = 0;
   _fpsShadowUpdates = 0;
   _fpsShadowSkipped = 0;
   _lastShadowWeatherSig = '';
@@ -1317,6 +1420,7 @@ window.HKRenderLoop = {
   },
   isRunning() { return _rafStarted; },
   getFrameCount() { return window.__HIKARI_FRAME_ID || 0; },
+  getPerf() { return Object.assign({}, _hkPerf); },
   requestRender() { dirty = true; },
   resize() { resize(); },
 };
@@ -1409,6 +1513,7 @@ function frame(now) {
       _pollGpuSyncQueue(_glNow);
       if (_gpuSyncQueue.length >= 2 && !dirty) {
         _gpuSkippedFrames++;
+        _fpsSkippedInWindow++;
         _skipRenderForFence = true;
       }
     } else if (_gpuSyncQueue.length) {
@@ -1613,16 +1718,19 @@ function frame(now) {
         if (!_dynMotion && _wr && typeof _wr.hasActiveMotion === 'function') {
           try { _dynMotion = !!_wr.hasActiveMotion(); } catch (err) { console.warn('[HKRenderLoop] active motion probe warning:', err); }
         }
+        // NOTE: Do NOT include `dirty` (triggered on every OrbitControls camera pan/orbit)
+        // in shadow refresh — moving the camera does not move the sun! Otherwise every single
+        // drag frame re-renders the entire 2048px sun shadow map (+950 DC / +1.4M tris).
         const _hasActiveMotion = !!(
           _shadowSyncedThisFrame || _timeFastFwd || _flashNow ||
-          _weatherMoving || _dynMotion || dirty
+          _weatherMoving || _dynMotion
         );
-        if (_sunMovedNow || _shadowSyncedThisFrame || dirty) {
+        if (_sunMovedNow || _shadowSyncedThisFrame) {
           sunShadowDirty = true;
         } else if (!_smartOn || _hasActiveMotion) {
           if (_shadowFrameCounter % _shadowInterval === 0) sunShadowDirty = true;
         } else {
-          if (_shadowFrameCounter % 30 === 0) sunShadowDirty = true;
+          if (_shadowFrameCounter % 45 === 0) sunShadowDirty = true;
           else if (_shadowFrameCounter % _shadowInterval === 0) {
             _fpsShadowSkipped++;
             _hkPerf.shadowSkipped = _fpsShadowSkipped;
@@ -1699,18 +1807,22 @@ function frame(now) {
     }
     _frameSampleMs = _rawFrameDt * 1000;
     const _tRen1 = performance.now();
-    _perfEnvSum += (_tEnv1 - _tFrame0);
-    _perfLifeSum += (_tLife1 - _tEnv1);
-    _perfAnimSum += (_tAnim1 - _tLife1);
-    _perfFxSum += (_tFx1 - _tAnim1);
-    _perfGovSum += (_tGov1 - _tFx1);
-    _perfRenderSum += (_tRen1 - _tGov1);
-    _perfFrameSum += (_tRen1 - _tFrame0);
-    _fpsFrames++;
+    // Fence-skipped frames submit NOTHING to the GPU: they must never inflate FPS,
+    // frameMs or renderMs. Only real rendered frames enter the perf window below.
+    if (!_skipRenderForFence) {
+      _perfEnvSum += (_tEnv1 - _tFrame0);
+      _perfLifeSum += (_tLife1 - _tEnv1);
+      _perfAnimSum += (_tAnim1 - _tLife1);
+      _perfFxSum += (_tFx1 - _tAnim1);
+      _perfGovSum += (_tGov1 - _tFx1);
+      _perfRenderSum += (_tRen1 - _tGov1);
+      _perfFrameSum += (_tRen1 - _tFrame0);
+      _fpsRenderedFrames++;
+    }
     const _fpsSpan = now - _fpsWindowStart;
-    if (_fpsSpan >= 350) {
-      const n = Math.max(1, _fpsFrames);
-      const fps = Math.round((_fpsFrames * 1000) / _fpsSpan);
+    if (_fpsSpan >= 1000 || (_fpsSpan >= 350 && _fpsRenderedFrames > 0)) {
+      const n = Math.max(1, _fpsRenderedFrames);
+      const fps = Math.round((_fpsRenderedFrames * 1000) / _fpsSpan);
       const frameMs = _fpsSpan / n;
       _hkPerf.fps = fps;
       _hkPerf.frameMs = +frameMs.toFixed(1);
@@ -1721,12 +1833,17 @@ function frame(now) {
       _hkPerf.lightingFxMs = +(_perfFxSum / n).toFixed(2);
       _hkPerf.governorMs = +(_perfGovSum / n).toFixed(2);
       _hkPerf.renderMs = +(_perfRenderSum / n).toFixed(2);
+      _hkPerf.gpuSkippedFrames = _gpuSkippedFrames;
+      _hkPerf.fpsSkippedInWindow = _fpsSkippedInWindow;
       _hkPerf.shadowUpdatesPerSec = +((_fpsShadowUpdates * 1000) / _fpsSpan).toFixed(1);
       _hkPerf.shadowSkipped = _fpsShadowSkipped;
       _hkPerf.pixelRatio = +(pixelRatio * _dynResScale).toFixed(2);
       if (renderer && renderer.info && renderer.info.render) {
-        _hkPerf.drawCalls = renderer.info.render.calls || 0;
-        _hkPerf.triangles = renderer.info.render.triangles || 0;
+        const _rCalls = renderer.info.render.calls || 0;
+        if (_rCalls > 0) {
+          _hkPerf.drawCalls = _rCalls;
+          _hkPerf.triangles = renderer.info.render.triangles || 0;
+        }
         _hkPerf.programs = Array.isArray(renderer.info.programs) ? renderer.info.programs.length : 0;
       }
       if (renderer && renderer.domElement) {
@@ -1744,7 +1861,8 @@ function frame(now) {
         _fpsMeterEl.textContent = `${fps} FPS · ${_hkPerf.frameMs}ms · DC ${_hkPerf.drawCalls} · ${triK}△ · ${qLbl}`;
         _fpsMeterEl.style.color = fps >= 48 ? '#157347' : (fps >= 24 ? '#b45309' : '#c92a2a');
       }
-      _fpsFrames = 0;
+      _fpsRenderedFrames = 0;
+      _fpsSkippedInWindow = 0;
       _fpsShadowUpdates = 0;
       _fpsShadowSkipped = 0;
       _fpsWindowStart = now;

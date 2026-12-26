@@ -11,8 +11,8 @@
  *   scene -> Color + DepthTexture (samples:0; NEVER DepthTexture on MSAA on ANGLE D3D11)
  *         -> half-res 8-tap golden-angle GTAO (ortho + perspective linear depth)
  *         -> 2-pass 5-tap depth-bilateral blur (keeps crisp architectural edges)
- *         -> single full-screen composite (cold multiplicative AO + Selective Bloom + light 5-tap FXAA
- *            + tone mapping / sRGB output)
+ *         -> single full-screen composite (cold multiplicative AO + Selective Bloom + FXAA 3.11 Console
+ *            when hardware MSAA is absent + tone mapping / sRGB output)
  *
  * Tier policy:
  *   Bloom: high = ON by default, medium/low = OFF (persisted key 'hk_bloom_enabled').
@@ -188,15 +188,57 @@
     '}',
   ].join('\n');
 
+  // Shared premultiplied-alpha helpers + FXAA 3.11 Console (GLSL ES 1.00 safe).
+  // Console FXAA: 4-corner luma gradient -> edge direction `dir` -> inner 2-tap
+  // rgbA / outer 2-tap rgbB along the edge, clamped by [lMin, lMax] to avoid ringing.
+  const FXAA_LIB_FRAG = [
+    'vec3 straightFromScene(vec4 s){',
+    '  float a = clamp(s.a, 0.0, 1.0);',
+    '  return a > 0.002 ? s.rgb / a : vec3(0.0);',
+    '}',
+    'float lumaOf(vec3 c){ return dot(c, vec3(0.2126, 0.7152, 0.0722)); }',
+    'vec3 fxaaSample(vec2 uv, vec3 fallback){',
+    '  vec4 s = texture2D(tScene, clamp(uv, vec2(0.0), vec2(1.0)));',
+    '  float a = clamp(s.a, 0.0, 1.0);',
+    '  return a > 0.002 ? straightFromScene(s) : fallback;',
+    '}',
+    'vec3 fxaa311(vec3 center, vec2 uv){',
+    '  float lM = lumaOf(center);',
+    '  vec3 cNW = fxaaSample(uv + vec2(-uTexel.x,  uTexel.y), center);',
+    '  vec3 cNE = fxaaSample(uv + vec2( uTexel.x,  uTexel.y), center);',
+    '  vec3 cSW = fxaaSample(uv + vec2(-uTexel.x, -uTexel.y), center);',
+    '  vec3 cSE = fxaaSample(uv + vec2( uTexel.x, -uTexel.y), center);',
+    '  float lNW = lumaOf(cNW); float lNE = lumaOf(cNE);',
+    '  float lSW = lumaOf(cSW); float lSE = lumaOf(cSE);',
+    '  float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));',
+    '  float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));',
+    '  if (lMax - lMin < max(0.0312, lMax * 0.125)) return center;',
+    '  vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), ((lNW + lSW) - (lNE + lSE)));',
+    '  float dirReduce = max((lNW + lNE + lSW + lSE) * 0.03125, 0.0078125);',
+    '  float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);',
+    '  dir = clamp(dir * rcpDirMin, vec2(-8.0, -8.0), vec2(8.0, 8.0)) * uTexel;',
+    '  vec3 rgbA = 0.5 * (fxaaSample(uv + dir * (1.0 / 3.0 - 0.5), center)',
+    '                   + fxaaSample(uv + dir * (2.0 / 3.0 - 0.5), center));',
+    '  vec3 rgbB = rgbA * 0.5 + 0.25 * (fxaaSample(uv - dir * 0.5, center)',
+    '                                 + fxaaSample(uv + dir * 0.5, center));',
+    '  float lB = lumaOf(rgbB);',
+    '  return (lB < lMin || lB > lMax) ? rgbA : rgbB;',
+    '}',
+  ];
+
   const COMPOSITE_FRAG = [
     'varying vec2 vUv;',
     'uniform sampler2D tScene;',
     'uniform sampler2D tBloom;',
     'uniform float uStrength;',
+    'uniform vec2 uTexel;',
+    'uniform float uUseFxaa;',
+    ...FXAA_LIB_FRAG,
     'void main(){',
     '  vec4 scene4 = texture2D(tScene, vUv);',
     '  float a = clamp(scene4.a, 0.0, 1.0);',
-    '  vec3 straight = a > 0.002 ? (scene4.rgb / a) : vec3(0.0);',
+    '  vec3 straight = straightFromScene(scene4);',
+    '  if (uUseFxaa > 0.5 && a > 0.002) straight = fxaa311(straight, vUv);',
     '  vec3 bloom = texture2D(tBloom, vUv).rgb * uStrength;',
     '  gl_FragColor = vec4(straight + bloom, 1.0);',
     '  #include <tonemapping_fragment>',
@@ -330,7 +372,7 @@
     '}',
   ].join('\n');
 
-  // Single final composite for the AO path: 5-tap FXAA + cold multiplicative AO
+  // Single final composite for the AO path: FXAA 3.11 Console + cold multiplicative AO
   // + selective bloom + tone mapping / sRGB output.
   const AO_COMPOSITE_FRAG = [
     'varying vec2 vUv;',
@@ -344,34 +386,13 @@
     'uniform sampler2D tTilt;',
     'uniform vec2 uTiltTexel;',
     'uniform float uTiltEnabled;',
-    'vec3 straightFromScene(vec4 s){',
-    '  float a = clamp(s.a, 0.0, 1.0);',
-    '  return a > 0.002 ? s.rgb / a : vec3(0.0);',
-    '}',
-    'float lumaOf(vec3 c){ return dot(c, vec3(0.2126, 0.7152, 0.0722)); }',
+    'uniform float uUseFxaa;',
+    ...FXAA_LIB_FRAG,
     'void main(){',
     '  vec4 sC = texture2D(tScene, vUv);',
     '  float a = clamp(sC.a, 0.0, 1.0);',
-    '  vec3 straight = a > 0.002 ? sC.rgb / a : vec3(0.0);',
-    '  // Lightweight 5-tap FXAA (center + 4 neighbours) compensates samples:0 edges.',
-    '  vec3 cL = straightFromScene(texture2D(tScene, vUv - vec2(uTexel.x, 0.0)));',
-    '  vec3 cR = straightFromScene(texture2D(tScene, vUv + vec2(uTexel.x, 0.0)));',
-    '  vec3 cD = straightFromScene(texture2D(tScene, vUv - vec2(0.0, uTexel.y)));',
-    '  vec3 cU = straightFromScene(texture2D(tScene, vUv + vec2(0.0, uTexel.y)));',
-    '  float lC = lumaOf(straight);',
-    '  float lL = lumaOf(cL);',
-    '  float lR = lumaOf(cR);',
-    '  float lD = lumaOf(cD);',
-    '  float lU = lumaOf(cU);',
-    '  float lMin = min(lC, min(min(lL, lR), min(lD, lU)));',
-    '  float lMax = max(lC, max(max(lL, lR), max(lD, lU)));',
-    '  float edge = lMax - lMin;',
-    '  float edgeThr = max(0.06, lMax * 0.10);',
-    '  if (edge > edgeThr) {',
-    '    vec3 avg = (cL + cR + cD + cU) * 0.25;',
-    '    float blend = clamp((edge - edgeThr) / max(lMax, 1e-3) * 0.55, 0.0, 0.46);',
-    '    straight = mix(straight, avg, blend);',
-    '  }',
+    '  vec3 straight = straightFromScene(sC);',
+    '  if (uUseFxaa > 0.5 && a > 0.002) straight = fxaa311(straight, vUv);',
     '  if (uAOStrength > 0.001) {',
     '    float ao = clamp(texture2D(tAO, vUv).r, 0.0, 1.0);',
     '    vec3 tint = mix(vec3(0.46, 0.55, 0.68), vec3(0.24, 0.34, 0.54), clamp(uNightMix, 0.0, 1.0));',
@@ -617,7 +638,13 @@
       toneMapped: false,
     }));
     _compositeMat = new T.ShaderMaterial(Object.assign({}, quadOpts, {
-      uniforms: { tScene: { value: null }, tBloom: { value: null }, uStrength: { value: CFG.strength } },
+      uniforms: {
+        tScene: { value: null },
+        tBloom: { value: null },
+        uStrength: { value: CFG.strength },
+        uTexel: { value: new T.Vector2(1, 1) },
+        uUseFxaa: { value: 0 },
+      },
       fragmentShader: COMPOSITE_FRAG,
       toneMapped: true,
     }));
@@ -662,6 +689,7 @@
         tTilt: { value: null },
         uTiltTexel: { value: new T.Vector2(1, 1) },
         uTiltEnabled: { value: 0 },
+        uUseFxaa: { value: 0 },
       },
       fragmentShader: AO_COMPOSITE_FRAG,
       toneMapped: true,
@@ -1079,6 +1107,8 @@
       u.uNightMix.value = ns;
       u.tTilt.value = tiltOn ? _tiltBokehRT.texture : _sceneRT.texture;
       u.uTiltEnabled.value = tiltOn ? 1 : 0;
+      // FXAA only compensates missing hardware MSAA (samples:0 depth path).
+      u.uUseFxaa.value = (_sceneRT && _sceneRT.samples === 0) ? 1 : 0;
       const tw = (tiltOn && _tiltBokehRT.width) ? _tiltBokehRT.width : Math.max(1, Math.floor(size.w * 0.5));
       const th = (tiltOn && _tiltBokehRT.height) ? _tiltBokehRT.height : Math.max(1, Math.floor(size.h * 0.5));
       u.uTiltTexel.value.set(1 / tw, 1 / th);
@@ -1087,6 +1117,9 @@
       _compositeMat.uniforms.tScene.value = _sceneRT.texture;
       _compositeMat.uniforms.tBloom.value = _blurRT_B ? _blurRT_B.texture : _sceneRT.texture;
       _compositeMat.uniforms.uStrength.value = _enabled ? CFG.strength : 0;
+      _compositeMat.uniforms.uTexel.value.set(1 / size.w, 1 / size.h);
+      // Pure-Bloom MSAA 4x keeps its samples; FXAA only runs when hardware MSAA is absent.
+      _compositeMat.uniforms.uUseFxaa.value = (_sceneRT && _sceneRT.samples === 0) ? 1 : 0;
       _quadMesh.material = _compositeMat;
     }
     renderer.render(_quadScene, _quadCam);

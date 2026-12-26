@@ -71,6 +71,14 @@
   let _reflectMode = 'auto';
   let _forward = null;
   let _workMatrix = null;
+  // [Water Frustum Gate] Water meshes are static, so cache their padded world AABBs and only
+  // recompute when HKWaterSystem's mesh list identity or length changes (zero per-frame GC).
+  let _waterFrustum = null;
+  let _waterProjMat = null;
+  let _waterBox = null;
+  let _waterBoxes = [];
+  let _waterBoxListRef = null;
+  let _waterBoxLen = -1;
 
   function _getThree() {
     return (typeof THREE !== 'undefined' && THREE)
@@ -280,6 +288,62 @@
     return out;
   }
 
+  // [Water Frustum Gate] Cached padded water AABBs. Returns [] when no water data exists;
+  // callers treat an empty list as "cannot prove water is off-screen" and keep rendering.
+  function _refreshWaterBoxes(T) {
+    let list = null;
+    try {
+      const ws = window.HKWaterSystem || null;
+      list = (ws && typeof ws.getWaterMeshes === 'function') ? ws.getWaterMeshes() : null;
+    } catch (err) {
+      console.warn('[HKPlanarReflector] water mesh list probe warning:', err);
+      return [];
+    }
+    const len = (list && list.length) ? list.length : 0;
+    if (list === _waterBoxListRef && len === _waterBoxLen) return _waterBoxes;
+    _waterBoxListRef = list || null;
+    _waterBoxLen = len;
+    const boxes = [];
+    for (let i = 0; i < len; i++) {
+      const wm = list[i];
+      if (!wm) continue;
+      try {
+        if (typeof wm.updateMatrixWorld === 'function') wm.updateMatrixWorld(true);
+        const b = new T.Box3();
+        b.setFromObject(wm);
+        if (!Number.isFinite(b.min.x) || !Number.isFinite(b.max.x)
+            || !Number.isFinite(b.min.y) || !Number.isFinite(b.max.y)
+            || !Number.isFinite(b.min.z) || !Number.isFinite(b.max.z)) continue;
+        // Safe margins so water entering the viewport at its edge never pops a frame late.
+        b.min.x -= 4.0; b.max.x += 4.0;
+        b.min.y -= 2.0; b.max.y += 2.0;
+        b.min.z -= 4.0; b.max.z += 4.0;
+        boxes.push(b);
+      } catch (err) {
+        console.warn('[HKPlanarReflector] water mesh bounds skipped:', err);
+      }
+    }
+    _waterBoxes = boxes;
+    return boxes;
+  }
+
+  function _isAnyWaterInView(T, camera) {
+    const boxes = _refreshWaterBoxes(T);
+    // Safe default: missing/empty water metadata must never suppress the water reflection pass.
+    if (!boxes.length) return true;
+    if (!camera || !camera.projectionMatrix || !camera.matrixWorldInverse) return true;
+    if (!_waterFrustum) _waterFrustum = new T.Frustum();
+    if (!_waterProjMat) _waterProjMat = new T.Matrix4();
+    if (!_waterBox) _waterBox = new T.Box3();
+    _waterProjMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    _waterFrustum.setFromProjectionMatrix(_waterProjMat);
+    for (let i = 0; i < boxes.length; i++) {
+      _waterBox.copy(boxes[i]);
+      if (_waterFrustum.intersectsBox(_waterBox)) return true;
+    }
+    return false;
+  }
+
   // 真实水面高度（用于 role:'water' 反射层过滤完全位于水下的地形/河床子网格）
   function _getTagWaterY(role) {
     try {
@@ -350,14 +414,33 @@
         return NaN;
       }
     };
+    // Reflection curation: wildlife actors and any node explicitly opted out (on itself or an
+    // ancestor) never enter the planar mirror.
+    const isExcludedTree = (node) => {
+      let cur = node;
+      while (cur) {
+        if (cur.name === 'HikariWildlifeV3Root') return true;
+        if (cur.userData && cur.userData.ignoreReflection) return true;
+        if (cur === sc) break;
+        cur = cur.parent;
+      }
+      return false;
+    };
     sc.traverse((obj) => {
       if (!obj) return;
+      const ud = obj.userData || {};
+      // Skip wildlife subtrees, LOD detail/outline helpers and eroding ground flora before any
+      // further tagging (they add hundreds of sub-pixel draw calls to the 512px mirror).
+      if (ud.__hkLodTier === 'detail' || ud.__hkLodTier === 'outline'
+          || ud.__hkOutlineLine || ud.propSource === 'foliage_erosion/groundFlora'
+          || isExcludedTree(obj)) {
+        return;
+      }
       if (obj.isLight) {
         obj.layers.enable(REFLECT_LAYER);
         tagged++;
         return;
       }
-      const ud = obj.userData || {};
       if (ud.isSkyBackdrop) {
         obj.layers.enable(REFLECT_LAYER);
         tagged++;
@@ -439,7 +522,7 @@
             box.getSize(size);
             const dims = [Math.abs(size.x), Math.abs(size.y), Math.abs(size.z)].sort((a, b) => b - a);
             // Aggressive reflection layer curation: major architecture/cars/bridges/trees/signs only (~75% fewer reflection draw calls)
-            largeEnough = dims[1] >= 0.36 && size.y >= 0.16;
+            largeEnough = dims[0] >= 0.85 && dims[1] >= 0.40 && size.y >= 0.20;
             if (!largeEnough && hasPaint && waterVolumes.length) {
               for (let wi = 0; wi < waterVolumes.length; wi++) {
                 const wb = waterVolumes[wi];
@@ -669,6 +752,7 @@
     const coldDefer = _frame <= 2 && !forceOnly;
     const duePlanes = [];
     let hasUrgent = false;
+    let waterInView = null;
     for (let i = 0; i < planeList.length; i++) {
       const plane = planeList[i];
       const isStreet = plane.role === 'street';
@@ -678,6 +762,17 @@
         plane.ready = false;
         _syncPlaneUniforms(wu, plane, { ready: false, map: _dummyTex });
         continue;
+      }
+      // [Water Frustum Gate] Skip the water reflection pass entirely (0 DC, zero lag) while no
+      // water mesh is inside the camera frustum; the first frame water enters view re-renders
+      // immediately because plane.ready was cleared (urgent same-frame pass).
+      if (isWater && !forceOnly) {
+        if (waterInView === null) waterInView = _isAnyWaterInView(T, camera);
+        if (!waterInView) {
+          plane.ready = false;
+          _syncPlaneUniforms(wu, plane, { ready: false, map: _dummyTex });
+          continue;
+        }
       }
       if (coldDefer) {
         _syncPlaneUniforms(wu, plane, { ready: false, map: _dummyTex });
@@ -780,6 +875,12 @@
     _initialized = false;
     _lastLightSyncFrame = -1;
     _lastAnyPassFrame = -9999;
+    _waterFrustum = null;
+    _waterProjMat = null;
+    _waterBox = null;
+    _waterBoxes = [];
+    _waterBoxListRef = null;
+    _waterBoxLen = -1;
   }
 
   const api = {

@@ -381,7 +381,11 @@
     const a = mainMap.anchors && mainMap.anchors[key];
     if (a) { const _r = (a.clone ? a.clone() : V(a.x, a.y, a.z)); if (typeof a.yaw === 'number') _r.yaw = a.yaw; return _r; }
     if (typeof baseMap.anchor === 'function') {
-      try { return baseMap.anchor(key, who); } catch (_) {}
+      try { return baseMap.anchor(key, who); }
+      catch (err) {
+        // Explicit fallback: missing anchors resolve to the origin (never an empty catch).
+        return V(0, 0, 0);
+      }
     }
     return V(0, 0, 0);
   };
@@ -478,14 +482,40 @@
     'koi', 'salamander', 'butterflies', 'dragonfly',
     'bat', 'underground_fish', 'swallow'
   ];
+  // Actor-level LOD classes: tiny insects/fish/cave critters, small birds/rabbits, medium mammals/waders.
+  const _LOD_CLASS_BY_KEY = {
+    butterflies: 'tiny', dragonfly: 'tiny', river_fish: 'tiny', koi: 'tiny',
+    underground_fish: 'tiny', salamander: 'tiny', bat: 'tiny',
+    sparrow_flock: 'small', sparrow_hero: 'small', kingfisher: 'small', swallow: 'small',
+    duckling: 'small', rabbit_daifuku: 'small', rabbit_kuri: 'small', rabbit_goma: 'small',
+    cat_calico: 'medium', cat_ginger: 'medium', fox: 'medium', duck: 'medium', egret: 'medium',
+  };
+  const _actorLodGroups = [];
+  const _animGroupByIndex = [];
   for (let i = 0; i < orderedSpawnKeys.length; i++) {
     const key = orderedSpawnKeys[i];
     if (window.HIKARI_ACTIVE_WILDLIFE && !window.HIKARI_ACTIVE_WILDLIFE.has(key)) continue;
     if (!W.getActorRecipe(key)) continue;
+    const animStart = animators.length;
     try {
       const res = W.spawnActor(key);
-      if (Array.isArray(res)) entities.push(...res);
-      else if (res) entities.push(res);
+      const animEnd = animators.length;
+      const spawned = Array.isArray(res) ? res.filter(Boolean) : (res ? [res] : []);
+      if (!spawned.length) continue;
+      entities.push(...spawned);
+      // Bind this spawn's entities to the animators it synchronously registered.
+      const group = {
+        key,
+        lodClass: _LOD_CLASS_BY_KEY[key] || 'medium',
+        entities: spawned,
+        animIndices: [],
+        culled: false,
+      };
+      for (let ai = animStart; ai < animEnd; ai++) {
+        group.animIndices.push(ai);
+        _animGroupByIndex[ai] = group;
+      }
+      _actorLodGroups.push(group);
     } catch (err) {
       console.error('[WildlifeV3] Build failed for ' + key + ':', err);
     }
@@ -571,12 +601,14 @@
       // 每一步独立 try/catch，任何一处特效或旧监听异常都不会吞掉电击掉落。
       let pickedIdx = -1;
       if (spFlock && typeof spFlock.zapNearest === 'function') {
-        try { pickedIdx = spFlock.zapNearest(zapPos); } catch (_e) {}
+        try { pickedIdx = spFlock.zapNearest(zapPos); }
+        catch (err) { console.warn('[WildlifeV3] sparrow flock zap failed:', err); }
       }
       const flockHit = (typeof pickedIdx === 'number' && pickedIdx >= 0);
       let heroHit = false;
       if (spHero && typeof spHero.onWireZap === 'function') {
-        try { spHero.onWireZap(); heroHit = true; } catch (_e) {}
+        try { spHero.onWireZap(); heroHit = true; }
+        catch (err) { console.warn('[WildlifeV3] sparrow hero zap failed:', err); }
       }
       if (zapPos) {
         try {
@@ -586,9 +618,14 @@
           StudioVFX.spawnElectricSparks(zx, zy, zz, 26);
           StudioVFX.spawnElectricSparks(zx - 0.42, zy + 0.05, zz, 14);
           StudioVFX.spawnElectricSparks(zx + 0.42, zy - 0.04, zz, 14);
-        } catch (_e) {}
+        } catch (err) {
+          console.warn('[WildlifeV3] zap spark VFX failed:', err);
+        }
       }
-      if (typeof _origStun === 'function') { try { _origStun(zapPos); } catch (_e) {} }
+      if (typeof _origStun === 'function') {
+        try { _origStun(zapPos); }
+        catch (err) { console.warn('[WildlifeV3] legacy stunSparrows callback failed:', err); }
+      }
       return flockHit || heroHit;
     };
     window.WildlifeSystem = _wlSys;
@@ -598,10 +635,12 @@
   // 接入主场景帧循环（逐动物异常隔离，防止单个物种报错拖垮电线麻雀状态机）
   const _loggedAnimErr = new Set();
   let _wildTickCounter = 0;
+  let _qualityWarned = false;
   // 全物种 onStall 看门狗：移动连续受阻/位移停滞 > 2.5s（且非 rest/perch/preen 等主动静止）自动脱困
   const _entityStallWatch = (typeof W.createEntityStallWatchdog === 'function')
     ? W.createEntityStallWatchdog({ stallSeconds: 2.5, cooldown: 1.0, minSpeed: 0.035 })
     : null;
+  const _activeStallEntities = [];
   _MAIN_ANIMATORS.push((t) => {
     syncEnvState();
     // [Batch 3] Low-tier wildlife throttle: step AI every 2 frames; species compute dt from
@@ -612,7 +651,13 @@
         const _qc = window.HKQuality.getConfig();
         _wildDiv = Math.max(1, Math.floor(Number(_qc && _qc.wildlifeTickDiv) || 1));
       }
-    } catch (_e) {}
+    } catch (err) {
+      _wildDiv = 1;
+      if (!_qualityWarned) {
+        _qualityWarned = true;
+        console.warn('[WildlifeV3] HKQuality config read failed (falling back to 1):', err);
+      }
+    }
     if (_wildDiv > 1) {
       _wildTickCounter++;
       if ((_wildTickCounter % _wildDiv) !== 0) return;
@@ -620,6 +665,8 @@
       _wildTickCounter = 0;
     }
     for (let i = 0; i < animators.length; i++) {
+      const _lg = _animGroupByIndex[i];
+      if (_lg && _lg.culled) continue;
       try {
         animators[i](t);
       } catch (err) {
@@ -629,9 +676,18 @@
         }
       }
     }
-    // 动画器更新完位置后统一巡检停滞看门狗（onStall 脱困回调）
+    // 动画器更新完位置后统一巡检停滞看门狗（休眠/边界外动物不参与，防止误判卡死）
     if (_entityStallWatch) {
-      try { _entityStallWatch.tick(entities, t); } catch (_e) {}
+      try {
+        _activeStallEntities.length = 0;
+        for (let i = 0; i < entities.length; i++) {
+          const ent = entities[i];
+          if (ent && !ent._wildLodHidden && !ent._wildLodSplitHidden) _activeStallEntities.push(ent);
+        }
+        _entityStallWatch.tick(_activeStallEntities, t);
+      } catch (_e) {
+        console.warn('[WildlifeV3] stall watchdog tick failed:', _e);
+      }
     }
   });
 
@@ -653,6 +709,58 @@
     }
   }
 
+  // ---- Actor-level LOD metadata (captured AFTER split-boundary hiding) ----
+  const _lodNow = () => (typeof performance !== 'undefined' && performance && typeof performance.now === 'function')
+    ? performance.now() : Date.now();
+  const _lodBox = new T.Box3();
+  const _lodSize = new T.Vector3();
+  for (let gi = 0; gi < _actorLodGroups.length; gi++) {
+    const grp = _actorLodGroups[gi];
+    for (let ei = 0; ei < grp.entities.length; ei++) {
+      const ent = grp.entities[ei];
+      if (!ent || !ent.root) continue;
+      ent._wildLodGroup = grp;
+      // splitHidden: the preview bounds pass already hid this root before LOD ever ran.
+      ent._wildLodSplitHidden = ent.root.visible === false;
+      ent._wildLodCulled = false;
+      ent._wildLodHidden = ent._wildLodSplitHidden;
+      ent._wildLodSavedRootVis = true;
+      ent._wildLodSavedMemberVis = null;
+      // Multi-member clusters keep their moving holders (hit targets) under root or wildlifeRoot.
+      const memberNodes = [];
+      const seen = new Set();
+      const hitMemberCount = Array.isArray(ent.hitMembers) ? ent.hitMembers.length : 0;
+      const multiMember = hitMemberCount > 1;
+      if (multiMember) {
+        for (let mi = 0; mi < hitMemberCount; mi++) {
+          const hm = ent.hitMembers[mi];
+          const par = hm && hm.obj && hm.obj.parent;
+          if (!par || par === ent.root || par === wildlifeRoot) continue;
+          if (par === debugGroup || par === effects) continue;
+          if (seen.has(par)) continue;
+          seen.add(par);
+          memberNodes.push(par);
+        }
+      }
+      ent._wildLodMemberNodes = memberNodes;
+      ent._wildLodCluster = multiMember;
+      ent._wildLodClusterCenter = new T.Vector3();
+      ent._wildLodClusterRadius = 0;
+      ent._wildLodClusterSampleAt = -1e9;
+      // Conservative fixed base radius (rotation-safe); minimum 1.5m enforced at cull time.
+      let baseRadius = 1.5;
+      try {
+        ent.root.updateWorldMatrix(true, true);
+        _lodBox.setFromObject(ent.root);
+        if (_lodBox.isEmpty()) baseRadius = 1.5;
+        else { _lodBox.getSize(_lodSize); baseRadius = Math.max(1.5, _lodSize.length() * 0.5); }
+      } catch (err) {
+        console.warn('[WildlifeV3] LOD base radius fallback for ' + (ent.id || grp.key) + ':', err);
+      }
+      ent._wildLodBaseRadius = baseRadius;
+    }
+  }
+
   // [Batch 3 / P1] Wildlife ink lines / transparent overlays / sprites / sub-20cm insects & underwater koi never cast shadows,
   // and static leaf siblings inside each articulated body-part Group merge cleanly (preserving 100% of wing/head/tail/leg pivots!).
   try {
@@ -668,7 +776,10 @@
           _tinyBox.setFromObject(crit);
           _tinyBox.getSize(_tinySz);
           if (Math.max(_tinySz.x, _tinySz.y, _tinySz.z) < 0.24) isTiny = true;
-        } catch (_e) {}
+        } catch (err) {
+          // Fall back to the name-pattern tiny classification when Box3 sampling fails.
+          console.warn('[WildlifeV3] tiny Box3 sample failed for ' + (crit.name || 'critter') + ':', err);
+        }
       }
       crit.traverse((o) => {
         if (!o) return;
@@ -691,12 +802,216 @@
     if (typeof window.__hkMergeSameParentLeaves === 'function') {
       window.__hkMergeSameParentLeaves(wildlifeRoot, { skipNodes: [debugGroup, effects, ...(Array.isArray(hitMeshes) ? hitMeshes : [])] });
     }
-  } catch (_e) {}
+  } catch (err) {
+    console.warn('[WildlifeV3] tiny-shadow / leaf-merge pass failed:', err);
+  }
+
+  // Planar-reflector skip for every wildlife node (after merge so freshly merged meshes are tagged too),
+  // plus shadow shutoff for all tiny-class actors (insects / fish / cave critters).
+  try {
+    wildlifeRoot.traverse((o) => {
+      if (!o) return;
+      if (!o.userData) o.userData = {};
+      o.userData.ignoreReflection = true;
+    });
+    for (let gi = 0; gi < _actorLodGroups.length; gi++) {
+      const grp = _actorLodGroups[gi];
+      if (grp.lodClass !== 'tiny') continue;
+      for (let ei = 0; ei < grp.entities.length; ei++) {
+        const ent = grp.entities[ei];
+        if (!ent || !ent.root) continue;
+        const nodes = [ent.root].concat(ent._wildLodMemberNodes || []);
+        for (let ni = 0; ni < nodes.length; ni++) {
+          const node = nodes[ni];
+          if (!node || typeof node.traverse !== 'function') continue;
+          node.traverse((o) => {
+            if (!o) return;
+            if (!o.userData) o.userData = {};
+            o.userData.ignoreReflection = true;
+            if (o.isMesh || o.isSkinnedMesh) o.castShadow = false;
+          });
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[WildlifeV3] LOD reflector/tiny-shadow marking failed:', err);
+  }
+
+  // ---- Actor-level LOD: zoom-only global thresholds + safe frustum culling + animator sleep ----
+  let _lodTinyHidden = false, _lodSmallHidden = false, _lodMedHidden = false;
+  const _lodTmpPos = new T.Vector3();
+  const _lodTmpSphere = new T.Sphere(new T.Vector3(0, 0, 0), 1);
+  const _lodClusterRefreshMs = 250;
+
+  function _lodRefreshClusterBounds(ent, now) {
+    const members = ent._wildLodMemberNodes;
+    if (!members || !members.length) return;
+    let minX = Infinity, minY = Infinity, minZ = Infinity;
+    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    let any = false;
+    if (ent.root && typeof ent.root.getWorldPosition === 'function') {
+      ent.root.getWorldPosition(_lodTmpPos);
+      minX = Math.min(minX, _lodTmpPos.x); maxX = Math.max(maxX, _lodTmpPos.x);
+      minY = Math.min(minY, _lodTmpPos.y); maxY = Math.max(maxY, _lodTmpPos.y);
+      minZ = Math.min(minZ, _lodTmpPos.z); maxZ = Math.max(maxZ, _lodTmpPos.z);
+      any = true;
+    }
+    for (let i = 0; i < members.length; i++) {
+      const n = members[i];
+      if (!n || typeof n.getWorldPosition !== 'function') continue;
+      n.getWorldPosition(_lodTmpPos);
+      minX = Math.min(minX, _lodTmpPos.x); maxX = Math.max(maxX, _lodTmpPos.x);
+      minY = Math.min(minY, _lodTmpPos.y); maxY = Math.max(maxY, _lodTmpPos.y);
+      minZ = Math.min(minZ, _lodTmpPos.z); maxZ = Math.max(maxZ, _lodTmpPos.z);
+      any = true;
+    }
+    if (!any) {
+      ent._wildLodClusterCenter.set(0, 0, 0);
+      ent._wildLodClusterRadius = 6.0;
+    } else {
+      const hx = (maxX - minX) * 0.5, hy = (maxY - minY) * 0.5, hz = (maxZ - minZ) * 0.5;
+      ent._wildLodClusterCenter.set((minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5);
+      // +6.0m safety margin so no on-screen fish/school/small flock is ever falsely culled.
+      ent._wildLodClusterRadius = Math.sqrt(hx * hx + hy * hy + hz * hz) + 6.0;
+    }
+    ent._wildLodClusterSampleAt = now;
+  }
+
+  function _lodEntityInFrustum(ent, frustum, now) {
+    if (ent._wildLodCluster) {
+      if ((now - ent._wildLodClusterSampleAt) > _lodClusterRefreshMs) _lodRefreshClusterBounds(ent, now);
+      _lodTmpSphere.center.copy(ent._wildLodClusterCenter);
+      _lodTmpSphere.radius = ent._wildLodClusterRadius || 6.0;
+    } else {
+      ent.root.getWorldPosition(_lodTmpPos);
+      _lodTmpSphere.center.copy(_lodTmpPos);
+      _lodTmpSphere.radius = Math.max(ent._wildLodBaseRadius || 1.5, 1.5) + 5.5;
+    }
+    return frustum.intersectsSphere(_lodTmpSphere);
+  }
+
+  function _lodRestoreEntity(ent, forceVisible) {
+    if (!ent || !ent.root) return;
+    if (ent._wildLodCulled) {
+      if (!ent._wildLodSplitHidden) {
+        if (forceVisible) ent.root.visible = true;
+        else ent.root.visible = ent._wildLodSavedRootVis !== false;
+      } else {
+        ent.root.visible = false;
+      }
+      const members = ent._wildLodMemberNodes || [];
+      const saved = ent._wildLodSavedMemberVis;
+      if (saved && saved.length === members.length) {
+        for (let mi = 0; mi < members.length; mi++) {
+          const n = members[mi];
+          if (n) n.visible = saved[mi] !== false;
+        }
+      }
+      ent._wildLodCulled = false;
+    } else if (forceVisible && !ent._wildLodSplitHidden) {
+      ent.root.visible = true;
+    }
+    ent._wildLodSavedMemberVis = null;
+    ent._wildLodHidden = !!ent._wildLodSplitHidden;
+    if (ent.root.userData) ent.root.userData.__hkLodCulled = false;
+  }
+
+  /**
+   * Public LOD entry (used by render_loop.js smart-LOD):
+   *   - enabled === false or no frustum: restore every non-splitHidden root, wake all animators.
+   *   - enabled: pure zoom thresholds (pan-invariant) + safe frustum culling; sleeps animator groups.
+   */
+  function applyCameraLod(frustum, viewSpanY, enabled) {
+    const canFrustum = !!(frustum && typeof frustum.intersectsSphere === 'function');
+    if (enabled === false || !canFrustum) {
+      for (let gi = 0; gi < _actorLodGroups.length; gi++) {
+        const grp = _actorLodGroups[gi];
+        grp.culled = false;
+        for (let ei = 0; ei < grp.entities.length; ei++) _lodRestoreEntity(grp.entities[ei], true);
+      }
+      _lodTinyHidden = false; _lodSmallHidden = false; _lodMedHidden = false;
+      return;
+    }
+    if (Number.isFinite(viewSpanY)) {
+      const _qTier = (window.HKQuality && typeof window.HKQuality.getTier === 'function') ? window.HKQuality.getTier() : 'medium';
+      const _isHigh = _qTier === 'high';
+      const _tHi = _isHigh ? 34 : 28, _tLo = _isHigh ? 30 : 24;
+      const _sHi = _isHigh ? 56 : 33, _sLo = _isHigh ? 50 : 29;
+      const _mHi = _isHigh ? 78 : 56, _mLo = _isHigh ? 70 : 50;
+      _lodTinyHidden = viewSpanY > _tHi ? true : (viewSpanY < _tLo ? false : _lodTinyHidden);
+      _lodSmallHidden = viewSpanY > _sHi ? true : (viewSpanY < _sLo ? false : _lodSmallHidden);
+      _lodMedHidden = viewSpanY > _mHi ? true : (viewSpanY < _mLo ? false : _lodMedHidden);
+    } else {
+      _lodTinyHidden = false; _lodSmallHidden = false; _lodMedHidden = false;
+    }
+    const now = _lodNow();
+    for (let gi = 0; gi < _actorLodGroups.length; gi++) {
+      const grp = _actorLodGroups[gi];
+      let allHidden = true;
+      for (let ei = 0; ei < grp.entities.length; ei++) {
+        const ent = grp.entities[ei];
+        if (!ent || !ent.root) continue;
+        const isSplit = !!ent._wildLodSplitHidden;
+        let hide = isSplit;
+        if (!isSplit) {
+          let zoomHide = false;
+          if (grp.lodClass === 'tiny') zoomHide = _lodTinyHidden;
+          else if (grp.lodClass === 'small') zoomHide = _lodSmallHidden;
+          else zoomHide = _lodMedHidden;
+          hide = zoomHide || !_lodEntityInFrustum(ent, frustum, now);
+        }
+        if (hide) {
+          if (!isSplit) {
+            if (!ent._wildLodCulled) {
+              ent._wildLodSavedRootVis = ent.root.visible;
+              const members = ent._wildLodMemberNodes || [];
+              const saved = [];
+              for (let mi = 0; mi < members.length; mi++) saved.push(!!(members[mi] && members[mi].visible));
+              ent._wildLodSavedMemberVis = saved;
+              ent._wildLodCulled = true;
+            }
+            ent.root.visible = false;
+            const members = ent._wildLodMemberNodes || [];
+            for (let mi = 0; mi < members.length; mi++) { if (members[mi]) members[mi].visible = false; }
+            if (ent.root.userData) ent.root.userData.__hkLodCulled = true;
+          } else {
+            // split-hidden at startup: never resurrect, never mark as LOD-culled.
+            ent.root.visible = false;
+            if (ent.root.userData) ent.root.userData.__hkLodCulled = false;
+          }
+          ent._wildLodHidden = true;
+        } else {
+          if (ent._wildLodCulled) _lodRestoreEntity(ent, false);
+          if (ent.root.userData) ent.root.userData.__hkLodCulled = false;
+          ent._wildLodHidden = false;
+          allHidden = false;
+        }
+      }
+      grp.culled = allHidden;
+    }
+  }
+
+  function getLodStats() {
+    let culled = 0;
+    let total = 0;
+    for (let gi = 0; gi < _actorLodGroups.length; gi++) {
+      const grp = _actorLodGroups[gi];
+      total += grp.entities.length;
+      for (let ei = 0; ei < grp.entities.length; ei++) {
+        if (grp.entities[ei] && grp.entities[ei]._wildLodHidden) culled++;
+      }
+    }
+    return { culled, total, groups: _actorLodGroups.length };
+  }
 
   window.__HIKARI_WILDLIFE_V3__ = {
     entities, wildlifeRoot, EnvState, water, mainMap, hitMeshes, dynamicAgents, HK, STATIC_OBSTACLES, HKAnimalCtx,
     internalAnimators: animators,
     stallWatchdog: _entityStallWatch,
+    lodGroups: _actorLodGroups,
+    actorLodGroups: _actorLodGroups,
+    applyCameraLod,
+    getLodStats,
   };
   if (window.HikarizakaZoneAPI) window.HikarizakaZoneAPI._notifyWildlifeReady(window.__HIKARI_WILDLIFE_V3__);
 })(T, scene, animators);

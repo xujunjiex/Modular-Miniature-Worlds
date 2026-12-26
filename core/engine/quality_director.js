@@ -18,17 +18,17 @@
   const TIERS = Object.freeze({
     low: Object.freeze({
       id: 'low', label: '低', shadowsEnabled: false, showOutlines: false, lowQualityShader: true,
-      resolutionScale: 0.75, maxActive: 5, visiblePoints: 2, visibleShadowSpots: 0, visibleOpenSpots: 3,
+      resolutionScale: 1.0, maxActive: 5, visiblePoints: 2, visibleShadowSpots: 0, visibleOpenSpots: 3,
       shadowSpotLimit: 0, sunShadowRes: 1024, shadowInterval: 10,
       volumetricDepthPass: false, depthPrepassScale: 0, volumetricSteps: 8,
-      maxDpr: 1.0, pxBudget: 900000, waterLod: 0, wildlifeTickDiv: 2,
+      maxDpr: 1.0, pxBudget: 1400000, waterLod: 0, wildlifeTickDiv: 2,
     }),
     medium: Object.freeze({
       id: 'medium', label: '中', shadowsEnabled: true, showOutlines: true, lowQualityShader: false,
       resolutionScale: 1.0, maxActive: 8, visiblePoints: 4, visibleShadowSpots: 1, visibleOpenSpots: 3,
       shadowSpotLimit: 1, sunShadowRes: 2048, shadowInterval: 4,
       volumetricDepthPass: true, depthPrepassScale: 0.5, volumetricSteps: 20,
-      maxDpr: 1.5, maxDprIntegrated: 1.35, pxBudget: 2200000, waterLod: 1, wildlifeTickDiv: 1,
+      maxDpr: 1.5, maxDprIntegrated: 1.0, pxBudget: 1600000, waterLod: 1, wildlifeTickDiv: 1,
     }),
     high: Object.freeze({
       id: 'high', label: '高', shadowsEnabled: true, showOutlines: true, lowQualityShader: false,

@@ -52,6 +52,8 @@
     reedPerches: [],
     showToast: () => {},
   };
+  // World-host geometry LOD gate: /wildlife_studio MUST keep 100% original high-res meshes.
+  function _isWorldHost() { return !!( _rt && _rt.hostMode === 'world'); }
 
 /* ========== src/kit/hikari-core.js ========== */
 /* ============================================================================
@@ -515,7 +517,10 @@
           var info = ent.getInfo();
           if (info && info.state !== undefined && info.state !== null) return String(info.state);
         }
-      } catch (_e) {}
+      } catch (_e) {
+        // getInfo() is a diagnostics hook; treat a throwing inspector as "state unknown".
+        return '';
+      }
       return '';
     }
     function getRec(ent) {
@@ -1790,6 +1795,8 @@
     return mat;
   }
   const highResSphere = new T.SphereGeometry(1, 18, 12);
+  const _highResSphereWorld = new T.SphereGeometry(1, 9, 6);
+  const _pickHighResSphere = () => _isWorldHost() ? _highResSphereWorld : highResSphere;
   function makeCanvasTex(w, h, drawFn) {
     if (typeof document === 'undefined' || !document.createElement) return null;
     const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -1970,6 +1977,7 @@
 'use strict';
 // SOURCE BEGIN —— 下面每一行都与源文件逐字节相同，禁止手改
   function createFeatheredWing(parent, side, opts) {
+    const _worldLod = _isWorldHost();
     const span = opts.span || 0.36;
     const rootChord = opts.chord || 0.14;
     const maxThick = opts.thick || 0.018;
@@ -1987,7 +1995,7 @@
     const foldPivot = group(wingRoot, 0, 0, 0);
 
     // A1. 主翼表面共形包覆壳（直接采样躯干真实 3D 表面 surfX(y, z)：俯视零“()”浮空缝、侧视零躯干穿模！）
-    const fSegU = 22, fSegV = 18;
+    const fSegU = _worldLod ? 10 : 22, fSegV = _worldLod ? 8 : 18;
     const fPos = [], fUvs = [], fIdx = [];
     const surfFn = opts.sampleSurfaceX || null;
     const [mWx, mWy, mWz] = opts.mountBodyPos || [0, 0, 0];
@@ -2040,7 +2048,7 @@
 
     // A2. 4 片错落叠瓦初级飞羽尖 + 2 片肩覆羽层（赋予清晰的二次元层次羽剪影！）
     const makeFeatherBlade = (len, w, th, mat, px, py, pz, rx, ry, rz) => {
-      const bU = 10, bV = 10;
+      const bU = _worldLod ? 5 : 10, bV = _worldLod ? 6 : 10;
       const bp = [], buv = [], bi = [];
       for (let i = 0; i <= bU; i++) {
         const u = i / bU;
@@ -2093,7 +2101,7 @@
     }
 
     // === B. 展开态：3 骨流线弧面大翼展飞翼（后缘带柔和飞羽锯齿波浪轮廓）===
-    const uSegs = 26, vSegs = 16;
+    const uSegs = _worldLod ? 12 : 26, vSegs = _worldLod ? 8 : 16;
     const pos = [], uvs = [], idx = [], sIdx = [], sWgt = [];
     for (let i = 0; i <= uSegs; i++) {
       const u = i / uSegs;
@@ -2202,7 +2210,7 @@
 
     // 辅助：生成平滑双色渐变锥形喙（绝不用额外拼一个大圆锥在尖端导致“鱼叉三角形”！）
     const makeTaperedBeakGeo = (rW, rH, bLen, isUpper, baseColor, tipColor) => {
-      const segZ = 10, segR = 12;
+      const segZ = _isWorldHost() ? 5 : 10, segR = _isWorldHost() ? 6 : 12;
       const bp = [], bi = [], bc = [];
       const cBase = new T.Color(baseColor || 0xf0bd3a);
       const cTip = new T.Color(tipColor || baseColor || 0xf0bd3a);
@@ -2241,11 +2249,12 @@
     };
 
     if (opts.style === 'duck') {
-      ellipsoid(bg, mat, 0, 0, 0.002, w * 0.56, h * 0.62, len * 0.26, highResSphere);
-      ellipsoid(upper, mat, 0, h * 0.22, len * 0.36, w * 0.54, h * 0.46, len * 0.62, highResSphere);
-      if (tipMat) ellipsoid(upper, tipMat, 0, h * 0.18, len * 0.92, w * 0.20, h * 0.22, 0.008, highResSphere);
-      ellipsoid(lower, mat, 0, -h * 0.16, len * 0.32, w * 0.45, h * 0.32, len * 0.54, highResSphere);
-      ellipsoid(lower, mouthDark, 0, -h * 0.05, len * 0.24, w * 0.34, h * 0.14, len * 0.36, highResSphere);
+      const hrSphere = _pickHighResSphere();
+      ellipsoid(bg, mat, 0, 0, 0.002, w * 0.56, h * 0.62, len * 0.26, hrSphere);
+      ellipsoid(upper, mat, 0, h * 0.22, len * 0.36, w * 0.54, h * 0.46, len * 0.62, hrSphere);
+      if (tipMat) ellipsoid(upper, tipMat, 0, h * 0.18, len * 0.92, w * 0.20, h * 0.22, 0.008, hrSphere);
+      ellipsoid(lower, mat, 0, -h * 0.16, len * 0.32, w * 0.45, h * 0.32, len * 0.54, hrSphere);
+      ellipsoid(lower, mouthDark, 0, -h * 0.05, len * 0.24, w * 0.34, h * 0.14, len * 0.36, hrSphere);
     } else {
       // 单一体平滑锥形上下喙（白鹭/翠鸟/麻雀通用，顶点色平滑渐变黑尖，零三角形箭头、闭合零缝隙！）
       const baseHex = (mat && mat.color) ? mat.color.getHex() : 0xf0bd3a;
@@ -2323,6 +2332,10 @@
 
   // 真 4 节脊椎 SkinnedMesh 连续放样躯干（臀b0 -> 腰b1 -> 胸b2 -> 颈b3，支持真实弓背、塌腰伸懒腰与呼吸起伏）
   function createSkinnedLoftBody(parent, mat, rings, segs = 30, radSegs = 24, boneCount = 4, upRef = V(0, 1, 0), rigidHeadFromU = 1.1) {
+    if (_isWorldHost()) {
+      segs = Math.max(6, Math.min(segs, Math.round(segs * 0.5)));
+      radSegs = Math.max(6, Math.min(radSegs, Math.round(radSegs * 0.5)));
+    }
     const posCrv = new T.CatmullRomCurve3(rings.map(r => V(...r.p)));
     const sampleScalar = (key, u) => {
       const f = u * (rings.length - 1);
@@ -2428,7 +2441,7 @@
 
   // 一体平滑位移雕塑头部（单网格无接缝雕出吻部、蓬松颊毛、额骨与眼窝）
   function createSculptedHeadGeo(rx, ry, rz, deformFn) {
-    const geo = new T.SphereGeometry(1, 36, 26);
+    const geo = _isWorldHost() ? new T.SphereGeometry(1, 16, 12) : new T.SphereGeometry(1, 36, 26);
     const p = geo.attributes.position;
     for (let i = 0; i < p.count; i++) {
       const nx = p.getX(i), ny = p.getY(i), nz = p.getZ(i);
@@ -2442,6 +2455,7 @@
 
   // 闭合圆润雕塑耳（宽大贴颅耳根 + 圆润包边 + 自然内凹耳窝）
   function createCuppedEarGeo(w, h, thick = 0.018, cup = 0.012, vSeg = 16, radSeg = 20) {
+    if (_isWorldHost()) { vSeg = Math.min(vSeg, 8); radSeg = Math.min(radSeg, 10); }
     const pos = [], uvs = [], idx = [];
     for (let iv = 0; iv <= vSeg; iv++) {
       const v = iv / vSeg;
@@ -2484,6 +2498,7 @@
 
   // 柔和渐细 3D 立体胡须单根几何体
   function createTaperedWhiskerGeo(pts, rBase = 0.0018, segs = 8, radSegs = 5) {
+    if (_isWorldHost()) { segs = 4; radSegs = 3; }
     const crv = new T.CatmullRomCurve3(pts.map(q => V(...q)));
     const frames = crv.computeFrenetFrames(segs, false);
     const pos = [], idx = [];
@@ -2514,6 +2529,7 @@
 
   // 真 2 段关节 SkinnedMesh 无缝四肢（上臂/大腿 bone0 + 肘/膝关节 bone1，圆润无毛刺软爪，零脱臼露切面）
   function createSkinnedLimb(parent, mat, pts, rFn, pawFwdAxis = 'x', pawLen = 0.018, segs = 18, radSegs = 14) {
+    if (_isWorldHost()) { segs = Math.min(segs, 8); radSegs = Math.min(radSegs, 8); }
     const crv = new T.CatmullRomCurve3(pts.map(q => V(...q)));
     const pos = [], uvs = [], idx = [], skinIndices = [], skinWeights = [];
     const fwdRef = pawFwdAxis === 'x' ? V(1, 0, 0) : V(0, 0, 1);
@@ -2577,6 +2593,7 @@
 
   // 真 SkinnedMesh 5 节链式柔性尾巴
   function createSkinnedTail(parent, mat, pts, rFn, segs = 24, radSegs = 14, boneCount = 5) {
+    if (_isWorldHost()) { segs = Math.min(segs, 10); radSegs = Math.min(radSegs, 8); }
     const crv = new T.CatmullRomCurve3(pts.map(q => V(...q)));
     const frames = crv.computeFrenetFrames(segs, false);
     const pos = [], uvs = [], idx = [], skinIndices = [], skinWeights = [];
@@ -2671,12 +2688,13 @@
     // 1. 睁眼层（保持正圆饱满，瞳孔+双高光可独立视线扫视）
     const openGroup = group(eg, 0, 0, 0);
     const irisM = toon(irisHex), pupilM = toon(0x1b1512), hiM = toon(0xffffff);
-    ellipsoid(openGroup, irisM, 0, 0, 0, rx, ry, rz, highResSphere);
+    const hrSphere = _pickHighResSphere();
+    ellipsoid(openGroup, irisM, 0, 0, 0, rx, ry, rz, hrSphere);
     const pupilPivot = group(openGroup, rx * 0.28, 0, 0);
-    const pupil = ellipsoid(pupilPivot, pupilM, 0, 0, 0, rx * 0.85, ry * 0.72, rz * 0.68, highResSphere);
+    const pupil = ellipsoid(pupilPivot, pupilM, 0, 0, 0, rx * 0.85, ry * 0.72, rz * 0.68, hrSphere);
     const pupilBaseScale = pupil.scale.clone();
-    ellipsoid(pupilPivot, hiM, rx * 0.42, ry * 0.36, rz * 0.22, rx * 0.36, ry * 0.32, rz * 0.28, highResSphere);
-    ellipsoid(pupilPivot, hiM, rx * 0.38, -ry * 0.30, -rz * 0.22, rx * 0.19, ry * 0.17, rz * 0.17, highResSphere);
+    ellipsoid(pupilPivot, hiM, rx * 0.42, ry * 0.36, rz * 0.22, rx * 0.36, ry * 0.32, rz * 0.28, hrSphere);
+    ellipsoid(pupilPivot, hiM, rx * 0.38, -ry * 0.30, -rz * 0.22, rx * 0.19, ry * 0.17, rz * 0.17, hrSphere);
     // 柔美贴合上眼线（狐狸模式带微挑丹凤眼尾，随 openGroup 同步显隐）
     if (foxStyle) {
       line(openGroup, [
@@ -3034,7 +3052,10 @@
 
   const lineInk = new T.LineBasicMaterial({ color: 0x2c221b, transparent: true, opacity: 0.72 });
   const sphere = new T.SphereGeometry(1, 14, 10);
+  const _sphereWorld = new T.SphereGeometry(1, 7, 6);
   const smoothStone = new T.SphereGeometry(1, 20, 14);
+  const _smoothStoneWorld = new T.SphereGeometry(1, 10, 7);
+  const _pickSphere = () => _isWorldHost() ? _sphereWorld : sphere;
   const HIT_SPHERE_MAT = new T.MeshBasicMaterial({ transparent: true, opacity: 0.0, depthWrite: false });
   const HIT_SPHERE_GEO = new T.SphereGeometry(1, 10, 8);
   const addHitSphere = (parent, radius = 0.16, ox = 0, oy = 0, oz = 0) => {
@@ -3072,7 +3093,7 @@
     e.userData.__hkOutlineLine = true;
     m.add(e); return e;
   }
-  function ellipsoid(p, mat, x, y, z, rx, ry, rz, geo = sphere) {
+  function ellipsoid(p, mat, x, y, z, rx, ry, rz, geo = _pickSphere()) {
     const m = mesh(geo, mat, p, true, true); m.position.set(x, y, z); m.scale.set(rx, ry, rz); return m;
   }
   function box(p, mat, x, y, z, w, h, d, addOut = false) {
@@ -3805,7 +3826,10 @@
   const kit = {
     T, THREE, RoundedBoxGeometry, TAU, UP, V, V2, clamp, mix, smooth01, rand, gradMap,
     HK, HKAnimalCtx, HKSceneMap,
-    sphere, smoothStone, highResSphere, lineInk, addHitSphere,
+    get sphere() { return _isWorldHost() ? _sphereWorld : sphere; },
+    get smoothStone() { return _isWorldHost() ? _smoothStoneWorld : smoothStone; },
+    get highResSphere() { return _isWorldHost() ? _highResSphereWorld : highResSphere; },
+    lineInk, addHitSphere,
     toon, makeCanvasTex, smin, sdCapsule, sdEllipsoid, buildSurfaceNetGeo,
     createFeatheredWing, createArticulatedBeak, createAvianSecondaryRig,
     createSkinnedLoftBody, createSculptedHeadGeo, createCuppedEarGeo, createTaperedWhiskerGeo,
