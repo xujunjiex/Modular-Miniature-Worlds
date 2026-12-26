@@ -239,7 +239,7 @@
     '  float a = clamp(scene4.a, 0.0, 1.0);',
     '  vec3 straight = straightFromScene(scene4);',
     '  if (uUseFxaa > 0.5 && a > 0.002) straight = fxaa311(straight, vUv);',
-    '  vec3 bloom = texture2D(tBloom, vUv).rgb * uStrength;',
+    '  vec3 bloom = uStrength > 0.001 ? texture2D(tBloom, vUv).rgb * uStrength : vec3(0.0);',
     '  gl_FragColor = vec4(straight + bloom, 1.0);',
     '  #include <tonemapping_fragment>',
     '  #include <colorspace_fragment>',
@@ -725,7 +725,7 @@
     _pipeMode = '';
   }
 
-  function _ensurePipeline(renderer, w, h, aoWant, bloomWant, tiltWant) {
+  function _ensurePipeline(renderer, w, h, aoWant, bloomWant, tiltWant, fxaaOnly) {
     const T = _getTHREE();
     if (!T || !renderer) return false;
     if (_renderer && _renderer !== renderer) _disposeTargets();
@@ -734,7 +734,8 @@
     _createMaterials(T);
     if (w <= 0 || h <= 0) return false;
     const depthMode = !!(aoWant || tiltWant);
-    const modeKey = (depthMode ? 'DEPTH' : 'MSAA') +
+    const useFastFxaa = !!(!depthMode && fxaaOnly);
+    const modeKey = (depthMode ? 'DEPTH' : (useFastFxaa ? 'FXAA' : 'MSAA')) +
       (aoWant ? '|AO' : '|NA') + (bloomWant ? '|B' : '|NB') + (tiltWant ? '|T' : '|NT');
     if (_sceneRT && w === _sizeW && h === _sizeH && _pipeMode === modeKey) return true;
     _disposeTargets();
@@ -791,6 +792,10 @@
         const bh = Math.max(1, Math.floor(h * 0.5));
         _tiltBokehRT = mk(bw, bh, false, 0, T.HalfFloatType);
       }
+    } else if (useFastFxaa) {
+      // Integrated-GPU fast FXAA 3.11 path: render to samples:0 HDR target (bypassing
+      // expensive 4x hardware MSAA resolve on Intel UHD) and resolve via single FXAA pass.
+      _sceneRT = mk(w, h, true, 0);
     } else {
       // Original MSAA 4x HDR path (no DepthTexture attached).
       let samples = 0;
@@ -1010,8 +1015,9 @@
     const aoActive = !!(_aoEnabled && _supportsAO(renderer));
     // P0-2/P0-3: suppressTilt only affects this frame; the persisted mode is untouched.
     const tiltActive = !!(_tiltMode !== 'off' && !(o && o.suppressTilt) && _supportsAO(renderer));
-    // Bloom OFF + AO OFF + Tilt OFF: zero FBO allocation, zero extra pass (direct render).
-    if (!_enabled && !aoActive && !tiltActive) {
+    const fxaaActive = !!(o && o.forceFxaa);
+    // Bloom OFF + AO OFF + Tilt OFF + FastFXAA OFF: zero FBO allocation, zero extra pass (direct render).
+    if (!_enabled && !aoActive && !tiltActive && !fxaaActive) {
       if (_sceneRT || _brightRT || _blurRT_A || _blurRT_B || _aoRT_A || _aoRT_B || _tiltSpreadRT || _tiltBokehRT) _disposeTargets();
       return runScene();
     }
@@ -1021,7 +1027,7 @@
       return runScene();
     }
     const size = _getBufferSize(renderer);
-    if (!_ensurePipeline(renderer, size.w, size.h, aoActive, _enabled, tiltActive)) return runScene();
+    if (!_ensurePipeline(renderer, size.w, size.h, aoActive, _enabled, tiltActive, fxaaActive)) return runScene();
 
     const prevTarget = (typeof renderer.getRenderTarget === 'function') ? renderer.getRenderTarget() : null;
     const prevAutoClear = renderer.autoClear;

@@ -218,7 +218,7 @@
       if (!rec || rec.detached || !rec.root || !rec.bounds || !rec.batches || !rec.batches.size) return;
       const ud = rec.root.userData;
       if (!ud) return;
-      if (ud.electronic || ud.electronicInteract ||
+      if (ud.electronic || ud.electronicInteract || ud.electronicFX ||
           (Array.isArray(ud.interactables) && ud.interactables.length > 0) ||
           (Array.isArray(ud.pickupables) && ud.pickupables.length > 0) ||
           ud.seatSpec || ud.containerSpec || ud.handsetTether) {
@@ -1143,9 +1143,11 @@ function batchStatic(roots) {
     }
   }
   // wallVinesAndIvy shares global HKWeatherUniforms and aData wind buffers (no closure state),
-  // so its static meshes are batched like other passive foliage. heroTrees keeps its dedicated tree_detail pass.
-  const _skipPropSources = new Set(['foliage_erosion/heroTrees']);
-  const _passiveFoliageSources = new Set(['foliage_erosion/groundFlora', 'foliage_erosion/riverbankProps', 'foliage_erosion/landscapeRocks']);
+  // so its static meshes are batched like other passive foliage. heroTrees' visible trunk/canopy
+  // shells are static in the world scene too (only its hidden falling-leaf pool animates), so
+  // neither prop source is skipped any more.
+  const _skipPropSources = new Set();
+  const _passiveFoliageSources = new Set(['foliage_erosion/groundFlora', 'foliage_erosion/riverbankProps', 'foliage_erosion/landscapeRocks', 'foliage_erosion/heroTrees']);
   const _dynUsage = (typeof T !== 'undefined' && T.DynamicDrawUsage !== undefined) ? T.DynamicDrawUsage : 35048;
   // Every node referenced by a prop's authored colliders (incl. child-mesh bindings) is
   // protected from batching/pruning so collider vs. visual geometry never desyncs.
@@ -1232,7 +1234,7 @@ function batchStatic(roots) {
     if (ps && _skipPropSources.has(ps)) return true;
     const isPassiveFoliage = Boolean(ps && _passiveFoliageSources.has(ps));
     if (!isPassiveFoliage) {
-      const elec = ud.electronic || ud.electronicInteract || null;
+      const elec = ud.electronic || ud.electronicInteract || ud.electronicFX || null;
       if (elec && !elec.studioOnly) return true;
       if (Array.isArray(ud.interactables) && ud.interactables.length > 0) return true;
       if (Array.isArray(ud.pickupables) && ud.pickupables.length > 0) return true;
@@ -1294,6 +1296,72 @@ function batchStatic(roots) {
         }
       }
       if (ch.children && ch.children.length) collectLocalSiblings(ch, animNodes);
+    }
+  }
+
+  // Local-only sibling merge for building cutaway groups and non-prop noMerge
+  // architectural containers. Meshes are welded strictly under their own immediate
+  // parent Group (useLocalMatrix = true) so HKCutaway toggling, sliding-door groups and
+  // visibility controls keep operating on the same scene-graph parents with 1-2 DC
+  // instead of one DC per authored leaf.
+  function _collectLocalCutawayOrStaticArch(container) {
+    if (!container || container.visible === false) return;
+    const cud = container.userData || {};
+    const cutawayId = cud.hkCutawayId || '';
+    const isCutawayNode = (ud) => Boolean(cutawayId && ud && ud.hkCutawayId === cutawayId);
+    const isShaderMat = (mat) => Boolean(mat && (mat.isShaderMaterial || mat.type === 'ShaderMaterial' || mat.shaderMaterial));
+    const blocked = (ch) => {
+      const ud = ch.userData || {};
+      if (ud.propSource || ud.dynamic || ud.clickTarget || ud.interactTag) return true;
+      if (ud.noBatch && !isCutawayNode(ud)) return true;
+      if (ud.__hkDynamicPart === true || ud.__swingPhysics || ud.__vehiclePhysics ||
+          ud.__movableRigid || ud.__tabletopPhysics || ud.__containerPhysics ||
+          ud.hkPortable || (ud.hkBuoyancy && ud.hkBuoyancy.enabled !== false)) return true;
+      if (cutawayId && ud.hkCutawayId && ud.hkCutawayId !== cutawayId) return true;
+      if (protectedSet.has(ch)) return true;
+      const mat = ch.material;
+      if (mat && !Array.isArray(mat) && isShaderMat(mat)) return true;
+      return false;
+    };
+    const kids = container.children;
+    if (!kids || !kids.length) return;
+    for (let i = 0; i < kids.length; i++) {
+      const ch = kids[i];
+      if (!ch || ch.visible === false) continue;
+      if (blocked(ch)) continue;
+      const ud = ch.userData || {};
+      if (ch.isMesh) {
+        if (ch.isInstancedMesh || ch.isSkinnedMesh || (ch.children && ch.children.length)) continue;
+        if (Array.isArray(ch.material) || !ch.material || !ch.material.isMaterial) continue;
+        const mat = ch.material;
+        if (isShaderMat(mat) || mat.transparent) continue;
+        const emI = Number(mat.emissiveIntensity) || 0;
+        if (mat.emissive && emI > 0 && mat.emissive.getHex() !== 0) continue;
+        if (ud.clickTarget || ud.interactTag) continue;
+        if (ud.noBatch && !isCutawayNode(ud)) continue;
+        if (protectedSet.has(ch) || _colliderBoundNodes.has(ch)) continue;
+        if (Array.isArray(ud.colliders) && ud.colliders.length > 0) continue;
+        if (ud.__hkDynamicPart === true) continue;
+        if (ch.name && _movingPartNameRe.test(ch.name)) continue;
+        const g = ch.geometry;
+        const attrs = g && g.attributes;
+        const posAttr = attrs && attrs.position;
+        if (!posAttr || posAttr.count <= 0 || posAttr.usage === _dynUsage) continue;
+        if (g.morphAttributes && Object.keys(g.morphAttributes).length) continue;
+        if (_hasUnsupportedBatchGeoAttrs(g)) continue;
+        ch.updateMatrix();
+        if (!(ch.matrix.determinant() > 0)) continue;
+        const bakeCol = _isVertexColorBakeable(mat);
+        const colSize = bakeCol ? 3 : (attrs.color ? attrs.color.itemSize : 0);
+        const swaySize = attrs.aSway ? attrs.aSway.itemSize : 0;
+        const depthId = ch.customDepthMaterial ? ch.customDepthMaterial.uuid : '';
+        const key = [container.uuid, _matBatchKey(mat), depthId, ch.renderOrder || 0,
+          ch.castShadow ? 1 : 0, ch.receiveShadow ? 1 : 0, colSize, swaySize, g.index ? 1 : 0].join('/');
+        if (!localBuckets.has(key)) localBuckets.set(key, { parent: container, items: [] });
+        localBuckets.get(key).items.push(ch);
+        continue;
+      }
+      if (ch.isGroup) _collectLocalCutawayOrStaticArch(ch);
     }
   }
 
@@ -1457,6 +1525,26 @@ function batchStatic(roots) {
     return _resolvePropSource(obj) === 'foliage_erosion/groundFlora' ? 'detail' : 'macro';
   }
 
+  // Round-3 draw-call reduction: cluster the nine authored zones into three spatial
+  // super-regions so shrink-wrapped huge materials still frustum-cull 2/3 of the city.
+  const _SUPER_REGION_WEST = new Set(['05_west_shrine', '09_west_satoyama', '04_south_park_subway']);
+  const _SUPER_REGION_EAST = new Set(['02_east_shops', '07_east_school', '06_east']);
+  const _SUPER_REGION_CENTER = new Set(['01_core_street', '03_viaduct_rail', '06_west']);
+  function _resolveSuperRegion(spatialKey, zoneId) {
+    const sk = spatialKey ? String(spatialKey) : '';
+    const zid = zoneId ? String(zoneId) : '';
+    // The north corridor (06) is the only zone split into east/west spatial keys.
+    if (sk.indexOf('06_east') !== -1 || zid === '06_east') return 'R_E';
+    if (sk.indexOf('06_west') !== -1 || zid === '06_west') return 'R_C';
+    if (_SUPER_REGION_WEST.has(zid)) return 'R_W';
+    if (_SUPER_REGION_EAST.has(zid)) return 'R_E';
+    if (_SUPER_REGION_CENTER.has(zid) || zid === '06_north_river_east_wetland') return 'R_C';
+    if (sk.indexOf('05_west_shrine') !== -1 || sk.indexOf('09_west_satoyama') !== -1 ||
+        sk.indexOf('04_south_park_subway') !== -1) return 'R_W';
+    if (sk.indexOf('02_east_shops') !== -1 || sk.indexOf('07_east_school') !== -1) return 'R_E';
+    return 'R_C';
+  }
+
   function _notePendingLod(mesh, tier, spatialKey, zoneId, isGroundFloraOnly) {
     if (!mesh || !mesh.geometry) return;
     _pendingLod.push({
@@ -1560,8 +1648,8 @@ function batchStatic(roots) {
           const dropSize = attrs.aDrop ? attrs.aDrop.itemSize : 0;
           const depthId = object.customDepthMaterial ? object.customDepthMaterial.uuid : '';
           const pKey = _localPropSplit ? _resolvePropSource(object) : '';
-          const looseKey = [_matBatchKey(object.material), depthId, type, object.castShadow ? 1 : 0, object.receiveShadow ? 1 : 0, colSize, swaySize, pivSize, dropSize, pKey, zoneId].join('/');
-          const key = looseKey + '/' + spatialKey + '/' + lodTier;
+          const looseKey = [_matBatchKey(object.material), depthId, type, object.castShadow ? 1 : 0, object.receiveShadow ? 1 : 0, colSize, swaySize, pivSize, dropSize, pKey, lodTier].join('/');
+          const key = looseKey + '/' + spatialKey;
           if (!buckets.has(key)) {
             buckets.set(key, { items: [], lodTier: lodTier, spatialKey: spatialKey, zoneId: zoneId, looseKey: looseKey });
           }
@@ -1592,11 +1680,13 @@ function batchStatic(roots) {
         if (!c || !c.isLine || c.children.length || protectedSet.has(c) || _isProtectedRuntimeNode(c)) return;
       }
     }
-    const transKey = 'TR|' + mat.uuid + '|' + (object.renderOrder || 0) + '|' + mat.side + '|' + spatialKey;
+    const transBaseKey = 'TR|' + mat.uuid + '|' + (object.renderOrder || 0) + '|' + mat.side;
+    const transKey = transBaseKey + '|' + spatialKey;
     if (!buckets.has(transKey)) {
       buckets.set(transKey, {
         items: [], lodTier: 'macro', spatialKey: spatialKey, zoneId: zoneId,
         looseKey: transKey, transparent: true, renderOrder: object.renderOrder || 0,
+        transBaseKey: transBaseKey,
       });
     }
     buckets.get(transKey).items.push(object);
@@ -1607,7 +1697,7 @@ function batchStatic(roots) {
   // (hidden) so detachProp() / Studio editing restores them losslessly.
   function _isInteractiveAssetRoot(root) {
     const ud = root && root.userData;
-    return !!(ud && (ud.electronic || ud.electronicInteract ||
+    return !!(ud && (ud.electronic || ud.electronicInteract || ud.electronicFX ||
       (Array.isArray(ud.interactables) && ud.interactables.length > 0) ||
       (Array.isArray(ud.pickupables) && ud.pickupables.length > 0) ||
       ud.seatSpec || ud.containerSpec || ud.handsetTether));
@@ -1617,11 +1707,16 @@ function batchStatic(roots) {
     const ud = root && root.userData;
     if (!ud) return false;
     const ps = ud.propSource || '';
-    if (!ps || _skipPropSources.has(ps) || ps === 'foliage_erosion/heroTrees') return false;
+    if (!ps || _skipPropSources.has(ps)) return false;
     if (typeof _findAssetRoot === 'function' && _findAssetRoot(root) !== root) return false;
+    // HKOverviewInteract registers every interactive prop's root Group as a click target.
+    // That must only protect the root itself when it may carry non-batchable geometry
+    // (Mesh) or is not a recognized interactive asset root. A registered Group root's
+    // static leaf shells may merge while the Group and every guarded node stay attached.
+    const rootProtected = protectedSet.has(root) && (root.isMesh || !_isInteractiveAssetRoot(root));
     if (ud.hkPortable || (ud.hkBuoyancy && ud.hkBuoyancy.enabled !== false) || ud.hkCutawayId ||
         ud.noBatch || ud.dynamic || ud.__swingPhysics || ud.__vehiclePhysics || ud.__movableRigid ||
-        ud.__tabletopPhysics || ud.__containerPhysics || protectedSet.has(root) || ud.clickTarget) return false;
+        ud.__tabletopPhysics || ud.__containerPhysics || rootProtected || ud.clickTarget) return false;
     const hasCustomUpdate = (typeof ud.update === 'function' || typeof ud.__streetTick === 'function' ||
       typeof ud.__tabletopExtraTick === 'function');
     if (hasCustomUpdate && ud.__hkAllowGuardedFlatten !== true) return false;
@@ -1689,29 +1784,32 @@ function batchStatic(roots) {
     walk(root, true);
   }
 
-  function collect(object, inHeroDetail) {
+  function collect(object) {
     if (!object || object.visible === false) return;
     if (object.name === 'wildlife_v3_root' || object.name === '共享水、阳光和微风' || object.name === '静态场景几何') return;
     if (object.name === 'GlobalColliderVisualizer' || object.name === '__HK_COLLIDER_REGISTRY_VIS__' || object.name === '__HK_OVERVIEW_DEBUG__') return;
     const _ud = object.userData || {};
     const _hasAuthoredColliders = Array.isArray(object.userData.colliders) && object.userData.colliders.length > 0;
     if (_hasAuthoredColliders && _ud.__hkStaticColliderBaked !== true) _noteColliderBindings(object.userData);
-    if (!inHeroDetail && _ud.propSource === 'foliage_erosion/heroTrees') {
-      if (object.name === 'tree_detail' || object.name === 'detail') {
-        inHeroDetail = true;
-      } else if (object.isGroup) {
-        for (let i = 0; i < object.children.length; i++) collect(object.children[i], false);
-        return;
-      } else {
-        return;
-      }
+    // Local-only consolidation for building cutaway groups and non-prop noMerge
+    // architectural containers. The container itself is never lifted or reparented;
+    // only its static opaque leaf siblings merge under their own immediate parents.
+    const _isCutawayContainer = Boolean(_ud.hkCutawayId) && object.isGroup &&
+      !_ud.dynamic && !_ud.hkPortable &&
+      !(_ud.hkBuoyancy && _ud.hkBuoyancy.enabled !== false);
+    const _isStaticArchContainer = !_ud.propSource && _ud.noMerge === true && object.isGroup &&
+      !_ud.dynamic && !_ud.noBatch && !_ud.isVolumetric3D && !_ud.hkWater && !_ud.__hkWater &&
+      !_ud.clickTarget && !protectedSet.has(object);
+    if (_isCutawayContainer || _isStaticArchContainer) {
+      _collectLocalCutawayOrStaticArch(object);
+      return;
     }
     // Protect nodes explicitly bound by colliders (incl. child-mesh bindings) and propSource-less noMerge subtrees.
     if (object.userData.noMerge === true && !object.userData.propSource) return;
     if (_isProtectedRuntimeNode(object)) {
       return;
     }
-    if (!inHeroDetail && isInteractiveSubtree(object)) {
+    if (isInteractiveSubtree(object)) {
       // [Rule 100 / Studio-Scene Parity] Interactive/dynamic props are never flattened wholesale.
       // Only their fully static, unguarded opaque leaf shells may join global batches; every
       // guard/interactable/animated/collider subtree stays attached & unmodified.
@@ -1724,7 +1822,7 @@ function batchStatic(roots) {
     const _zoneId = _resolveZoneId(object) || '';
 
     _enqueueStaticGeometry(object, _lodBox, _spatialKey, _zoneId, true);
-    for (let i = 0; i < object.children.length; i++) collect(object.children[i], inHeroDetail);
+    for (let i = 0; i < object.children.length; i++) collect(object.children[i]);
   }
 
   const _tBatch0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
@@ -1980,8 +2078,13 @@ function batchStatic(roots) {
     if (first.customDepthMaterial) batch.customDepthMaterial = first.customDepthMaterial;
     const _ps = _resolvePropSource(first);
     if (_ps) batch.userData.propSource = _ps;
-    const _zid = _resolveZoneId(first);
-    if (_zid) batch.userData.__hikariZoneId = _zid;
+    const _sourceZoneId = _resolveZoneId(first);
+    // Cross-zone consolidations pass an explicit empty zoneId; never stamp a single
+    // source zone onto a city/super-region batch (it would let one zone cull the rest).
+    const _batchZoneId = (meta && Object.prototype.hasOwnProperty.call(meta, 'zoneId'))
+      ? (meta.zoneId || '')
+      : (_sourceZoneId || '');
+    if (_batchZoneId) batch.userData.__hikariZoneId = _batchZoneId;
     if (useLocalMatrix && first.userData && first.userData.interactTag) batch.userData.interactTag = first.userData.interactTag;
     batch.name = (useLocalMatrix ? 'local_batch_' : '') + (batchMat.name || (first.parent ? first.parent.name : 'batched'));
     batch.userData = batch.userData || {};
@@ -2010,7 +2113,7 @@ function batchStatic(roots) {
         batch,
         (meta && meta.lodTier) || (isMesh ? 'macro' : 'outline'),
         (meta && meta.spatialKey) || '',
-        (meta && meta.zoneId) || _zid || '',
+        _batchZoneId,
         isGroundFloraOnly
       );
     }
@@ -2092,66 +2195,128 @@ function batchStatic(roots) {
     return true;
   }
 
-  // Resolve spatial-cell / LOD-tier leftovers before merging. Bakeable singleton buckets
-  // whose material would otherwise stay visible as an extra original material are baked
-  // into their own one-mesh batch (preserving tier + spatial identity); non-bakeable
-  // leftovers fold into a compatible sibling bucket as before.
+  // Resolve cross-zone buckets before merging. Globally compatible buckets (identical
+  // material / shader / shadow / attribute / lodTier signature, plus groundFlora isolation)
+  // fold into one city-wide chunk for small/medium materials (and outlines) or one chunk per
+  // spatial super-region for huge materials, cutting 8-9 zone chunks to 1-3 while preserving
+  // zoom-in frustum culling. Transparent batches only consolidate within the same
+  // material + renderOrder + side + super-region to keep alpha ordering deterministic.
   {
-    const looseGroups = new Map();
-    for (const entry of buckets.values()) {
-      const lk = entry.looseKey || '';
-      if (!looseGroups.has(lk)) looseGroups.set(lk, []);
-      looseGroups.get(lk).push(entry);
-    }
+    const _bucketTriCount = (entry) => {
+      const items = (entry && entry.items) || [];
+      let tris = 0;
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        const g = it && it.geometry;
+        if (!g) continue;
+        const cnt = g.index ? g.index.count
+          : (g.attributes && g.attributes.position ? g.attributes.position.count : 0);
+        tris += (Number(cnt) || 0) / (it.isMesh ? 3 : 2);
+      }
+      return tris;
+    };
+    const _bucketIsGroundFloraOnly = (entry) => {
+      const items = (entry && entry.items) || [];
+      return items.length > 0 && items.every((it) => _resolvePropSource(it) === 'foliage_erosion/groundFlora');
+    };
+    const _zonesOfItems = (items) => {
+      const set = new Set();
+      for (let i = 0; i < items.length; i++) set.add(_resolveZoneId(items[i]) || '');
+      return set;
+    };
+    const _singleZoneId = (items) => {
+      const zones = _zonesOfItems(items);
+      return zones.size === 1 ? (zones.values().next().value || '') : '';
+    };
     const plan = [];
-    for (const group of looseGroups.values()) {
-      if (group.length === 1) { plan.push(group[0]); continue; }
-      const multi = group.filter((e) => e.items.length >= 2);
-      const singles = group.filter((e) => e.items.length < 2);
-      if (!multi.length) {
-        const target = group.find((e) => e.lodTier === 'macro') || group[0];
-        const hasMacro = group.some((e) => e.lodTier === 'macro');
-        for (let i = 0; i < group.length; i++) {
-          const s = group[i];
-          if (s === target) continue;
-          const singleBake = s.items.length === 1 && s.items[0] && _isVertexColorBakeable(s.items[0].material);
-          if (singleBake) {
-            s.__allowSingle = true;
-            plan.push(s);
-          } else {
-            for (let j = 0; j < s.items.length; j++) target.items.push(s.items[j]);
-          }
+    const looseGroups = new Map();
+    const transGroups = new Map();
+    for (const entry of buckets.values()) {
+      if (!entry || !entry.items || !entry.items.length) continue;
+      if (entry.transparent) {
+        const base = entry.transBaseKey ||
+          String(entry.looseKey || '').split('|').slice(0, 4).join('|');
+        const superRegion = _resolveSuperRegion(entry.spatialKey, entry.zoneId);
+        const tk = base + '|' + superRegion;
+        if (!transGroups.has(tk)) {
+          transGroups.set(tk, { base: base, superRegion: superRegion, entries: [], items: [] });
         }
-        if (target.items.length === 1 && target.items[0] && _isVertexColorBakeable(target.items[0].material)) {
-          target.__allowSingle = true;
-        }
-        if (hasMacro) target.lodTier = 'macro';
-        plan.push(target);
+        const tg = transGroups.get(tk);
+        tg.entries.push(entry);
+        for (let i = 0; i < entry.items.length; i++) tg.items.push(entry.items[i]);
         continue;
       }
-      for (let si = 0; si < singles.length; si++) {
-        const s = singles[si];
-        if (s.items.length === 1 && s.items[0] && _isVertexColorBakeable(s.items[0].material)) {
-          s.__allowSingle = true;
-          plan.push(s);
+      const groupKey = (entry.looseKey || '') + '|' + (_bucketIsGroundFloraOnly(entry) ? 'flora' : 'static');
+      if (!looseGroups.has(groupKey)) looseGroups.set(groupKey, []);
+      looseGroups.get(groupKey).push(entry);
+    }
+
+    for (const group of looseGroups.values()) {
+      const first = group[0];
+      const tier = first.lodTier || 'macro';
+      let totalTris = 0;
+      const items = [];
+      for (let i = 0; i < group.length; i++) {
+        totalTris += _bucketTriCount(group[i]);
+        for (let j = 0; j < group[i].items.length; j++) items.push(group[i].items[j]);
+      }
+      if (items.length < 2) {
+        // One lone mesh never saves a draw call by becoming a one-mesh batch.
+        for (let i = 0; i < group.length; i++) plan.push(group[i]);
+        continue;
+      }
+      if (totalTris <= 26000 || tier === 'outline') {
+        plan.push({
+          items: items, lodTier: tier, spatialKey: 'city', zoneId: '',
+          transparent: false,
+        });
+        continue;
+      }
+      // Huge materials keep three spatial super-regions for zoom-in frustum culling.
+      const superGroups = new Map();
+      for (let gi = 0; gi < group.length; gi++) {
+        const b = group[gi];
+        const sr = _resolveSuperRegion(b.spatialKey, b.zoneId);
+        if (!superGroups.has(sr)) superGroups.set(sr, []);
+        superGroups.get(sr).push(b);
+      }
+      for (const [sr, bucketList] of superGroups) {
+        const subItems = [];
+        for (let bi = 0; bi < bucketList.length; bi++) {
+          for (let j = 0; j < bucketList[bi].items.length; j++) subItems.push(bucketList[bi].items[j]);
+        }
+        if (subItems.length < 2) {
+          for (let bi = 0; bi < bucketList.length; bi++) plan.push(bucketList[bi]);
           continue;
         }
-        const target = multi.find((e) => e.spatialKey === s.spatialKey && e.lodTier === s.lodTier)
-          || multi.find((e) => e.lodTier === s.lodTier)
-          || multi.find((e) => e.spatialKey === s.spatialKey && e.lodTier === 'macro')
-          || multi.find((e) => e.lodTier === 'macro')
-          || multi[0];
-        for (let j = 0; j < s.items.length; j++) target.items.push(s.items[j]);
-        if (s.lodTier === 'macro') target.lodTier = 'macro';
+        plan.push({
+          items: subItems, lodTier: tier, spatialKey: sr,
+          zoneId: _singleZoneId(subItems), transparent: false,
+        });
       }
-      for (let i = 0; i < multi.length; i++) plan.push(multi[i]);
     }
+
+    for (const tg of transGroups.values()) {
+      const items = tg.items;
+      if (!items || items.length < 2) {
+        for (let i = 0; i < tg.entries.length; i++) plan.push(tg.entries[i]);
+        continue;
+      }
+      let renderOrder = 0;
+      for (let i = 0; i < tg.entries.length; i++) {
+        if (tg.entries[i].renderOrder) { renderOrder = tg.entries[i].renderOrder; break; }
+      }
+      plan.push({
+        items: items, lodTier: 'macro', spatialKey: tg.superRegion,
+        zoneId: _singleZoneId(items), transparent: true, renderOrder: renderOrder,
+        transBaseKey: tg.base,
+      });
+    }
+
     for (let pi = 0; pi < plan.length; pi++) {
       const entry = plan[pi];
       const items = entry.items;
-      if (!items) continue;
-      const singleBake = items.length === 1 && entry.__allowSingle === true;
-      if (items.length < 2 && !singleBake) continue;
+      if (!items || items.length < 2) continue;
       if (_mergeBucket(items, baked, false, entry)) {
         _mergedMeshesIn += items.length;
         _mergedBatchesOut++;

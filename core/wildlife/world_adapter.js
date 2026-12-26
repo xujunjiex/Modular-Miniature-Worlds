@@ -761,6 +761,432 @@
     }
   }
 
+  // ==========================================================================
+  // [Round 3] World-only static-leaf merge helpers for articulated wildlife.
+  // This adapter is the main-world host; /wildlife_studio never loads it, so
+  // these passes can never touch the studio stage.
+  // ==========================================================================
+  const _wlBakedMatCache = new Map();
+
+  function _hkWildlifeCanBakeMat(mat) {
+    if (!mat) return false;
+    if (mat.transparent || mat.alphaTest || mat.emissiveMap || mat.alphaMap) return false;
+    const emI = Number(mat.emissiveIntensity) || 0;
+    if (mat.emissive && emI > 0 && mat.emissive.getHex() !== 0) return false;
+    if (mat.userData && mat.userData.noColorBake) return false;
+    const supported = !!(mat.isMeshToonMaterial || mat.isMeshBasicMaterial || mat.isMeshLambertMaterial || mat.isMeshStandardMaterial);
+    if (!supported) return false;
+    const pk = (typeof mat.customProgramCacheKey === 'function') ? mat.customProgramCacheKey() : '';
+    if (mat.isMeshToonMaterial && pk === 'paint_unified_v1' && mat.userData && mat.userData.__toonOpts) return true;
+    if (mat.onBeforeCompile && typeof mat.onBeforeCompile === 'function') {
+      const base = (T.Material && T.Material.prototype && T.Material.prototype.onBeforeCompile) || null;
+      if (mat.onBeforeCompile !== base) {
+        const src = String(mat.onBeforeCompile);
+        if (src.length >= 48 || src.indexOf('shader') >= 0) return false;
+      }
+    }
+    return true;
+  }
+
+  function _hkWildlifeMatDedupKey(mat) {
+    if (!mat) return 'null';
+    if (typeof window !== 'undefined' && typeof window.__hkMatDedupKey === 'function') {
+      try { return window.__hkMatDedupKey(mat); } catch (err) { /* use local fallback */ }
+    }
+    const pk = (typeof mat.customProgramCacheKey === 'function') ? mat.customProgramCacheKey() : '';
+    const mapId = mat.map ? mat.map.uuid : '';
+    const noSn = (mat.userData && mat.userData.noSnow) ? 1 : 0;
+    if (_hkWildlifeCanBakeMat(mat)) {
+      return `vcol:${mat.type}:${pk}:${mapId}:${mat.side}:${noSn}`;
+    }
+    const col = mat.color ? mat.color.getHex() : 0xffffff;
+    return `val:${mat.type}:${pk}:${mapId}:${col}:${mat.side}:${mat.transparent ? 1 : 0}:${noSn}`;
+  }
+
+  function _hkWildlifeResolveBakedMat(mat) {
+    if (!mat || !_hkWildlifeCanBakeMat(mat)) return mat;
+    const cacheKey = _hkWildlifeMatDedupKey(mat);
+    if (_wlBakedMatCache.has(cacheKey)) return _wlBakedMatCache.get(cacheKey);
+    const baked = mat.clone();
+    if (baked.color && typeof baked.color.setHex === 'function') baked.color.setHex(0xffffff);
+    baked.vertexColors = true;
+    baked.userData = Object.assign({}, mat.userData || {}, { __hkSharedMat: true });
+    if (typeof mat.onBeforeCompile === 'function') baked.onBeforeCompile = mat.onBeforeCompile;
+    if (typeof mat.customProgramCacheKey === 'function') baked.customProgramCacheKey = mat.customProgramCacheKey;
+    baked.needsUpdate = true;
+    _wlBakedMatCache.set(cacheKey, baked);
+    return baked;
+  }
+
+  // Geometry merge with per-leaf matrices relative to the pivot. Mirrors the proven
+  // __hkSafeMergeMeshes contract (indexed/non-indexed, vertex-color baking) without
+  // mutating shared source geometries or relying on batch_static internals.
+  function _hkWildlifeMergeGeoSafe(items, getMatrixFn, doBake) {
+    if (!items || items.length < 2 || typeof T === 'undefined') return null;
+    let allIndexed = true, anyUv = false, anyCol = !!doBake, colSize = doBake ? 3 : 0;
+    for (let i = 0; i < items.length; i++) {
+      const g = items[i] && items[i].geometry;
+      if (!g || !g.attributes || !g.attributes.position) return null;
+      if (!g.index) allIndexed = false;
+      if (g.attributes.uv) anyUv = true;
+      if (!doBake && g.attributes.color) {
+        anyCol = true;
+        colSize = Math.max(colSize, g.attributes.color.itemSize || 3);
+      }
+    }
+    const useIndex = allIndexed;
+    let totalVerts = 0, totalIdx = 0;
+    const srcGeos = [];
+    for (let i = 0; i < items.length; i++) {
+      const raw = items[i].geometry;
+      const g = (!useIndex && raw.index) ? raw.toNonIndexed() : raw;
+      srcGeos.push({ g, owned: g !== raw, item: items[i] });
+      totalVerts += g.attributes.position.count;
+      if (useIndex) totalIdx += g.index.count;
+    }
+    if (totalVerts === 0) {
+      for (let i = 0; i < srcGeos.length; i++) if (srcGeos[i].owned) srcGeos[i].g.dispose();
+      return null;
+    }
+    const outPos = new Float32Array(totalVerts * 3);
+    const outNorm = new Float32Array(totalVerts * 3);
+    const outUv = anyUv ? new Float32Array(totalVerts * 2) : null;
+    const outCol = anyCol ? new Float32Array(totalVerts * colSize) : null;
+    const outIdx = useIndex ? (totalVerts > 65535 ? new Uint32Array(totalIdx) : new Uint16Array(totalIdx)) : null;
+    const nMat = new T.Matrix3();
+    let vOff = 0, iOff = 0;
+    for (let i = 0; i < srcGeos.length; i++) {
+      const { g, item } = srcGeos[i];
+      const mat4 = getMatrixFn(item);
+      if (!mat4 || !mat4.elements) {
+        if (srcGeos[i].owned) g.dispose();
+        continue;
+      }
+      const m = mat4.elements;
+      const m0 = m[0], m1 = m[1], m2 = m[2], m4 = m[4], m5 = m[5], m6 = m[6];
+      const m8 = m[8], m9 = m[9], m10 = m[10], m12 = m[12], m13 = m[13], m14 = m[14];
+      const pos = g.attributes.position;
+      const vc = pos.count;
+      for (let j = 0; j < vc; j++) {
+        const x = pos.getX(j), y = pos.getY(j), z = pos.getZ(j);
+        const o3 = (vOff + j) * 3;
+        outPos[o3] = m0 * x + m4 * y + m8 * z + m12;
+        outPos[o3 + 1] = m1 * x + m5 * y + m9 * z + m13;
+        outPos[o3 + 2] = m2 * x + m6 * y + m10 * z + m14;
+      }
+      const norm = g.attributes.normal;
+      nMat.getNormalMatrix(mat4);
+      const nm = nMat.elements;
+      for (let j = 0; j < vc; j++) {
+        const nx = norm ? norm.getX(j) : 0, ny = norm ? norm.getY(j) : 0, nz = norm ? norm.getZ(j) : 1;
+        const rx = nm[0] * nx + nm[3] * ny + nm[6] * nz;
+        const ry = nm[1] * nx + nm[4] * ny + nm[7] * nz;
+        const rz = nm[2] * nx + nm[5] * ny + nm[8] * nz;
+        const invL = 1 / (Math.hypot(rx, ry, rz) || 1);
+        const o3 = (vOff + j) * 3;
+        outNorm[o3] = rx * invL; outNorm[o3 + 1] = ry * invL; outNorm[o3 + 2] = rz * invL;
+      }
+      if (outUv && g.attributes.uv) {
+        const uv = g.attributes.uv;
+        for (let j = 0; j < vc; j++) {
+          const o2 = (vOff + j) * 2;
+          outUv[o2] = uv.getX(j); outUv[o2 + 1] = uv.getY(j);
+        }
+      }
+      if (outCol) {
+        const cAttr = g.attributes.color;
+        if (doBake) {
+          const mc = (item.material && item.material.color) ? item.material.color : { r: 1, g: 1, b: 1 };
+          const mr = mc.r, mg = mc.g, mb = mc.b;
+          if (cAttr && item.material && item.material.vertexColors) {
+            for (let j = 0; j < vc; j++) {
+              const oc = (vOff + j) * 3;
+              outCol[oc] = cAttr.getX(j) * mr; outCol[oc + 1] = cAttr.getY(j) * mg; outCol[oc + 2] = cAttr.getZ(j) * mb;
+            }
+          } else {
+            for (let j = 0; j < vc; j++) {
+              const oc = (vOff + j) * 3;
+              outCol[oc] = mr; outCol[oc + 1] = mg; outCol[oc + 2] = mb;
+            }
+          }
+        } else if (cAttr) {
+          for (let j = 0; j < vc; j++) {
+            const oc = (vOff + j) * colSize;
+            outCol[oc] = cAttr.getX(j); outCol[oc + 1] = cAttr.getY(j); outCol[oc + 2] = cAttr.getZ(j);
+            if (colSize === 4) outCol[oc + 3] = cAttr.itemSize >= 4 ? cAttr.getW(j) : 1;
+          }
+        } else {
+          for (let j = 0; j < vc; j++) {
+            const oc = (vOff + j) * colSize;
+            outCol[oc] = 1; outCol[oc + 1] = 1; outCol[oc + 2] = 1;
+            if (colSize === 4) outCol[oc + 3] = 1;
+          }
+        }
+      }
+      if (outIdx) {
+        const ia = g.index.array;
+        for (let j = 0; j < ia.length; j++) outIdx[iOff + j] = ia[j] + vOff;
+        iOff += ia.length;
+      }
+      vOff += vc;
+      if (srcGeos[i].owned) g.dispose();
+    }
+    const merged = new T.BufferGeometry();
+    merged.setAttribute('position', new T.BufferAttribute(outPos, 3));
+    merged.setAttribute('normal', new T.BufferAttribute(outNorm, 3));
+    if (outUv) merged.setAttribute('uv', new T.BufferAttribute(outUv, 2));
+    if (outCol) merged.setAttribute('color', new T.BufferAttribute(outCol, colSize));
+    if (outIdx) merged.setIndex(new T.BufferAttribute(outIdx, 1));
+    return merged;
+  }
+
+  // Exhaustive animation reference discovery for the merger. Object3D refs reachable
+  // from the animator array are walked up to depth 6 (cycle-safe). Top-level scene/parent
+  // refs are deliberately skipped so we do not mark the whole stage as animated.
+  function _buildWildlifeAnimatedRefSet() {
+    const set = new Set();
+    const addObj = (n) => { if (n && n.isObject3D) set.add(n); };
+    addObj(debugGroup);
+    addObj(effects);
+    if (Array.isArray(hitMeshes)) {
+      for (let i = 0; i < hitMeshes.length; i++) {
+        const h = hitMeshes[i];
+        addObj(h);
+        if (h && h.parent && h.parent.isObject3D) addObj(h.parent);
+      }
+    }
+    try {
+      if (Array.isArray(hitTargets)) {
+        for (let ti = 0; ti < hitTargets.length; ti++) {
+          const ht = hitTargets[ti];
+          if (!ht) continue;
+          addObj(ht.obj);
+          if (ht.obj && ht.obj.parent && ht.obj.parent.isObject3D) addObj(ht.obj.parent);
+          if (Array.isArray(ht.objects)) {
+            for (let oi = 0; oi < ht.objects.length; oi++) {
+              const o = ht.objects[oi];
+              addObj(o);
+              if (o && o.parent && o.parent.isObject3D) addObj(o.parent);
+            }
+          }
+        }
+      }
+    } catch (err) { /* optional guard */ }
+    const visited = (typeof WeakSet === 'function') ? new WeakSet() : new Set();
+    function addSubtree(node) {
+      if (!node || !node.isObject3D) return;
+      addObj(node);
+      const kids = node.children;
+      if (!kids) return;
+      for (let i = 0; i < kids.length; i++) addSubtree(kids[i]);
+    }
+    function walk(v, depth) {
+      if (v == null || depth > 6) return;
+      const ty = typeof v;
+      if (ty !== 'object' && ty !== 'function') return;
+      try {
+        if (visited.has(v)) return;
+        visited.add(v);
+      } catch (err) { return; }
+      if (v.isObject3D) addSubtree(v);
+      let keys;
+      try { keys = Object.keys(v); } catch (err) { return; }
+      for (let i = 0; i < keys.length; i++) {
+        const k = keys[i];
+        if (k === 'parent' || k === 'scene' || k === 'world' || k === 'root') continue;
+        let child;
+        try { child = v[k]; } catch (err) { continue; }
+        if (child && (typeof child === 'object' || typeof child === 'function')) walk(child, depth + 1);
+      }
+    }
+    try {
+      for (let ai = 0; ai < animators.length; ai++) walk(animators[ai], 0);
+    } catch (err) {
+      console.warn('[WildlifeV3] animated-ref walk warning:', err);
+    }
+    try {
+      wildlifeRoot.traverse((o) => {
+        if (!o) return;
+        if (o.isSkinnedMesh || o.isBone) set.add(o);
+      });
+    } catch (err) {
+      console.warn('[WildlifeV3] skinned-ref walk warning:', err);
+    }
+    return set;
+  }
+
+  // Conservative per-pivot static-leaf merger. Every entry in animatedRefSet, every Bone
+  // and every SkinnedMesh is a hard barrier: we never merge them, and we never collect a
+  // leaf across one. Each bucket is merged into a single mesh attached to the pivot so
+  // every prior ancestor rotation/translation/scale animates the merged geometry identically.
+  function _mergeWildlifeBoneStaticLeaves(stageRoot, animatedRefSet) {
+    if (!stageRoot || !stageRoot.isObject3D) return 0;
+    const barriers = animatedRefSet || new Set();
+    const roots = new Set();
+    for (let gi = 0; gi < _actorLodGroups.length; gi++) {
+      const grp = _actorLodGroups[gi];
+      for (let ei = 0; ei < grp.entities.length; ei++) {
+        const ent = grp.entities[ei];
+        if (ent && ent.root && ent.root.isObject3D) roots.add(ent.root);
+      }
+    }
+    // Structural safety net: the major body/head/wing groups attached directly to an actor
+    // root or to a Bone/SkinnedMesh are pivots whose own transform is animated by species
+    // code. Keep them as barriers so merged geometry stays attached to (and moves with)
+    // those pivots instead of collapsing into the actor root. This does not prevent leaf
+    // merging inside each pivot, so the DC reduction is preserved.
+    const structuralPivots = new Set();
+    try {
+      roots.forEach((root) => {
+        const kids = root.children;
+        if (!kids) return;
+        for (let i = 0; i < kids.length; i++) {
+          const ch = kids[i];
+          if (!ch || !ch.isObject3D || ch.isMesh) continue;
+          structuralPivots.add(ch);
+          // The actor's own body group is animated wholesale (bounce/scale/rotation), and
+          // its direct part pivots (head/ear/leg/wing groups on non-skinned critters such
+          // as rabbits) carry their own animation. Protect those one level down too.
+          const grand = ch.children;
+          if (!grand) continue;
+          for (let j = 0; j < grand.length; j++) {
+            const g = grand[j];
+            if (g && g.isObject3D && !g.isMesh) structuralPivots.add(g);
+          }
+        }
+      });
+      stageRoot.traverse((o) => {
+        if (!o || (!o.isSkinnedMesh && !o.isBone)) return;
+        const kids = o.children;
+        if (!kids) return;
+        for (let i = 0; i < kids.length; i++) {
+          const ch = kids[i];
+          if (ch && ch.isObject3D && !ch.isMesh) structuralPivots.add(ch);
+        }
+      });
+    } catch (err) { /* structural guard is best-effort */ }
+    const isBarrier = (n) => {
+      if (!n) return true;
+      if (barriers.has(n) || structuralPivots.has(n) || n.isSkinnedMesh || n.isBone) return true;
+      const ud = n.userData;
+      return !!(ud && (ud.clickTarget || ud.hitTarget || ud.dynamic || ud.noBatch || ud.__hkHitProxy));
+    };
+    const visited = new Set();
+    let removedCount = 0;
+
+    function isMergeableLeaf(ch) {
+      if (!ch || !ch.isMesh || ch.isSkinnedMesh || ch.isInstancedMesh) return false;
+      if (ch.children && ch.children.length > 0) return false;
+      if (ch.visible === false) return false;
+      if (!ch.material || Array.isArray(ch.material)) return false;
+      const m = ch.material;
+      if (m.alphaTest) return false;
+      if (m.blending === T.AdditiveBlending) return false;
+      if (m.depthWrite === false) return false;
+      const emI = Number(m.emissiveIntensity) || 0;
+      if (m.emissive && emI > 0 && m.emissive.getHex() !== 0) return false;
+      const ud = ch.userData || {};
+      if (ud.clickTarget || ud.hitTarget || ud.dynamic || ud.noBatch || ud.__hkHitProxy) return false;
+      const g = ch.geometry;
+      if (!g || !g.attributes || !g.attributes.position) return false;
+      if (g.attributes.aSway || g.attributes.aPivot || g.attributes.aDrop) return false;
+      if (g.morphAttributes && Object.keys(g.morphAttributes).length) return false;
+      ch.updateMatrix();
+      return ch.matrix.determinant() > 0;
+    }
+
+    function mergeBucket(items, pivot) {
+      if (!items || items.length < 2) return;
+      let cache, inv;
+      try {
+        pivot.updateWorldMatrix(true, false);
+        inv = new T.Matrix4().copy(pivot.matrixWorld).invert();
+        cache = new Map();
+      } catch (err) { return; }
+      const live = [];
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        if (!it || !it.parent) continue;
+        try {
+          it.updateWorldMatrix(true, false);
+          const rel = new T.Matrix4().multiplyMatrices(inv, it.matrixWorld);
+          const det = rel.determinant();
+          if (!Number.isFinite(det) || Math.abs(det) < 1e-12) continue;
+          cache.set(it, rel);
+          live.push(it);
+        } catch (err) { /* skip this leaf */ }
+      }
+      if (live.length < 2) return;
+      const first = live[0];
+      let doBake = false;
+      try {
+        doBake = _hkWildlifeCanBakeMat(first.material) && live.every((it) => _hkWildlifeCanBakeMat(it.material));
+      } catch (err) { doBake = false; }
+      let mergedGeo = null;
+      try { mergedGeo = _hkWildlifeMergeGeoSafe(live, (it) => cache.get(it), doBake); }
+      catch (err) { mergedGeo = null; }
+      if (!mergedGeo) return;
+      const mergedMat = doBake ? _hkWildlifeResolveBakedMat(first.material) : first.material;
+      const mergedMesh = new T.Mesh(mergedGeo, mergedMat);
+      mergedMesh.castShadow = !!first.castShadow;
+      mergedMesh.receiveShadow = !!first.receiveShadow;
+      mergedMesh.renderOrder = first.renderOrder || 0;
+      mergedMesh.name = 'wl_merged_leaf';
+      if (!mergedMesh.userData) mergedMesh.userData = {};
+      mergedMesh.userData.ignoreReflection = true;
+      mergedMesh.userData.__hkWildlifeMergedLeaf = true;
+      pivot.add(mergedMesh);
+      for (let i = 0; i < live.length; i++) {
+        const it = live[i];
+        if (it.parent) it.parent.remove(it);
+        removedCount++;
+      }
+    }
+
+    function processPivot(pivot) {
+      if (!pivot || visited.has(pivot)) return;
+      visited.add(pivot);
+      const buckets = new Map();
+      const collect = (n) => {
+        const kids = n.children;
+        if (!kids) return;
+        for (let i = 0; i < kids.length; i++) {
+          const ch = kids[i];
+          if (!ch) continue;
+          if (isBarrier(ch)) continue;
+          if (ch.isMesh) {
+            if (!isMergeableLeaf(ch)) continue;
+            const mk = _hkWildlifeMatDedupKey(ch.material);
+            if (!mk) continue;
+            const key = mk + '|' + (ch.castShadow ? 1 : 0) + '|' + (ch.receiveShadow ? 1 : 0) + '|' + (ch.renderOrder || 0);
+            let arr = buckets.get(key);
+            if (!arr) { arr = []; buckets.set(key, arr); }
+            arr.push(ch);
+          } else if (ch.children && ch.children.length) {
+            collect(ch);
+          }
+        }
+      };
+      collect(pivot);
+      buckets.forEach((items) => mergeBucket(items, pivot));
+      const kids = pivot.children.slice();
+      for (let i = 0; i < kids.length; i++) {
+        const ch = kids[i];
+        if (!ch) continue;
+        if (ch.isMesh && !isBarrier(ch)) continue;
+        if (ch.children && ch.children.length) processPivot(ch);
+      }
+    }
+
+    roots.forEach((root) => {
+      if (!root || !root.parent) return;
+      try { processPivot(root); } catch (err) {
+        console.warn('[WildlifeV3] per-bone static-leaf merge warning:', err);
+      }
+    });
+    return removedCount;
+  }
+
   // [Batch 3 / P1] Wildlife ink lines / transparent overlays / sprites / sub-20cm insects & underwater koi never cast shadows,
   // and static leaf siblings inside each articulated body-part Group merge cleanly (preserving 100% of wing/head/tail/leg pivots!).
   try {
@@ -802,6 +1228,13 @@
     if (typeof window.__hkMergeSameParentLeaves === 'function') {
       window.__hkMergeSameParentLeaves(wildlifeRoot, { skipNodes: [debugGroup, effects, ...(Array.isArray(hitMeshes) ? hitMeshes : [])] });
     }
+    // [Round 3] Safe world-only per-bone static-leaf merge (never touches /wildlife_studio).
+    try {
+      const _animRefSet = _buildWildlifeAnimatedRefSet();
+      _mergeWildlifeBoneStaticLeaves(wildlifeRoot, _animRefSet);
+    } catch (err) {
+      console.warn('[WildlifeV3] per-bone static-leaf merge pass failed:', err);
+    }
   } catch (err) {
     console.warn('[WildlifeV3] tiny-shadow / leaf-merge pass failed:', err);
   }
@@ -837,8 +1270,52 @@
     console.warn('[WildlifeV3] LOD reflector/tiny-shadow marking failed:', err);
   }
 
+  // ---- [Round 3] Ground-flora zoom-LOD nodes (direct children of wildlifeRoot named 地表植被_*) ----
+  // HKProps.buildGroundFlora() roots spawned inside the wildlife stage are NOT part of any
+  // _actorLodGroups entry, so they used to stay visible at overview zoom (e.g. 2 roots x 14 DC).
+  // Collect them once (after all spawns/merges) so the zoom-only LOD below can hide them
+  // pan-invariantly and apply safe frustum culling inside the near band.
+  const _floraLodNodes = [];
+  const _floraLodInitVisible = [];
+  const _floraLodRadii = [];
+  try {
+    const _floraBox = new T.Box3();
+    const _floraSize = new T.Vector3();
+    wildlifeRoot.updateMatrixWorld(true);
+    for (let ci = 0; ci < wildlifeRoot.children.length; ci++) {
+      const ch = wildlifeRoot.children[ci];
+      if (!ch || ch.name == null || !/^地表植被_/.test(ch.name)) continue;
+      _floraLodNodes.push(ch);
+      _floraLodInitVisible.push(ch.visible !== false);
+      if (!ch.userData) ch.userData = {};
+      ch.userData.ignoreReflection = true;
+      try {
+        ch.traverse((o) => {
+          if (!o) return;
+          if (!o.userData) o.userData = {};
+          o.userData.ignoreReflection = true;
+          if (o.isMesh || o.isSkinnedMesh) o.castShadow = false;
+        });
+      } catch (err) { /* geometry-only traversal guard */ }
+      let rad = 1.5;
+      try {
+        _floraBox.setFromObject(ch);
+        if (!_floraBox.isEmpty()) {
+          _floraBox.getSize(_floraSize);
+          rad = Math.max(1.5, _floraSize.length() * 0.5);
+        }
+      } catch (err) {
+        console.warn('[WildlifeV3] flora LOD bounds warning:', err);
+      }
+      _floraLodRadii.push(rad);
+    }
+  } catch (err) {
+    console.warn('[WildlifeV3] flora LOD collection failed:', err);
+  }
+
   // ---- Actor-level LOD: zoom-only global thresholds + safe frustum culling + animator sleep ----
   let _lodTinyHidden = false, _lodSmallHidden = false, _lodMedHidden = false;
+  let _lodFloraHidden = false, _floraLodHiddenCount = 0;
   const _lodTmpPos = new T.Vector3();
   const _lodTmpSphere = new T.Sphere(new T.Vector3(0, 0, 0), 1);
   const _lodClusterRefreshMs = 250;
@@ -929,7 +1406,12 @@
         grp.culled = false;
         for (let ei = 0; ei < grp.entities.length; ei++) _lodRestoreEntity(grp.entities[ei], true);
       }
+      for (let fi = 0; fi < _floraLodNodes.length; fi++) {
+        const fn = _floraLodNodes[fi];
+        if (fn) fn.visible = _floraLodInitVisible[fi] !== false;
+      }
       _lodTinyHidden = false; _lodSmallHidden = false; _lodMedHidden = false;
+      _lodFloraHidden = false; _floraLodHiddenCount = 0;
       return;
     }
     if (Number.isFinite(viewSpanY)) {
@@ -938,11 +1420,16 @@
       const _tHi = _isHigh ? 34 : 28, _tLo = _isHigh ? 30 : 24;
       const _sHi = _isHigh ? 56 : 33, _sLo = _isHigh ? 50 : 29;
       const _mHi = _isHigh ? 78 : 56, _mLo = _isHigh ? 70 : 50;
+      // Ground flora uses the alpha-friendly high-tier band (40m/36m) while low/medium
+      // share the tiny-actor pan-invariant band (28m/24m).
+      const _fHi = _isHigh ? 40 : 28, _fLo = _isHigh ? 36 : 24;
       _lodTinyHidden = viewSpanY > _tHi ? true : (viewSpanY < _tLo ? false : _lodTinyHidden);
       _lodSmallHidden = viewSpanY > _sHi ? true : (viewSpanY < _sLo ? false : _lodSmallHidden);
       _lodMedHidden = viewSpanY > _mHi ? true : (viewSpanY < _mLo ? false : _lodMedHidden);
+      _lodFloraHidden = viewSpanY > _fHi ? true : (viewSpanY < _fLo ? false : _lodFloraHidden);
     } else {
       _lodTinyHidden = false; _lodSmallHidden = false; _lodMedHidden = false;
+      _lodFloraHidden = false;
     }
     const now = _lodNow();
     for (let gi = 0; gi < _actorLodGroups.length; gi++) {
@@ -989,6 +1476,29 @@
       }
       grp.culled = allHidden;
     }
+    // Ground-flora zoom-LOD: same pan-invariant far band + safe +5m frustum culling.
+    _floraLodHiddenCount = 0;
+    for (let fi = 0; fi < _floraLodNodes.length; fi++) {
+      const fn = _floraLodNodes[fi];
+      if (!fn) continue;
+      let hideF = _lodFloraHidden;
+      if (!hideF) {
+        try {
+          if (typeof fn.getWorldPosition === 'function') {
+            fn.getWorldPosition(_lodTmpPos);
+            _lodTmpSphere.center.copy(_lodTmpPos);
+            _lodTmpSphere.radius = Math.max(1.5, Number(_floraLodRadii[fi]) || 1.5) + 5.0;
+            if (!frustum.intersectsSphere(_lodTmpSphere)) hideF = true;
+          }
+        } catch (err) { hideF = false; }
+      }
+      if (hideF) {
+        fn.visible = false;
+        _floraLodHiddenCount++;
+      } else {
+        fn.visible = _floraLodInitVisible[fi] !== false;
+      }
+    }
   }
 
   function getLodStats() {
@@ -1001,7 +1511,10 @@
         if (grp.entities[ei] && grp.entities[ei]._wildLodHidden) culled++;
       }
     }
-    return { culled, total, groups: _actorLodGroups.length };
+    return {
+      culled, total, groups: _actorLodGroups.length,
+      floraCulled: _floraLodHiddenCount, floraTotal: _floraLodNodes.length,
+    };
   }
 
   window.__HIKARI_WILDLIFE_V3__ = {

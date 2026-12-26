@@ -1132,8 +1132,14 @@ function _updateSmartLod(cam, moved) {
     return false;
   };
 
+  // [Round 3] Pan-invariant zoom hysteresis is shared by every tilt mode, so the
+  // Tilt-Shift path never resurrects ground-flora/outline chunks that the plain
+  // overview path has already dropped at the same view span.
+  const _farHi = tier === 'high' ? 48 : 31;
+  const _farLo = tier === 'high' ? 44 : 27;
+  _lodFarMode = viewSpanY > _farHi ? true : (viewSpanY <= _farLo ? false : _lodFarMode);
+
   if (tiltMode === 'soft' || tiltMode === 'mini') {
-    _lodFarMode = false;
     const TT = _hkLoopTHREE();
     if (TT && TT.Vector3) {
       if (!_lodTmpV1) _lodTmpV1 = new TT.Vector3();
@@ -1180,7 +1186,16 @@ function _updateSmartLod(cam, moved) {
         outer = false;
       }
       chunk.outerState = outer;
-      if (outer) {
+      // [Round 3] Tilt-Shift shares the same pan-invariant overview LOD as Tilt OFF.
+      // Ground-flora-only and outline chunks are zoom-hidden in far mode regardless of the
+      // screen-space outer/center focus band (no pan-dependent popping; kills the +862 DC Tilt tax).
+      if (_lodFarMode && (chunk.isGroundFloraOnly === true || chunk.tier === 'outline')) {
+        mesh.visible = false;
+        mesh.castShadow = false;
+        chunk.outerState = false;
+        if (chunk.isGroundFloraOnly === true) detailHidden++;
+        else outlineHidden++;
+      } else if (outer) {
         if (chunk.isGroundFloraOnly === true && _lodMicroHidden) {
           mesh.visible = false;
           mesh.castShadow = false;
@@ -1211,9 +1226,6 @@ function _updateSmartLod(cam, moved) {
       }
     }
   } else {
-    const _farHi = tier === 'high' ? 48 : 31;
-    const _farLo = tier === 'high' ? 44 : 27;
-    _lodFarMode = viewSpanY > _farHi ? true : (viewSpanY <= _farLo ? false : _lodFarMode);
     if (_lodFarMode) {
       const scale = metersPerPx * (viewSpanY > 85 ? 1.45 : 1.0);
       for (let i = 0; i < chunks.length; i++) {
@@ -1627,7 +1639,8 @@ function frame(now) {
     }
     const _activeRenderCam = _binoActive ? window.__hkBinoCamera : camera;
     const _curZoomNow = Number(_activeRenderCam && _activeRenderCam.zoom) || 1;
-    if (moved || !Number.isFinite(_lodLastViewSpan) || Math.abs(_curZoomNow - (window.__hkLastZoom || _curZoomNow)) > 1e-4) {
+    const _hasPrevZoom = Number.isFinite(window.__hkLastZoom);
+    if (moved || (_hasPrevZoom && Math.abs(_curZoomNow - window.__hkLastZoom) > 1e-4)) {
       _lastCameraMoveAt = now;
     }
     window.__hkLastZoom = _curZoomNow;
@@ -1721,16 +1734,30 @@ function frame(now) {
         // NOTE: Do NOT include `dirty` (triggered on every OrbitControls camera pan/orbit)
         // in shadow refresh — moving the camera does not move the sun! Otherwise every single
         // drag frame re-renders the entire 2048px sun shadow map (+950 DC / +1.4M tris).
-        const _hasActiveMotion = !!(
-          _shadowSyncedThisFrame || _timeFastFwd || _flashNow ||
-          _weatherMoving || _dynMotion
+        const _urgentShadowMotion = !!(
+          _shadowSyncedThisFrame || _timeFastFwd || _flashNow || _weatherMoving
         );
+        const _curShadowTier = (_getQualityCfg && _getQualityCfg().id) || 'medium';
+        const _isMedWideSmart = !!(_smartOn && _isWideWorld && _curShadowTier !== 'high');
         if (_sunMovedNow || _shadowSyncedThisFrame) {
           sunShadowDirty = true;
-        } else if (!_smartOn || _hasActiveMotion) {
+        } else if (!_smartOn || _urgentShadowMotion) {
           if (_shadowFrameCounter % _shadowInterval === 0) sunShadowDirty = true;
+        } else if (_dynMotion) {
+          // On full-city medium + SmartLOD, ambient wildlife/tram motion must NOT force
+          // 5.5Hz 2048px full-city shadow redraws during camera panning (saves ~1.44M tris / ~25ms).
+          // Refresh lazily while stationary; sun/time/weather/frustum-refit changes still update immediately.
+          if (_isMedWideSmart) {
+            if (!moved && !window.__hkCameraMoving && (_shadowFrameCounter % 24 === 0)) sunShadowDirty = true;
+            else if (_shadowFrameCounter % _shadowInterval === 0) {
+              _fpsShadowSkipped++;
+              _hkPerf.shadowSkipped = _fpsShadowSkipped;
+            }
+          } else if (_shadowFrameCounter % _shadowInterval === 0) {
+            sunShadowDirty = true;
+          }
         } else {
-          if (_shadowFrameCounter % 45 === 0) sunShadowDirty = true;
+          if (!moved && !window.__hkCameraMoving && _shadowFrameCounter % 45 === 0) sunShadowDirty = true;
           else if (_shadowFrameCounter % _shadowInterval === 0) {
             _fpsShadowSkipped++;
             _hkPerf.shadowSkipped = _fpsShadowSkipped;
@@ -1779,13 +1806,18 @@ function frame(now) {
         try { window.HKPlanarReflector.renderScheduled(renderer, scene, _activeRenderCam, controls); }
         catch (err) { _recordLoopError('HKPlanarReflector', err); }
       }
-      // [Worker 3 / AO] Unified post path whenever Bloom OR GTAO is active; otherwise zero-overhead direct render.
+      // [Worker 3 / AO] Unified post path whenever Bloom, GTAO, Tilt-Shift, or iGPU Fast-FXAA is active.
       const _postBloom = window.HKPostBloom;
       const _tiltActive = !!(!_isStudioLoop && !_binoActive && _postBloom && typeof _postBloom.isTiltEnabled === 'function' && _postBloom.isTiltEnabled());
+      const _curTierPost = (_getQualityCfg && _getQualityCfg().id) || 'medium';
+      // On integrated GPUs (Intel UHD/Iris), hardware 4x MSAA on the default 1280x800 backbuffer
+      // costs ~12-15ms/frame; routing low/medium through samples:0 HDR + FXAA 3.11 stays crisp and much faster.
+      const _iGpuFastFxaa = !!(!_isStudioLoop && _isIntegratedGPU && (_curTierPost === 'medium' || _curTierPost === 'low'));
       const _postBloomOn = !!(_postBloom && typeof _postBloom.render === 'function' && (
         (typeof _postBloom.isEnabled === 'function' && _postBloom.isEnabled()) ||
         (typeof _postBloom.isAOEnabled === 'function' && _postBloom.isAOEnabled()) ||
-        _tiltActive
+        _tiltActive ||
+        _iGpuFastFxaa
       ));
       if (_postBloomOn) {
         try {
@@ -1793,6 +1825,7 @@ function frame(now) {
             moving: moved,
             focusTarget: (typeof controls !== 'undefined' && controls && controls.target) ? controls.target : null,
             suppressTilt: _isStudioLoop || _binoActive,
+            forceFxaa: _iGpuFastFxaa,
           });
         } catch (err) {
           _recordLoopError('HKPostBloom', err);

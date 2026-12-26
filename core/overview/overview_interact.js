@@ -355,13 +355,10 @@
       }
     }
     // 5) Registered scene / narrative click targets (never hijack HKProps hits)
-    if (root) {
-      // If the hit belongs to a HKProps asset (has a prop root) but no action → do not let narrative targets steal it.
-      const registered = _findRegisteredByObject(hitObject);
-      if (registered) return { kind: 'registered', root: null, target: registered, label: registered.label || registered.id };
-      return null;
-    }
-    const registered = _findRegisteredByObject(hitObject);
+    // Check both the raycast object and the resolved prop root: a batched static shell
+    // hit resolves from HKBatchProxy to `root`, while the registered target may live on
+    // that root (or on the hit object) — never miss either way.
+    const registered = _findRegisteredByObject(hitObject) || (root ? _findRegisteredByObject(root) : null);
     if (registered) return { kind: 'registered', root: null, target: registered, label: registered.label || registered.id };
     return null;
   }
