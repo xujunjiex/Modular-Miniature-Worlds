@@ -31,6 +31,12 @@
 
   const STORAGE_KEY = 'hk_bloom_enabled';
   const AO_STORAGE_KEY = 'hk_ao_enabled';
+  const TILT_STORAGE_KEY = 'hk_tilt_shift_mode';
+  const TILT_MODES = ['off', 'soft', 'mini'];
+  const TILT_PRESETS = Object.freeze({
+    soft: Object.freeze({ strength: 0.68, deadzone: 0.235, blurScale: 0.036, maxRadius: 0.019 }),
+    mini: Object.freeze({ strength: 1.15, deadzone: 0.165, blurScale: 0.048, maxRadius: 0.029 }),
+  });
   const CFG = Object.freeze({
     threshold: 1.18,
     strength: 0.34,
@@ -85,6 +91,36 @@
     return 0;
   }
   function _clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
+  function _normalizeTiltMode(v) {
+    if (v === null || v === undefined) return null;
+    const s = String(v).trim().toLowerCase();
+    if (!s) return null;
+    if (s === '0' || s === 'off' || s === 'false') return 'off';
+    if (s === '1' || s === 'soft' || s === 'on' || s === 'true') return 'soft';
+    if (s === '2' || s === 'mini' || s === 'strong') return 'mini';
+    return null;
+  }
+  function _readInitialTiltMode() {
+    try {
+      const search = (global.location && global.location.search) || '';
+      const fromUrl = _normalizeTiltMode(new URLSearchParams(search).get('tilt'));
+      if (fromUrl) return fromUrl;
+    } catch (_e) {}
+    try {
+      if (global.localStorage && typeof global.localStorage.getItem === 'function') {
+        const stored = _normalizeTiltMode(global.localStorage.getItem(TILT_STORAGE_KEY));
+        if (stored) return stored;
+      }
+    } catch (_e) {}
+    return 'off';
+  }
+  function _tiltStoredManually() {
+    try {
+      return !!(global.localStorage && typeof global.localStorage.getItem === 'function' &&
+        global.localStorage.getItem(TILT_STORAGE_KEY) !== null);
+    } catch (_e) {}
+    return false;
+  }
 
   const _stored = _readStoredToggle(STORAGE_KEY);
   const _aoStored = _readStoredToggle(AO_STORAGE_KEY);
@@ -93,6 +129,8 @@
   let _tier = _currentTier();
   let _enabled = _stored !== null ? _stored : (_tier === 'high');
   let _aoEnabled = _aoStored !== null ? _aoStored : (_tier === 'high');
+  let _tiltMode = _readInitialTiltMode();
+  let _manualTilt = _tiltStoredManually();
 
   // GPU pipeline state (lazily allocated only when enabled for the first time).
   let _T = null;
@@ -102,6 +140,8 @@
   let _blurRT_B = null;
   let _aoRT_A = null;
   let _aoRT_B = null;
+  let _tiltSpreadRT = null;
+  let _tiltBokehRT = null;
   let _quadScene = null;
   let _quadCam = null;
   let _quadMesh = null;
@@ -111,6 +151,8 @@
   let _aoMat = null;
   let _bilateralMat = null;
   let _aoCompositeMat = null;
+  let _tiltDilateMat = null;
+  let _tiltBokehMat = null;
   let _sizeW = 0;
   let _sizeH = 0;
   let _pipeMode = '';
@@ -299,6 +341,9 @@
     'uniform float uBloomStrength;',
     'uniform float uAOStrength;',
     'uniform float uNightMix;',
+    'uniform sampler2D tTilt;',
+    'uniform vec2 uTiltTexel;',
+    'uniform float uTiltEnabled;',
     'vec3 straightFromScene(vec4 s){',
     '  float a = clamp(s.a, 0.0, 1.0);',
     '  return a > 0.002 ? s.rgb / a : vec3(0.0);',
@@ -332,6 +377,17 @@
     '    vec3 tint = mix(vec3(0.46, 0.55, 0.68), vec3(0.24, 0.34, 0.54), clamp(uNightMix, 0.0, 1.0));',
     '    straight *= mix(tint, vec3(1.0), mix(1.0, ao, uAOStrength));',
     '  }',
+    '  // Depth-driven tilt-shift bokeh: 4-tap diagonal micro-merge, then mix by coverage.',
+    '  if (uTiltEnabled > 0.5) {',
+    '    vec4 dreamy = texture2D(tTilt, vUv);',
+    '    if (dreamy.a > 0.016) {',
+    '      vec2 pen = vec2(0.863, -0.863) * uTiltTexel;',
+    '      vec4 grain = texture2D(tTilt, vUv + pen) + texture2D(tTilt, vUv - pen)',
+    '                 + texture2D(tTilt, vUv + pen * vec2(1.0, -1.0)) + texture2D(tTilt, vUv - pen * vec2(1.0, -1.0));',
+    '      dreamy = mix(dreamy, grain * 0.25, 0.64);',
+    '    }',
+    '    straight = mix(straight, dreamy.rgb, clamp(dreamy.a, 0.0, 1.0));',
+    '  }',
     '  vec3 bloom = vec3(0.0);',
     '  if (uBloomStrength > 0.001) bloom = texture2D(tBloom, vUv).rgb * uBloomStrength;',
     '  gl_FragColor = vec4(straight + bloom, 1.0);',
@@ -344,6 +400,149 @@
     '  vec3 mappedBloom = gl_FragColor.rgb;',
     '  vec3 finalPremul = mappedBase * a + mappedBloom * (1.0 - a);',
     '  gl_FragColor = vec4(finalPremul, a);',
+    '}',
+  ].join('\n');
+
+  // ---------------------------------------------------------------------------
+  // Depth-driven tilt-shift miniature DoF (WebGL1/2-compatible GLSL ES 1.00).
+  // Signed CoC: negative = foreground, positive = background. Shared focus math
+  // is reused by the foreground dilation pass and the half-res bokeh pass.
+  // ---------------------------------------------------------------------------
+  const TILT_COMMON_FRAG = [
+    'uniform sampler2D tDepth;',
+    'uniform float uCamNear;',
+    'uniform float uCamFar;',
+    'uniform float uIsOrtho;',
+    'uniform float uFocusDepth;',
+    'uniform float uFocusSpan;',
+    'uniform float uTiltLensX;',
+    'uniform float uTiltStrength;',
+    'uniform float uTiltDeadzone;',
+    'uniform float uTiltBlurScale;',
+    'uniform float uTiltMaxRadius;',
+    'float linearizeTiltDepth(float d){',
+    '  if (uIsOrtho > 0.5) return mix(uCamNear, uCamFar, d);',
+    '  return (uCamNear * uCamFar) / max(1e-4, uCamFar - d * (uCamFar - uCamNear));',
+    '}',
+    'float sampleValidDepth(vec2 uv, float fallbackZ, out float valid){',
+    '  float d = texture2D(tDepth, uv).x;',
+    '  if (d >= 0.9992) { valid = 0.0; return fallbackZ; }',
+    '  valid = 1.0;',
+    '  return linearizeTiltDepth(d);',
+    '}',
+    '// Auto-focus on the actual geometry at screen center (0.5, 0.5) via 5-tap trimmed mean.',
+    '// Prevents focus drift when OrbitControls.zoomToCursor or multi-level verticality leaves',
+    '// controls.target floating in front of or behind the object drawn at screen center.',
+    'float resolveCenterFocusZ(){',
+    '  float v0, v1, v2, v3, v4;',
+    '  float z0 = sampleValidDepth(vec2(0.50, 0.50), uFocusDepth, v0);',
+    '  float z1 = sampleValidDepth(vec2(0.47, 0.50), uFocusDepth, v1);',
+    '  float z2 = sampleValidDepth(vec2(0.53, 0.50), uFocusDepth, v2);',
+    '  float z3 = sampleValidDepth(vec2(0.50, 0.47), uFocusDepth, v3);',
+    '  float z4 = sampleValidDepth(vec2(0.50, 0.53), uFocusDepth, v4);',
+    '  float vSum = v0 + v1 + v2 + v3 + v4;',
+    '  if (vSum < 0.5) return uFocusDepth;',
+    '  if (vSum > 4.5) {',
+    '    float zMin = min(z0, min(min(z1, z2), min(z3, z4)));',
+    '    float zMax = max(z0, max(max(z1, z2), max(z3, z4)));',
+    '    return (z0 + z1 + z2 + z3 + z4 - zMin - zMax) / 3.0;',
+    '  }',
+    '  return (z0 * v0 + z1 * v1 + z2 * v2 + z3 * v3 + z4 * v4) / vSum;',
+    '}',
+    'float circleAt(vec2 uv, float focusZ){',
+    '  float d = texture2D(tDepth, uv).x;',
+    '  float linearZ = linearizeTiltDepth(d);',
+    '  float span = max(uFocusSpan, 1e-4);',
+    '  if (d >= 0.9992) linearZ = focusZ + span * 1.5;',
+    '  float f = 0.827 * ((linearZ - focusZ) / span) + 0.173 * (uv.y - 0.5);',
+    '  float a = max(0.0, abs(f) - uTiltDeadzone);',
+    '  // Fast pow-free curve (~a^1.38) avoids ANGLE D3D11 fxc compile stalls & pow(0) NaN.',
+    '  float r = min(uTiltMaxRadius, uTiltBlurScale * a * (0.62 + 0.38 * a)) * uTiltStrength;',
+    '  return f < 0.0 ? -1.127 * r : 0.831 * r;',
+    '}',
+  ].join('\n');
+
+  const TILT_DILATE_FRAG = [
+    'varying vec2 vUv;',
+    TILT_COMMON_FRAG,
+    'void main(){',
+    '  float focusZ = resolveCenterFocusZ();',
+    '  vec2 dx = vec2(uTiltLensX, 1.0);',
+    '  float spread = max(0.0, -circleAt(vUv, focusZ));',
+    '  mat2 turn = mat2(-0.737368878, 0.675490294, -0.675490294, -0.737368878);',
+    '  vec2 ray = vec2(0.0, 1.0);',
+    '  for (int j = 0; j < 12; j++) {',
+    '    float t = float(j) / 12.0;',
+    '    float r = 0.0038 + 0.0241 * t * t;',
+    '    float nearCoC = -circleAt(vUv + dx * ray * r, focusZ);',
+    '    spread = max(spread, nearCoC * smoothstep(r * 0.39, r * 0.82, nearCoC));',
+    '    ray = turn * ray;',
+    '  }',
+    '  gl_FragColor = vec4(spread * 28.0, 0.0, 0.0, 1.0);',
+    '}',
+  ].join('\n');
+
+  const TILT_BOKEH_FRAG = [
+    'varying vec2 vUv;',
+    'uniform sampler2D tScene;',
+    'uniform sampler2D tSpread;',
+    'uniform float uTiltMoving;',
+    'uniform float uTiltQuality;',
+    'uniform float uNightMix;',
+    TILT_COMMON_FRAG,
+    'vec3 tiltStraight(vec4 s){',
+    '  float a = clamp(s.a, 0.0, 1.0);',
+    '  return a > 0.002 ? s.rgb / a : vec3(0.0);',
+    '}',
+    'void main(){',
+    '  float focusZ = resolveCenterFocusZ();',
+    '  vec3 base = tiltStraight(texture2D(tScene, vUv));',
+    '  float here = circleAt(vUv, focusZ);',
+    '  vec2 lens = vec2(uTiltLensX, 1.0);',
+    '  float reach = max(abs(here), texture2D(tSpread, vUv).x / 28.0);',
+    '  float sharp = smoothstep(0.00042, 0.00375, abs(here));',
+    '  if (reach < 0.00045) { gl_FragColor = vec4(base, 0.0); return; }',
+    '  // Fixed 2x2 interleaved disc phase: dense round highlights, zero temporal noise.',
+    '  vec2 phase = mod(floor(gl_FragCoord.xy), vec2(2.0));',
+    '  float rot = dot(phase, vec2(1.534, 3.124));',
+    '  vec2 ray = vec2(sin(rot), cos(rot));',
+    '  vec3 backdrop = here >= 0.0 ? base : vec3(0.0);',
+    '  float farWeight = here >= 0.0 ? 1.0 : 0.0;',
+    '  vec3 front = vec3(0.0);',
+    '  float nearWeight = 0.0;',
+    '  float area = 0.0;',
+    '  float samples = uTiltMoving > 0.5 ? (uTiltQuality < 0.5 ? 10.0 : 12.0) : (uTiltQuality < 0.5 ? 14.0 : mix(16.0, 24.0, smoothstep(0.003, 0.018, reach)));',
+    '  float count = ceil(samples);',
+    '  mat2 turn = mat2(-0.737368878, 0.675490294, -0.675490294, -0.737368878);',
+    '  for (int i = 0; i < 24; i++) {',
+    '    if (float(i) >= count) break;',
+    '    float rad = sqrt((float(i) + 0.317) / count);',
+    '    float dist = rad * reach;',
+    '    vec2 uv = vUv + lens * ray * dist;',
+    '    float radius = circleAt(uv, focusZ);',
+    '    float spread = max(0.00092, reach * (uTiltMoving > 0.5 ? 0.27 : 0.17));',
+    '    float covered = smoothstep(dist - spread, dist + spread, -radius);',
+    '    float near = radius < 0.0 ? covered : 0.0;',
+    '    float back = here < 0.0 ? 1.0 - near : smoothstep(0.32 * dist, 0.91 * dist, radius);',
+    '    vec3 c = tiltStraight(texture2D(tScene, uv));',
+    '    float peak = max(c.r, max(c.g, c.b));',
+    '    float key = 0.92 + smoothstep(0.45, 1.15, peak) * (0.45 + 1.85 * uNightMix);',
+    '    float gain = near * min(5.0, reach * reach / (radius * radius + 0.0000006));',
+    '    front += c * (key * gain);',
+    '    nearWeight += key * gain;',
+    '    area += gain;',
+    '    float behind = radius < -0.00073 ? 0.0 : back * key;',
+    '    backdrop += c * behind;',
+    '    farWeight += behind;',
+    '    ray = turn * ray;',
+    '  }',
+    '  vec3 farColour = farWeight < 0.01 ? base : backdrop / farWeight;',
+    '  vec3 foreColour = nearWeight > 0.001 ? front / nearWeight : base;',
+    '  float alpha = clamp(area / count, 0.0, 1.0);',
+    '  if (here < -0.00039 && farWeight <= 0.01) alpha = 1.0;',
+    '  float coverage = alpha + sharp * (1.0 - alpha);',
+    '  vec3 colour = foreColour * alpha + farColour * (1.0 - alpha) * sharp;',
+    '  gl_FragColor = vec4(colour / max(0.0001, coverage), coverage);',
     '}',
   ].join('\n');
 
@@ -378,6 +577,25 @@
     }
     if (u.uTanHalfFov) u.uTanHalfFov.value = p.tanHalfFov;
     if (u.uAspect) u.uAspect.value = p.aspect;
+  }
+
+  function _tiltBaseUniforms(T) {
+    return {
+      tDepth: { value: null },
+      uCamNear: { value: 0.1 },
+      uCamFar: { value: 1000 },
+      uIsOrtho: { value: 1 },
+      uOrthoSpan: { value: new T.Vector2(1, 1) },
+      uTanHalfFov: { value: 0.577 },
+      uAspect: { value: 1 },
+      uFocusDepth: { value: 1 },
+      uFocusSpan: { value: 1 },
+      uTiltLensX: { value: 1 },
+      uTiltStrength: { value: TILT_PRESETS.soft.strength },
+      uTiltDeadzone: { value: TILT_PRESETS.soft.deadzone },
+      uTiltBlurScale: { value: TILT_PRESETS.soft.blurScale },
+      uTiltMaxRadius: { value: TILT_PRESETS.soft.maxRadius },
+    };
   }
 
   function _createMaterials(T) {
@@ -441,26 +659,45 @@
         uBloomStrength: { value: 0 },
         uAOStrength: { value: 0 },
         uNightMix: { value: 0 },
+        tTilt: { value: null },
+        uTiltTexel: { value: new T.Vector2(1, 1) },
+        uTiltEnabled: { value: 0 },
       },
       fragmentShader: AO_COMPOSITE_FRAG,
       toneMapped: true,
     }));
+    _tiltDilateMat = new T.ShaderMaterial(Object.assign({}, quadOpts, {
+      uniforms: _tiltBaseUniforms(T),
+      fragmentShader: TILT_DILATE_FRAG,
+      toneMapped: false,
+    }));
+    _tiltBokehMat = new T.ShaderMaterial(Object.assign({}, quadOpts, {
+      uniforms: Object.assign(_tiltBaseUniforms(T), {
+        tScene: { value: null },
+        tSpread: { value: null },
+        uTiltMoving: { value: 0 },
+        uTiltQuality: { value: 1 },
+        uNightMix: { value: 0 },
+      }),
+      fragmentShader: TILT_BOKEH_FRAG,
+      toneMapped: false,
+    }));
   }
 
   function _disposeTargets() {
-    for (const rt of [_sceneRT, _brightRT, _blurRT_A, _blurRT_B, _aoRT_A, _aoRT_B]) {
+    for (const rt of [_sceneRT, _brightRT, _blurRT_A, _blurRT_B, _aoRT_A, _aoRT_B, _tiltSpreadRT, _tiltBokehRT]) {
       try {
         if (rt && rt.depthTexture && typeof rt.depthTexture.dispose === 'function') rt.depthTexture.dispose();
       } catch (_e) {}
       try { if (rt && typeof rt.dispose === 'function') rt.dispose(); } catch (_e) {}
     }
-    _sceneRT = _brightRT = _blurRT_A = _blurRT_B = _aoRT_A = _aoRT_B = null;
+    _sceneRT = _brightRT = _blurRT_A = _blurRT_B = _aoRT_A = _aoRT_B = _tiltSpreadRT = _tiltBokehRT = null;
     _sizeW = 0;
     _sizeH = 0;
     _pipeMode = '';
   }
 
-  function _ensurePipeline(renderer, w, h, aoWant, bloomWant) {
+  function _ensurePipeline(renderer, w, h, aoWant, bloomWant, tiltWant) {
     const T = _getTHREE();
     if (!T || !renderer) return false;
     if (_renderer && _renderer !== renderer) _disposeTargets();
@@ -468,21 +705,23 @@
     _T = T;
     _createMaterials(T);
     if (w <= 0 || h <= 0) return false;
-    const modeKey = (aoWant ? 'AO' : 'MSAA') + (bloomWant ? '|B' : '|N');
+    const depthMode = !!(aoWant || tiltWant);
+    const modeKey = (depthMode ? 'DEPTH' : 'MSAA') +
+      (aoWant ? '|AO' : '|NA') + (bloomWant ? '|B' : '|NB') + (tiltWant ? '|T' : '|NT');
     if (_sceneRT && w === _sizeW && h === _sizeH && _pipeMode === modeKey) return true;
     _disposeTargets();
 
-    const mk = (tw, th, withDepth, msaaSamples) => new T.WebGLRenderTarget(tw, th, {
+    const mk = (tw, th, withDepth, msaaSamples, type) => new T.WebGLRenderTarget(tw, th, {
       minFilter: T.LinearFilter,
       magFilter: T.LinearFilter,
       format: T.RGBAFormat,
-      type: T.HalfFloatType,
+      type: type || T.HalfFloatType,
       depthBuffer: !!withDepth,
       stencilBuffer: false,
       samples: msaaSamples || 0,
     });
 
-    if (aoWant) {
+    if (depthMode) {
       // WebGL2 / ANGLE D3D11: DepthTexture MUST NOT be attached to a samples > 0 target.
       const depthTex = new T.DepthTexture(w, h, T.UnsignedIntType);
       depthTex.format = T.DepthFormat;
@@ -499,19 +738,31 @@
         samples: 0,
         depthTexture: depthTex,
       });
-      const aw = Math.max(1, Math.floor(w * 0.5));
-      const ah = Math.max(1, Math.floor(h * 0.5));
-      const mkAO = () => new T.WebGLRenderTarget(aw, ah, {
-        minFilter: T.LinearFilter,
-        magFilter: T.LinearFilter,
-        format: T.RGBAFormat,
-        type: T.UnsignedByteType,
-        depthBuffer: false,
-        stencilBuffer: false,
-        samples: 0,
-      });
-      _aoRT_A = mkAO();
-      _aoRT_B = mkAO();
+      if (aoWant) {
+        const aw = Math.max(1, Math.floor(w * 0.5));
+        const ah = Math.max(1, Math.floor(h * 0.5));
+        const mkAO = () => new T.WebGLRenderTarget(aw, ah, {
+          minFilter: T.LinearFilter,
+          magFilter: T.LinearFilter,
+          format: T.RGBAFormat,
+          type: T.UnsignedByteType,
+          depthBuffer: false,
+          stencilBuffer: false,
+          samples: 0,
+        });
+        _aoRT_A = mkAO();
+        _aoRT_B = mkAO();
+      }
+      if (tiltWant) {
+        // 1/4-res foreground CoC dilation (8-bit is enough for the spread mask).
+        const sw = Math.max(1, Math.floor(w * 0.25));
+        const sh = Math.max(1, Math.floor(h * 0.25));
+        _tiltSpreadRT = mk(sw, sh, false, 0, T.UnsignedByteType);
+        // 1/2-res HDR bokeh keep (HalfFloat preserves night highlight energy).
+        const bw = Math.max(1, Math.floor(w * 0.5));
+        const bh = Math.max(1, Math.floor(h * 0.5));
+        _tiltBokehRT = mk(bw, bh, false, 0, T.HalfFloatType);
+      }
     } else {
       // Original MSAA 4x HDR path (no DepthTexture attached).
       let samples = 0;
@@ -582,8 +833,88 @@
     return false;
   }
 
+  let _tmpFocus = null;
+  function _computeFocusDepth(cam, opts, p) {
+    if (!cam) return p.near;
+    const optTarget = opts && opts.focusTarget;
+    let focusTarget = (optTarget && typeof optTarget.x === 'number' && typeof optTarget.z === 'number') ? optTarget : null;
+    if (!focusTarget && typeof controls !== 'undefined' && controls && controls.target &&
+        typeof controls.target.x === 'number' && typeof controls.target.z === 'number') {
+      focusTarget = controls.target;
+    }
+    if (!focusTarget) {
+      const pl = (cam.position && typeof cam.position.length === 'function') ? Number(cam.position.length()) : p.near;
+      return Math.max(p.near, Number.isFinite(pl) ? pl : p.near);
+    }
+    const T = _getTHREE();
+    if (!T || !T.Vector3) return p.near;
+    if (typeof cam.updateMatrixWorld === 'function') cam.updateMatrixWorld();
+    if (!_tmpFocus) _tmpFocus = new T.Vector3();
+    _tmpFocus.set(Number(focusTarget.x) || 0, Number(focusTarget.y) || 0, Number(focusTarget.z) || 0);
+    if (cam.matrixWorldInverse) _tmpFocus.applyMatrix4(cam.matrixWorldInverse);
+    return Math.max(p.near, -_tmpFocus.z);
+  }
+
+  function _computeFocusSpan(p, focusDepth) {
+    // Keep a comfortable minimum depth-of-field span (~10m) at extreme close-up zoom
+    // so the inspected subject at screen center stays crisply in focus across its body.
+    if (p.isOrtho) return Math.max(10.0, p.spanY);
+    return Math.max(10.0, 2 * Math.max(p.near, focusDepth) * p.tanHalfFov);
+  }
+
+  function _computeTiltLensX(p) {
+    return p.isOrtho
+      ? p.spanY / Math.max(1e-4, p.spanX)
+      : 1 / Math.max(1e-4, p.aspect);
+  }
+
+  function _tiltQualityLevel() {
+    const tier = _currentTier();
+    return tier === 'low' ? 0 : (tier === 'high' ? 2 : 1);
+  }
+
+  function _setTiltFocusUniforms(mat, p, focusDepth, focusSpan, lensX, tilt) {
+    if (!mat || !mat.uniforms) return;
+    _setCameraUniforms(mat, p);
+    const tClose = _clamp((focusSpan - 14.0) / (56.0 - 14.0), 0.0, 1.0);
+    const closeK = 1.0 - (tClose * tClose * (3.0 - 2.0 * tClose));
+    const effDeadzone = Math.max(0.0, tilt.deadzone - 0.021 * closeK);
+    const effBlurScale = tilt.blurScale + 0.0121 * closeK;
+    const u = mat.uniforms;
+    if (u.uFocusDepth) u.uFocusDepth.value = focusDepth;
+    if (u.uFocusSpan) u.uFocusSpan.value = focusSpan;
+    if (u.uTiltLensX) u.uTiltLensX.value = lensX;
+    if (u.uTiltStrength) u.uTiltStrength.value = tilt.strength;
+    if (u.uTiltDeadzone) u.uTiltDeadzone.value = effDeadzone;
+    if (u.uTiltBlurScale) u.uTiltBlurScale.value = effBlurScale;
+    if (u.uTiltMaxRadius) u.uTiltMaxRadius.value = tilt.maxRadius;
+  }
+
   function isEnabled() { return !!_enabled; }
   function isAOEnabled() { return !!_aoEnabled; }
+  function getTiltMode() { return _tiltMode; }
+  function isTiltEnabled() { return _tiltMode !== 'off'; }
+
+  function setTiltMode(mode, isManual) {
+    const next = _normalizeTiltMode(mode);
+    if (!next) return _tiltMode;
+    _tiltMode = next;
+    if (isManual) {
+      _manualTilt = true;
+      try {
+        if (global.localStorage && typeof global.localStorage.setItem === 'function') {
+          global.localStorage.setItem(TILT_STORAGE_KEY, _tiltMode);
+        }
+      } catch (_e) {}
+    }
+    return _tiltMode;
+  }
+
+  function cycleTiltMode(isManual) {
+    const idx = TILT_MODES.indexOf(_tiltMode);
+    const next = TILT_MODES[(idx + 1) % TILT_MODES.length];
+    return setTiltMode(next, isManual);
+  }
 
   function setEnabled(bool, isManual) {
     _enabled = !!bool;
@@ -617,6 +948,10 @@
       tier: _tier,
       manual: _manual,
       manualAO: _manualAO,
+      tiltMode: _tiltMode,
+      tiltEnabled: _tiltMode !== 'off',
+      manualTilt: _manualTilt,
+      tilt: TILT_PRESETS[_tiltMode] || null,
     });
   }
 
@@ -631,19 +966,25 @@
       manualAO: _manualAO,
       nightMix: ns,
       aoStrength: CFG.aoStrengthDay + (CFG.aoStrengthNight - CFG.aoStrengthDay) * ns,
+      tiltMode: _tiltMode,
+      tiltEnabled: _tiltMode !== 'off',
+      manualTilt: _manualTilt,
     };
   }
 
-  function render(renderer, scene, cam, renderSceneFn) {
+  function render(renderer, scene, cam, renderSceneFn, opts) {
+    const o = (opts && typeof opts === 'object') ? opts : null;
     const runScene = () => {
       if (typeof renderSceneFn === 'function') return renderSceneFn();
       if (renderer && scene && cam) return renderer.render(scene, cam);
       return undefined;
     };
     const aoActive = !!(_aoEnabled && _supportsAO(renderer));
-    // Bloom OFF + AO OFF: zero FBO allocation, zero extra pass (direct render).
-    if (!_enabled && !aoActive) {
-      if (_sceneRT || _brightRT || _blurRT_A || _blurRT_B || _aoRT_A || _aoRT_B) _disposeTargets();
+    // P0-2/P0-3: suppressTilt only affects this frame; the persisted mode is untouched.
+    const tiltActive = !!(_tiltMode !== 'off' && !(o && o.suppressTilt) && _supportsAO(renderer));
+    // Bloom OFF + AO OFF + Tilt OFF: zero FBO allocation, zero extra pass (direct render).
+    if (!_enabled && !aoActive && !tiltActive) {
+      if (_sceneRT || _brightRT || _blurRT_A || _blurRT_B || _aoRT_A || _aoRT_B || _tiltSpreadRT || _tiltBokehRT) _disposeTargets();
       return runScene();
     }
     const T = _getTHREE();
@@ -652,12 +993,12 @@
       return runScene();
     }
     const size = _getBufferSize(renderer);
-    if (!_ensurePipeline(renderer, size.w, size.h, aoActive, _enabled)) return runScene();
+    if (!_ensurePipeline(renderer, size.w, size.h, aoActive, _enabled, tiltActive)) return runScene();
 
     const prevTarget = (typeof renderer.getRenderTarget === 'function') ? renderer.getRenderTarget() : null;
     const prevAutoClear = renderer.autoClear;
 
-    // 1) Scene -> HDR linear render target (Color + DepthTexture when AO is active).
+    // 1) Scene -> HDR linear render target (Color + DepthTexture when AO or Tilt is active).
     renderer.autoClear = true;
     renderer.setRenderTarget(_sceneRT);
     if (typeof renderer.clear === 'function') renderer.clear(true, true, true);
@@ -688,6 +1029,25 @@
       _drawQuad(renderer, _bilateralMat, _aoRT_A);
     }
 
+    // 2b) Depth-driven tilt-shift: 1/4-res foreground CoC dilation -> 1/2-res bokeh.
+    if (tiltActive && _tiltDilateMat && _tiltBokehMat && _tiltSpreadRT && _tiltBokehRT && _sceneRT.depthTexture) {
+      const focusDepth = _computeFocusDepth(cam, o, p);
+      const focusSpan = _computeFocusSpan(p, focusDepth);
+      const lensX = _computeTiltLensX(p);
+      const tilt = TILT_PRESETS[_tiltMode] || TILT_PRESETS.soft;
+      _setTiltFocusUniforms(_tiltDilateMat, p, focusDepth, focusSpan, lensX, tilt);
+      _setTiltFocusUniforms(_tiltBokehMat, p, focusDepth, focusSpan, lensX, tilt);
+      _tiltDilateMat.uniforms.tDepth.value = _sceneRT.depthTexture;
+      _drawQuad(renderer, _tiltDilateMat, _tiltSpreadRT);
+      _tiltBokehMat.uniforms.tDepth.value = _sceneRT.depthTexture;
+      _tiltBokehMat.uniforms.tScene.value = _sceneRT.texture;
+      _tiltBokehMat.uniforms.tSpread.value = _tiltSpreadRT.texture;
+      _tiltBokehMat.uniforms.uTiltMoving.value = (o && o.moving) ? 1 : 0;
+      _tiltBokehMat.uniforms.uTiltQuality.value = _tiltQualityLevel();
+      _tiltBokehMat.uniforms.uNightMix.value = _currentNightMix();
+      _drawQuad(renderer, _tiltBokehMat, _tiltBokehRT);
+    }
+
     // 3) Half-res selective bloom extraction + separable blur (skipped entirely when bloom is OFF).
     if (_enabled && _extractMat && _blurMat && _brightRT && _blurRT_A && _blurRT_B) {
       _extractMat.uniforms.tScene.value = _sceneRT.texture;
@@ -706,16 +1066,22 @@
 
     // 4) Single final composite + tone mapping / sRGB output (to the previous target).
     renderer.setRenderTarget(prevTarget);
-    if (aoActive && _aoCompositeMat) {
+    if ((aoActive || tiltActive) && _aoCompositeMat) {
       const ns = _currentNightMix();
       const u = _aoCompositeMat.uniforms;
+      const tiltOn = !!(tiltActive && _tiltBokehRT);
       u.tScene.value = _sceneRT.texture;
       u.tBloom.value = (_enabled && _blurRT_B) ? _blurRT_B.texture : _sceneRT.texture;
-      u.tAO.value = _aoRT_A ? _aoRT_A.texture : _sceneRT.texture;
+      u.tAO.value = (aoActive && _aoRT_A) ? _aoRT_A.texture : _sceneRT.texture;
       u.uTexel.value.set(1 / size.w, 1 / size.h);
       u.uBloomStrength.value = _enabled ? CFG.strength : 0;
-      u.uAOStrength.value = CFG.aoStrengthDay + (CFG.aoStrengthNight - CFG.aoStrengthDay) * ns;
+      u.uAOStrength.value = aoActive ? (CFG.aoStrengthDay + (CFG.aoStrengthNight - CFG.aoStrengthDay) * ns) : 0;
       u.uNightMix.value = ns;
+      u.tTilt.value = tiltOn ? _tiltBokehRT.texture : _sceneRT.texture;
+      u.uTiltEnabled.value = tiltOn ? 1 : 0;
+      const tw = (tiltOn && _tiltBokehRT.width) ? _tiltBokehRT.width : Math.max(1, Math.floor(size.w * 0.5));
+      const th = (tiltOn && _tiltBokehRT.height) ? _tiltBokehRT.height : Math.max(1, Math.floor(size.h * 0.5));
+      u.uTiltTexel.value.set(1 / tw, 1 / th);
       _quadMesh.material = _aoCompositeMat;
     } else {
       _compositeMat.uniforms.tScene.value = _sceneRT.texture;
@@ -731,23 +1097,29 @@
 
   function dispose() {
     _disposeTargets();
-    for (const m of [_extractMat, _blurMat, _compositeMat, _aoMat, _bilateralMat, _aoCompositeMat]) {
+    for (const m of [_extractMat, _blurMat, _compositeMat, _aoMat, _bilateralMat, _aoCompositeMat, _tiltDilateMat, _tiltBokehMat]) {
       try { if (m && typeof m.dispose === 'function') m.dispose(); } catch (_e) {}
     }
     if (_quadMesh && _quadMesh.geometry) {
       try { if (typeof _quadMesh.geometry.dispose === 'function') _quadMesh.geometry.dispose(); } catch (_e) {}
     }
     _quadScene = null; _quadCam = null; _quadMesh = null;
-    _extractMat = _blurMat = _compositeMat = _aoMat = _bilateralMat = _aoCompositeMat = null;
+    _extractMat = _blurMat = _compositeMat = _aoMat = _bilateralMat = _aoCompositeMat = _tiltDilateMat = _tiltBokehMat = null;
     _renderer = null;
   }
 
   const api = {
     __hkPostBloom: true,
+    TILT_STORAGE_KEY,
+    TILT_PRESETS,
     isEnabled,
     setEnabled,
     isAOEnabled,
     setAOEnabled,
+    getTiltMode,
+    isTiltEnabled,
+    setTiltMode,
+    cycleTiltMode,
     syncQualityTier,
     getConfig,
     getState,

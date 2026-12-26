@@ -382,6 +382,8 @@
       </div>
       <div class="hud-panel" id="bloomButtons">
         <button class="hud-btn" id="bloomToggleBtn" title="HDR Selective Bloom：仅让真正自发光的路灯/招牌/霓虹/菌菇泛出柔和辉光（高挡默认开启，手动开关会记住）">✨ 泛光 Bloom: 关</button>
+        <button class="hud-btn" id="tiltToggleBtn" title="深度驱动移轴微缩景深：点击循环切换 关 / 柔和 / 微缩（默认关闭，手动切换会记住；支持 ?tilt=soft|mini）">📷 移轴: 关</button>
+        <button class="hud-btn active" id="smartLodToggleBtn" title="智能优化 LOD：分块视锥裁剪 + 远景/移轴焦外自动减面与按需阴影（支持 ?lod=0/1，方便一键对比 FPS 与画质）">⚡ 智能优化: 开</button>
       </div>
       <div class="hud-sec-title">⏱️ 时间 &amp; 天气</div>
       <div class="hud-panel time-panel" id="timeClockPanel">
@@ -509,7 +511,10 @@
         if (window.HKQuality && typeof window.HKQuality.getTier === 'function') {
           syncQualityBtns(window.HKQuality.getTier());
         }
+        bindQualityChange();
         syncBloomBtn();
+        syncTiltBtn();
+        syncSmartLodBtn();
       };
       // ✨ HDR Selective Bloom independent HUD toggle (persisted via HKPostBloom manual flag)
       const bloomBtn = document.getElementById('bloomToggleBtn');
@@ -531,9 +536,58 @@
           showQualityToast(`✨ 泛光 Bloom 已${next ? '开启' : '关闭'}`);
         });
       }
-      if (window.HKQuality && typeof window.HKQuality.onChange === 'function') {
-        window.HKQuality.onChange(syncBloomBtn);
+      // 📷 Depth-driven tilt-shift miniature DoF (off / soft / mini, persisted when manual)
+      const tiltBtn = document.getElementById('tiltToggleBtn');
+      function syncTiltBtn() {
+        if (!tiltBtn) return;
+        const pb = window.HKPostBloom;
+        if (!pb || typeof pb.getTiltMode !== 'function') return;
+        const mode = pb.getTiltMode();
+        const label = mode === 'soft' ? '柔和' : (mode === 'mini' ? '微缩' : '关');
+        tiltBtn.classList.toggle('active', mode !== 'off');
+        tiltBtn.textContent = `📷 移轴: ${label}`;
       }
+      if (tiltBtn) {
+        tiltBtn.addEventListener('click', () => {
+          const pb = window.HKPostBloom;
+          if (!pb || typeof pb.cycleTiltMode !== 'function') return;
+          const mode = window.HKPostBloom.cycleTiltMode(true);
+          syncTiltBtn();
+          if (typeof window.__markSceneDirty === 'function') window.__markSceneDirty();
+          const label = mode === 'soft' ? '柔和' : (mode === 'mini' ? '微缩' : '关闭');
+          showQualityToast(`📷 移轴微缩景深：${label}`);
+        });
+      }
+      // ⚡ Smart LOD one-click comparison toggle (persisted when clicked; ?lod=0/1 overrides at boot)
+      const smartLodBtn = document.getElementById('smartLodToggleBtn');
+      function syncSmartLodBtn() {
+        if (!smartLodBtn) return;
+        const q = window.HKQuality;
+        const on = (q && typeof q.isSmartLodEnabled === 'function') ? !!q.isSmartLodEnabled() : true;
+        smartLodBtn.classList.toggle('active', on);
+        smartLodBtn.textContent = `⚡ 智能优化: ${on ? '开' : '关'}`;
+      }
+      if (smartLodBtn) {
+        smartLodBtn.addEventListener('click', () => {
+          const q = window.HKQuality;
+          if (!q || typeof q.setSmartLodEnabled !== 'function') return;
+          const cur = typeof q.isSmartLodEnabled === 'function' ? q.isSmartLodEnabled() : true;
+          q.setSmartLodEnabled(!cur, true);
+          syncSmartLodBtn();
+          if (typeof window.__markSceneDirty === 'function') window.__markSceneDirty();
+          showQualityToast(`⚡ 智能优化 LOD 已${!cur ? '开启' : '关闭'}`);
+        });
+      }
+      let _qualityChangeBound = false;
+      const bindQualityChange = () => {
+        if (_qualityChangeBound) return;
+        if (!window.HKQuality || typeof window.HKQuality.onChange !== 'function') return;
+        _qualityChangeBound = true;
+        window.HKQuality.onChange(syncBloomBtn);
+        window.HKQuality.onChange(syncTiltBtn);
+        window.HKQuality.onChange(syncSmartLodBtn);
+      };
+      bindQualityChange();
       initQualityBtns();
       window.addEventListener('DOMContentLoaded', initQualityBtns);
       window.addEventListener('load', initQualityBtns);

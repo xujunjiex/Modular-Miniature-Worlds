@@ -659,6 +659,7 @@
       const rib = new T.Mesh(new T.TorusGeometry(0.0282, 0.0018, 8, 24), glassMat);
       rib.rotation.x = Math.PI * 0.5;
       rib.position.y = 0.122;
+      rib.castShadow = true; // match the bottle so the glass body + rib merge into one DC
       bodyG.add(rib);
 
       // 汽水液柱（两态均可饮用，废土态液位略低且微浊）
@@ -686,7 +687,8 @@
       const marbleOuter = new T.Mesh(new T.SphereGeometry(0.0092, 16, 16), HKP.makeToonMat({ color: 0xb8f2ff, transparent: true, opacity: 0.85 }));
       marbleOuter.position.set(0.002, 0.168, 0.001);
       bodyG.add(marbleOuter);
-      const marbleGlint = new T.Mesh(new T.SphereGeometry(0.0034, 10, 10), new T.MeshBasicMaterial({ color: 0xffffff }));
+      // Reuse the bubble material so the marble sparkle merges with the bubble batch.
+      const marbleGlint = new T.Mesh(new T.SphereGeometry(0.0034, 10, 10), bubMat);
       marbleGlint.position.set(0.005, 0.171, 0.005);
       bodyG.add(marbleGlint);
 
@@ -927,17 +929,18 @@
         new T.Vector2(0.0255, 0.095), new T.Vector2(0.0225, 0.112),
         new T.Vector2(0.0146, topY), new T.Vector2(0.000, topY),
       ];
-      const liqMesh = new T.Mesh(new T.LatheGeometry(liqPts, 20), HKP.makeToonMat({ color: cfg.liquid }));
+      const liqMesh = new T.Mesh(new T.LatheGeometry(liqPts, 20), HKP.makeWeatheredMat(cfg.liquid, { seed: seed + 31, weathering: 0.05, style: 'plastic' }));
       liqMesh.castShadow = true;
+      liqMesh.receiveShadow = true;
       liquidG.add(liqMesh);
     }
 
     if (flavor !== 'emptyBottle') {
-      const capMat = _mat(cfg.cap, { seed: seed + 3, weathering: isWaste ? 0.85 : 0.12 });
+      const capMat = HKP.makeWeatheredMat(cfg.cap, { seed: seed + 3, weathering: isWaste ? 0.85 : 0.12, style: 'paper' });
       const capDisk = new T.Mesh(new T.CylinderGeometry(0.0190, 0.0190, 0.006, 20), capMat);
       capDisk.position.y = 0.173;
       capG.add(capDisk);
-      const hoodMat = _mat(isWaste ? 0xcfc098 : 0xf5efe0, { seed: seed + 7, weathering: isWaste ? 0.85 : 0.15 });
+      const hoodMat = HKP.makeWeatheredMat(isWaste ? 0xcfc098 : 0xf5efe0, { seed: seed + 7, weathering: isWaste ? 0.85 : 0.15, style: 'paper' });
       const hoodMesh = new T.Mesh(new T.CylinderGeometry(0.0205, 0.0265, 0.028, 20, 1, true), hoodMat);
       hoodMesh.position.y = 0.161;
       if (isWaste) hoodMesh.rotation.z = 0.06; // 废土态防尘纸罩微歪褶皱
@@ -1008,6 +1011,7 @@
           for (const sz of [-0.0112, 0.0112]) {
             const gBar = new T.Mesh(new T.CapsuleGeometry(0.0020, 0.036, 6, 10), grooveMat);
             gBar.position.set(sx, 0.096, sz);
+            gBar.castShadow = true; // merge with the ice body (same paint map)
             detailG.add(gBar);
           }
         }
@@ -1036,6 +1040,7 @@
       const stickTip = new T.Mesh(new T.CylinderGeometry(0.00575, 0.00575, 0.0032, 12), stickMat);
       stickTip.rotation.x = Math.PI * 0.5;
       stickTip.position.set(0, 0.005, 0);
+      stickTip.castShadow = true; // same flags as the stick so both merge
       detailG.add(stickTip);
 
       const wrapMat = HKP.makeToonMat({ color: isWaste ? 0xb6a888 : 0xffffff, transparent: true, opacity: isWaste ? 0.56 : 0.30, side: T.DoubleSide });
@@ -1101,6 +1106,7 @@
         const swirl = new T.Mesh(new T.TorusGeometry(0.018, 0.0055, 10, 20), _mat(pal.swirl, { seed: seed + 7, weathering: 0.05 }));
         swirl.rotation.x = Math.PI * 0.5;
         swirl.position.y = 0.088;
+        swirl.castShadow = true; // merge with scoop (same paint map)
         detailG.add(swirl);
       }
       const spoon = new T.Mesh(new T.BoxGeometry(0.011, 0.064, 0.0022), _mat(isWaste ? 0x5c462e : 0xdcb880, { style: 'wood', weathering: isWaste ? 0.92 : 0.15 }));
@@ -1136,6 +1142,7 @@
 
       const sleeve = new T.Mesh(new T.CylinderGeometry(0.0215, 0.0095, 0.048, 20, 1, true), _mat(isWaste ? 0x9c8e70 : 0xf6efe0, { seed: seed + 3, weathering: isWaste ? 0.92 : 0.15 }));
       sleeve.position.y = 0.048;
+      sleeve.castShadow = true;
       detailG.add(sleeve);
 
       const crMat = _mat(isWaste ? pal.waste : pal.cream, { seed: seed + 6, weathering: isWaste ? 0.88 : 0.04 });
@@ -1161,11 +1168,13 @@
       const peak = new T.Mesh(new T.ConeGeometry(0.011, 0.024, 16), crMat);
       peak.position.set(0.002, 0.161, 0);
       peak.rotation.z = isWaste ? -0.65 : -0.22;
+      peak.castShadow = true;
       swirlG.add(peak);
       if (!isWaste) {
         const wafer = new T.Mesh(new T.CylinderGeometry(0.0032, 0.0032, 0.042, 10), _mat(pal.drizzle, { weathering: 0.1 }));
         wafer.position.set(0.016, 0.142, 0.006);
         wafer.rotation.z = -0.52;
+        wafer.castShadow = true;
         swirlG.add(wafer);
       } else {
         const moldMat = _mat(0x4b6040, { weathering: 0.85 });
@@ -1390,11 +1399,21 @@
         }
       }, { noSnow: true });
       const crustMat = _mat(isWaste ? 0x422610 : 0x9a5c22, { weathering: isWaste ? 0.90 : 0.12 });
-      const toast = new T.Mesh(new T.BoxGeometry(0.108, isWaste ? 0.028 : 0.032, 0.104), [crustMat, crustMat, topMat, crustMat, crustMat, crustMat]);
-      toast.position.set(-0.008, isWaste ? 0.026 : 0.028, 0);
-      toast.rotation.set(isWaste ? 0.04 : 0, (rn() - 0.5) * 0.12, isWaste ? -0.05 : 0);
+      // [DC] Single-material crust box + a separate top-print plane. The old
+      // 6-group material array forced 6 draw calls for one slice of toast; both
+      // pieces now merge into the shared batch.
+      const toastH = isWaste ? 0.028 : 0.032;
+      const toastG = new T.Group();
+      toastG.position.set(-0.008, isWaste ? 0.026 : 0.028, 0);
+      toastG.rotation.set(isWaste ? 0.04 : 0, (rn() - 0.5) * 0.12, isWaste ? -0.05 : 0);
+      foodG.add(toastG);
+      const toast = new T.Mesh(new T.BoxGeometry(0.108, toastH, 0.104), crustMat);
       toast.castShadow = true;
-      foodG.add(toast);
+      toastG.add(toast);
+      const toastTop = new T.Mesh(new T.PlaneGeometry(0.106, 0.102), topMat);
+      toastTop.rotation.x = -Math.PI * 0.5;
+      toastTop.position.y = toastH * 0.5 + 0.0006;
+      toastG.add(toastTop);
 
       const butter = new T.Mesh(new T.BoxGeometry(isWaste ? 0.024 : 0.030, isWaste ? 0.003 : 0.009, isWaste ? 0.024 : 0.030), _mat(isWaste ? 0x8c7a42 : 0xffe062, { weathering: isWaste ? 0.85 : 0.04 }));
       butter.position.set(-0.006, isWaste ? 0.041 : 0.048, 0.002);
@@ -1982,25 +2001,28 @@
       bodyG.add(fruit);
 
       const topY = rad * flat * 2 - 0.004;
-      const calyxMat = _mat(isWaste ? 0x62562a : 0x3b7226, { weathering: isWaste ? 0.65 : 0.1 });
+      const calyxMat = _mat(isWaste ? 0x62562a : 0x3b7226, { weathering: isWaste ? 0.65 : 0.1, side: T.DoubleSide });
       const calyxCore = new T.Mesh(new T.CylinderGeometry(0.0042, 0.0052, 0.004, 6), calyxMat);
       calyxCore.position.y = topY;
+      calyxCore.castShadow = true;
       stemG.add(calyxCore);
       for (let i = 0; i < 5; i++) {
         const a = (i / 5) * Math.PI * 2 + rn() * 0.2;
         const p = new T.Mesh(new T.ConeGeometry(0.0036, 0.011, 4), calyxMat);
         p.position.set(Math.cos(a) * 0.0058, topY + 0.0005, Math.sin(a) * 0.0058);
         p.rotation.set(Math.sin(a) * 1.32, 0, -Math.cos(a) * 1.32);
+        p.castShadow = true;
         stemG.add(p);
       }
-      const twig = new T.Mesh(new T.CylinderGeometry(0.0018, 0.0024, 0.015, 5), _mat(0x5c4628, { style: 'wood' }));
+      const twig = new T.Mesh(new T.CylinderGeometry(0.0018, 0.0024, 0.015, 5), _mat(0x5c4628, { weathering: isWaste ? 0.65 : 0.1, side: T.DoubleSide }));
       twig.position.set(0, topY + 0.007, 0);
       twig.rotation.z = (rn() - 0.5) * 0.28;
+      twig.castShadow = true;
       stemG.add(twig);
 
       const leafN = rn() < 0.2 ? 0 : (rn() < 0.72 ? 1 : 2);
       const lGeo = makeCurved3DLeafGeo(0.044, 0.024, 0.014, 0.0045, 4, 2);
-      const lfMat = _mat(isWaste ? 0x767a34 : 0x38842c, { side: T.DoubleSide, weathering: isWaste ? 0.7 : 0.08 });
+      const lfMat = _mat(isWaste ? 0x767a34 : 0x38842c, { side: T.DoubleSide, weathering: isWaste ? 0.65 : 0.1 });
       for (let li = 0; li < leafN; li++) {
         const lf = new T.Mesh(lGeo, lfMat);
         lf.position.set(0, topY + 0.009, 0);
@@ -2202,7 +2224,7 @@
 
       // 7~10 片收拢束状青首萝卜菜缨（沿根轴自然向上收拢、轮廓紧贴根径，装筐绝不穿模！）
       const leafN = 5 + Math.floor(rn() * 3);
-      const petMat = _mat(isWaste ? 0x80924c : 0x86c456, { weathering: isWaste ? 0.6 : 0.08 });
+      const petMat = _mat(isWaste ? 0x80924c : 0x86c456, { weathering: isWaste ? 0.65 : 0.08, side: T.DoubleSide });
       const lfMat = _mat(isWaste ? 0x6c7c34 : 0x3a882c, { weathering: isWaste ? 0.65 : 0.08, side: T.DoubleSide });
       const lGeo = makeCurved3DLeafGeo(0.080, 0.027, isWaste ? 0.022 : 0.014, 0.0045, 4, 2);
       for (let i = 0; i < leafN; i++) {
@@ -2217,7 +2239,9 @@
           new T.Vector3(0, 0.022 * lScale, 0.007 + flare * 0.012),
           new T.Vector3(0, 0.044 * lScale, 0.014 + flare * 0.018),
         ]);
-        grp.add(new T.Mesh(new T.TubeGeometry(pCurve, 4, 0.0028, 3, false), petMat));
+        const petMesh = new T.Mesh(new T.TubeGeometry(pCurve, 4, 0.0028, 3, false), petMat);
+        petMesh.castShadow = true;
+        grp.add(petMesh);
         const lf = new T.Mesh(lGeo, lfMat);
         lf.scale.set(lScale, lScale, lScale);
         lf.position.set(0, 0.022 * lScale, 0.008 + flare * 0.012);

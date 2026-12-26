@@ -464,7 +464,7 @@
       colliders.push({ type: 'box', tag: 'pickup', center: [0, 0, 0], size: [0.115, 0.020, 0.36], bindTo: _snappedBlade });
       root.userData.pickupables.push({ id: 'rowboat_oar_blade', label: '断落木桨叶', mesh: _snappedBlade, partKey: 'oars', action: 'pickup', supportedActions: ['pickup', 'inspect', 'return'] });
     }
-    _iwTag(hullG, 'rock'); _iwTag(oarsG, 'rock'); _iwTag(mooringG, 'moor');
+    hullG.userData.interactTag = 'rock'; oarsG.userData.interactTag = 'rock'; mooringG.userData.interactTag = 'moor';
 
     let rockTimer = 0, moored = true, localT = 0;
     HKP.attachElectronicFX(root, {
@@ -563,6 +563,19 @@
 
     root.userData.allowSubGround = true; // 系泊桩底端向下入河床：主世界埋入河道，Studio 展厅以 y=0 路面/转盘基准齐平显示
     HKP.bindColliders(root, colliders);
+    // --- Wave-2 DC budget pass ------------------------------------------------------
+    // Closure-animated nodes: hull/seat/oar/detail pivots, live rope mesh, bow ring
+    // (externally sampled), pickable oar groups and T3 floating debris.
+    {
+      const _rowDyn = [boatPiv, seatPiv, oarPiv, detPiv, ropeMesh, bowRing];
+      _oarObjs.forEach((o) => _rowDyn.push(o.og));
+      if (typeof _brkMidSeat !== 'undefined' && _brkMidSeat) _rowDyn.push(_brkMidSeat);
+      if (typeof _snappedBlade !== 'undefined' && _snappedBlade) _rowDyn.push(_snappedBlade);
+      if (typeof _floatPlank1 !== 'undefined' && _floatPlank1) _rowDyn.push(_floatPlank1);
+      if (typeof _floatPlank2 !== 'undefined' && _floatPlank2) _rowDyn.push(_floatPlank2);
+      root.userData.__hkAllowGuardedFlatten = true;
+      root.userData.__hkDynamicParts = _rowDyn;
+    }
     const prop = HKP.finalizeProp(root, {
       hull: hullG, seats: seatsG, oars: oarsG, mooring: mooringG, details: detailsG,
     }, 'scene_interiors_waterfront/woodenRowboat', seed, weathering);
@@ -641,7 +654,7 @@
     cylinder(bambooPipeG, bambooMat, [postX, 0.58, postZ], [spoutEndX, spoutEndY, spoutEndZ], 0.038, 10);
     // 竹嘴斜切暗口
     cylinder(bambooPipeG, toon(0x282b24), [spoutEndX - 0.015, spoutEndY - 0.003, spoutEndZ - 0.003], [spoutEndX + 0.005, spoutEndY, spoutEndZ], 0.026, 8);
-    _psTag(bambooPipeG, 'bambooPipe');
+    bambooPipeG.userData.interactTag = 'bambooPipe';
     colliders.push(
       { type: 'cylinder', tag: 'bough', a: [postX, 0.04, postZ], b: [postX, 0.78, postZ], radius: 0.046, radialSegs: 12 },
       { type: 'cylinder', tag: 'bough', a: [postX, 0.58, postZ], b: [spoutEndX, spoutEndY, spoutEndZ], radius: 0.038, radialSegs: 10 }
@@ -701,8 +714,8 @@
       action: 'ladle',
       supportedActions: ['pickup', 'inspect', 'return'],
     });
-    _psTag(ladleRackG, 'ladleRack');
-    _psTag(ladleG, 'ladle');
+    ladleRackG.userData.interactTag = 'ladleRack';
+    ladleG.userData.interactTag = 'ladle';
     // 双竹横架 (平顶真圆柱) + 两把可拾取杉木柄杓独立动态贴面碰撞 (勺柄圆柱 + 勺杯圆柱，随拾取/舀水/丢弃实时跟随！)
     l1.userData.colliders = [
       HKP.colliderCylinder('ladle1_handle', [0, 0, -0.015],      [0, 0, 0.26],       0.011, { node: l1 }),
@@ -1041,6 +1054,13 @@
     });
 
     HKP.bindColliders(root, colliders);
+    // --- Wave-2 DC budget pass ------------------------------------------------------
+    // Water/stream/drip/splash FX live under waterG and update geometry/visibility
+    // every frame -> keep them out of the flatten pass. Ladles + cup water are the
+    // only other closure-animated nodes here (pickup/detach metadata also protects them).
+    waterG.userData.noBatch = true;
+    root.userData.__hkAllowGuardedFlatten = true;
+    root.userData.__hkDynamicParts = [l1, l2Obj, cupWaterMesh, waterG];
     return HKP.finalizeProp(root, {
       base: baseG, basin: basinG, bambooPipe: bambooPipeG, ladleRack: ladleRackG, ladle: ladleG, water: waterG,
     }, 'park_shrine/chozubachi', seed, weathering);
@@ -1290,7 +1310,9 @@
     }
     HKP.bindColliders(root, wpCols);
 
-    _psTag(root, { base: baseG, body: bodyG, spout: spoutG, lever: leverG, water: waterG });
+    // Root-level tag keeps every part clickable (hit resolution walks up to the root)
+    // without tagging each mesh, which would block the static batch pass.
+    root.userData.interactTag = 'pump';
 
     // 交互：按压抽水（压杆+活塞联动+连续抛物线水柱+落点飞溅与精准同心涟漪） / 轻晃压杆
     let pumpTimer = 0;
@@ -1451,6 +1473,13 @@
         puddleMat.uniforms.uOpacity.value = Math.min(0.92, puddleWet * 1.08);
       },
     });
+
+    // --- Wave-2 DC budget pass ------------------------------------------------------
+    // Water FX (surface/stream/splash/drip) stay untouched under waterG; the closure
+    // also rotates the lever pivot and translations the piston rod.
+    waterG.userData.noBatch = true;
+    root.userData.__hkAllowGuardedFlatten = true;
+    root.userData.__hkDynamicParts = [leverPivot, pistonG, waterG];
 
     return HKP.finalizeProp(root, {
       base: baseG, body: bodyG, spout: spoutG, lever: leverG, water: waterG,
@@ -2957,6 +2986,12 @@
       Object.assign(HKP.colliderCylinder('df3_knob', [0, 0, -0.015], [0, 0, 0.048], 0.026), { node: knobPivot }),
     ];
     HKP.bindColliders(root, cols);
+    // --- Wave-2 DC budget pass ------------------------------------------------------
+    // All water streams, splash/ripple FX and beads animate inside waterG -> noBatch.
+    // Closure-animated pieces: knob slide, tap lever, nozzle/tap groups (tagged too).
+    waterG.userData.noBatch = true;
+    root.userData.__hkAllowGuardedFlatten = true;
+    root.userData.__hkDynamicParts = [highNozzleG, knobPivot, lowTapG, lowHandle, waterG];
     return HKP.finalizeProp(root, {
       base: baseG, column: columnG, highBasin: highBasinG, lowBasin: lowBasinG, faucets: faucetsG, water: waterG,
     }, 'water_facilities/parkDrinkingFountain', seed, weathering);
@@ -3760,6 +3795,19 @@
       cols.push({ id: 'sp3_spray_gun', kind: 'solid', shape: 'obb', box: [-0.022, 0.022, -0.014, 0.102, -0.010, 0.116], node: _fallenGunRef });
     }
     HKP.bindColliders(root, cols);
+    // --- Wave-2 DC budget pass ------------------------------------------------------
+    // The hose group rebuilds curve geometry every frame and the water group owns the
+    // impact/splash/drip FX -> keep both whole groups out of the flatten pass. Static
+    // brickwork / pan / pad can then batch, while handles + gun + tether stay guarded.
+    hoseG.userData.noBatch = true;
+    waterG.userData.noBatch = true;
+    {
+      const _spDyn = [faucetG, auxTap, spHandle, auxHandle, _gunRef, _fallenGunRef, hoseG, waterG];
+      if (_dynHose) _spDyn.push(_dynHose);
+      if (_gunRef && _gunRef.userData && _gunRef.userData.trigger) _spDyn.push(_gunRef.userData.trigger);
+      root.userData.__hkAllowGuardedFlatten = true;
+      root.userData.__hkDynamicParts = _spDyn;
+    }
     return HKP.finalizeProp(root, {
       pad: padG, pillar: pillarG, pan: panG, faucet: faucetG, hose: hoseG, water: waterG,
     }, 'water_facilities/gardenStandpipe', seed, weathering);
@@ -4314,6 +4362,14 @@
       cols.push(HKP.colliderCylinder('rb3_lid_t3', [0, -0.008, 0], [0, 0.016, 0], 0.220, { node: lidG }));
     }
     HKP.bindColliders(root, cols);
+    // --- Wave-2 DC budget pass ------------------------------------------------------
+    // Water streams / splash / drip FX all live under waterG. The reused hollow bucket
+    // keeps its own authored parts/collider metadata. Dynamic nodes: tilted barrel and
+    // its level gauge contents, the tap handle and the water group itself.
+    waterG.userData.noBatch = true;
+    bSlot.userData.noBatch = true;
+    root.userData.__hkAllowGuardedFlatten = true;
+    root.userData.__hkDynamicParts = [barrelTiltG, gaugeWaterCol, gaugeFloat, barrelWater, tapHandle, waterG];
     return HKP.finalizeProp(root, {
       eaveWall: eaveWallG, stand: standG, barrel: barrelG, downspout: downspoutG, tap: tapG, bucket: bucketG, water: waterG,
     }, 'water_facilities/rainwaterBarrelSet', seed, weathering);
@@ -4550,6 +4606,11 @@
     };
 
     root.userData.colliders = [HKP.colliderCylinder('biofish_trigger', [-0.10 * sc, 0, 0], [0.10 * sc, 0, 0], 0.05 * sc, { kind: 'trigger' })];
+    // --- Wave-2 DC budget pass ------------------------------------------------------
+    // Per-fish static parts (body colour + stripe + eyes, fins) batch into a handful of
+    // shared-material draws while the articulated body/tail keep their sway.
+    root.userData.__hkAllowGuardedFlatten = true;
+    root.userData.__hkDynamicParts = [bodyG, tailG, glowG];
     return HKP.finalizeProp(root, {
       body: bodyG, fins: finsG, tail: tailG, glow: glowG,
     }, 'water_facilities/bioFish', seed, weathering);

@@ -13,6 +13,7 @@
 
   const HKRuntime = (global.HKRuntime = global.HKRuntime || {});
   const STORAGE_KEY = 'hk_quality_tier';
+  const SMART_LOD_STORAGE_KEY = 'hk_smart_lod_enabled';
 
   const TIERS = Object.freeze({
     low: Object.freeze({
@@ -82,6 +83,43 @@
   }
 
   let _tier = _readInitialTier();
+
+  function _parseToggleBool(v) {
+    if (v === null || v === undefined) return null;
+    const s = String(v).trim().toLowerCase();
+    if (s === '0' || s === 'off' || s === 'false' || s === 'no') return false;
+    if (s === '1' || s === 'on' || s === 'true' || s === 'yes') return true;
+    return null;
+  }
+
+  function _readQueryValue(name) {
+    try {
+      const search = (global.location && global.location.search) || '';
+      if (typeof global.URLSearchParams === 'function') {
+        const viaApi = new global.URLSearchParams(search).get(name);
+        if (viaApi !== null) return viaApi;
+      }
+      const m = new RegExp('[?&]' + name + '=([^&]*)').exec(search);
+      if (m) {
+        try { return decodeURIComponent(m[1].replace(/\+/g, ' ')); } catch (_e) { return m[1]; }
+      }
+    } catch (_e) {}
+    return null;
+  }
+
+  function _readInitialSmartLod() {
+    const fromUrl = _parseToggleBool(_readQueryValue('lod'));
+    if (fromUrl !== null) return fromUrl;
+    try {
+      if (global.localStorage && typeof global.localStorage.getItem === 'function') {
+        const stored = _parseToggleBool(global.localStorage.getItem(SMART_LOD_STORAGE_KEY));
+        if (stored !== null) return stored;
+      }
+    } catch (_e) {}
+    return true;
+  }
+
+  let _smartLodEnabled = _readInitialSmartLod();
 
   function _getSun() {
     try { if (typeof sun !== 'undefined' && sun) return sun; } catch (_e) {}
@@ -193,6 +231,29 @@
 
   function getTier() { return _tier; }
 
+  function isSmartLodEnabled() { return !!_smartLodEnabled; }
+
+  function setSmartLodEnabled(enabled, isManual) {
+    _smartLodEnabled = !!enabled;
+    if (isManual) {
+      try {
+        if (global.localStorage && typeof global.localStorage.setItem === 'function') {
+          global.localStorage.setItem(SMART_LOD_STORAGE_KEY, _smartLodEnabled ? '1' : '0');
+        }
+      } catch (_e) {}
+    }
+    const cfg = TIERS[_tier] || TIERS.medium;
+    for (let i = 0; i < listeners.length; i++) {
+      try { listeners[i](cfg, _tier); } catch (_e) {}
+    }
+    if (typeof global.__markSceneDirty === 'function') {
+      try { global.__markSceneDirty(); } catch (_e) {}
+    } else if (global.HKRenderLoop && typeof global.HKRenderLoop.requestRender === 'function') {
+      try { global.HKRenderLoop.requestRender(); } catch (_e) {}
+    }
+    return _smartLodEnabled;
+  }
+
   function getConfig(tier) {
     const id = (tier !== undefined && tier !== null) ? tier : _tier;
     return TIERS[id] || TIERS[_tier] || TIERS.medium;
@@ -225,9 +286,12 @@
   const api = {
     TIERS,
     STORAGE_KEY,
+    SMART_LOD_STORAGE_KEY,
     getTier,
     setTier,
     getConfig,
+    isSmartLodEnabled,
+    setSmartLodEnabled,
     detectDeviceDefaultTier,
     onChange,
     applyCurrent() { return _applyTier(_tier, { skipResize: true }); },

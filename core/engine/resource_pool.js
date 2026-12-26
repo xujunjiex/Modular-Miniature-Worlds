@@ -99,7 +99,7 @@
     geos.forEach((geo) => {
       if (!geo || pooledGeometries.has(geo)) return;
       const ud = geo.userData || {};
-      if (ud.__hkPooledGeometry || ud.__hkSharedGeometry) return;
+      if (ud.__hkPooledGeometry || ud.__hkSharedGeometry || ud.__hkSharedGeoAttrs) return;
       if (typeof geo.dispose === 'function') {
         try { geo.dispose(); disposed++; } catch (_e) {}
       }

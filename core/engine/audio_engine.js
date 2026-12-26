@@ -25,13 +25,15 @@
   // ---------------------------------------------------------------------------
   const AudioEngine = (() => {
     let ctx = null, unlocked = false;
+    let muted = false;
+    let _bgSuspended = false;
     function unlockAudio() {
       unlocked = true;
       if (!ctx) {
         const C = window.AudioContext || window.webkitAudioContext;
         if (C) ctx = new C();
       }
-      if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => {});
+      if (ctx && ctx.state === 'suspended' && !_bgSuspended && !muted) ctx.resume().catch(() => {});
     }
     if (typeof window !== 'undefined') {
       for (const ev of ['pointerdown', 'keydown', 'touchstart']) {
@@ -39,13 +41,56 @@
       }
     }
     function ac() {
-      if (!unlocked) return null;
+      if (!unlocked || muted) return null;
       if (!ctx) {
         const C = window.AudioContext || window.webkitAudioContext;
         if (C) ctx = new C();
       }
-      if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => {});
+      if (ctx && ctx.state === 'suspended' && !_bgSuspended && !muted) ctx.resume().catch(() => {});
       return (ctx && ctx.state === 'running') ? ctx : null;
+    }
+    // Tab backgrounding: only suspend an already-running context, and never unlock or
+    // override an explicit user mute when the tab returns to the foreground.
+    function suspendForBackground() {
+      if (ctx && ctx.state === 'running') {
+        _bgSuspended = true;
+        try {
+          const p = ctx.suspend();
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+        } catch (_e) {}
+      }
+    }
+    function resumeFromBackground() {
+      if (_bgSuspended && !muted) {
+        _bgSuspended = false;
+        if (ctx && typeof ctx.resume === 'function') {
+          try {
+            const p = ctx.resume();
+            if (p && typeof p.catch === 'function') p.catch(() => {});
+          } catch (_e) {}
+        }
+      }
+    }
+    function setMuted(v) {
+      muted = !!v;
+      if (muted) {
+        if (ctx && ctx.state === 'running' && typeof ctx.suspend === 'function') {
+          try {
+            const p = ctx.suspend();
+            if (p && typeof p.catch === 'function') p.catch(() => {});
+          } catch (_e) {}
+        }
+      } else if (unlocked && ctx && ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+        const docHidden = (typeof document !== 'undefined' && document.visibilityState === 'hidden');
+        if (!docHidden) {
+          _bgSuspended = false;
+          try {
+            const p = ctx.resume();
+            if (p && typeof p.catch === 'function') p.catch(() => {});
+          } catch (_e) {}
+        }
+      }
+      return muted;
     }
     let _curAtten = 1.0;
     let _lastImpactTime = 0;
@@ -98,6 +143,11 @@
     const pentatonic = [261.6, 293.7, 329.6, 392.0, 440.0, 523.3, 587.3, 659.3, 784.0];
     return {
       unlock: unlockAudio,
+      suspendForBackground,
+      resumeFromBackground,
+      setMuted,
+      isMuted() { return muted; },
+      get muted() { return muted; },
       splash(strength = 1.0, pos = null) {
         if (!setSpatial(pos)) return;
         const s = Math.max(0.3, Math.min(1.5, strength));
@@ -354,6 +404,20 @@
     const nodes = { dawn: 5.5, day: 13.5, dusk: 17.5, night: 22.0 };
     const _tmpSunDir = new TT.Vector3(0.42, 0.82, 0.38);
     const _cA = new TT.Color(), _cB = new TT.Color();
+    // On-demand continuous-lighting throttle state (P0-4): weather signature cache +
+    // ~15Hz normal-speed cadence; explicit applyContinuousLighting() always runs.
+    let _lastAppliedHour = null;
+    let _lastWeatherSig = '';
+    let _lightingThrottleAcc = 0;
+
+    function _currentWeatherSig() {
+      const q = (v) => {
+        const n = Number(v);
+        return Number.isFinite(n) ? Math.round(n * 1000) / 1000 : 0;
+      };
+      const ws = WorldState || {};
+      return `${q(ws.rainLevel)}|${q(ws.stormIntensity)}|${q(ws.snowLevel)}|${q(ws.snowDepth)}|${q(ws.wetness)}|${q(ws.stormFlash)}`;
+    }
 
     function getDay() { return Math.floor(totalHours / 24) + 1; }
     function getHour() { return ((totalHours % 24) + 24) % 24; }
@@ -411,6 +475,9 @@
         }
       }
       _updateHud(h);
+      _lastAppliedHour = h;
+      _lastWeatherSig = _currentWeatherSig();
+      _lightingThrottleAcc = 0;
     }
 
     function _updateHud(h) {
@@ -461,6 +528,7 @@
     }
     function tick(dt) {
       const cdt = Math.min(0.05, Math.max(0.001, dt || 0.016));
+      const fastFwdWasActive = fastFwdRemaining > 0;
       if (fastFwdRemaining > 0) {
         const rate = Math.max(2.4, fastFwdRemaining * 1.15);
         const step = Math.min(fastFwdRemaining, rate * cdt);
@@ -471,7 +539,21 @@
         const baseHoursPerSec = (kernel && kernel.BASE_HOURS_PER_SEC) || (24.0 / 1440.0);
         advanceForward(cdt * baseHoursPerSec * timeScale);
       }
-      applyContinuousLighting(getHour());
+      const hNow = getHour();
+      const stormFlash = Math.max(0, Number(WorldState && WorldState.stormFlash) || 0);
+      // Immediate lane: fast-forward, lightning flashes, first frame, or any weather change.
+      if (fastFwdWasActive || fastFwdRemaining > 0 || stormFlash > 0.005 ||
+          _lastAppliedHour === null || _currentWeatherSig() !== _lastWeatherSig) {
+        applyContinuousLighting(hNow);
+        return;
+      }
+      // Paused time with no clock change: lighting is already exact.
+      if (timeScale === 0 && Math.abs(hNow - _lastAppliedHour) < 1e-6) return;
+      // Normal speed: on-demand ~15Hz cadence (or whenever the clock visibly moved).
+      _lightingThrottleAcc += cdt;
+      if (_lightingThrottleAcc >= 0.066 || Math.abs(hNow - _lastAppliedHour) >= 0.004) {
+        applyContinuousLighting(hNow);
+      }
     }
     // Initial application is deferred until the render loop starts so all zones
     // and bodies are ready; apply once here for immediate first-frame look.

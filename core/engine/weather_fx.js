@@ -113,8 +113,8 @@
   function _computeActiveVolume() {
     let cx = 0, cz = 0, sx = 24, sz = 24;
     const sm = window.HKShelterMap;
-    // Full-world overview: expand rain box to cover the visible camera width
-    // (up to 72m x 72m) so outer zones no longer stay dry.
+    // Full-world overview: expand rain box to cover the visible camera width.
+    // P0-5: no fixed 72m ceiling — up to 220m for the full city, scaling with zone span.
     const cam = _getActiveCamera();
     let viewW = 0, viewH = 0;
     if (cam && cam.isOrthographicCamera && Number.isFinite(Number(cam.zoom))) {
@@ -122,13 +122,19 @@
       viewW = Math.abs((Number(cam.right) || 0) - (Number(cam.left) || 0)) / z;
       viewH = Math.abs((Number(cam.top) || 0) - (Number(cam.bottom) || 0)) / z;
     }
-    const wantSpan = Math.max(34, Math.min(72, Math.max(viewW, viewH) * 1.25));
-    if (sm && sm.isReady()) {
-      const b = sm.getBounds();
-      const bSpanX = Math.max(8, b.spanX);
-      const bSpanZ = Math.max(8, b.spanZ);
+    let maxSpan = 180;
+    const smReady = !!(sm && typeof sm.isReady === 'function' && sm.isReady());
+    let b = null, bSpanX = 0, bSpanZ = 0;
+    if (smReady) {
+      b = sm.getBounds();
+      bSpanX = Math.max(8, b.spanX);
+      bSpanZ = Math.max(8, b.spanZ);
+      maxSpan = Math.max(72, Math.min(220, Math.max(bSpanX, bSpanZ) * 1.25));
+    }
+    const wantSpan = Math.max(34, Math.min(maxSpan, Math.max(viewW, viewH) * 1.32));
+    if (smReady) {
       // Single-zone view (<= 36m): cover entire zone cleanly.
-      // Full 8-zone world: expand dynamically up to 72m around OrbitControls target.
+      // Full 8-zone world: expand dynamically around OrbitControls target.
       if (bSpanX <= 36 && bSpanZ <= 36) {
         cx = (b.minX + b.maxX) * 0.5;
         cz = (b.minZ + b.maxZ) * 0.5;

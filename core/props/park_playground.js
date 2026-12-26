@@ -3,9 +3,159 @@
   'use strict';
   const HKP = window.HKProps;
   if (!HKP) return;
+
+  // [Wave-2 DC optimization] Collapse opaque front-side toon materials into ONE shared
+  // atlas material (tile per source texture + per-mesh vertex tint). finalizeProp's guarded
+  // flatten can then merge an entire guarded subtree into a single draw call while preserving
+  // the authored metal/wood/plaque/lens textures. Transparent glass, DoubleSide foliage,
+  // emissive materials and non-toon materials are intentionally left untouched.
+  function _hkAtlasToonMaterials(root, opts) {
+    if (!root || !root.isObject3D || typeof T === 'undefined' || !T.MeshToonMaterial) return false;
+    if (typeof document === 'undefined' || !document.createElement) return false;
+    const TILE = (opts && opts.tileSize) || 256;
+    const skipMat = opts && typeof opts.skipMaterial === 'function' ? opts.skipMaterial : null;
+    const meshes = [];
+    root.traverse((o) => {
+      if (!o || !o.isMesh || o.isSkinnedMesh || Array.isArray(o.material) || !o.material) return;
+      const mat = o.material;
+      if (!mat.isMeshToonMaterial) return;
+      if (mat.transparent || mat.depthWrite === false || mat.blending === T.AdditiveBlending) return;
+      if (mat.side !== T.FrontSide) return;
+      if (mat.alphaTest && mat.alphaTest > 0) return;
+      if (mat.emissive && typeof mat.emissive.getHex === 'function' && mat.emissive.getHex() !== 0) return;
+      const g = o.geometry;
+      if (!g || !g.attributes || !g.attributes.position || !g.attributes.uv) return;
+      if (skipMat && skipMat(mat, o)) return;
+      meshes.push(o);
+    });
+    if (!meshes.length) return false;
+
+    // unique source maps -> tiles; tile 0 is a flat white swatch for untextured toon colours
+    const tiles = [null];
+    const tileByMap = new Map();
+    const matTile = new Map();
+    const matList = [];
+    for (let i = 0; i < meshes.length; i++) {
+      const mat = meshes[i].material;
+      if (matTile.has(mat)) continue;
+      const img = (mat.map && mat.map.image && mat.map.image.width > 0) ? mat.map.image : null;
+      let tile = 0;
+      if (img) {
+        const key = mat.map.uuid || mat.uuid;
+        if (!tileByMap.has(key)) { tile = tiles.length; tiles.push(img); tileByMap.set(key, tile); }
+        else tile = tileByMap.get(key);
+      }
+      matTile.set(mat, tile);
+      matList.push(mat);
+    }
+    const tileCount = tiles.length;
+    const cols = Math.min(4, Math.max(1, Math.ceil(Math.sqrt(tileCount))));
+    const rows = Math.ceil(tileCount / cols);
+    const cv = document.createElement('canvas');
+    cv.width = cols * TILE; cv.height = rows * TILE;
+    const ctx = cv.getContext && cv.getContext('2d');
+    if (!ctx) return false;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, cv.width, cv.height);
+    for (let t = 1; t < tiles.length; t++) {
+      const col = t % cols, row = (t / cols) | 0;
+      try { ctx.drawImage(tiles[t], col * TILE, row * TILE, TILE, TILE); } catch (_e) {}
+    }
+    const atlasTex = new T.CanvasTexture(cv);
+    atlasTex.colorSpace = T.SRGBColorSpace;
+    atlasTex.wrapS = atlasTex.wrapT = T.ClampToEdgeWrapping;
+    atlasTex.needsUpdate = true;
+
+    let baseMat = meshes[0].material;
+    for (let i = 0; i < matList.length; i++) {
+      if ((matTile.get(matList[i]) || 0) !== 0) { baseMat = matList[i]; break; }
+    }
+    const atlasMat = (typeof HKP.cloneToonMaterial === 'function') ? HKP.cloneToonMaterial(baseMat) : baseMat.clone();
+    atlasMat.map = atlasTex;
+    if (atlasMat.color) atlasMat.color.setHex(0xffffff);
+    atlasMat.vertexColors = true;
+    atlasMat.transparent = false;
+    atlasMat.blending = T.NormalBlending;
+    atlasMat.depthWrite = true;
+    atlasMat.alphaTest = 0;
+    atlasMat.needsUpdate = true;
+    if (atlasMat.userData) {
+      atlasMat.userData.noColorBake = true;
+      delete atlasMat.userData.__hkSharedMat;
+      delete atlasMat.userData.__hkWeatheredTint;
+      delete atlasMat.userData.__hkWeatheredTexKey;
+    }
+
+    const geoCache = new Map();
+    const tmpColor = new T.Color();
+    for (let i = 0; i < meshes.length; i++) {
+      const o = meshes[i];
+      const mat = o.material;
+      if (mat.map) {
+        const rep = mat.map.repeat, off = mat.map.offset;
+        if ((rep && (Math.abs(rep.x - 1) > 1e-3 || Math.abs(rep.y - 1) > 1e-3)) ||
+            (off && (Math.abs(off.x) > 1e-3 || Math.abs(off.y) > 1e-3)) ||
+            (mat.map.rotation && Math.abs(mat.map.rotation) > 1e-3)) {
+          continue;
+        }
+      }
+      const origUv = o.geometry && o.geometry.attributes && o.geometry.attributes.uv;
+      if (origUv) {
+        let outOfUnit = false;
+        for (let k = 0; k < origUv.count; k++) {
+          const u0 = origUv.getX(k), v0 = origUv.getY(k);
+          if (u0 < -0.02 || u0 > 1.02 || v0 < -0.02 || v0 > 1.02) { outOfUnit = true; break; }
+        }
+        if (outOfUnit) continue;
+      }
+      const tile = matTile.get(mat) || 0;
+      const colorKey = mat.color ? mat.color.getHexString() : 'ffffff';
+      const ckey = o.geometry.uuid + '|' + tile + '|' + colorKey;
+      let ng = geoCache.get(ckey);
+      if (!ng) {
+        ng = o.geometry.clone();
+        const uv = ng.attributes.uv;
+        const n = ng.attributes.position.count;
+        const uvArr = new Float32Array(n * 2);
+        const col0 = tile % cols, row0 = (tile / cols) | 0;
+        const eps = 0.002;
+        for (let k = 0; k < n; k++) {
+          const u = uv ? Math.max(0, Math.min(1, uv.getX(k))) : 0.5;
+          const v = uv ? Math.max(0, Math.min(1, uv.getY(k))) : 0.5;
+          const uu = eps + u * (1 - 2 * eps);
+          const vv = eps + v * (1 - 2 * eps);
+          uvArr[k * 2] = (col0 + uu) / cols;
+          uvArr[k * 2 + 1] = ((rows - 1 - row0) + vv) / rows;
+        }
+        ng.setAttribute('uv', new T.BufferAttribute(uvArr, 2));
+        if (mat.color) tmpColor.copy(mat.color); else tmpColor.setHex(0xffffff);
+        const oldCol = ng.attributes.color;
+        const colArr = new Float32Array(n * 3);
+        for (let k = 0; k < n; k++) {
+          if (oldCol && oldCol.itemSize >= 3) {
+            colArr[k * 3] = oldCol.getX(k) * tmpColor.r;
+            colArr[k * 3 + 1] = oldCol.getY(k) * tmpColor.g;
+            colArr[k * 3 + 2] = oldCol.getZ(k) * tmpColor.b;
+          } else {
+            colArr[k * 3] = tmpColor.r;
+            colArr[k * 3 + 1] = tmpColor.g;
+            colArr[k * 3 + 2] = tmpColor.b;
+          }
+        }
+        ng.setAttribute('color', new T.BufferAttribute(colArr, 3));
+        geoCache.set(ckey, ng);
+      }
+      o.geometry = ng;
+      o.material = atlasMat;
+      o.castShadow = true;
+      o.receiveShadow = true;
+    }
+    return true;
+  }
+
   const {
     _wbRng,
-    _psRng, _psMetalTex, _psSteelSlideTex, _psWoodTex, _psStoneTex, _psLeafyVine, _psTag,
+    _psRng, _psMetalTex, _psSteelSlideTex, _psWoodTex, _psStoneTex, _psLeafyVine,
     _slRng, _slMetalTex, _slWoodTex, _slLacquerTex, _slStoneTex, _slLeafyVine, _slGlowSprite, _slTag,
     _iwRng, _iwPlankTex, _iwMetalTex, _iwTag,
     _aRng, _toonMat, buildMilkBottle,
@@ -24,9 +174,6 @@
     const hardwareG   = group(root, 0, 0, 0, 'hardware');
     const leftSwingG  = group(root, 0, 0, 0, 'leftSwing');
     const rightSwingG = group(root, 0, 0, 0, 'rightSwing');
-    leftSwingG.userData.noBatch = true;
-    rightSwingG.userData.noBatch = true;
-
     const yellowMat = HKP.makeToonMat({ map: _psMetalTex(seed, tier, 0xd8a634), color: 0xffffff });
     const topBarMat = HKP.makeToonMat({ map: _psMetalTex(seed + 5, tier, 0x8e5638), color: 0xffffff });
     const chainMat  = HKP.makeToonMat({ map: _psMetalTex(seed + 9, tier, 0x6f797d), color: 0xffffff });
@@ -100,6 +247,9 @@
     const _mBasis = new T.Matrix4();
     const _qSpin = new T.Quaternion();
     const _qAlign = new T.Quaternion();
+    const _linkDummy = new T.Object3D();
+    let _chainLinkCursor = 0;
+    let chainInst = null;
 
     const allChains = [];
 
@@ -115,16 +265,13 @@
         else if (i === N && cfg.tipInvMass != null) invMass = cfg.tipInvMass;
         nodes.push({ x: ax, y, z: az, px: ax, py: y, pz: az, invMass });
       }
-      // 预分配交错铁链环网格（零每帧分配）
+      // 全部链节共用 1 个 InstancedMesh（零每帧分配）；ch.links 仅留轻量位姿记录兼容既有审计。
       const linkCount = Math.max(3, Math.round(len / 0.036));
+      const linkBase = _chainLinkCursor;
+      _chainLinkCursor += linkCount;
       const links = [];
       for (let k = 0; k < linkCount; k++) {
-        const m = new T.Mesh(_linkGeo, chainMat);
-        m.castShadow = true;
-        m.userData.dynamic = true;
-        m.userData.noBatch = true;
-        parentObj.add(m);
-        links.push(m);
+        links.push({ parent: null, visible: true, position: { x: 0, y: 0, z: 0 }, quaternion: { x: 0, y: 0, z: 0, w: 1 } });
       }
       // 动态弯折碰撞分段节点（2 段关节胶囊/圆柱，碰撞线框随铁链真实弯曲！）
       const segColliders = [];
@@ -148,7 +295,7 @@
         anchor: { x: ax, y: ay, z: az },
         len, N, segLen,
         minSegLen: segLen * 0.78, // 允许 22% 局部松弛（压缩/高点失重时真实下垂弯曲，同时不堆叠穿环）
-        nodes, links, segColliders,
+        nodes, links, linkBase, linkCount, segColliders,
         pinnedToNode: cfg.pinnedToNode || null, // 若为断链尾，每子步锚定到倾斜座板外角质点
         maxBend: 0,
         syncVisuals() {
@@ -173,14 +320,24 @@
             if (_vTan.lengthSq() < 1e-8) _vTan.set(0, -1, 0);
             else _vTan.normalize();
 
-            const m = this.links[k];
-            m.position.set(px, py, pz);
+            const rec = this.links[k];
+            _linkDummy.position.set(px, py, pz);
             _qAlign.setFromUnitVectors(_vDown, _vTan);
+            _linkDummy.quaternion.copy(_qAlign);
             if (k % 2 === 1) {
               _qSpin.setFromAxisAngle(_vDown, Math.PI * 0.5);
-              m.quaternion.copy(_qAlign).multiply(_qSpin);
-            } else {
-              m.quaternion.copy(_qAlign);
+              _linkDummy.quaternion.multiply(_qSpin);
+            }
+            if (chainInst) {
+              _linkDummy.updateMatrix();
+              chainInst.setMatrixAt(this.linkBase + k, _linkDummy.matrix);
+            }
+            if (rec) {
+              rec.position.x = px; rec.position.y = py; rec.position.z = pz;
+              rec.quaternion.x = _linkDummy.quaternion.x;
+              rec.quaternion.y = _linkDummy.quaternion.y;
+              rec.quaternion.z = _linkDummy.quaternion.z;
+              rec.quaternion.w = _linkDummy.quaternion.w;
             }
           }
           // 2) 更新分段碰撞体节点位姿
@@ -210,6 +367,7 @@
             }
           }
           this.maxBend = mb;
+          if (chainInst) chainInst.instanceMatrix.needsUpdate = true;
         },
       };
       allChains.push(chain);
@@ -229,7 +387,7 @@
     if (tier >= 2) {
       box(leftSeatG, darkIron, -0.14, 0.027, 0.04, 0.09, 0.006, 0.04);
     }
-    _psTag(leftSwingG, 'leftSwing');
+    leftSwingG.userData.interactTag = 'leftSwing';
     colliders.push(
       { type: 'box', tag: 'branch', center: [0, 0, 0], size: [0.54, 0.072, 0.25], bindTo: leftSeatG, swingPendulumId: 'left', isSwingSeat: true }
     );
@@ -295,7 +453,26 @@
       );
       root.userData.pickupables = [{ id: 'swing_fallen_seat', label: '断裂脱落秋千木座板', mesh: fallenSeatG, partKey: 'rightSwing', action: 'pickup', supportedActions: ['pickup', 'inspect', 'return'] }];
     }
-    _psTag(rightSwingG, 'rightSwing');
+    rightSwingG.userData.interactTag = 'rightSwing';
+
+    // 全部柔性链条（左/右 + T2/T3 断链残链）共用 1 根 InstancedMesh：1 份圆环几何 + 1 份铁链材质。
+    if (_chainLinkCursor > 0) {
+      chainInst = new T.InstancedMesh(_linkGeo, chainMat, _chainLinkCursor);
+      chainInst.name = 'parkSwing_chainLinks';
+      if (T.DynamicDrawUsage !== undefined && chainInst.instanceMatrix.setUsage) {
+        chainInst.instanceMatrix.setUsage(T.DynamicDrawUsage);
+      }
+      chainInst.castShadow = true;
+      chainInst.receiveShadow = true;
+      chainInst.frustumCulled = false;
+      chainInst.userData.dynamic = true;
+      chainInst.userData.noBatch = true;
+      root.add(chainInst);
+      for (let ci = 0; ci < allChains.length; ci++) {
+        const links = allChains[ci].links;
+        for (let li = 0; li < links.length; li++) links[li].parent = chainInst;
+      }
+    }
 
     // 统一柔性秋千单元描述（供静态物理步进与交互推荡共用）
     const physL = { theta: 0.08 + (rnd() - 0.5) * 0.06, omega: 0 };
@@ -938,6 +1115,16 @@
     };
 
     HKP.bindColliders(root, colliders);
+    root.userData.__hkAllowGuardedFlatten = true;
+    {
+      const dynParts = [leftSwingG, rightSwingG, leftSeatG, rightSeatG, chainInst].filter(Boolean);
+      for (let ci = 0; ci < allChains.length; ci++) {
+        const ch = allChains[ci];
+        for (let si = 0; si < ch.segColliders.length; si++) dynParts.push(ch.segColliders[si].node);
+      }
+      root.userData.__hkDynamicParts = dynParts;
+    }
+    _hkAtlasToonMaterials(root);
     return HKP.finalizeProp(root, {
       footings: footingsG, frame: frameG, hardware: hardwareG, leftSwing: leftSwingG, rightSwing: rightSwingG,
     }, 'park_shrine/parkSwing', seed, weathering);
@@ -1093,8 +1280,8 @@
     );
     // 无沙坑底盘，对应碰撞体同步移除
 
-    _psTag(chuteG, 'chute');
-    _psTag(ladderG, 'ladder');
+    chuteG.userData.interactTag = 'chute';
+    ladderG.userData.interactTag = 'ladder';
 
     const pebbles = [];
     const _pcDarkMat = toon(0x5c3a20);
@@ -1226,6 +1413,9 @@
       },
     });
 
+    root.userData.__hkAllowGuardedFlatten = true;
+    root.userData.__hkDynamicParts = [ladderG, chuteG];
+    _hkAtlasToonMaterials(root);
     HKP.bindColliders(root, colliders);
     // [Slice 3] 可攀爬滑梯爬梯协议：X 轴向脚点->扶手插值、顶部自动踏上顶平台 (topPlatformPos)
     root.userData.climbableLadder = {
@@ -1358,9 +1548,11 @@
       }
       _psLeafyVine(pilUp, vPts, rnd, 0.72);
     }
+    // 静态倾斜立柱碰撞体在构建期烘焙到位（无需逐帧绑定节点，解除 pilUp 合批保护边界）
+    const _pilAt = (x, y, z) => { const v = new T.Vector3(x, y, z).applyMatrix4(pilUp.matrix); return [v.x, v.y, v.z]; };
     colliders.push(
-      { type: 'cylinder', tag: 'trunk', a: [0, 0, 0], b: [0, 0.48, 0], radius: 0.070, radialSegs: 12, bindTo: pilUp },
-      { type: 'cylinder', tag: 'trunk', a: [0, 0.48, 0], b: [0, 0.94, 0], radius: 0.056, radialSegs: 12, bindTo: pilUp }
+      { type: 'cylinder', tag: 'trunk', a: _pilAt(0, 0, 0), b: _pilAt(0, 0.48, 0), radius: 0.070, radialSegs: 12 },
+      { type: 'cylinder', tag: 'trunk', a: _pilAt(0, 0.48, 0), b: _pilAt(0, 0.94, 0), radius: 0.056, radialSegs: 12 }
     );
 
     // 3) coinBoxG: 全状态真凹腔投币箱（随时可开门检视内部导槽与集币盒 + 真实 100 円投币动画）
@@ -1386,9 +1578,11 @@
     coinMesh.rotation.z = Math.PI / 2;
     coinMesh.visible = false;
     boxUp.add(coinMesh);
-    _psTag(coinBoxG, 'coinBox');
+    coinBoxG.userData.interactTag = 'coinBox';
+    // 静态币箱碰撞体同样烘焙倾斜（coinDoor 仍动态绑定，交互旋转不受影响）
+    const _cbAt = new T.Vector3(-0.07, CB_Y, 0).applyMatrix4(boxUp.matrix);
     colliders.push(
-      { type: 'box', tag: 'bough', center: [-0.07, CB_Y, 0], size: [0.16, 0.23, 0.15], bindTo: boxUp },
+      { type: 'box', tag: 'bough', center: [_cbAt.x, _cbAt.y, _cbAt.z], size: [0.16, 0.23, 0.15], rotation: [boxUp.rotation.x, boxUp.rotation.y, boxUp.rotation.z] },
       { type: 'box', tag: 'branch', center: [-0.008, 0, -0.062], size: [0.022, 0.20, 0.125], bindTo: coinDoor }
     );
 
@@ -1432,8 +1626,8 @@
     }
     // 顶部连接桥板
     box(headPivot, bodyMat, 0.04, 0.07, 0, 0.22, 0.035, 0.07, true);
-    _psTag(headG, 'head');
-    _psTag(lensesG, 'head');
+    headG.userData.interactTag = 'head';
+    lensesG.userData.interactTag = 'head';
 
     headPivot.updateMatrix();
     colliders.push(
@@ -1601,6 +1795,9 @@
       },
     });
 
+    root.userData.__hkAllowGuardedFlatten = true;
+    root.userData.__hkDynamicParts = [headPivot, lensPivot, coinDoor, coinMesh];
+    _hkAtlasToonMaterials(root);
     HKP.bindColliders(root, colliders);
     return HKP.finalizeProp(root, {
       base: baseG, pillar: pillarG, coinBox: coinBoxG, head: headG, lenses: lensesG,

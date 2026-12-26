@@ -17,11 +17,18 @@
     "core/engine/lighting_profiles.js",
     "core/engine/quality_director.js",
     "core/engine/resource_pool.js",
+    "core/engine/shelter_map.js",
+    "core/engine/planar_reflector.js",
+    "core/engine/water_system.js",
     "core/engine/scene_helpers.js",
     "core/engine/time_lighting_kernel.js",
+    "core/engine/sky_ibl.js",
+    "core/engine/sky_dome.js",
     "core/engine/env_director.js",
     "core/engine/uniform_bus.js",
     "core/engine/lighting_fx.js",
+    "core/engine/post_bloom.js",
+    "core/engine/weather_fx.js",
     "core/engine/audio_engine.js",
     "core/engine/prop_lifecycle.js",
     "core/engine/batch_static.js",
@@ -1121,63 +1128,6 @@
           }
         }
       }
-    },
-    {
-      "id": "08_south_canal",
-      "num": 8,
-      "name": "南侧运河废墟",
-      "path": "zones/08_south_canal",
-      "bounds": {
-        "x": [
-          -7.25,
-          19.5
-        ],
-        "z": [
-          18.0,
-          32.0
-        ],
-        "baseY": -4.75,
-        "streetY": 0.055
-      },
-      "uses": [
-        "water_spec"
-      ],
-      "propPacks": [],
-      "defaultCamera": {
-        "pos": [
-          28.12,
-          18.0,
-          51.0
-        ],
-        "target": [
-          6.12,
-          1.5,
-          25.0
-        ],
-        "zoom": 1.45
-      },
-      "seams": {
-        "north": {
-          "neighbor": "03_viaduct_rail",
-          "edgeZ": 18.0,
-          "elevation": 0.055
-        },
-        "east": {
-          "neighbor": "07_east_school",
-          "edgeX": 19.5,
-          "elevation": 0.055
-        }
-      },
-      "color": "#a8d8b9",
-      "status": "draft",
-      "spawnPoint": {
-        "x": 6.12,
-        "y": 0.1,
-        "z": 25.0,
-        "yaw": 0.0
-      },
-      "wildlifeSpawns": [],
-      "wildlifeConfig": null
     }
   ],
   "propLibrary": {

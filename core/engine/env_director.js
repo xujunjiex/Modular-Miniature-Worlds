@@ -1029,9 +1029,16 @@
         sl.shadow.bias = -0.003;
         sl.shadow.normalBias = 0.02;
         sl.shadow.radius = 2;
+        // Static wall/indoor lamps do not move every frame: cache their 256x256 shadow map
+        // and only re-render when the slot's pose/range/active state actually changes.
+        sl.shadow.autoUpdate = false;
+        sl.shadow.needsUpdate = true;
       }
       sl.visible = i < _visibleShadowSpots;
       sl.userData.__hkLightPoolSlot = true;
+      sl.userData.__hkShadowSig = '';
+      sl.userData.__hkShadowActive = false;
+      sl.userData.__hkShadowFrame = 0;
       sl.target.userData.__hkLightPoolSlot = true;
       sl.target.visible = sl.visible;
       sc.add(sl);
@@ -1368,12 +1375,29 @@
                 slot.target.position.copy(_tmpTargetPos);
                 slot.target.updateMatrixWorld();
               }
+              if (slot.castShadow && slot.shadow) {
+                const _far = slot.shadow.camera ? Number(slot.shadow.camera.far) || 6 : 6;
+                const _tp = slot.target ? slot.target.position : _tmpTargetPos;
+                const _sig = `${rec.pos.x.toFixed(2)},${rec.pos.y.toFixed(2)},${rec.pos.z.toFixed(2)}|${_tp.x.toFixed(2)},${_tp.y.toFixed(2)},${_tp.z.toFixed(2)}|${(Number(L.angle) || 0).toFixed(3)}|${_far.toFixed(2)}`;
+                const _sf = ((slot.userData.__hkShadowFrame || 0) + 1) | 0;
+                slot.userData.__hkShadowFrame = _sf;
+                if (!slot.userData.__hkShadowActive || slot.userData.__hkShadowSig !== _sig || (_sf % 90 === 0)) {
+                  slot.shadow.needsUpdate = true;
+                  slot.userData.__hkShadowSig = _sig;
+                  slot.userData.__hkShadowActive = true;
+                }
+              }
               if (isActive) assignedCount++;
             }
           }
         }
         while (pIdx < pool.points.length) pool.points[pIdx++].intensity = 0;
-        while (sIdx < pool.spots.length) pool.spots[sIdx++].intensity = 0;
+        while (sIdx < pool.spots.length) {
+          const unusedSpot = pool.spots[sIdx++];
+          unusedSpot.intensity = 0;
+          if (unusedSpot.userData) unusedSpot.userData.__hkShadowActive = false;
+          if (unusedSpot.shadow) unusedSpot.shadow.needsUpdate = false;
+        }
         while (osIdx < openPool.length) openPool[osIdx++].intensity = 0;
         poolAssignedActive = assignedCount;
 
@@ -1428,6 +1452,19 @@
     return applyQualityConfig({ maxActive: n, shadowSpotLimit: limit != null ? limit : _shadowSpotLimit });
   }
 
+  function hasDirtySpotShadow(sc) {
+    const targetScene = sc || _activeScene;
+    const pool = targetScene ? _poolByScene.get(targetScene) : null;
+    if (!pool || !Array.isArray(pool.spots)) return false;
+    for (let i = 0; i < pool.spots.length; i++) {
+      const sl = pool.spots[i];
+      if (sl && sl.visible && sl.castShadow && sl.intensity > 0.001 && sl.shadow && sl.shadow.needsUpdate) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function getStats() {
     return {
       mode: stats.mode,
@@ -1452,6 +1489,7 @@
     getStats,
     applyQualityConfig,
     setMaxActive,
+    hasDirtySpotShadow,
     resolveScene: _resolveScene,
   };
   global.HKLightBudgetGovernor = api;

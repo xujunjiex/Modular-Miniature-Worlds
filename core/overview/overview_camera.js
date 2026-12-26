@@ -42,6 +42,12 @@
   }
 
   function _startTween(endPos, endTarget, endZoom, durSec) {
+    let dur = Math.max(0.15, durSec || 0.85);
+    try {
+      if (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        dur = 0.01;
+      }
+    } catch (_e) {}
     camTween = {
       startPos: cam.position.clone(),
       startTarget: ctrls.target.clone(),
@@ -50,7 +56,7 @@
       endTarget: endTarget.clone(),
       endZoom: endZoom,
       t: 0,
-      dur: Math.max(0.15, durSec || 0.85),
+      dur,
     };
   }
 
@@ -126,15 +132,106 @@
     return false;
   }
 
+  // Rigid orbit-target bounds: merge all active zone footprints (or the single
+  // active zone) and expand by ±12m; Y covers the -2.5m subway/underground up to
+  // elevated rail. Full-city mode also keeps every built-in PRESETS target inside.
+  function _resolveClampBounds() {
+    const zoneList = (window.WORLD_CONTEXT && Array.isArray(window.WORLD_CONTEXT.zones))
+      ? window.WORLD_CONTEXT.zones
+      : ((window.HIKARI_WORLD_MANIFEST && Array.isArray(window.HIKARI_WORLD_MANIFEST.zones)) ? window.HIKARI_WORLD_MANIFEST.zones : []);
+    const stage = window.HIKARI_STAGE_CONFIG || null;
+    const singleZone = !!((stage && stage.kind === 'zone') || window.__HIKARI_SPLIT_TARGET_ZONE || window.HIKARI_SINGLE_ZONE);
+    let zones = zoneList;
+    if (singleZone) {
+      const curId = (stage && (stage.zone || stage.zoneId || stage.targetZoneId)) || window.__HIKARI_SPLIT_TARGET_ZONE || window.HIKARI_SINGLE_ZONE || null;
+      if (curId) zones = zoneList.filter((z) => z && z.id === curId);
+    }
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    let hasX = false, hasZ = false;
+    for (let i = 0; i < zones.length; i++) {
+      const b = zones[i] && zones[i].bounds;
+      if (!b) continue;
+      const bx = Array.isArray(b.x) ? b.x : null;
+      const bz = Array.isArray(b.z) ? b.z : null;
+      if (bx && Number.isFinite(Number(bx[0])) && Number.isFinite(Number(bx[1]))) {
+        minX = Math.min(minX, Number(bx[0]));
+        maxX = Math.max(maxX, Number(bx[1]));
+        hasX = true;
+      }
+      if (bz && Number.isFinite(Number(bz[0])) && Number.isFinite(Number(bz[1]))) {
+        minZ = Math.min(minZ, Number(bz[0]));
+        maxZ = Math.max(maxZ, Number(bz[1]));
+        hasZ = true;
+      }
+    }
+    if (!hasX && !hasZ) {
+      return { x: [-52, 52], y: [-6, 18], z: [-48, 48] };
+    }
+    if (!hasX) { minX = -52; maxX = 52; }
+    if (!hasZ) { minZ = -48; maxZ = 48; }
+    if (!singleZone) {
+      for (const key of Object.keys(PRESETS)) {
+        const t = PRESETS[key] && PRESETS[key].target;
+        if (!t) continue;
+        const px = Number(t[0]), pz = Number(t[2]);
+        if (Number.isFinite(px)) { minX = Math.min(minX, px); maxX = Math.max(maxX, px); }
+        if (Number.isFinite(pz)) { minZ = Math.min(minZ, pz); maxZ = Math.max(maxZ, pz); }
+      }
+    }
+    return {
+      x: hasX ? [minX - 12, maxX + 12] : [minX, maxX],
+      y: [-6, 18],
+      z: hasZ ? [minZ - 12, maxZ + 12] : [minZ, maxZ],
+    };
+  }
+
+  let _clamping = false;
+  function _clampCameraTarget() {
+    if (_isStudio || (typeof window !== 'undefined' && window.__HK_MODULAR_EDIT_PAUSED)) return false;
+    if (_clamping) return false;
+    if (!cam || !ctrls || !ctrls.target) return false;
+    _clamping = true;
+    let changed = false;
+    try {
+      const b = _resolveClampBounds();
+      const t = ctrls.target;
+      const tx = Number.isFinite(t.x) ? t.x : 0;
+      const ty = Number.isFinite(t.y) ? t.y : 0;
+      const tz = Number.isFinite(t.z) ? t.z : 0;
+      const nx = Math.max(b.x[0], Math.min(b.x[1], tx));
+      const ny = Math.max(b.y[0], Math.min(b.y[1], ty));
+      const nz = Math.max(b.z[0], Math.min(b.z[1], tz));
+      const dx = nx - tx, dy = ny - ty, dz = nz - tz;
+      if (Math.abs(dx) > 1e-9 || Math.abs(dy) > 1e-9 || Math.abs(dz) > 1e-9) {
+        t.x = nx; t.y = ny; t.z = nz;
+        if (cam.position) {
+          cam.position.x += dx;
+          cam.position.y += dy;
+          cam.position.z += dz;
+        }
+        changed = true;
+      }
+    } catch (err) {
+      console.warn('[HKOverviewCamera] clamp target warning:', err);
+    }
+    _clamping = false;
+    return changed;
+  }
+
   function tick(dt) {
     const cdt = Math.min(0.1, Math.max(0.001, dt || 0.016));
     let moved = false;
     if (camTween) {
       camTween.t = Math.min(1, camTween.t + cdt / camTween.dur);
       const e = _easeInOutCubic(camTween.t);
-      cam.position.lerpVectors(camTween.startPos, camTween.endPos, e);
-      ctrls.target.lerpVectors(camTween.startTarget, camTween.endTarget, e);
-      cam.zoom = camTween.startZoom + (camTween.endZoom - camTween.startZoom) * e;
+      // Logarithmic zoom + scale-coupled pan (constant apparent travel speed).
+      const z0 = Math.max(0.05, camTween.startZoom);
+      const z1 = Math.max(0.05, camTween.endZoom);
+      const nextZoom = Math.exp(Math.log(z0) + (Math.log(z1) - Math.log(z0)) * e);
+      const moveProg = Math.abs(z1 - z0) > 0.05 ? Math.max(0, Math.min(1, (nextZoom - z0) / (z1 - z0))) : e;
+      cam.position.lerpVectors(camTween.startPos, camTween.endPos, moveProg);
+      ctrls.target.lerpVectors(camTween.startTarget, camTween.endTarget, moveProg);
+      cam.zoom = nextZoom;
       if (typeof cam.updateProjectionMatrix === 'function') cam.updateProjectionMatrix();
       moved = true;
       if (camTween.t >= 1) camTween = null;
@@ -143,7 +240,12 @@
       const m = ctrls.update();
       if (m) moved = true;
     }
+    if (_clampCameraTarget()) moved = true;
     return moved;
+  }
+
+  if (ctrls && typeof ctrls.addEventListener === 'function') {
+    ctrls.addEventListener('change', _clampCameraTarget);
   }
 
   // ---------------------------------------------------------------------------
@@ -331,6 +433,8 @@
     frameZone,
     setMood,
     tick,
+    _resolveClampBounds,
+    _clampCameraTarget,
     get isTweening() { return !!camTween; },
     get camera() { return cam; },
     get controls() { return ctrls; },

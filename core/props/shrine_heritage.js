@@ -209,8 +209,8 @@
     glowSp.position.set(0, 2.35, 0.18);
     detUp.add(glowSp);
 
-    _slTag(plaqueG, 'wind');
-    _slTag(pillarsG, 'pray');
+    plaqueG.userData.interactTag = 'wind';
+    pillarsG.userData.interactTag = 'pray';
 
     let gustTimer = 0, prayTimer = 0, localT = 0;
     HKP.attachElectronicFX(root, {
@@ -247,6 +247,10 @@
     });
 
     HKP.bindColliders(root, colliders);
+    // --- Wave-2 DC budget pass ------------------------------------------------------
+    // Only the shide paper-pivots swing; the rest of the gate is static and can batch.
+    root.userData.__hkAllowGuardedFlatten = true;
+    root.userData.__hkDynamicParts = shidePivots.map((sp) => sp.obj);
     return HKP.finalizeProp(root, {
       base: baseG, pillars: pillarsG, lintel: lintelG, plaque: plaqueG, details: detailsG,
     }, 'scene_landmarks/toriiGate', seed, weathering);
@@ -414,8 +418,8 @@
       root.userData.pickupables = [{ id: 'lantern_finial', label: '脱落石灯笼宝珠', mesh: fallenFinial, partKey: 'roof', action: 'pickup', supportedActions: ['pickup', 'inspect', 'return'] }];
     }
 
-    _psTag(fireboxG, 'firebox');
-    _psTag(roofG, 'firebox');
+    fireboxG.userData.interactTag = 'firebox';
+    roofG.userData.interactTag = 'firebox';
 
     const quickButtons = tier >= 3
       ? [{ label: '🔥 拨动残灰微光', tag: 'firebox' }]
@@ -465,6 +469,14 @@
     });
 
     HKP.bindColliders(root, colliders);
+    // --- Wave-2 DC budget pass ------------------------------------------------------
+    // The candle group owns the per-frame flame pivot/scale animation -> keep whole.
+    {
+      const _dynLantern = [];
+      if (candleObj && candleObj.group) _dynLantern.push(candleObj.group);
+      root.userData.__hkAllowGuardedFlatten = true;
+      root.userData.__hkDynamicParts = _dynLantern;
+    }
     return HKP.finalizeProp(root, {
       base: baseG, shaft: shaftG, platform: platformG, firebox: fireboxG, roof: roofG,
     }, 'park_shrine/stoneLantern', seed, weathering);
@@ -622,8 +634,8 @@
       }
     }
 
-    _psTag(plaquesG, 'plaques');
-    _psTag(roofG, 'plaques');
+    plaquesG.userData.interactTag = 'plaques';
+    roofG.userData.interactTag = 'plaques';
 
     let gustTimer = 0;
     let localT = 0;
@@ -648,6 +660,11 @@
     });
 
     HKP.bindColliders(root, colliders);
+    // --- Wave-2 DC budget pass ------------------------------------------------------
+    // Each hanging plaque pivot swings independently, so those pivots stay guarded;
+    // the rack frame/base/roof batch into shared-material draws.
+    root.userData.__hkAllowGuardedFlatten = true;
+    root.userData.__hkDynamicParts = swayList.map((sw) => sw.obj);
     return HKP.finalizeProp(root, {
       base: baseG, posts: postsG, roof: roofG, rails: railsG, plaques: plaquesG,
     }, 'park_shrine/emaRack', seed, weathering);
@@ -921,8 +938,8 @@
       );
     }
 
-    _psTag(statueG, 'statue');
-    _psTag(detailG, 'detail');
+    statueG.userData.interactTag = 'statue';
+    detailG.userData.interactTag = 'detail';
     // 供烛子件独立 interactTag='candle'，校准 quickButtons 物理点击路由（Class B）
     candles.forEach((cObj) => {
       const cg = cObj && (cObj.group || cObj.root);
@@ -1015,6 +1032,18 @@
     });
 
     HKP.bindColliders(root, colliders);
+    // --- Wave-2 DC budget pass ------------------------------------------------------
+    // Closure-animated nodes: cloth ribbons (vertex animation), pinwheel hub, candle
+    // groups (flame pivot/scale). Glow sprites and candle materials keep animating on
+    // their own; everything else (stone work, frame, roof, plinth) batches.
+    {
+      const _jzDyn = [];
+      if (pwHub) _jzDyn.push(pwHub);
+      bibFlutters.forEach((bf) => { if (bf && bf.mesh) _jzDyn.push(bf.mesh); });
+      candles.forEach((cObj) => { const cg = cObj && (cObj.group || cObj.root); if (cg) _jzDyn.push(cg); });
+      root.userData.__hkAllowGuardedFlatten = true;
+      root.userData.__hkDynamicParts = _jzDyn;
+    }
     return HKP.finalizeProp(root, {
       plinth: plinthG, frame: frameG, roof: roofG, statue: statueG, detail: detailG,
     }, 'park_shrine/jizoAndFox', seed, weathering);

@@ -238,6 +238,7 @@
     const rn = HKP.makeRng(seed * 73 + variant.length * 19);
 
     const root = HKP.createPropRoot(parent, opts, `prop_crate_${variant}`);
+    root.userData.__hkAllowGuardedFlatten = true;
     const frameG = group(root, 0, 0, 0, 'cb_frame');
     const bodyG = group(root, 0, 0, 0, 'cb_body');
     const lidG = group(root, 0, 0, 0, 'cb_lid');
@@ -314,7 +315,9 @@
             const bx = sx + (rn() - 0.5) * 0.02, bz = sz + (rn() - 0.5) * 0.02;
             const b = addShowaBeerBottle(contentsG, bx, floorY + 0.010, bz, rn() > 0.5);
             b.rotation.y = rn() * TAU;
-            cbCols.push(HKP.colliderCylinder(`wood_bottle_${idx}`, [0, 0, 0], [0, 0.288, 0], 0.038, { node: b }));
+            // Node-free root-space collider: the bottle can merge with the other contents
+            // instead of holding its own guard context (root transform still carries it).
+            cbCols.push(HKP.colliderCylinder(`wood_bottle_${idx}`, [b.position.x, b.position.y, b.position.z], [b.position.x, b.position.y + 0.288, b.position.z], 0.038));
           } else {
             // 叠放罐头或小纸盒（附带独立圆柱碰撞！）
             const cMat = HKP.makeWeatheredMat(canColors[idx % canColors.length], { seed: 970 + idx, weathering: weathering * 0.4, style: 'metal', noSnow: true });
@@ -367,7 +370,7 @@
           const b = addShowaBeerBottle(contentsG, cx + (rn() - 0.5) * 0.014, 0.023, cz + (rn() - 0.5) * 0.014, isGreen);
           b.rotation.y = rn() * TAU;
           b.rotation.z = (rn() - 0.5) * 0.06;
-          cbCols.push(HKP.colliderCylinder(`beer_bottle_${idx}`, [0, 0, 0], [0, 0.288, 0], 0.038, { node: b }));
+          cbCols.push(HKP.colliderCylinder(`beer_bottle_${idx}`, [b.position.x, b.position.y, b.position.z], [b.position.x, b.position.y + 0.288, b.position.z], 0.038));
         }
       });
 
@@ -389,6 +392,7 @@
       const flapR = group(lidG,  W * 0.5 - wt * 0.5, H - 0.004, 0, 'cb_flapR');
       box(flapR, cardMat, -W * 0.20, 0, 0, W * 0.40, 0.007, D - 0.024, true);
       const tapeStrip = box(lidG, tapeMat, 0, H + 0.010, 0, W + 0.004, 0.004, 0.056, false);
+      root.userData.__hkDynamicParts = [tapeStrip];
       const setBoxFlaps = (t = 0) => {
         const cl = Math.max(0, Math.min(1, t));
         // 真实纸箱 2 段顺序掀盖（彻底修复图 2 内外折耳互穿！）：
@@ -598,7 +602,7 @@
       // milkBox（日式昭和壁挂木质送奶箱 · wall 挂载 z = 0）：
       // 真五面中空木箱（上方真实开口可见内腔！）+ 可真实绕合页掀开顶盖 lid + 内部 2 瓶独立昭和玻璃牛奶瓶 contents！
       const whiteWood = HKP.makeWeatheredMat(0xe4decb, { seed: 920, weathering, style: 'wood' });
-      const innerWood = HKP.makeWeatheredMat(0xcbbca0, { seed: 924, weathering: weathering * 0.7, style: 'wood', noSnow: true });
+      const innerWood = HKP.makeWeatheredMat(0xcbbca0, { seed: 924, weathering: weathering * 0.7, style: 'wood' });
       const trimWood = HKP.makeWeatheredMat(0xc8bfa6, { seed: 921, weathering, style: 'wood' });
       const metalHinge = HKP.makeWeatheredMat(0x52585e, { seed: 922, weathering, style: 'metal', noSnow: true });
       const W = 0.25, H = 0.28, D = 0.18, t = 0.016;
@@ -606,7 +610,7 @@
       box(frameG, trimWood, 0, 0.005, t * 0.5, W + 0.01, H + 0.06, t, true);
       for (const sy of [-H * 0.5 - 0.016, H * 0.5 + 0.024]) {
         for (const sx of [-0.088, 0.088]) {
-          cylinder(frameG, metalHinge, [sx, sy, t], [sx, sy, t + 0.008], 0.008, 8);
+          cylinder(frameG, trimWood, [sx, sy, t], [sx, sy, t + 0.008], 0.008, 8);
         }
       }
       // 2) 真五面围合中空箱体（底板 + 左右侧板 + 前板，顶部完全敞开可见内腔！）
@@ -641,7 +645,8 @@
       const frontLip = rounded(lPiv, trimWood, 0, -0.012, D + 0.012, W + 0.028, 0.026, 0.014, 0.004);
       frontLip.rotation.x = 0.10;
       for (const hx of [-0.075, 0.075]) {
-        box(lPiv, metalHinge, hx, 0.014, 0, 0.024, 0.014, 0.024, false);
+        // Hinges share the lid's wood map so the whole pivoting lid merges into one DC.
+        box(lPiv, trimWood, hx, 0.014, 0, 0.024, 0.014, 0.024, false);
       }
 
       // 4) 内部垫高木格 + 直接复用独立高精小组件 HKProps.buildMilkBottle ×2
@@ -672,6 +677,15 @@
     }
 
     root.userData.colliders = cbCols;
+    if (variant === 'milkBox') {
+      // [DC] The reused milk-bottle liquid + shell share one wood map, but mixed
+      // shadow flags split them; aligning opaque flags collapses them into one batch.
+      root.traverse((o) => {
+        if (o.isMesh && o.material && !Array.isArray(o.material) && !o.material.transparent) {
+          o.castShadow = true; o.receiveShadow = true;
+        }
+      });
+    }
     HKP.snapToGround(root, 0);
     if (typeof HKP.setBuoyancy === 'function') {
       if (variant === 'woodCrate') HKP.setBuoyancy(root, { seed, buoyancyClass: 'hollow_float', draft: 0.14, bobAmp: 0.026, tiltAmp: 0.22, driftAmp: 0.10, freq: 1.42, maxRise: 2.35, height: 0.42, radius: 0.28 });
@@ -1720,6 +1734,7 @@
     const rn = _rng(seed * 41 + 17);
 
     const root = HKP.createPropRoot(parent, opts, `cleaningPaper_${variant}`, 'containers_debris/cleaningAndPaper');
+    root.userData.__hkAllowGuardedFlatten = true;
 
     const mainG = new T.Group(); mainG.name = 'main'; root.add(mainG);
     const detailG = new T.Group(); detailG.name = 'detail'; root.add(detailG);
@@ -2135,10 +2150,19 @@
           const sheetG = new T.Group();
           sheetG.position.set((rn() - 0.5) * 0.012, 0.004 + i * 0.0085, (rn() - 0.5) * 0.012);
           sheetG.rotation.y = (rn() - 0.5) * 0.14;
-          const body = new T.Mesh(new T.BoxGeometry(0.28, 0.007, 0.21), [edgeMat, edgeMat, newsMat, edgeMat, edgeMat, edgeMat]);
+          // [DC] Single-material paper box + separate news-print cover plane instead
+          // of a 6-group material array (one page used to cost 6 draw calls).
+          const body = new T.Mesh(new T.BoxGeometry(0.28, 0.007, 0.21), edgeMat);
           body.castShadow = true; body.receiveShadow = true; sheetG.add(body);
+          const cover = new T.Mesh(new T.PlaneGeometry(0.278, 0.208), newsMat);
+          cover.rotation.x = -Math.PI * 0.5;
+          cover.position.y = 0.0039;
+          cover.receiveShadow = true;
+          sheetG.add(cover);
           const spine = new T.Mesh(new T.CylinderGeometry(0.0042, 0.0042, 0.21, 10), edgeMat);
-          spine.rotation.x = Math.PI * 0.5; spine.position.set(-0.14, 0, 0); sheetG.add(spine);
+          spine.rotation.x = Math.PI * 0.5; spine.position.set(-0.14, 0, 0);
+          spine.castShadow = true; spine.receiveShadow = true;
+          sheetG.add(spine);
           mainG.add(sheetG);
         }
       } else {
@@ -2253,6 +2277,7 @@
 
       const layers = 7;
       const bw = 0.44, bd = 0.32, sh = 0.011;
+      let topSheetG = null, topSheetW = 0, topSheetD = 0;
       for (let i = 0; i < layers; i++) {
         const w = bw - (i % 2) * 0.014;
         const d = bd - ((i + 1) % 2) * 0.012;
@@ -2266,12 +2291,26 @@
           }
           sGeo.computeVertexNormals();
         }
-        const sheet = new T.Mesh(sGeo, [fluteMat, fluteMat, i === layers - 1 ? topMat : fluteMat, fluteMat, fluteMat, fluteMat]);
+        const sheet = new T.Mesh(sGeo, fluteMat);
         const slide = isWaste && i >= 4 ? (i - 3) * 0.022 : 0;
         sheet.position.set((rn() - 0.5) * (isWaste ? 0.038 : 0.014) + slide, sh * 0.5 + i * (sh + 0.0012), (rn() - 0.5) * (isWaste ? 0.032 : 0.012));
         sheet.rotation.y = (rn() - 0.5) * (isWaste ? 0.28 : 0.05);
         sheet.castShadow = true; sheet.receiveShadow = true;
         mainG.add(sheet);
+        if (i === layers - 1) {
+          // top printed label as a separate plane: keeps the 7 flute sheets mergeable
+          topSheetG = new T.Group();
+          topSheetG.position.copy(sheet.position);
+          topSheetG.rotation.copy(sheet.rotation);
+          mainG.add(topSheetG);
+          topSheetW = w; topSheetD = d;
+        }
+      }
+      if (topSheetG) {
+        const topFace = new T.Mesh(new T.PlaneGeometry(topSheetW, topSheetD), topMat);
+        topFace.rotation.x = -Math.PI * 0.5;
+        topFace.position.y = sh * 0.5 + 0.0008;
+        topSheetG.add(topFace);
       }
 
       const totalH = layers * (sh + 0.0012) + 0.004;

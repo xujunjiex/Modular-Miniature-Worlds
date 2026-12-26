@@ -142,6 +142,7 @@
     const wQ = HKP.quantizeWeathering(weathering);
 
     const root = HKP.createPropRoot(parent, opts, `prop_ind_${variant}`);
+    root.userData.__hkAllowGuardedFlatten = true;
     const steelMat = HKP.makeWeatheredMat(0x6e767c, { seed: 611, weathering, style: 'metal' });
     const rustPipeMat = HKP.makeWeatheredMat(0x7c543c, { seed: 612, weathering, style: 'metal' });
     const redMat = HKP.makeWeatheredMat(0xb8362a, { seed: 613, weathering, style: 'paint' });
@@ -251,6 +252,7 @@
         HKP.colliderCylinder('pv_gauge_dial', [0.22, 1.30, -0.030], [0.22, 1.30, 0.042], 0.076),
       ];
 
+      root.userData.__hkDynamicParts = [needlePiv, whPiv];
       HKP.snapToGround(root, 0);
       return HKP.finalizeProp(root, { pipes: pipesG, handwheel: wheelG, gauge: gaugeG }, 'industrial_infra/pipesAndValves', seed, weathering);
 
@@ -562,6 +564,7 @@
         HKP.colliderCylinder('mb_conduit_l', [-0.08, -0.34, 0.06], [-0.08, -0.20, 0.06], 0.014),
         HKP.colliderCylinder('mb_conduit_r', [0.08, -0.34, 0.06], [0.08, -0.20, 0.06], 0.014),
       ];
+      root.userData.__hkDynamicParts = [eddyDisc, dPiv, boxG];
       HKP.snapToWall(root, 0);
       return HKP.finalizeProp(root, { box: boxG, door: doorG, conduit: condG }, 'industrial_infra/pipesAndValves', seed, weathering);
     }
@@ -988,6 +991,13 @@
       HKP.snapToGround(root, 0);
     }
 
+    // Post-finalize wall-utility polish rotates these named groups each frame.
+    const wuAnimated = [];
+    for (const nm of ['lpg_reg_knob', 'lpg_wheel_L', 'lpg_wheel_R', 'rv_turbine']) {
+      const n = root.getObjectByName(nm);
+      if (n) wuAnimated.push(n);
+    }
+    if (wuAnimated.length) root.userData.__hkDynamicParts = wuAnimated;
     return HKP.finalizeProp(root, { body: bodyG, pipes: pipesG, detail: detailG }, 'industrial_infra/wallUtilities', seed, weathering);
   }
 

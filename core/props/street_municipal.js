@@ -2374,6 +2374,7 @@
     const steelMat = HKP.makeWeatheredMat(0x8e969c, { seed: seed + 37, weathering, style: 'metal' });
 
     const root = HKP.createPropRoot(parent, opts, `市政立柱_${variant}_${dMode}`, 'street_municipal/streetPost');
+    const _spDyn = [];
     const baseG = group(root, 0, 0, 0, 'post_base');
     const poleG = group(root, 0, 0, 0, 'post_pole');
     const headG = group(root, 0, 0, 0, 'post_head');
@@ -2621,11 +2622,13 @@
         cylinder(targetG, darkMetalMat, [0, -0.050, 0], [0.012, -0.022, 0.006], 0.005, 6);
         if (!allowElectric) return outerCone;
         const slSpark = HKP.createSparkFx(targetG, 0, -0.04, 0);
+        if (slSpark && slSpark.group) slSpark.group.userData.noBatch = true;
         const slSparkLight = HKProps.createManagedPointLight(0x9be2ff, 0, 1.6, 2.0);
         slSparkLight.position.set(0, -0.08, 0);
         targetG.add(slSparkLight);
 
         const pivotNode = swingPivot || targetG;
+        _spDyn.push(pivotNode);
         let slSwAmp = 0, slSwT = 0, spFlash = 0;
         HKP.attachElectronicFX(root, {
           id: 'streetLampBroken', label: '触碰碎裂灯头/断线',
@@ -2923,6 +2926,11 @@
     else root.remove(fallenG);
 
     root.userData.colliders = spCols;
+    // --- Wave-2 DC budget pass ------------------------------------------------------
+    // Only the broken-head sway pivot animates; spark shard groups are noBatch-locked
+    // above. Everything else (base, pole sections, lamp shade, sign boards) batches.
+    root.userData.__hkAllowGuardedFlatten = true;
+    root.userData.__hkDynamicParts = _spDyn.filter(Boolean);
 
     return HKP.finalizeProp(root, spParts, 'street_municipal/streetPost', seed, weathering);
   }
@@ -2937,6 +2945,7 @@
     const wQ = HKP.quantizeWeathering(weathering);
 
     const root = HKP.createPropRoot(parent, opts, `prop_vending_${variant}`);
+    root.userData.__hkAllowGuardedFlatten = true;
     const bodyG = group(root, 0, 0, 0, 'vm_body');
     const winG = group(root, 0, 0, 0, 'vm_displayWindow');
     const drinksG = group(root, 0, 0, 0, 'vm_drinks');
@@ -3356,6 +3365,7 @@
     });
 
     // 显式精雕碰撞体（v3.2）：机身 OBB + 每次震落到地面的饮料罐实时追加圆柱碰撞体
+    root.userData.__hkDynamicParts = [bodyG, winG, drinksG, panelG, flapG, flapPivot, dropCanG];
     root.userData.colliders = [
       { id: 'cabinet', kind: 'solid', shape: 'obb', box: [-W * 0.5 - 0.016, W * 0.5 + 0.016, 0.0, H + footH, -D * 0.5 - 0.020, D * 0.5 + 0.020] },
     ];
@@ -3707,6 +3717,11 @@
     }
 
     HKP.snapToGround(root, 0);
+    // Post-finalize street-landmark polish rebuilds or reshapes these two groups for the hydrant and
+    // post-box variants; keep them as merge contexts so it can still find and clear its authored meshes.
+    if (variant === 'fireHydrant' || variant === 'postBoxSquare' || variant === 'postBoxRound') {
+      root.userData.__hkDynamicParts = [bodyG, detailG];
+    }
     return HKP.finalizeProp(root, { base: baseG, post: postG, body: bodyG, detail: detailG }, 'street_municipal/streetLandmarks', seed, weathering);
   }
 
@@ -3719,6 +3734,7 @@
     const tier = HKP.getWearTier(weathering);
 
     const root = HKP.createPropRoot(parent, opts, `prop_phonebooth_${variant}`);
+    const _pbDynParts = [];
     const baseG = group(root, 0, 0, 0, 'pb_base');
     const frameG = group(root, 0, 0, 0, 'pb_frame');
     const glassG = group(root, 0, 0, 0, 'pb_glass');
@@ -3811,6 +3827,7 @@
       cordMesh.name = 'pb_dynamicCord';
       cordMesh.userData.noCollide = true;
       pg.add(cordMesh);
+      _pbDynParts.push(cradleLever, hsPiv, cordMesh);
 
       const tmpTip = new T.Vector3();
       const updateDynamicCord = (isDangling) => {
@@ -4079,6 +4096,8 @@
         HKP.colliderCapsule('handset', [0, -0.095, 0], [0, 0.095, 0], 0.032, { node: openHsPiv }),
       ];
       HKP.snapToWall(root, 0);
+      root.userData.__hkAllowGuardedFlatten = true;
+      root.userData.__hkDynamicParts = _pbDynParts.slice();
       return HKP.finalizeProp(root, { base: baseG, frame: frameG, glass: glassG, door: doorG, phone: phoneG }, 'street_municipal/phoneBooth', seed, weathering);
     }
 
@@ -4190,6 +4209,12 @@
       { id: 'door',       kind: 'door',        shape: 'obb', box: [-doorW, 0, 0, H, -0.035, 0.035], node: dPivot, linkedInteractable: 'door' },
     ];
     HKP.snapToGround(root, 0);
+    // --- Wave-2 DC budget pass ------------------------------------------------------
+    // Handset / cradle / dynamic cord stay guarded via the shared payphone list; the
+    // hinge door needs its inner pivot registered as well (interactable references
+    // the outer door group). Ceiling lamp is tagged on its own mesh.
+    root.userData.__hkAllowGuardedFlatten = true;
+    root.userData.__hkDynamicParts = _pbDynParts.concat([dPivot, pbRoofLight]).filter(Boolean);
     return HKP.finalizeProp(root, { base: baseG, frame: frameG, glass: glassG, door: doorG, phone: phoneG }, 'street_municipal/phoneBooth', seed, weathering);
   }
 
@@ -4615,6 +4640,7 @@
     const tier = HKP.getWearTier(weathering);
     const rnd = _sigRng(seed * 19 + tier * 83);
     const root = HKP.createPropRoot(parent, opts, `prop_signal_t${tier}`);
+    root.userData.__hkAllowGuardedFlatten = true;
 
     // ========== 单一真源锚点常量（共面 Z=0，彻底杜绝穿模与错位） ==========
     const FOOTING_H = 0.14;
@@ -5311,6 +5337,11 @@
     }
     HKP.bindColliders(root, colliders);
 
+    // Every closure-animated / spark-pool node must stay outside the static flatten.
+    root.userData.__hkDynamicParts = [
+      poleTiltG, upperTilt, ctrlPivot, ctrlDoorPivot, dangleCableG, fallenVisor,
+      mainHeadShell, mainLampsRoot, pedShell, pedLamps, hatchPivot,
+    ].filter(Boolean).concat(sparkPool.map((sp) => sp.mesh));
     return HKP.finalizeProp(root, { pole: poleG, controller: ctrlG, head: headG, lamps: lampG }, 'street_municipal/trafficSignal', seed, weathering);
   }
 
@@ -5320,6 +5351,7 @@
     const weathering = opts.weathering ?? 0.35;
     const variant = opts.variant || 'kissaNeon';
     const root = HKP.createPropRoot(parent, opts, `prop_signboard_${variant}`);
+    root.userData.__hkAllowGuardedFlatten = true;
 
     const frameG = group(root, 0, 0, 0, 'frame');
     const panelG = group(root, 0, 0, 0, 'panel');
@@ -5963,6 +5995,7 @@
     }
 
     const hlSpark = isAbandoned ? HKP.createSparkFx(headG, -0.12, -0.02, 0) : null;
+    if (hlSpark && hlSpark.group) hlSpark.group.userData.noBatch = true;
 
     // 电子交互：废弃版默认「暖光偶闪」(flicker)，点击在 暖光偶闪 -> 强常亮 -> 熄灭 间循环
     const initMode = opts.initialMode || (isAbandoned ? 'flicker' : 'auto');
@@ -6108,6 +6141,10 @@
     };
     hlCols.push({ id: 'hl_luminaire', kind: 'solid', shape: 'obb', box: [-0.30, 0.42, -0.10, 0.14, -0.18, 0.18], node: headG });
     root.userData.colliders = hlCols;
+    // --- Wave-2 DC budget pass ------------------------------------------------------
+    // The spark FX group is noBatch-locked above; static pole/arm/luminaire geometry batches.
+    root.userData.__hkAllowGuardedFlatten = true;
+    root.userData.__hkDynamicParts = [];
     HKP.snapToGround(root, 0);
     return HKP.finalizeProp(root, { base: baseG, pole: poleG, arm: armG, luminaire: headG, detail: detailG }, 'street_municipal/highwayLamp', seed, weathering);
   }
@@ -7598,6 +7635,8 @@
     }
 
     HKP.bindColliders(root, cols);
+    root.userData.__hkAllowGuardedFlatten = true;
+    root.userData.__hkDynamicParts = sparkFx && sparkFx.group ? [sparkFx.group] : [];
     if (variant !== 'cafeSign' && variant !== 'storefront') {
       HKP.snapToGround(root, 0);
     }

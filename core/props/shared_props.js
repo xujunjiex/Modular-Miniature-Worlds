@@ -14,7 +14,11 @@
   const PACK_ORDER = [];         // [packId, ...]
   const BUILDERS = new Map();    // `${packId}/${propId}` -> { packId, meta, fn }
   const TEX_CACHE = new Map();   // key -> { mat, tex }
-  const _WTEX_CACHE = new Map(); // weathered neutral pattern textures (shared across base colors)
+  // Semantic CanvasTexture cache for generic procedural surfaces only
+  // (paint / metal / wood / concrete / plastic / fabric / rubber / glass / ...).
+  // Custom printed textures (labels, signs, clocks, posters) keep exact content
+  // keys in PRINT_CACHE so text can never bleed across assets.
+  const _hkTexCache = new Map();
   const _WEATHERED_POOL = new Map(); // finalize-time pooled vertex-tinted weathered materials
   const MAX_CACHE = 4096;
   let _activeBuildSeed = null;
@@ -74,26 +78,40 @@
     return HK_WEAR_TIER_VALS[getWearTier(weathering)];
   }
 
+  function _markSharedCanvasTex(tex, semanticKey) {
+    if (!tex) return tex;
+    tex.userData = tex.userData || {};
+    // resource_pool.js checks __hkSharedTexture; __hkSharedTex is the canonical
+    // semantic-cache flag used by texture audits. Mark both so a single asset
+    // cleanup can never dispose a cache-shared CanvasTexture.
+    tex.userData.__hkSharedTex = true;
+    tex.userData.__hkSharedTexture = true;
+    if (semanticKey) tex.userData.__hkSemanticKey = semanticKey;
+    return tex;
+  }
+
   function makeWeatheredMat(baseHex, opts = {}) {
-    const localSeed = Number.isFinite(Number(opts.seed)) ? Math.floor(Number(opts.seed)) : 101;
-    const rawSeed = (_activeBuildSeed != null)
-      ? (((localSeed * 131 + _activeBuildSeed * 37) ^ ((_activeBuildSeed & 0x7fff) << 5)) >>> 0) % 99991
-      : localSeed;
-    // Use 1 deterministic texture slot per (baseHex, wQuant, style) at 128px so multi-zone
-    // cities share GPU textures & materials (~99% cache hit, 4x less VRAM & faster boot,
-    // maximal static batching) while paint_unified_v1 world-space noise supplies per-world-pos variation.
-    const seed = 1;
+    // Semantic texture bucket: every caller seed collapses into one deterministic
+    // slot per (style, wear-tier). Callers keep their exact baseHex through
+    // material.color (baked into vertex colors by finalizeProp), so sharing the
+    // neutral grayscale pattern cannot introduce any color cast. Per the cache
+    // policy a style may use up to 4 seed buckets; one bucket maximizes boot,
+    // VRAM and cross-asset batch reuse.
+    const seedBucket = 1;
     let weathering = Math.max(0, Math.min(1, opts.weathering == null ? 0.35 : Number(opts.weathering)));
     const style = opts.style || 'paint'; // paint | metal | wood | concrete | plastic | cardboard | paper | mesh
     const noSnow = !!opts.noSnow;
     const side = opts.side != null ? opts.side : T.FrontSide;
-    const wQuant = quantizeWeathering(weathering);
     const weatheringTier = getWearTier(weathering);
     const texTier = weatheringTier <= 1 ? 1 : 2; // 2 pooled wear buckets (fresh-mid / heavy)
     const transparent = style === 'mesh' || !!opts.transparent;
     const alphaTest = transparent ? (opts.alphaTest != null ? opts.alphaTest : (style === 'mesh' ? 0.25 : 0)) : undefined;
     const opacity = transparent && opts.opacity != null ? opts.opacity : undefined;
-    const texKey = `${seed}|${texTier}|${style}|${noSnow ? 1 : 0}|${side}|${transparent ? 1 : 0}|${opts.alphaTest != null ? opts.alphaTest : ''}`;
+    // Pixels depend ONLY on style + wear bucket. Material-only flags
+    // (noSnow / side / transparent / alphaTest) must never split the shared
+    // texture cache: one CanvasTexture per semantic bucket lets batch_static's
+    // __hkMatDedupKey merge assets that previously had distinct map.uuid values.
+    const texKey = `W|${style}|${texTier}|s${seedBucket}`;
     const buildWeatheredMat = (tx) => {
       const mat = makeToonMat({
         map: tx,
@@ -110,14 +128,17 @@
       mat.userData.__hkWeatheredTexKey = texKey;
       return mat;
     };
-    const cachedTex = _WTEX_CACHE.get(texKey);
+    const cachedTex = _hkTexCache.get(texKey);
     if (cachedTex) return buildWeatheredMat(cachedTex);
     weathering = texTier === 1 ? 0.22 : 0.82;
 
     // Neutral white/gray pattern texture shared by every baseHex of this
     // style/tier; per-prop base color is multiplied via material color and then
     // baked into vertex colors in finalizeProp so materials can be pooled.
-    const rn = makeRng(seed * 97 + style.length * 31 + wQuant * 131 + weatheringTier * 17);
+    // Canonical tier inputs keep the pattern deterministic regardless of which
+    // weathering value happened to populate the cache first.
+    const canonicalTier = texTier === 1 ? 1 : 3;
+    const rn = makeRng(seedBucket * 97 + style.length * 31 + HK_WEAR_TIER_VALS[canonicalTier] * 131 + canonicalTier * 17);
     const [br, bg, bb] = hexToRgb(0xffffff);
     // 128x128 程序化材质贴图叠加 paint_unified_v1 世界空间噪点，视觉细腻且显存与启动耗时降为 1/4
     const sz = 128;
@@ -568,14 +589,44 @@
     tex.colorSpace = T.SRGBColorSpace;
     tex.wrapS = T.RepeatWrapping;
     tex.wrapT = T.RepeatWrapping;
-    if (_WTEX_CACHE.size >= MAX_CACHE) {
-      const firstKey = _WTEX_CACHE.keys().next().value;
-      _WTEX_CACHE.delete(firstKey);
+    tex.name = `hkSurface_${style}_t${texTier}_s${seedBucket}`;
+    _markSharedCanvasTex(tex, texKey);
+    if (_hkTexCache.size >= MAX_CACHE) {
+      const firstKey = _hkTexCache.keys().next().value;
+      _hkTexCache.delete(firstKey);
     }
-    _WTEX_CACHE.set(texKey, tex);
-    tex.userData = tex.userData || {};
-    tex.userData.__hkSharedTexture = true;
+    _hkTexCache.set(texKey, tex);
     return buildWeatheredMat(tex);
+  }
+
+  /**
+   * Zero-copy geometry wrapper for vertex-color baking: share the immutable source
+   * BufferAttributes / index with the original geometry and only allocate the new
+   * per-mesh color attribute. Avoids cloning megabytes of vertex data only to have
+   * the source geometry discarded by the following merge pass.
+   */
+  function _shallowCloneGeometryForColor(geo) {
+    const ng = new T.BufferGeometry();
+    // Keep the authored geometry kind visible to post-finalize polish/QA code
+    // (e.g. "CylinderGeometry" checks) without cloning any vertex buffer.
+    if (geo.type) ng.type = geo.type;
+    if (geo.parameters) ng.parameters = geo.parameters;
+    if (geo.name) ng.name = geo.name;
+    const attrs = geo.attributes || {};
+    for (const k in attrs) {
+      if (k === 'color') continue;
+      ng.setAttribute(k, attrs[k]);
+    }
+    if (geo.index) ng.setIndex(geo.index);
+    if (geo.morphAttributes) ng.morphAttributes = geo.morphAttributes;
+    ng.morphTargetsRelative = !!geo.morphTargetsRelative;
+    ng.groups = (geo.groups || []).map((gr) => ({ start: gr.start, count: gr.count, materialIndex: gr.materialIndex }));
+    ng.drawRange.start = geo.drawRange.start;
+    ng.drawRange.count = geo.drawRange.count;
+    ng.boundingBox = geo.boundingBox ? geo.boundingBox.clone() : null;
+    ng.boundingSphere = geo.boundingSphere ? geo.boundingSphere.clone() : null;
+    ng.userData = Object.assign({}, geo.userData || {}, { __hkSharedGeoAttrs: true });
+    return ng;
   }
 
   /**
@@ -621,7 +672,7 @@
         if (mesh.material !== pooled) { mesh.material = pooled; swapped++; }
         return;
       }
-      const ng = geo.clone();
+      const ng = _shallowCloneGeometryForColor(geo);
       const pos = ng.attributes.position;
       const n = pos.count;
       const oldCol = ng.attributes.color;
@@ -692,7 +743,7 @@
         swapped++;
         return;
       }
-      const ng = geo.clone();
+      const ng = _shallowCloneGeometryForColor(geo);
       const pos = ng.attributes.position;
       const n = pos.count;
       const oldCol = ng.attributes.color;
@@ -2762,8 +2813,7 @@
     const tex = new T.CanvasTexture(cv);
     tex.colorSpace = T.SRGBColorSpace;
     tex.needsUpdate = true;
-    tex.userData = tex.userData || {};
-    tex.userData.__hkSharedTexture = true;
+    _markSharedCanvasTex(tex, `P|${key}`);
     PRINT_CACHE.set(key, tex);
     return tex;
   }
@@ -2792,8 +2842,6 @@
     });
     if (noSnow) mat.userData.noSnow = true;
     mat.userData.__hkSharedMat = true;
-    tex.userData = tex.userData || {};
-    tex.userData.__hkSharedTexture = true;
     TEX_CACHE.set(matKey, { mat, tex });
     return mat;
   }

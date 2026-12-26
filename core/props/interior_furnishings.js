@@ -1286,6 +1286,7 @@
       const bellCapTop = mesh(new T.SphereGeometry(0.0135, 16, 8, 0, TAU, 0, Math.PI * 0.45), chromeMat, bellPlungerG, true, true);
       bellCapTop.scale.set(1, 0.35, 1);
       bellCapTop.position.set(0, 0.068, 0);
+      root.userData.__hkDynamicParts = [bellDomeMesh, bellPlungerG];
 
       // 按铃回弹动画 + 真实 Web Audio 双泛音黄铜“叮——”声
       let bellPressT = 0;
@@ -1476,6 +1477,7 @@
 
     root.userData.colliders = colliders;
     HKP.snapToGround(root, 0);
+    root.userData.__hkAllowGuardedFlatten = true;
     return HKP.finalizeProp(root, { frame: frameG, shelves: shelvesG, backPanel: backG, contentsOrDoors: doorsG }, 'interior_furnishings/shelvingAndStorage', seed, weathering);
   }
 
@@ -1492,14 +1494,18 @@
     const detailG = group(root, 0, 0, 0, 'ra_detail');
     const trimG = group(root, 0, 0, 0, 'ra_trim');
     const colliders = [];
+    const raDynParts = [];
 
     const woodMat = HKP.makeWeatheredMat(0x6e4628, { seed: 841, weathering: effW, style: 'wood', noSnow: true });
     const woodDark = HKP.makeWeatheredMat(0x4a2e1a, { seed: 849, weathering: effW, style: 'wood', noSnow: true });
     const brassMat = HKP.makeWeatheredMat(0xc8a044, { seed: 842, weathering: effW, style: 'metal', noSnow: true });
     const greenShadeMat = HKP.makeWeatheredMat(0x1f6e4a, { seed: 843, weathering: effW, style: 'paint', side: T.DoubleSide, noSnow: true });
     const whiteEnamel = HKP.makeWeatheredMat(0xebe6d6, { seed: 850, weathering: effW * 0.4, style: 'paint', side: T.DoubleSide, noSnow: true });
-    const darkMat = HKP.makeWeatheredMat(0x222428, { seed: 844, weathering: effW, style: 'plastic', noSnow: true });
-    const bakeliteMat = HKP.makeWeatheredMat(0x181a1d, { seed: 851, weathering: effW * 0.6, style: 'plastic', noSnow: true });
+    // Dark rubber/bakelite parts share the brushed-metal wear map with the brass/steel
+    // pieces; their original colours survive as per-vertex tints, saving a whole map
+    // batch on every retro-appliance shell.
+    const darkMat = HKP.makeWeatheredMat(0x222428, { seed: 844, weathering: effW, style: 'metal', noSnow: true });
+    const bakeliteMat = HKP.makeWeatheredMat(0x181a1d, { seed: 851, weathering: effW * 0.6, style: 'metal', noSnow: true });
     const steelMat = HKP.makeWeatheredMat(0x8c969e, { seed: 845, weathering: effW, style: 'metal', noSnow: true });
     const chromeMat = HKP.makeWeatheredMat(0xbcc4ca, { seed: 852, weathering: effW * 0.5, style: 'metal', noSnow: true });
     const glassMat = HKP.makeWeatheredMat(0x7ca2aa, { seed: 846, weathering: effW * 0.4, style: 'glass', transparent: true, opacity: 0.36, side: T.DoubleSide, noSnow: true });
@@ -1554,6 +1560,9 @@
         box(kg, darkMat, 0, 0.008, 0.027, 0.004, 0.010, 0.003, false);
         knobs.push(kg);
       }
+      raDynParts.push(needle);
+      // The third knob is a fixed trim piece: leave it static so it merges with the shell.
+      for (let ki = 0; ki < 2; ki++) raDynParts.push(knobs[ki]);
       curve(trimG, woodDark, [[-0.085, 0.276, 0], [-0.07, 0.312, 0], [0, 0.318, 0], [0.07, 0.312, 0], [0.085, 0.276, 0]], 0.009, 12, 8);
       for (const hx of [-0.085, 0.085]) rounded(trimG, brassMat, hx, 0.278, 0, 0.026, 0.014, 0.024, 0.003);
       const radioLight = HKProps.createManagedSpotLight(0xffb448, 0, 0.42, Math.PI * 0.26, 0.95, 2.0);
@@ -1687,6 +1696,7 @@
       // 珠链开关直接从灯座底部的黄铜出线孔垂下（0 悬空、0 穿支架！）
       const chainG = group(shadeG, -0.068, -0.010, 0.0, 'banker_chain');
       chainG.userData.noCollide = true;
+      raDynParts.push(chainG);
       cylinder(chainG, brassMat, [0, -0.088, 0], [0, 0.004, 0], 0.0018, 6);
       for (let b = 0; b < 6; b++) {
         const bd = mesh(new T.SphereGeometry(0.0032, 6, 6), brassMat, chainG, false, true);
@@ -1836,6 +1846,7 @@
       cylinder(pendPiv, brassMat, [ 0.008, -0.275, 0], [ 0.004, 0.004, 0], 0.0032, 6);
       cylinder(pendPiv, brassMat, [0, -0.300, -0.009], [0, -0.300, 0.009], 0.044, 20);
       torus(pendPiv, chromeMat, 0, -0.300, 0.009, 0.040, 0.0035, 18);
+      raDynParts.push(hPiv, mPiv, sPiv, gearA, gearB, pendPiv);
 
       let clkT = 0, secAcc = 0, dampAmp = 0, jamT = 0;
       HKP.attachElectronicFX(root, {
@@ -1938,6 +1949,7 @@
       const swLever = group(swBoxG, 0, 0, 0.019, 'pendant_switchLever');
       rounded(swLever, bakeliteMat, 0, 0.008, 0.010, 0.018, 0.030, 0.018, 0.004);
       swLever.rotation.x = 0.42; // 默认拨下（关）
+      raDynParts.push(hangPivot, swLever);
       // 吸顶走线到开关盒的细明装护套线（柔性电线不做刚体碰撞）
       const swWire1 = cylinder(trimG, darkMat, [0.04, -0.02, -0.02], [0.38, -0.02, -0.18], 0.0038, 6);
       const swWire2 = cylinder(trimG, darkMat, [0.38, -0.02, -0.18], [0.38, -0.40, -0.18], 0.0038, 6);
@@ -2089,6 +2101,10 @@
         box(kg, darkMat, 0, 0, 0.031, 0.006, 0.028, 0.004, false);
         chKnobs.push(kg);
       }
+      raDynParts.push(tvRig);
+      // Only the upper channel knob actually rotates; the lower one is fixed trim and
+      // can merge with the tvRig shell instead of holding its own guard context.
+      raDynParts.push(chKnobs[0]);
       cylinder(tvRig, chromeMat, [0.180, 0.215, 0.184], [0.180, 0.215, 0.204], 0.011, 10);
       const ledMat = new T.MeshStandardMaterial({ color: 0x701818, emissive: 0xff2820, emissiveIntensity: 0 });
       cylinder(tvRig, ledMat, [0.222, 0.215, 0.184], [0.222, 0.215, 0.194], 0.006, 8);
@@ -2164,13 +2180,24 @@
       const fanBodyMat = HKP.makeWeatheredMat(0x88a4a8, { seed: 856, weathering: effW, style: 'paint', noSnow: true });
       rounded(bodyG, fanBodyMat, 0, 0.024, 0, 0.22, 0.048, 0.26, 0.016);
       rounded(bodyG, fanBodyMat, 0, 0.052, -0.02, 0.17, 0.028, 0.18, 0.012);
-      // 4 档可按下钢琴键式开关（灰停/1/2/3档）
+      // 4 档可按下钢琴键式开关（灰停/1/2/3档）：one InstancedMesh with per-key colour +
+      // matrix, so the four moving keys cost a single draw call.
       const keyCols = [0xd8d4c8, 0x84b8d4, 0x4c8eb8, 0x265e8c];
-      const fanKeys = [];
+      const fanKeyMat = HKP.makeWeatheredMat(0xffffff, { seed: 860, weathering: effW * 0.4, style: 'plastic', noSnow: true });
+      const fanKeyIM = new T.InstancedMesh(new T.BoxGeometry(0.026, 0.018, 0.032), fanKeyMat, 4);
+      fanKeyIM.name = 'fan_keys';
+      fanKeyIM.frustumCulled = false;
+      fanKeyIM.instanceMatrix.setUsage(T.DynamicDrawUsage);
+      trimG.add(fanKeyIM);
+      const _fanKeyX = [-0.054, -0.018, 0.018, 0.054];
+      const _fkM = new T.Matrix4(), _fkQ = new T.Quaternion(), _fkP = new T.Vector3(), _fkS = new T.Vector3(1, 1, 1), _fkColor = new T.Color();
       for (let i = 0; i < 4; i++) {
-        const km = HKP.makeWeatheredMat(keyCols[i], { seed: 860 + i, weathering: effW * 0.4, style: 'plastic', noSnow: true });
-        fanKeys.push(rounded(trimG, km, -0.054 + i * 0.036, 0.054, 0.088, 0.026, 0.018, 0.032, 0.004));
+        _fkP.set(_fanKeyX[i], 0.054, 0.088); _fkM.compose(_fkP, _fkQ, _fkS);
+        fanKeyIM.setMatrixAt(i, _fkM);
+        fanKeyIM.setColorAt(i, _fkColor.setHex(keyCols[i]));
       }
+      fanKeyIM.instanceMatrix.needsUpdate = true;
+      if (fanKeyIM.instanceColor) fanKeyIM.instanceColor.needsUpdate = true;
       cylinder(bodyG, fanBodyMat, [0, 0.062, -0.035], [0, 0.275, -0.048], 0.018, 12);
       cylinder(trimG, chromeMat, [-0.026, 0.285, -0.045], [0.026, 0.285, -0.045], 0.014, 10);
       // 可左右摇头的机头总成 headG（电机壳 + 扇叶 + 双层护网整体同步摇头！）
@@ -2201,8 +2228,18 @@
         curve(headG, chromeMat, [[0, 0, 0.135], [px * 0.65, Math.sin(a) * 0.118, 0.127], [px, py, 0.097], [px * 0.65, Math.sin(a) * 0.118, 0.067], [Math.cos(a) * 0.048, Math.sin(a) * 0.048, 0.061]], 0.0024, 10, 5);
       }
       const fanSpark = HKP.createSparkFx(headG, 0, 0.02, 0.03);
+      raDynParts.push(headG, fg);
+      raDynParts.push(fanKeyIM);
       let fanSpd = 0, oscT = 0, jamT = 0, activeKey = 0;
-      const setKeyDown = (k) => { activeKey = k; fanKeys.forEach((m, i) => { m.position.y = i === k ? 0.047 : 0.054; }); };
+      const setKeyDown = (k) => {
+        activeKey = k;
+        for (let i = 0; i < 4; i++) {
+          _fkP.set(_fanKeyX[i], i === k ? 0.047 : 0.054, 0.088);
+          _fkM.compose(_fkP, _fkQ, _fkS);
+          fanKeyIM.setMatrixAt(i, _fkM);
+        }
+        fanKeyIM.instanceMatrix.needsUpdate = true;
+      };
       HKP.attachElectronicFX(root, {
         id: 'deskFan', label: '电风扇档位开关/摇头',
         onTrigger(api) {
@@ -2256,7 +2293,7 @@
       const phonePalette = [0x1e2024, 0xd8cfb8, 0x3e6e5c, 0x9e342c, 0x487294];
       const pRn = HKP.makeRng(seed * 37 + 13);
       const phoneHex = phonePalette[Math.floor(pRn() * phonePalette.length)];
-      const phoneMat = HKP.makeWeatheredMat(phoneHex, { seed: 870 + (seed % 31), weathering: effW * 0.6, style: 'plastic', noSnow: true });
+      const phoneMat = HKP.makeWeatheredMat(phoneHex, { seed: 870 + (seed % 31), weathering: effW * 0.6, style: 'metal', noSnow: true });
 
       // 1) 四脚垫 + 精致阶梯梯形胶木机身 + 顶部 U 型双听筒承托马鞍座 + 可上下弹起双镀铬叉簧
       for (const fx of [-0.078, 0.078]) for (const fz of [-0.088, 0.088]) cylinder(bodyG, darkMat, [fx, 0, fz], [fx, 0.008, fz], 0.012, 10);
@@ -2335,6 +2372,8 @@
       rpCordMesh.name = 'rp_dynamicCord';
       rpCordMesh.userData.noCollide = true; // 柔性螺旋电话线不做刚体碰撞
       trimG.add(rpCordMesh);
+      raDynParts.push(handsetG, rpCordMesh, fingerWheel);
+      for (const pl of plungers) raDynParts.push(pl);
       const rpTmp = new T.Vector3();
       let _lastRpCordKey = '';
       const updateRotaryCord = (force = false) => {
@@ -2608,6 +2647,8 @@
     }
 
     root.userData.colliders = colliders;
+    root.userData.__hkAllowGuardedFlatten = true;
+    root.userData.__hkDynamicParts = raDynParts;
     return HKP.finalizeProp(root, { body: bodyG, detail: detailG, trim: trimG }, 'interior_furnishings/retroAppliances', seed, weathering);
   }
 
@@ -2832,20 +2873,26 @@
     const scoreG = group(root, 0, 0, 0, 'score');
     const stoolG = group(root, 0, 0, 0, 'stool');
 
-    const bodyWoodMat  = HKP.makeToonMat({ map: _ifWoodTex(seed + 11, tier, 0x5c3020), color: 0xffffff });
-    const trimWoodMat  = HKP.makeToonMat({ map: _ifWoodTex(seed + 23, tier, 0x3b1e14), color: 0xffffff });
-    const panelWoodMat = HKP.makeToonMat({ map: _ifWoodTex(seed + 37, tier, 0x6e3b26), color: 0xffffff });
-    const rawWoodMat   = toon(0x9a7e5c);
-    const brassMat     = HKP.makeToonMat({ map: _ifMetalTex(seed + 41, tier, tier >= 3 ? 0x7a6034 : 0xc8a44e), color: 0xffffff });
-    const harpGoldMat  = HKP.makeToonMat({ map: _ifMetalTex(seed + 71, tier, tier >= 3 ? 0x8f7438 : 0xd4b054), color: 0xffffff });
-    const darkIntMat   = toon(0x1f1916);
+    // [DC] One shared wood grain map + one shared metal map; every part keeps its
+    // authored base colour through the material tint (baked into vertex colours by
+    // finalizeProp), so the entire shell collapses to two draw calls.
+    const woodTex = _ifWoodTex(seed + 11, tier, 0xffffff);
+    const metalTex = _ifMetalTex(seed + 41, tier, 0xffffff);
+    const bodyWoodMat  = HKP.makeToonMat({ map: woodTex, color: 0x5c3020 });
+    const trimWoodMat  = HKP.makeToonMat({ map: woodTex, color: 0x3b1e14 });
+    const panelWoodMat = HKP.makeToonMat({ map: woodTex, color: 0x6e3b26 });
+    const rawWoodMat   = HKP.makeToonMat({ map: woodTex, color: 0x9a7e5c });
+    const brassMat     = HKP.makeToonMat({ map: metalTex, color: tier >= 3 ? 0x7a6034 : 0xc8a44e });
+    const harpGoldMat  = HKP.makeToonMat({ map: metalTex, color: tier >= 3 ? 0x8f7438 : 0xd4b054 });
+    const darkIntMat   = HKP.makeToonMat({ map: woodTex, color: 0x1f1916 });
     const ivoryMat     = toon(tier === 0 ? 0xf8f4e8 : tier === 1 ? 0xeee5ca : tier === 2 ? 0xdcc99c : 0xc2ab74);
     const dirtyIvory   = toon(0x9c885c);
-    const ebonyMat     = toon(tier >= 3 ? 0x342f2b : 0x1e1d1c);
-    const feltMat      = toon(tier >= 3 ? 0x5c2b28 : 0x9b2824);
+    const ebonyMat     = HKP.makeToonMat({ map: woodTex, color: tier >= 3 ? 0x342f2b : 0x1e1d1c });
+    const feltMat      = HKP.makeToonMat({ map: woodTex, color: 0x9b2824 });
     const hammerFelt   = toon(tier >= 3 ? 0xc2b69e : 0xf0eadc);
-    const velvetMat    = HKP.makeToonMat({ map: _ifVelvetTex(seed + 59, tier, 0x9e2f2a), color: 0xffffff });
+    const velvetMat    = HKP.makeToonMat({ map: woodTex, color: 0x9e2f2a });
     const scoreMat     = HKP.makeToonMat({ map: _ifScoreTex(tier), color: 0xffffff, side: T.DoubleSide });
+    const lidHingeMat  = HKP.makeToonMat({ map: woodTex, color: 0xc8a44e });
 
     // 1) bodyG: 主立柜（上半部做真内凹弦室，T3 前板垮塌直接露出金色铸铁响板、断弦与击弦槌！）
     // 下半部实心立柜 (y=0..0.78)
@@ -2871,17 +2918,44 @@
         cylinder(bodyG, brassMat, [sx, 0.79, -0.19], [sx + 0.04, 1.15, -0.19], 0.0038, 4);
       }
     }
-    // 16 枚羊毛毡击弦槌（T3 部分卡死前倾）
+    // 16 枚羊毛毡击弦槌：single instanced lathe (rod + felt bulb) so the whole
+    // hammer rack costs ONE draw call while still individually kicking in `play`.
     const hammerMeshes = [];
     for (let h = 0; h < 16; h++) {
-      const hx = -0.50 + h * 0.066;
-      const hg = group(bodyG, hx, 0.81, -0.11);
       const jammed = tier >= 3 && (h === 9 || h === 12 || h === 14);
-      hg.rotation.x = jammed ? 0.36 : -0.05;
-      cylinder(hg, rawWoodMat, [0, 0, 0], [0, 0.12, 0], 0.005, 5);
-      ellipsoid(hg, hammerFelt, 0, 0.135, -0.008, 0.016, 0.024, 0.018);
-      hammerMeshes.push({ g: hg, baseRx: hg.rotation.x });
+      const baseRx = jammed ? 0.36 : -0.05;
+      hammerMeshes.push({ idx: h, x: -0.50 + h * 0.066, y: 0.81, z: -0.11, baseRx, curX: baseRx });
     }
+    const hammerGeo = new T.LatheGeometry([
+      new T.Vector2(0.0044, 0.000), new T.Vector2(0.0050, 0.030), new T.Vector2(0.0050, 0.104),
+      new T.Vector2(0.0065, 0.116), new T.Vector2(0.0145, 0.124), new T.Vector2(0.0185, 0.134),
+      new T.Vector2(0.0160, 0.148), new T.Vector2(0.0080, 0.156), new T.Vector2(0.0000, 0.158),
+    ], 8);
+    hammerGeo.translate(0, 0, -0.004);
+    hammerGeo.scale(1, 1, 0.92);
+    {
+      const hPos = hammerGeo.attributes.position;
+      const hCol = new Float32Array(hPos.count * 3);
+      const rawCol = new T.Color(0x9a7e5c);
+      const feltCol = new T.Color(tier >= 3 ? 0xc2b69e : 0xf0eadc);
+      for (let vi = 0; vi < hPos.count; vi++) {
+        const c = hPos.getY(vi) < 0.112 ? rawCol : feltCol;
+        hCol[vi * 3] = c.r; hCol[vi * 3 + 1] = c.g; hCol[vi * 3 + 2] = c.b;
+      }
+      hammerGeo.setAttribute('color', new T.Float32BufferAttribute(hCol, 3));
+    }
+    const hammerIM = new T.InstancedMesh(hammerGeo, toon(0xffffff, { vertices: true }), hammerMeshes.length);
+    hammerIM.name = 'piano_hammers';
+    hammerIM.frustumCulled = false;
+    hammerIM.instanceMatrix.setUsage(T.DynamicDrawUsage);
+    bodyG.add(hammerIM);
+    const _hmM = new T.Matrix4(), _hmQ = new T.Quaternion(), _hmE = new T.Euler(), _hmP = new T.Vector3(), _hmS = new T.Vector3(1, 1, 1);
+    const _syncHammer = (hm) => {
+      _hmP.set(hm.x, hm.y, hm.z); _hmE.set(hm.curX, 0, 0); _hmQ.setFromEuler(_hmE);
+      _hmM.compose(_hmP, _hmQ, _hmS); hammerIM.setMatrixAt(hm.idx, _hmM);
+    };
+    hammerMeshes.forEach((hm) => _syncHammer(hm));
+    hammerIM.instanceMatrix.needsUpdate = true;
     // 顶部横弦（掀顶盖可见）
     for (let s = 0; s < 14; s++) {
       const sx = -0.52 + s * 0.08;
@@ -2941,8 +3015,10 @@
     // 2) lidG: 后铰链可掀顶盖（T3 一侧铰链脱扣、大角度斜掀歪斜卡住）
     const lidPivot = group(lidG, 0, 1.182, -0.415, 'lidPivot');
     rounded(lidPivot, trimWoodMat, 0, 0.026, 0.252, 1.44, 0.056, 0.54, 0.014);
-    for (const hx of [-0.46, 0.46]) box(lidPivot, brassMat, hx, 0.002, 0.005, 0.06, 0.012, 0.025);
+    for (const hx of [-0.46, 0.46]) box(lidPivot, lidHingeMat, hx, 0.002, 0.005, 0.06, 0.012, 0.025);
     if (tier === 2) {
+      // Static prop stick stays untagged so it merges into the shell instead of
+      // adding its own guard-context draw call at wear tier 2.
       cylinder(lidG, trimWoodMat, [0.58, 1.175, 0.02], [0.58, 1.245, 0.02], 0.009, 6);
     }
     const baseLidAngle = tier === 2 ? -0.15 : tier >= 3 ? -0.34 : 0.0;
@@ -2952,40 +3028,95 @@
       lidPivot.rotation.y = -0.04;
     }
 
-    // 3) keysG: 25 枚独立白键 + 17 枚黑键（T3 多键塌陷/缺键露木键杆/歪斜黑键）
+    // 3) keysG: 25 white + 17 black keys = ONE InstancedMesh (unit box, per-instance
+    // colour + transform). Wave playback only refreshes instance matrices, so all 42
+    // keys cost 1 DC while staying individually animated.
     const whiteKeys = [];
+    const blackKeySpecs = [];
     const sunkSet = tier === 2 ? new Set([7, 16]) : tier >= 3 ? new Set([3, 8, 12, 19, 22]) : new Set();
     const missSet = tier >= 3 ? new Set([6, 14, 15]) : new Set();
     for (let i = 0; i < 25; i++) {
       const x = -0.554 + i * 0.046;
       if (!missSet.has(i)) {
-        const kPivot = group(keysG, x, 0.680, 0.128, `wk_${i}`);
-        const kMat = (tier >= 3 && (i % 5 === 2)) ? dirtyIvory : ivoryMat;
-        box(kPivot, kMat, 0, 0, 0.111, 0.043, 0.022, 0.222);
         const isSunk = sunkSet.has(i);
         const baseRotX = isSunk ? 0.11 : (tier >= 3 ? (rnd() - 0.5) * 0.03 : 0);
-        kPivot.rotation.x = baseRotX;
-        if (tier >= 3 && (i === 10 || i === 18)) kPivot.rotation.z = (i === 10 ? 0.06 : -0.07);
-        whiteKeys.push({ pivot: kPivot, baseRotX, idx: i });
+        const baseRotZ = (tier >= 3 && (i === 10 || i === 18)) ? (i === 10 ? 0.06 : -0.07) : 0;
+        const kMat = (tier >= 3 && (i % 5 === 2)) ? dirtyIvory : ivoryMat;
+        whiteKeys.push({ idx: i, x, baseRotX, baseRotZ, curX: baseRotX, color: kMat.color.getHex() });
       } else {
-        // 缺键处露出下方深棕裸木键杆
+        // 缺键处露出下方深棕裸木键杆（静态，并入共享木纹批次）
         box(keysG, rawWoodMat, x, 0.665, 0.195, 0.024, 0.012, 0.16);
       }
       if (i % 7 !== 2 && i % 7 !== 6 && i < 24) {
         if (tier >= 3 && i === 14) continue; // T3 缺失一枚黑键
-        const bk = box(keysG, ebonyMat, x + 0.025, 0.701, 0.194, 0.023, 0.026, 0.142);
-        if (tier >= 3 && i === 13) { bk.rotation.z = 0.22; bk.rotation.y = 0.12; }
-        if (tier >= 3 && i === 5)  { bk.rotation.x = 0.14; }
+        blackKeySpecs.push({
+          x: x + 0.025, y: 0.701, z: 0.194,
+          rx: (tier >= 3 && i === 5) ? 0.14 : 0,
+          ry: (tier >= 3 && i === 13) ? 0.12 : 0,
+          rz: (tier >= 3 && i === 13) ? 0.22 : 0,
+          sx: 0.023, sy: 0.026, sz: 0.142,
+          color: ebonyMat.color.getHex(),
+        });
       }
     }
+    const keyIM = new T.InstancedMesh(new T.BoxGeometry(1, 1, 1), toon(0xffffff), whiteKeys.length + blackKeySpecs.length);
+    keyIM.name = 'piano_keys';
+    keyIM.frustumCulled = false;
+    keyIM.instanceMatrix.setUsage(T.DynamicDrawUsage);
+    keysG.add(keyIM);
+    const _pkM = new T.Matrix4(), _pkQ = new T.Quaternion(), _pkE = new T.Euler(), _pkP = new T.Vector3(), _pkS = new T.Vector3(1, 1, 1);
+    const _pkOff = new T.Matrix4().makeTranslation(0, 0, 0.111).multiply(new T.Matrix4().makeScale(0.043, 0.022, 0.222));
+    const _pkColor = new T.Color();
+    const _syncWhiteKey = (k) => {
+      _pkP.set(k.x, 0.680, 0.128);
+      _pkE.set(k.curX, 0, k.baseRotZ || 0);
+      _pkQ.setFromEuler(_pkE);
+      _pkM.compose(_pkP, _pkQ, _pkS);
+      _pkM.multiply(_pkOff);
+      keyIM.setMatrixAt(k.instance, _pkM);
+    };
+    let _ki = 0;
+    whiteKeys.forEach((k) => {
+      k.instance = _ki;
+      _syncWhiteKey(k);
+      keyIM.setColorAt(_ki, _pkColor.setHex(k.color));
+      _ki++;
+    });
+    for (const bk of blackKeySpecs) {
+      _pkP.set(bk.x, bk.y, bk.z); _pkE.set(bk.rx, bk.ry, bk.rz); _pkQ.setFromEuler(_pkE); _pkS.set(bk.sx, bk.sy, bk.sz);
+      _pkM.compose(_pkP, _pkQ, _pkS);
+      keyIM.setMatrixAt(_ki, _pkM);
+      keyIM.setColorAt(_ki, _pkColor.setHex(bk.color));
+      _ki++;
+    }
+    if (keyIM.instanceColor) keyIM.instanceColor.needsUpdate = true;
+    keyIM.instanceMatrix.needsUpdate = true;
+    keyIM.userData.interactTag = 'play'; // keys are the play target; missing-key rails stay static/mergeable
 
-    // 4) pedG: 3 枚黄铜踏板（T3 左踏板踩死下陷）
+    // 4) pedG: 3 brass pedals — one InstancedMesh for combined visuals and
+    // lightweight Object3D pivots for the per-pedal colliders + playable animation.
     const pedalMeshes = [];
     for (let i = 0; i < 3; i++) {
-      const pm = box(pedG, brassMat, -0.088 + i * 0.088, 0.085, 0.148, 0.034, 0.020, 0.112);
-      if (tier >= 3 && i === 0) pm.rotation.x = 0.24;
-      pedalMeshes.push(pm);
+      const pn = new T.Object3D();
+      pn.name = `pedal_${i}`;
+      pn.position.set(-0.088 + i * 0.088, 0.085, 0.148);
+      if (tier >= 3 && i === 0) pn.rotation.x = 0.24;
+      pedG.add(pn);
+      pedalMeshes.push(pn);
     }
+    const pedalIM = new T.InstancedMesh(new T.BoxGeometry(0.034, 0.020, 0.112), brassMat, pedalMeshes.length);
+    pedalIM.name = 'piano_pedals';
+    pedalIM.frustumCulled = false;
+    pedalIM.instanceMatrix.setUsage(T.DynamicDrawUsage);
+    pedG.add(pedalIM);
+    const _pdM = new T.Matrix4(), _pdOne = new T.Vector3(1, 1, 1);
+    const _syncPedal = (i) => {
+      const pn = pedalMeshes[i];
+      _pdM.compose(pn.position, pn.quaternion, _pdOne);
+      pedalIM.setMatrixAt(i, _pdM);
+    };
+    for (let i = 0; i < 3; i++) _syncPedal(i);
+    pedalIM.instanceMatrix.needsUpdate = true;
 
     // 5) scoreG: 乐谱架上泛黄乐谱（T3 多张散落地面与键盘旁）
     const scoreStand = group(scoreG, -0.22, 0.935, 0.106, 'scoreStand');
@@ -3015,12 +3146,12 @@
     rounded(stoolTilt, velvetMat, 0, 0.440, 0, 0.464, 0.074, 0.334, 0.026);
     box(stoolTilt, trimWoodMat, 0, 0.376, 0, 0.434, 0.048, 0.304, true);
     for (const sgn of [-1, 1]) {
-      cylinder(stoolTilt, brassMat, [sgn * 0.217, 0.376, 0], [sgn * 0.236, 0.376, 0], 0.010, 10);
+      cylinder(stoolTilt, lidHingeMat, [sgn * 0.217, 0.376, 0], [sgn * 0.236, 0.376, 0], 0.010, 10);
       cylinder(stoolTilt, ebonyMat, [sgn * 0.236, 0.376, 0], [sgn * 0.254, 0.376, 0], 0.024, 12);
     }
     for (const lx of [-0.186, 0.186]) for (const lz of [-0.126, 0.126]) {
       box(stoolTilt, bodyWoodMat, lx, 0.194, lz, 0.042, 0.344, 0.042, true);
-      box(stoolTilt, brassMat,    lx, 0.012, lz, 0.044, 0.024, 0.044, false);
+      box(stoolTilt, lidHingeMat,    lx, 0.012, lz, 0.044, 0.024, 0.044, false);
     }
     box(stoolTilt, trimWoodMat, 0, 0.115, -0.126, 0.356, 0.024, 0.024);
     box(stoolTilt, trimWoodMat, 0, 0.115,  0.126, 0.356, 0.024, 0.024);
@@ -3096,8 +3227,7 @@
     }
     _ifBindColliders(root, colliders);
     _ifTag(root, { body: bodyG, lid: lidG, keys: keysG, pedals: pedG, score: scoreG, stool: stoolG });
-    keysG.traverse((o) => { if (o.isMesh) o.userData.interactTag = 'play'; });
-    lidG.traverse((o) => { if (o.isMesh) o.userData.interactTag = 'lid'; });
+    lidPivot.userData.interactTag = 'lid'; // only the moving lid is the click target
 
     let playTimer = 0;
     let lidOpen = false;
@@ -3140,9 +3270,13 @@
         lidOpen = false;
         targetLidAngle = baseLidAngle;
         lidPivot.rotation.x = baseLidAngle;
-        whiteKeys.forEach(k => { k.pivot.rotation.x = k.baseRotX; });
-        hammerMeshes.forEach(h => { h.g.rotation.x = h.baseRx; });
+        whiteKeys.forEach(k => { k.curX = k.baseRotX; _syncWhiteKey(k); });
+        hammerMeshes.forEach(hm => { hm.curX = hm.baseRx; _syncHammer(hm); });
+        keyIM.instanceMatrix.needsUpdate = true;
+        hammerIM.instanceMatrix.needsUpdate = true;
         pedalMeshes[2].rotation.x = 0;
+        _syncPedal(2);
+        pedalIM.instanceMatrix.needsUpdate = true;
         motes.forEach(m => { m.life = 0; m.mesh.visible = false; });
         api.statusText = '已复位至初始状态';
       },
@@ -3157,28 +3291,40 @@
           whiteKeys.forEach(k => {
             const dist = Math.abs(k.idx - (wavePos % 25));
             const press = dist < 1.3 ? Math.cos(dist * Math.PI * 0.38) * 0.075 : 0;
-            k.pivot.rotation.x = k.baseRotX + press;
+            k.curX = k.baseRotX + press;
+            _syncWhiteKey(k);
           });
-          hammerMeshes.forEach((h, idx) => {
+          hammerMeshes.forEach((hm, idx) => {
             const dist = Math.abs(idx * 1.5 - (wavePos % 25));
             const kick = dist < 1.6 ? -0.22 * Math.cos(dist * Math.PI * 0.3) : 0;
-            h.g.rotation.x = h.baseRx + kick;
+            hm.curX = hm.baseRx + kick;
+            _syncHammer(hm);
           });
+          keyIM.instanceMatrix.needsUpdate = true;
+          hammerIM.instanceMatrix.needsUpdate = true;
           pedalMeshes[2].rotation.x = 0.14 * Math.min(1, playTimer);
+          _syncPedal(2);
+          pedalIM.instanceMatrix.needsUpdate = true;
           moteAcc += cdt;
           if (moteAcc > 0.18) {
             moteAcc = 0;
             const curKey = whiteKeys[Math.floor(wavePos) % whiteKeys.length];
-            if (curKey) spawnMote(curKey.pivot.position.x);
+            if (curKey) spawnMote(curKey.x);
           }
         } else {
           whiteKeys.forEach(k => {
-            k.pivot.rotation.x += (k.baseRotX - k.pivot.rotation.x) * Math.min(1, cdt * 8);
+            k.curX += (k.baseRotX - k.curX) * Math.min(1, cdt * 8);
+            _syncWhiteKey(k);
           });
-          hammerMeshes.forEach(h => {
-            h.g.rotation.x += (h.baseRx - h.g.rotation.x) * Math.min(1, cdt * 8);
+          hammerMeshes.forEach(hm => {
+            hm.curX += (hm.baseRx - hm.curX) * Math.min(1, cdt * 8);
+            _syncHammer(hm);
           });
+          keyIM.instanceMatrix.needsUpdate = true;
+          hammerIM.instanceMatrix.needsUpdate = true;
           pedalMeshes[2].rotation.x += (0 - pedalMeshes[2].rotation.x) * Math.min(1, cdt * 8);
+          _syncPedal(2);
+          pedalIM.instanceMatrix.needsUpdate = true;
         }
 
         for (const mt of motes) {
@@ -3197,6 +3343,13 @@
       },
     });
 
+    root.userData.__hkAllowGuardedFlatten = true;
+    {
+      const dynParts = [lidPivot, keyIM, hammerIM, pedalIM];
+      for (let i = 0; i < pedalMeshes.length; i++) dynParts.push(pedalMeshes[i]);
+      for (let i = 0; i < motes.length; i++) dynParts.push(motes[i].mesh);
+      root.userData.__hkDynamicParts = dynParts;
+    }
     return HKP.finalizeProp(root, { body: bodyG, lid: lidG, keys: keysG, pedals: pedG, score: scoreG, stool: stoolG }, 'interior_furnishings/oldPiano', seed, weathering);
   }
 
@@ -3292,6 +3445,7 @@
     const rnd = _ifRng(seed + 610);
     const tier = weathering < 0.18 ? 0 : weathering < 0.48 ? 1 : weathering < 0.76 ? 2 : 3;
     const root = HKP.createPropRoot(parent, opts, `prop_freezer_${variant}`);
+    root.userData.__hkAllowGuardedFlatten = true;
 
     const bodyG  = group(root, 0, 0, 0, 'body');
     const innerG = group(root, 0, 0, 0, 'inner');
@@ -3299,13 +3453,16 @@
     const lidRG  = group(root, 0, 0, 0, 'lidRight');
     const fxG    = group(root, 0, 0, 0, 'fx');
 
-    // 程序化材质（冷灰白珐琅机身 + 翡翠绿饰带 + 不锈钢顶框 + 霜冻内胆 + 玻璃裂纹贴图）
-    const bodyMat  = HKP.makeToonMat({ map: _ifMetalTex(seed + 11, tier, 0xd4dce0), color: 0xffffff });
-    const steelMat = HKP.makeToonMat({ map: _ifMetalTex(seed + 23, tier, 0x9aa4aa), color: 0xffffff });
-    const jadeMat  = HKP.makeToonMat({ map: _ifMetalTex(seed + 37, tier, tier >= 3 ? 0x4f6d63 : 0x5d9c88), color: 0xffffff });
-    const innerMat = HKP.makeToonMat({ map: _ifMetalTex(seed + 49, tier, tier >= 3 ? 0x9da2a0 : 0xdcebf0), color: 0xffffff });
-    const darkMat  = toon(0x282c30);
-    const wireMat  = toon(tier >= 3 ? 0x6e5a4b : 0xb8c2c8);
+    // [DC] One shared metal texture for the whole shell; the authored colours live in
+    // each material's tint and are baked per-vertex by finalizeProp, so body + inner +
+    // rails + baskets + sliding-lid frames all merge into a single map batch.
+    const metalTex = _ifMetalTex(seed + 11, tier, 0xffffff);
+    const bodyMat  = HKP.makeToonMat({ map: metalTex, color: 0xd4dce0 });
+    const steelMat = HKP.makeToonMat({ map: metalTex, color: 0x9aa4aa });
+    const jadeMat  = HKP.makeToonMat({ map: metalTex, color: tier >= 3 ? 0x4f6d63 : 0x5d9c88 });
+    const innerMat = HKP.makeToonMat({ map: metalTex, color: tier >= 3 ? 0x9da2a0 : 0xdcebf0 });
+    const darkMat  = HKP.makeToonMat({ map: metalTex, color: 0x282c30 });
+    const wireMat  = HKP.makeToonMat({ map: metalTex, color: tier >= 3 ? 0x6e5a4b : 0xb8c2c8 });
 
     // 玻璃贴图（T0 清透微雾 -> T1/T2 边缘白霜 -> T3 蛛网裂纹与灰尘）
     function makeGlassMat(gSeed) {
@@ -3362,9 +3519,9 @@
     // 前立面物理电源拨动开关（带 interactTag='power'，可直接瞄准按 E 或点侧栏按钮启停冷柜灯光/冷气/指示灯！）
     const swG = group(bodyG, -0.44, 0.50, 0.348, 'cf_power_switch');
     box(swG, darkMat, 0, 0, 0, 0.048, 0.042, 0.016, false);
-    const swRocker = box(swG, toon(0xc83a2e), 0, 0, 0.011, 0.028, 0.022, 0.014, false);
+    const swRocker = box(swG, HKP.makeToonMat({ map: metalTex, color: 0xc83a2e }), 0, 0, 0.011, 0.028, 0.022, 0.014, false);
     swRocker.rotation.x = tier < 3 ? -0.28 : 0.28;
-    swG.traverse((o) => { o.userData.interactTag = 'power'; });
+    swG.userData.interactTag = 'power';
     ledMesh.userData.interactTag = 'power';
 
     // 顶口不锈钢滑轨外框（四条独立边框，中间完全镂空）
@@ -3479,8 +3636,8 @@
     _ifBindColliders(root, cfCols);
 
     _ifTag(root, { body: bodyG, inner: innerG, lidLeft: lidLG, lidRight: lidRG, fx: fxG });
-    lidLG.traverse((o) => { if (o.isMesh) o.userData.interactTag = 'left'; });
-    lidRG.traverse((o) => { if (o.isMesh) o.userData.interactTag = 'right'; });
+    lidLG.userData.interactTag = 'left';
+    lidRG.userData.interactTag = 'right';
 
     // 交互：推开左盖 / 推开右盖 / 电源总开关（控制指示灯 + 内部冷光 + 冷气白雾）
     let powerOn = tier < 3;
@@ -3631,6 +3788,8 @@
         HKP.colliderFromNode(lidRG, { id: 'freezer_lid_r', kind: 'door' }),
       ].filter(Boolean);
     }
+    root.userData.__hkDynamicParts = [lidLG, lidRG, swG, ledMesh];
+    for (let mi = 0; mi < mists.length; mi++) root.userData.__hkDynamicParts.push(mists[mi].mesh);
     return HKP.finalizeProp(root, {
       body: bodyG, inner: innerG, lidLeft: lidLG, lidRight: lidRG, fx: fxG,
     }, 'interior_furnishings/chestFreezer', seed, weathering);
@@ -3767,6 +3926,7 @@
     const tier = HKP.getWearTier(weathering);
     const rnd = _slRng(seed * 71 + tier * 137);
     const root = HKP.createPropRoot(parent, opts, `prop_cafeshowcase_${variant}_t${tier}`);
+    root.userData.__hkAllowGuardedFlatten = true;
 
     const baseG     = group(root, 0, 0, 0, 'base');
     const frameG    = group(root, 0, 0, 0, 'frame');
@@ -3774,9 +3934,13 @@
     const dessertsG = group(root, 0, 0, 0, 'desserts');
     const glassG    = group(root, 0, 0, 0, 'glass');
 
-    const woodMat  = HKP.makeToonMat({ map: _slWoodTex(seed, tier, 0x4b2e1e, false), color: 0xffffff });
-    const brassMat = HKP.makeToonMat({ map: _slMetalTex(seed + 5, tier, 0xb8964e), color: 0xffffff });
-    const silverM  = HKP.makeToonMat({ map: _slMetalTex(seed + 11, tier, 0xbec6ca), color: 0xffffff });
+    // [DC] One wood map + one metal map; colour still comes from each material tint
+    // (baked into vertex colours during finalizeProp), so base/frame/shelves merge.
+    const woodTex = _slWoodTex(seed, tier, 0xffffff, false);
+    const metalTex = _slMetalTex(seed + 5, tier, 0xffffff);
+    const woodMat  = HKP.makeToonMat({ map: woodTex, color: 0x4b2e1e });
+    const brassMat = HKP.makeToonMat({ map: metalTex, color: 0xb8964e });
+    const silverM  = HKP.makeToonMat({ map: metalTex, color: 0xbec6ca });
     const chinaMat = toon(tier >= 3 ? 0xd2cbb8 : 0xf6f2e8);
     const colliders = [];
 
@@ -3936,7 +4100,7 @@
       return new T.MeshBasicMaterial({ map: pt, transparent: true, depthWrite: false, side: T.DoubleSide });
     };
     const clearGlass = makePaneMat(false);
-    const frontGlass = makePaneMat(tier >= 3);
+    const frontGlass = tier >= 3 ? makePaneMat(true) : clearGlass;
     const fgPlane = mesh(new T.PlaneGeometry(0.77, H - 0.02), frontGlass, glassG, false, false);
     fgPlane.position.set(0, BASE_TOP + H * 0.5, 0.21);
     const topPlane = mesh(new T.PlaneGeometry(0.77, 0.41), clearGlass, glassG, false, false);
@@ -3975,7 +4139,7 @@
     colliders.push({ id: 'cs_mid_shelf', kind: 'hollow_wall', shape: 'obb', center: [0, SHELF_Y, -0.09], size: [0.72, 0.024, 0.18] });
     colliders.push({ id: 'cs_front_glass', kind: 'hollow_wall', shape: 'obb', center: [0, BASE_TOP + H * 0.5, 0.21], size: [0.78, H - 0.02, 0.022] });
     colliders.push(
-      { id: 'cs_back_left', kind: 'hollow_wall', shape: 'obb', node: backLeftG, box: [-0.201, 0.201, -(H - 0.03) * 0.5 - 0.006, (H - 0.03) * 0.5 + 0.006, -0.010, 0.010] },
+      { id: 'cs_back_left', kind: 'hollow_wall', shape: 'obb', center: [-0.19, BACK_Y, -0.205], size: [0.402, (H - 0.03) + 0.012, 0.020] },
       { id: 'cs_slide_door', kind: 'door', shape: 'obb', center: [0, 0, 0], size: [0.40, H - 0.02, 0.028], node: slideDoor, linkedInteractable: 'slideDoor' },
       { type: 'cylinder', tag: 'pickup', a: [0, 0, 0], b: [0, 0.16, 0], radius: 0.072, radialSegs: 12, bindTo: pudG },
       { type: 'box',      tag: 'pickup', center: [0, 0.06, 0], size: [0.16, 0.12, 0.16], bindTo: cakeG },
@@ -3989,7 +4153,9 @@
       { id: 'cafe_cup_0', label: '特调冰咖啡', mesh: _cupGroups[0], partKey: 'desserts', action: 'pickup', supportedActions: ['pickup', 'inspect', 'return'] },
       { id: 'cafe_cup_1', label: '哈密瓜苏打', mesh: _cupGroups[1], partKey: 'desserts', action: 'pickup', supportedActions: ['pickup', 'inspect', 'return'] },
     ];
-    _slTag(slideDoor, 'door'); // ONLY rear sliding door is tagged 'door'; front/side/top glass & frame NEVER trigger rear door or light!
+    // ONLY the rear sliding door is tagged 'door' (group-level tag so its brass frame and glass
+    // may still merge into two DC); front/side/top glass & frame never trigger it or the light.
+    slideDoor.userData.interactTag = 'door';
 
     let doorValue = tier >= 3 ? 1 : 0;
     let lightOn = tier <= 2;
@@ -4058,6 +4224,7 @@
       },
     });
 
+    root.userData.__hkDynamicParts = [slideDoor, lampBarMesh];
     HKP.bindColliders(root, colliders);
     return HKP.finalizeProp(root, {
       base: baseG, frame: frameG, shelves: shelvesG, desserts: dessertsG, glass: glassG,

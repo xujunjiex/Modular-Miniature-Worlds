@@ -2010,9 +2010,23 @@
     }
     _depthRenderFrame++;
 
-    const prepassScale = Math.max(0.25, Math.min(1.0, Number(qCfg.depthPrepassScale) || 0.5));
+    const isFullWorld = !(global && global.__HIKARI_SPLIT_TARGET_ZONE);
+    const maxScale = isFullWorld ? 0.5 : 1.0;
+    const prepassScale = Math.max(0.25, Math.min(maxScale, Number(qCfg.depthPrepassScale) || 0.5));
     const w = Math.max(1, Math.floor(fullW * prepassScale));
     const h = Math.max(1, Math.floor(fullH * prepassScale));
+
+    // Skip heavy full-scene depth prepass during active zoom/pan motion in multi-zone world
+    // so scroll-wheel zooming never spikes triangles by +1,500k-2,000k; refreshes cleanly once settled.
+    if (isFullWorld && global && global.__hkCameraMoving === true) {
+      if (_depthPrepassRT && _depthPrepassRT.depthTexture && _depthPrepassMeta.valid) {
+        _bindDepthUniforms(_depthPrepassRT.depthTexture, fullW, fullH, cam);
+      } else {
+        _bindDepthUniforms(null, 1, 1, cam);
+      }
+      renderer.render(scene, cam);
+      return;
+    }
 
     const depthRT = _ensureDepthRT(THREE_REF, w, h);
     const prevAutoUpdate = renderer.shadowMap ? renderer.shadowMap.autoUpdate : false;

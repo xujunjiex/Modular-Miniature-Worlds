@@ -258,7 +258,21 @@
   }
 
   function shouldTickProp(root, playerPos, wakeR, sleepR) {
-    if (!root || !root.parent || !root.visible) return false;
+    if (!root || !root.parent) return false;
+    if (root.userData && root.userData.__hkLodCulled === true) return false;
+    if (!root.visible) return false;
+    // LOD-culled zone roots stay offscreen; skip every prop beneath them, but never
+    // block Studio editing where hidden/selected previews must still animate.
+    if (!global.HIKARI_PROP_STUDIO_MODE) {
+      const _worldRef = (typeof world !== 'undefined' && world) ? world : null;
+      if (_worldRef) {
+        let _anc = root.parent;
+        while (_anc && _anc !== _worldRef) {
+          if (_anc.visible === false) return false;
+          _anc = _anc.parent;
+        }
+      }
+    }
     if (!playerPos || global.HIKARI_PROP_STUDIO_MODE) return true;
     const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
     const forceUntil = _forceWakeUntil.get(root) || 0;
@@ -337,6 +351,10 @@
     let sleeping = 0;
     for (let i = 0; i < updaters.length; i++) {
       const propRoot = updaters[i];
+      if (propRoot && propRoot.userData && propRoot.userData.__hkLodCulled === true) {
+        sleeping++;
+        continue;
+      }
       if (!propRoot || !propRoot.parent || !propRoot.visible || !propRoot.userData) continue;
       const ud = propRoot.userData;
       if (typeof ud.update !== 'function' && typeof ud.__streetTick !== 'function' && typeof ud.__tabletopExtraTick !== 'function') continue;

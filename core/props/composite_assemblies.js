@@ -17,6 +17,97 @@
     _makeTimberTex = _memoTex('caTimber', _makeTimberTex);
     _makeWashNoticeTex = _memoTex('caWashNotice', _makeWashNoticeTex);
   }
+  // ---------------------------------------------------------------------------
+  // Wave-2 DC/tri budget helpers (composite_assemblies only)
+  // ---------------------------------------------------------------------------
+  // Replace high-segment primitive geometries (Cylinder/Sphere/Torus/Lathe/Capsule)
+  // with cheaper equivalents while keeping the authored proportions. Sub-assets are
+  // shared with other packs, so this pass only runs on this composite's own copy.
+  function _caSlimGeo(g) {
+    const p = g && g.parameters;
+    if (!p || !g.type) return null;
+    if (g.groups && g.groups.length) return null;
+    if (g.attributes) {
+      const keys = Object.keys(g.attributes);
+      for (let i = 0; i < keys.length; i++) {
+        if (keys[i] !== 'position' && keys[i] !== 'normal' && keys[i] !== 'uv') return null;
+      }
+    }
+    const ty = g.type;
+    if (ty === 'CylinderGeometry') {
+      const rs = p.radialSegments | 0;
+      if (rs <= 12) return null;
+      return new T.CylinderGeometry(p.radiusTop, p.radiusBottom, p.height, 12, Math.min(2, p.heightSegments | 0), p.openEnded, p.thetaStart, p.thetaLength);
+    }
+    if (ty === 'SphereGeometry') {
+      const ws = p.widthSegments | 0, hs = p.heightSegments | 0;
+      if (ws <= 9 && hs <= 7) return null;
+      return new T.SphereGeometry(p.radius, Math.min(ws, 9), Math.min(hs, 7), p.phiStart, p.phiLength, p.thetaStart, p.thetaLength);
+    }
+    if (ty === 'TorusGeometry') {
+      const rs = p.radialSegments | 0, ts = p.tubularSegments | 0;
+      if (rs <= 6 && ts <= 16) return null;
+      return new T.TorusGeometry(p.radius, p.tube, Math.min(rs, 6), Math.min(ts, 16), p.arc);
+    }
+    if (ty === 'LatheGeometry') {
+      const seg = p.segments | 0;
+      if (seg <= 18) return null;
+      return new T.LatheGeometry(p.points, 18, p.phiStart, p.phiLength);
+    }
+    if (ty === 'CapsuleGeometry') {
+      const rs = p.radialSegments | 0, cs = p.capSegments | 0;
+      if (rs <= 8 && cs <= 4) return null;
+      return new T.CapsuleGeometry(p.radius, p.length, Math.min(cs, 4), Math.min(rs, 8), p.heightSegments || 1);
+    }
+    return null;
+  }
+  function _caSlimTree(obj) {
+    if (!obj || typeof obj.traverse !== 'function') return;
+    const swaps = [];
+    obj.traverse((o) => {
+      if (o && o.isMesh && o.geometry) {
+        const ng = _caSlimGeo(o.geometry);
+        if (ng) swaps.push([o, ng]);
+      }
+    });
+    for (let i = 0; i < swaps.length; i++) swaps[i][0].geometry = swaps[i][1];
+  }
+  // Rebuild the shared 28x10x20 multi-material burlap sack at 10x4x8 in a single
+  // material (the original 6-material groups blew both the DC and triangle budget).
+  function _caLowPolySack(sg) {
+    if (!sg || typeof sg.traverse !== 'function') return;
+    let target = null;
+    sg.traverse((o) => {
+      if (target || !o || !o.isMesh || !o.geometry) return;
+      if (!Array.isArray(o.material)) return;
+      const p = o.geometry.parameters;
+      if (!p || o.geometry.type !== 'BoxGeometry' || (p.widthSegments | 0) < 12) return;
+      target = o;
+    });
+    if (!target) return;
+    const geo = new T.BoxGeometry(0.48, 0.165, 0.34, 10, 4, 8);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      let vx = pos.getX(i), vy = pos.getY(i), vz = pos.getZ(i);
+      const nx = vx / 0.24, ny = vy / 0.0825, nz = vz / 0.17;
+      const rEdgeX = Math.max(0, 1.0 - Math.pow(Math.abs(nx), 2.4));
+      const rEdgeZ = Math.max(0, 1.0 - Math.pow(Math.abs(nz), 2.4));
+      const dome = Math.pow(rEdgeX * rEdgeZ, 0.42);
+      const wrinkle = (Math.sin(nx * 9.5 + nz * 4.2) * 0.0028 + Math.cos(nz * 11.0 - nx * 5.0) * 0.0022) * (1.0 - Math.abs(ny) * 0.25);
+      let newY;
+      if (ny >= 0) newY = 0.045 + ny * (0.048 + 0.086 * dome) + wrinkle;
+      else newY = Math.max(0.0, 0.045 + ny * (0.045 * (0.55 + 0.45 * dome)));
+      const cornerSoft = 1.0 - 0.11 * (nx * nx) * (nz * nz) + 0.025 * Math.pow(Math.abs(nx * nz), 3.0);
+      const sideSwell = 1.0 + 0.055 * (1.0 - ny * ny) * (1.0 - 0.5 * nx * nx);
+      vx = vx * cornerSoft * sideSwell;
+      vz = vz * cornerSoft * sideSwell;
+      pos.setXYZ(i, vx, newY, vz);
+    }
+    geo.computeVertexNormals();
+    target.geometry = geo;
+    target.material = Array.isArray(target.material) ? target.material[0] : target.material;
+  }
+
   function buildCellarBarrelStack(parent, opts = {}) {
     const seed = opts.seed ?? 101;
     const weathering = opts.weathering ?? 0.35;
@@ -225,7 +316,8 @@
       { id: 'cellar_wine_cup', label: '陶土酒杯（退水后可手动捡回）', mesh: cupG, partKey: 'details', action: 'pickup', supportedActions: ['pickup', 'inspect', 'return'] },
       { id: 'cellar_beer_crate', label: '昭和啤酒瓶箱（复用组件·可手动捡回）', mesh: crateWrapG, partKey: 'crates', action: 'pickup', supportedActions: ['pickup', 'inspect', 'return'] },
     ];
-    _iwTag(barrelsG, 'tap'); _iwTag(sacksG, 'dust');
+    barrelsG.userData.interactTag = 'tap';
+    sacksG.userData.interactTag = 'dust';
 
     // 浮力、刚体防穿模碰撞与退水搁浅状态（漂移方向按 seed 随机，两桶绝不互穿，饮料瓶会从浮箱倒出，退水后需手动捡回！）
     let isFilled = typeof opts.filled === 'boolean' ? opts.filled : (tier < 3);
@@ -538,6 +630,30 @@
         }
       });
     }
+    // --- Wave-2 DC/tri budget pass -------------------------------------------------
+    // Reused children (crate shell + glass bottles) keep their own authored structure /
+    // collider metadata; lock them out of the parent flatten pass.
+    if (reusedCrateRoot) reusedCrateRoot.userData.noBatch = true;
+    looseDrinks.forEach((dr) => { if (dr.root) dr.root.userData.noBatch = true; });
+    // The multi-effect water group (surface + side sheets + flow stream + splash FX)
+    // drives its own visibility/position/geometry every frame; never flatten it.
+    waterG.userData.noBatch = true;
+    // Trim oversized primitive tessellation on barrel hoops / bottles / cup while
+    // keeping the rounded silhouette, and rebuild the 6-material burlap sacks as
+    // low-poly single-material shells.
+    _caSlimTree(barrelsG);
+    _caSlimTree(cratesG);
+    _caSlimTree(detailsG);
+    _caLowPolySack(s1);
+    _caLowPolySack(s2);
+    _caLowPolySack(topSack);
+    // Explicit registry of every closure-animated node (float/tilt/scale/visible/handles).
+    const _cellarDyn = [b1, b2, cupG, cupLiquid, streamMesh, crateWrapG, topSack];
+    if (b1 && b1.userData && b1.userData.tapHandle) _cellarDyn.push(b1.userData.tapHandle);
+    if (b2 && b2.userData && b2.userData.tapHandle) _cellarDyn.push(b2.userData.tapHandle);
+    looseDrinks.forEach((dr) => _cellarDyn.push(dr.obj));
+    root.userData.__hkAllowGuardedFlatten = true;
+    root.userData.__hkDynamicParts = _cellarDyn;
     return HKP.finalizeProp(root, {
       pallet: palletG, barrels: barrelsG, sacks: sacksG, crates: cratesG, details: detailsG, water: waterG,
     }, 'scene_interiors_waterfront/cellarBarrelStack', seed, weathering);
@@ -700,6 +816,7 @@
     const faucetsG     = group(root, 0, 0, 0, 'faucets');
     const canopyFrameG = group(root, 0, 0, 0, 'canopyFrame');
     const canopyRoofG  = group(root, 0, 0, 0, 'canopyRoof');
+    const _wsReuseGuards = [];
 
     // 每状态随机程序化材质（彻底杜绝未定义材质白膜！）
     const tileBaseTex = _makeWashbasinTileTex(seed, tier);
@@ -810,12 +927,14 @@
 
     // ==================== PART 5: faucets（4 组独立可射线点击的十字水龙头 + 真实物理水滴/水流粒子） ====================
     const handlePivots = [];
+    const faucetGroups = [];
     const spoutTips = [];
     const faucetColliderSpecs = [];
     const hitMat = new T.MeshBasicMaterial({ visible: false });
     for (let i = 0; i < FAUCET_ZS.length; i++) {
       const fz = FAUCET_ZS[i];
       const fg = group(faucetsG, 0, 0, 0, `faucet_${i}`);
+      faucetGroups.push(fg);
       fg.userData.interactTag = `faucet_${i}`;
       const fMat = (tier >= 3 && i % 2 === 1) ? M.rust : metalMat;
       // 隐形易点碰撞热区（精准包住单个龙头与手轮，方便鼠标精准单独点选！）
@@ -1020,6 +1139,16 @@
         drops,
         beads,
       };
+    });
+
+    // All particle/stream FX live in their own opaque-protected group so the static
+    // trough/plumbing/canopy geometry can safely flatten into shared material batches.
+    const faucetFxG = group(faucetsG, 0, 0, 0, 'faucetFx');
+    faucetFxG.userData.noBatch = true;
+    faucetStates.forEach((fs) => {
+      faucetFxG.add(fs.stream);
+      fs.drops.forEach((dr) => faucetFxG.add(dr.mesh));
+      fs.beads.forEach((bd) => faucetFxG.add(bd.mesh));
     });
 
     const emitSplashBeads = (fs, count, power = 1.0, isRustDust = false) => {
@@ -1335,6 +1464,7 @@
     // 8a) 复用 utilityBins/hollowBucket ×2（1 号地面接水桶 + 2 号水槽内/侧方备用桶，4 态联动倾翻与旧化）
     if (typeof HKP.buildUtilityBins === 'function') {
       const bktGround = group(accG, 0, 0, 0, 'reused_bucket_ground');
+      _wsReuseGuards.push(bktGround);
       const b1 = HKP.buildUtilityBins(bktGround, { variant: 'hollowBucket', seed: seed + 51, weathering });
       if (b1 && b1.root) { b1.root.position.set(0, 0, 0); b1.root.userData.name = '地面接水桶'; }
       if (tier === 0) {
@@ -1350,6 +1480,7 @@
       // [Class 93] 便携子资产由自身 colliders 独立接管碰撞，避免被拾取后在洗手池父节点残留幽灵碰撞盒！
 
       const bktTrough = group(accG, 0, 0, 0, 'reused_bucket_trough');
+      _wsReuseGuards.push(bktTrough);
       const b2 = HKP.buildUtilityBins(bktTrough, { variant: 'hollowBucket', seed: seed + 79, weathering });
       if (b2 && b2.root) { b2.root.scale.setScalar(0.84); b2.root.position.set(0, 0, 0); b2.root.userData.name = '槽内备用桶'; }
       if (tier <= 1) {
@@ -1372,12 +1503,14 @@
       const isWasteClean = weathering >= 0.5;
       // [Class 93] 1 号龙头挂式网兜肥皂：挂环精确套在水平水龙头颈管 (x=-0.095, y=1.16, z=FAUCET_ZS[0])，零悬空！
       const soap1 = group(accG, -0.095, 1.16, FAUCET_ZS[0], 'reused_soap_1');
+      _wsReuseGuards.push(soap1);
       const s1 = HKP.buildCleaningTools(soap1, { variant: 'soapNet', seed: seed + 13, weathering });
       if (s1 && s1.root) s1.root.position.set(isWasteClean ? -0.022 : 0, isWasteClean ? -0.104 : -0.152, 0);
       soap1.rotation.z = tier >= 2 ? 0.06 : 0.03;
 
       // 3 号龙头网兜肥皂（完好/轻旧挂在龙头颈管，重旧/废土平稳滑落至前池沿压顶/槽底，零悬空零穿沿）
       const soap2 = group(accG, 0, 0, 0, 'reused_soap_2');
+      _wsReuseGuards.push(soap2);
       const s2 = HKP.buildCleaningTools(soap2, { variant: 'soapNet', seed: seed + 29, weathering });
       if (tier <= 1) {
         if (s2 && s2.root) s2.root.position.set(0, -0.152, 0);
@@ -1394,6 +1527,7 @@
 
       // [Class 93] 校园木柄棉线拖把：weathering>=0.5 时资产本体已平躺地面，严禁再叠加 rotation.x 导致木柄半截插地！
       const mopSlot = group(accG, 0, 0, 0, 'reused_mop');
+      _wsReuseGuards.push(mopSlot);
       const mRes = HKP.buildCleaningTools(mopSlot, { variant: 'woodenMop', seed: seed + 67, weathering });
       if (mRes && mRes.root) mRes.root.position.set(0, 0, 0);
       if (isWasteClean) {
@@ -1407,6 +1541,7 @@
 
       // 木柄毛刷与软折抹布（沿前池沿压顶顶面 y=RIM_TOP_Y+0.032 顺向摆放，废土态跌落槽底）
       const brushSlot = group(accG, 0, 0, 0, 'reused_brush');
+      _wsReuseGuards.push(brushSlot);
       const brRes = HKP.buildCleaningTools(brushSlot, { variant: 'scrubBrush', seed: seed + 83, weathering });
       if (brRes && brRes.root) brRes.root.position.set(0, 0, 0);
       if (tier <= 2) {
@@ -1419,6 +1554,16 @@
     }
 
     HKP.bindColliders(root, colliders);
+
+    // --- Wave-2 DC budget pass ------------------------------------------------------
+    // Reused cleaning/bucket sub-assets keep their own part structure and colliders.
+    _wsReuseGuards.forEach((g) => { if (g) g.userData.noBatch = true; });
+    // Closure-animated nodes: faucet handwheels / stream+droplet pools (in the noBatch
+    // faucetFx group) / wet-film plane / T2 rattle gutter / total valve.
+    const _washDyn = [waterPlane, valveG].concat(handlePivots, faucetGroups);
+    if (t2GutterPivot) _washDyn.push(t2GutterPivot);
+    root.userData.__hkAllowGuardedFlatten = true;
+    root.userData.__hkDynamicParts = _washDyn;
 
     return HKP.finalizeProp(root, {
       legs: legsG, trough: troughG, backsplash: backsplashG, plumbing: plumbingG,

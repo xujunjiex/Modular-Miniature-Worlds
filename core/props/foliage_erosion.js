@@ -81,6 +81,7 @@
   let _vineStemDepthMat = null;
   let _vineFlowerMat = null;
   const _vineStemMatCache = new WeakMap();
+  const _vineMergedTubeBaseCache = new Map();
   let _fallbackWxUniforms = null;
 
   function _getWxUniforms() {
@@ -820,6 +821,50 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
     return m;
   }
 
+  // 同材质藤条/细枝合批：把主藤、侧枝、气根折成 1 个带顶点色与风摆的 Mesh，
+  // 保留原木质纹理与 aSway，显著降低单簇藤蔓 Draw Call（6 -> 4）。
+  function _buildMergedWindTubeMesh(parts, seed, effW, parent, castShadow = true) {
+    const pos = [], norm = [], uv = [], sway = [], col = [], idx = [];
+    let vOff = 0;
+    for (let p = 0; p < parts.length; p++) {
+      const part = parts[p];
+      const acc = part && part.acc;
+      if (!acc || !acc.pos.length) continue;
+      const vc = acc.pos.length / 3;
+      for (let i = 0; i < vc; i++) {
+        const o3 = i * 3, o2 = i * 2;
+        pos.push(acc.pos[o3], acc.pos[o3 + 1], acc.pos[o3 + 2]);
+        norm.push(acc.norm[o3], acc.norm[o3 + 1], acc.norm[o3 + 2]);
+        uv.push(acc.uv[o2], acc.uv[o2 + 1]);
+        sway.push(acc.sway[o3], acc.sway[o3 + 1], acc.sway[o3 + 2]);
+        col.push(part.color.r, part.color.g, part.color.b);
+      }
+      for (let i = 0; i < acc.idx.length; i++) idx.push(vOff + acc.idx[i]);
+      vOff += vc;
+    }
+    if (!pos.length) return null;
+    const geo = new T.BufferGeometry();
+    geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new T.Float32BufferAttribute(norm, 3));
+    geo.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
+    geo.setAttribute('aSway', new T.Float32BufferAttribute(sway, 3));
+    geo.setAttribute('color', new T.Float32BufferAttribute(col, 3));
+    geo.setIndex(idx);
+    // 共享白色木纹底材 + 顶点色：保留木纹与各段色差，同时让同一磨损档的藤条跨实例共用一份材质。
+    const base = HKP.makeWeatheredMat(0xffffff, { seed, weathering: effW, style: 'wood' });
+    let vcolBase = _vineMergedTubeBaseCache.get(base);
+    if (!vcolBase) {
+      vcolBase = base.clone();
+      vcolBase.color.setHex(0xffffff);
+      vcolBase.vertexColors = true;
+      vcolBase.needsUpdate = true;
+      _vineMergedTubeBaseCache.set(base, vcolBase);
+    }
+    const m = mesh(geo, _getVineStemWindMat(vcolBase), parent, castShadow, true);
+    if (castShadow) m.customDepthMaterial = _getVineStemDepthMat();
+    return m;
+  }
+
   // 程序化不规则有机泥土丘 / 青苔斑块网格（噪点轮廓 + 柔和贴地收边，告别圆球绿包子）
   function _buildOrganicMoundGeo(rx, ry, rz, rn, rings = 5, segs = 12) {
     const pos = [], uv = [], idx = [];
@@ -939,12 +984,11 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
       acc.drop.push(dThresh, dPeriod, dPhase);
     }
 
+    // 3 三角卡面保留叶缘卷曲轮廓，去掉极小的中央折脊三角（5 -> 3）。
     acc.idx.push(
-      baseV + 0, baseV + 2, baseV + 3,
-      baseV + 0, baseV + 3, baseV + 1,
-      baseV + 1, baseV + 3, baseV + 4,
-      baseV + 2, baseV + 5, baseV + 3,
-      baseV + 3, baseV + 5, baseV + 4
+      baseV + 0, baseV + 2, baseV + 5,
+      baseV + 0, baseV + 5, baseV + 1,
+      baseV + 1, baseV + 5, baseV + 4
     );
   }
 
@@ -1110,9 +1154,6 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
       ? (effW > 0.55 ? 0x8d7d64 : 0x697445)
       : (effW > 0.72 ? 0x826f54 : (effW > 0.40 ? 0x6b7042 : 0x5f7d40));
 
-    const stemMat = HKP.makeWeatheredMat(barkHex, { seed, weathering: effW, style: 'wood' });
-    const shootMat = HKP.makeWeatheredMat(shootHex, { seed: seed + 5, weathering: effW, style: 'wood' });
-    const rootletMat = HKP.makeWeatheredMat(effW > 0.72 ? 0x766855 : 0x5d4e39, { seed: seed + 17, weathering: Math.max(effW, 0.35), style: 'wood' });
     const soilMat = HKP.makeWeatheredMat(effW > 0.70 ? 0x706352 : 0x4f4132, { seed: seed + 23, weathering: effW, style: 'concrete' });
     const mossMatA = HKP.makeWeatheredMat(effW > 0.72 ? 0x7b784b : (effW > 0.40 ? 0x5f7841 : 0x47773b), { seed: seed + 29, weathering: effW, style: 'concrete' });
     const mossMatB = HKP.makeWeatheredMat(effW > 0.72 ? 0x8a8154 : (effW > 0.40 ? 0x738548 : 0x5d8d46), { seed: seed + 37, weathering: effW, style: 'concrete' });
@@ -1143,7 +1184,30 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
         new T.Quaternion().setFromEuler(new T.Euler(dm.rx || 0, dm.ry || 0, dm.rz || 0, 'XYZ')),
         new T.Vector3(sVal, sVal, sVal)
       );
-      if (dm.parent) dm.parent.updateMatrixWorld(true);
+      // [Boot perf] A zone builds dozens of vines against the same static wall tree.
+      // Update each target / container's full matrix tree once per dirty change instead of
+      // re-traversing it for every vine (was 37x full updateMatrixWorld per zone).
+      const _vineMwCaches = (window.__HK_VINE_MW_CACHE || (window.__HK_VINE_MW_CACHE = { parents: new WeakMap(), targets: new WeakMap() }));
+      const _updateWorldIfDirty = (node, cacheMap) => {
+        if (!node) return;
+        if (typeof node.updateWorldMatrix === 'function') node.updateWorldMatrix(true, false);
+        else if (typeof node.updateMatrixWorld === 'function') node.updateMatrixWorld(false);
+        const e = node.matrixWorld && node.matrixWorld.elements;
+        const c = cacheMap.get(node);
+        let same = !!c && c.children === node.children.length && e && c.e && c.e.length === e.length;
+        if (same) {
+          for (let i = 0; i < e.length; i++) {
+            if (Math.abs(e[i] - c.e[i]) > 1e-9) { same = false; break; }
+          }
+        }
+        if (!same || (node.userData && node.userData.__hkMatrixWorldDirty)) {
+          node.updateMatrixWorld(true);
+          const ne = node.matrixWorld && node.matrixWorld.elements;
+          if (ne) cacheMap.set(node, { e: Array.from(ne), children: node.children.length });
+          if (node.userData) node.userData.__hkMatrixWorldDirty = false;
+        }
+      };
+      if (dm.parent) _updateWorldIfDirty(dm.parent, _vineMwCaches.parents);
       const rootWorldMat = dm.parent
         ? new T.Matrix4().multiplyMatrices(dm.parent.matrixWorld, localMat)
         : localMat;
@@ -1151,11 +1215,28 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
       const rootNormalMat = new T.Matrix3().getNormalMatrix(rootWorldMat);
       const invRootNormalMat = new T.Matrix3().getNormalMatrix(invRootWorldMat);
 
+      // Conservative world-space search box around the vine's authored local envelope,
+      // then padded by 2.5m so transformed/oversized surface probes can never be missed.
+      const vineBox = new T.Box3();
+      {
+        const _vc = new T.Vector3();
+        const _est = [
+          [-2.2, -0.8, -2.5], [2.2, -0.8, -2.5], [-2.2, 3.5, -2.5], [2.2, 3.5, -2.5],
+          [-2.2, -0.8, 2.5], [2.2, -0.8, 2.5], [-2.2, 3.5, 2.5], [2.2, 3.5, 2.5],
+        ];
+        for (let ci = 0; ci < _est.length; ci++) {
+          _vc.set(_est[ci][0], _est[ci][1], _est[ci][2]).applyMatrix4(rootWorldMat);
+          vineBox.expandByPoint(_vc);
+        }
+        vineBox.expandByScalar(2.5);
+      }
+
       const solidMeshes = [];
       const tmpScale = new T.Vector3();
       const tmpSize = new T.Vector3();
+      const tmpWorldBox = new T.Box3();
       for (const tRoot of targetArr) {
-        tRoot.updateMatrixWorld(true);
+        _updateWorldIfDirty(tRoot, _vineMwCaches.targets);
         tRoot.traverse((obj) => {
           if (!obj.isMesh || !obj.visible || !obj.geometry) return;
           if (obj === root) return;
@@ -1169,9 +1250,17 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
             break;
           }
           if (!isOpaqueSolid) return;
+          // [Boot perf] AABB pre-filter: skip candidate meshes completely outside this vine's
+          // world search volume before ever entering the solid ray-target list.
           if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox();
-          if (obj.geometry.boundingBox) {
-            obj.geometry.boundingBox.getSize(tmpSize);
+          const gBox = obj.geometry.boundingBox;
+          if (gBox) {
+            if (gBox.isEmpty()) return;
+            tmpWorldBox.copy(gBox).applyMatrix4(obj.matrixWorld);
+            if (!tmpWorldBox.intersectsBox(vineBox)) return;
+          }
+          if (gBox) {
+            gBox.getSize(tmpSize);
             obj.getWorldScale(tmpScale);
             const ex = [Math.abs(tmpSize.x * tmpScale.x), Math.abs(tmpSize.y * tmpScale.y), Math.abs(tmpSize.z * tmpScale.z)].sort((a, b) => a - b);
             // 过滤超细窗棂/钢筋/电线（两维均小于 5.2cm），保留墙体、立柱与直径 ~7cm 的雨水管
@@ -2014,9 +2103,11 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
       if (allowSoilBed) buildProceduralSoilBed(baseAnchors);
     }
 
-    _buildTubeAccMesh(primaryAcc, stemMat, stemsG, true);
-    _buildTubeAccMesh(secondaryAcc, shootMat, stemsG, true);
-    _buildTubeAccMesh(rootletAcc, rootletMat, rootletsG, false);
+    _buildMergedWindTubeMesh([
+      { acc: primaryAcc, color: new T.Color(barkHex) },
+      { acc: secondaryAcc, color: new T.Color(shootHex) },
+      { acc: rootletAcc, color: new T.Color(effW > 0.72 ? 0x766855 : 0x5d4e39) },
+    ], seed, effW, stemsG, true);
     _buildCurvedLeafAccMesh(leafAcc, leavesG, true);
     _buildFlowerAccMesh(flowerAcc, flowersG);
 
@@ -2452,7 +2543,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
       };
 
       const mossAnchors = [];
-      pushMossPatch(0, 0.008, 0, baseRx * 0.86 * mossScale, mossThick, baseRz * 0.84 * mossScale, 3, 10);
+      pushMossPatch(0, 0.008, 0, baseRx * 0.86 * mossScale, mossThick, baseRz * 0.84 * mossScale, 2, 8);
       mossAnchors.push({ x: 0, y: 0.008 + mossThick * 0.82, z: 0, r: baseRx * 0.55 * mossScale });
 
       const subPatches = 3 + Math.floor(rn() * 3);
@@ -2463,7 +2554,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
         const prx = (0.10 + rn() * 0.13) * mossScale;
         const prz = (0.09 + rn() * 0.12) * mossScale;
         const pry = mossThick * (0.55 + rn() * 0.52);
-        pushMossPatch(px, 0.004, pz, prx, pry, prz, 2, 8);
+        pushMossPatch(px, 0.004, pz, prx, pry, prz, 2, 6);
         if (rn() < 0.75) mossAnchors.push({ x: px, y: 0.004 + pry * 0.8, z: pz, r: prx * 0.6 });
       }
 
@@ -2499,7 +2590,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
           V(sx + Math.cos(leanA) * lean, sy + h, sz + Math.sin(leanA) * lean),
           V(sx + Math.cos(leanA) * (lean + 0.008), sy + h - 0.005, sz + Math.sin(leanA) * (lean + 0.008)),
         ]);
-        _pushTaperedTube(setaeAcc, c3, 4, 3, u => 0.0018 * (1 - u * 0.35), u => u * u * 0.42, 1.5, false);
+        _pushTaperedTube(setaeAcc, c3, 2, 3, u => 0.0018 * (1 - u * 0.35), u => u * u * 0.42, 1.5, false);
         const tip = c3.getPoint(1);
         const capHex = weathering > 0.6 ? 0x8b6a38 : (rn() < 0.5 ? 0xc8a448 : 0xa9be4e);
         _pushVineBerry(capAcc, tip, tip, 0.0052 + rn() * 0.0022, capHex, 0.42, _calcWaveCoord(tip));
@@ -2544,10 +2635,10 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
           V(dx * len, droopY, dz * len),
         ]);
         const swayMul = isInner ? 0.85 : 1.05;
-        _pushTaperedTube(rachisAcc, c3, 2, 3, u => 0.0068 * (1 - u * 0.72), u => u * u * swayMul, 2.0, false);
+        _pushTaperedTube(rachisAcc, c3, 1, 3, u => 0.0068 * (1 - u * 0.72), u => u * u * swayMul, 2.0, false);
 
-        // 3 段弧形 3D 羽状复叶网格（视觉无损降面 ~40%，与叶轴 100% 共享曲线与 swayMul）
-        const segs = 2;
+        // 微缩远景羽状复叶只需 1 段弧形折面（保留锯齿/羽片轮廓与 V 折立体感）。
+        const segs = 1;
         const maxW = (isInner ? 0.135 : 0.178) * (0.9 + rn() * 0.22);
         const isScorched = (!isInner && rn() < weathering * 0.55) || (isInner && rn() < weathering * 0.28);
         const baseCol = isScorched
@@ -2631,7 +2722,8 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
       const bladeAcc = { pos: [], col: [], sway: [], idx: [] };
 
       const pushGrassBlade = (acc, ox, oz, dirA, height, lean, baseW, cRoot, cMid, cTip, swayMul, allowSnow = 1.0) => {
-        const segs = 2;
+        // 微缩远景草叶只需 1 段 V 脊即可保留立体感与收尖剪影（2 段 -> 1 段）。
+        const segs = 1;
         const dx = Math.cos(dirA), dz = Math.sin(dirA);
         const sx = -dz, sz = dx;
         const base = acc.pos.length / 3;
@@ -2743,10 +2835,10 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
           V(ox + dx * lean * 1.15, h * 0.88, oz + dz * lean * 1.15),
         ]);
         const swMul = 1.25;
-        _pushTaperedTube(culmAcc, c3, 4, 3, u => 0.0028 * (1 - u * 0.45), u => u * u * swMul, 2.0, false);
+        _pushTaperedTube(culmAcc, c3, 3, 3, u => 0.0028 * (1 - u * 0.45), u => u * u * swMul, 2.0, false);
 
-        // 在花茎末端 0.72..1.0 生成毛茸狗尾草穗（多层锥状芒刺）
-        const segs = 4;
+        // 在花茎末端 0.72..1.0 生成毛茸狗尾草穗（多层锥状芒刺；远景 3 层 × 3 芒刺）
+        const segs = 3;
         for (let k = 0; k < segs; k++) {
           const u = 0.70 + (k / (segs - 1)) * 0.30;
           const pt = c3.getPoint(u);
@@ -2756,7 +2848,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
           const env = Math.sin((k / (segs - 1)) * Math.PI * 0.85 + 0.25);
           const rad = 0.011 + env * 0.011;
           const c = earBaseCol.clone().lerp(earTipCol, k / (segs - 1));
-          const bristles = 4;
+          const bristles = 3;
           for (let j = 0; j < bristles; j++) {
             const ba = (j / bristles) * TAU + k * 0.65;
             const side = new T.Vector3(Math.cos(ba), 0.25, Math.sin(ba)).normalize();
@@ -2831,7 +2923,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
         ]);
         const stemSw = 1.10;
         const stemR = 0.0058 * (1.0 - weathering * 0.28);
-        _pushTaperedTube(stalkAcc, c3, 3, 3, u => stemR * (1 - u * 0.26), u => u * u * stemSw, 2.0, false);
+        _pushTaperedTube(stalkAcc, c3, 2, 3, u => stemR * (1 - u * 0.26), u => u * u * stemSw, 2.0, false);
 
         const tip = c3.getPoint(1);
         const tipTan = c3.getTangent(1).normalize();
@@ -3067,7 +3159,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
         ]);
         const rBase = 0.018 + rn() * 0.006;
         const mainSway = u => Math.pow(u, 1.65) * 0.62;
-        _pushTaperedTube(stemAcc, mainCurve, 4, 3, u => rBase * (1 - u * 0.74), mainSway, 2.2, true);
+        _pushTaperedTube(stemAcc, mainCurve, 3, 3, u => rBase * (1 - u * 0.74), mainSway, 2.2, true);
 
         // 主干一体板根（从 u=0.06..0.12 直接分叉入土，零断裂！）
         const flareN = 2 + Math.floor(rn() * 2);
@@ -3081,7 +3173,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
             V(fStart.x + Math.cos(fAng) * fLen * 0.48, Math.max(0.018, fStart.y * 0.45), fStart.z + Math.sin(fAng) * fLen * 0.48),
             V(fStart.x + Math.cos(fAng) * fLen, -0.012, fStart.z + Math.sin(fAng) * fLen),
           ]);
-          _pushTaperedTube(stemAcc, fCurve, 2, 3, u => rBase * (0.62 - u * 0.46), () => 0, 1.4, false);
+          _pushTaperedTube(stemAcc, fCurve, 1, 3, u => rBase * (0.62 - u * 0.46), () => 0, 1.4, false);
         }
 
         // 主枝中后段叶片
@@ -3104,7 +3196,7 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
           const parentSw = mainSway(uFork);
           const forkSway = u => parentSw + u * u * 0.34;
           const rFork = rBase * (0.58 - uFork * 0.25);
-          _pushTaperedTube(stemAcc, forkCurve, 3, 3, u => rFork * (1 - u * 0.70), forkSway, 2.0, true);
+          _pushTaperedTube(stemAcc, forkCurve, 2, 3, u => rFork * (1 - u * 0.70), forkSway, 2.0, true);
 
           // 二级枝紧贴叶片
           populateTwigLeaves(forkCurve, 0.20, 2 + Math.floor(rn() * 2), 0.088, forkSway, 0.08);
@@ -3206,16 +3298,22 @@ vec3 calcVineStemDisp(float bW, float waveCoord, vec3 rootW) {
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', `#include <common>
 attribute vec3 aSway;
-attribute vec4 aBio;
+attribute vec3 aDrop;
 uniform float uWindTime;
 uniform float uWindStrength;
 uniform vec2 uWindDir;
 uniform vec4 uMushroomHit;
 varying vec4 vBio;
-varying float vAllowSnow;`)
+varying float vAllowSnow;
+varying float vFungusStem;`)
         .replace('#include <begin_vertex>', `#include <begin_vertex>
-vBio = aBio;
-vAllowSnow = aSway.z;
+// [Batch-safe attrs] glow/phase ride aDrop.xy; aDrop.z >= 0 is the cap rim,
+// aDrop.z = -1 marks stem/soil vertices. alive (cap) or allowSnow (stem) rides aSway.z.
+// This lets caps and stems share one material and still merge across instances.
+float isFungusStem = 1.0 - step(-0.5, aDrop.z);
+vFungusStem = isFungusStem;
+vBio = vec4(aDrop.x, aDrop.y, max(aDrop.z, 0.0), aSway.z);
+vAllowSnow = mix(1.0 - step(0.001, aSway.z), aSway.z, isFungusStem);
 {
   float bW = aSway.x;
   float wc = aSway.y;
@@ -3227,7 +3325,7 @@ vAllowSnow = aSway.z;
   float wave = sin(uWindTime * (1.25 + w * 1.1) * fMul - wc - travel + pHash * 6.28318) * 0.55 + smoothstep(0.22, 0.95, w) * 0.50;
   float d = wave * 0.14 * bW * w;
   transformed += vec3(uWindDir.x * d, -abs(d) * 0.12, uWindDir.y * d);
-  if (uMushroomHit.w > -50.0) {
+  if (uMushroomHit.w > -50.0 && isFungusStem < 0.5) {
     float elM = uWindTime - uMushroomHit.w;
     if (elM >= 0.0 && elM < 2.0) {
       vec3 wCap = (modelMatrix * vec4(transformed, 1.0)).xyz;
@@ -3248,7 +3346,7 @@ vAllowSnow = aSway.z;
       applyHKSnowV2Shader(
         shader,
         false,
-        'uniform float uWindTime;\nuniform float uNightMix;\nvarying vec4 vBio;\nvarying float vAllowSnow;',
+        'uniform float uWindTime;\nuniform float uNightMix;\nvarying vec4 vBio;\nvarying float vAllowSnow;\nvarying float vFungusStem;',
         ''
       );
       shader.fragmentShader = shader.fragmentShader
@@ -3256,27 +3354,35 @@ vAllowSnow = aSway.z;
         .replace(
         '#include <opaque_fragment>',
         `{
-  float bioAlive = vBio.w;
-  if (bioAlive > 0.01) {
-    float bioPulse = 0.80 + 0.20 * sin(uWindTime * 1.45 + vBio.y);
-    float wetBoost = 1.0 + uWetness * 0.24;
-    float envBoost = mix(0.32, 2.35, uNightMix);
-    float spotN = fract(sin(dot(floor(vWorldPos * 36.0), vec3(127.1, 311.7, 74.7))) * 43758.5453);
-    float capFreckle = step(0.84, spotN) * (1.0 - vBio.z) * 0.46 * vBio.x;
-    float snowMask = 1.0 - hkSnAmt * 0.82;
-    float capFloor = 0.52 + vBio.x * 1.25 + capFreckle;
-    // 压芯约 30%：保留通透翡翠菌盖纹理与柔和自发光，绝不炸白
-    float glowAmt = capFloor * bioPulse * wetBoost * envBoost * bioAlive * snowMask * 0.70;
-    vec3 gillGlow = vec3(0.28, 1.00, 0.88);
-    vec3 rimGlow  = vec3(0.42, 0.96, 0.94);
-    vec3 bioTint  = mix(rimGlow, gillGlow, smoothstep(0.30, 0.90, vBio.x));
-    outgoingLight += bioTint * glowAmt * mix(0.84, 1.18, smoothstep(0.50, 0.95, vBio.x));
+  if (vFungusStem > 0.5) {
+    if (vBio.x > 0.01) {
+      float sPulse = 0.80 + 0.20 * sin(uWindTime * 1.45 + vBio.y);
+      float sEnv = mix(0.10, 0.62, uNightMix) * (1.0 + uWetness * 0.18);
+      outgoingLight += vec3(0.32, 0.92, 0.82) * vBio.x * sPulse * sEnv * (1.0 - hkSnAmt * 0.85);
+    }
+  } else {
+    float bioAlive = vBio.w;
+    if (bioAlive > 0.01) {
+      float bioPulse = 0.80 + 0.20 * sin(uWindTime * 1.45 + vBio.y);
+      float wetBoost = 1.0 + uWetness * 0.24;
+      float envBoost = mix(0.32, 2.35, uNightMix);
+      float spotN = fract(sin(dot(floor(vWorldPos * 36.0), vec3(127.1, 311.7, 74.7))) * 43758.5453);
+      float capFreckle = step(0.84, spotN) * (1.0 - vBio.z) * 0.46 * vBio.x;
+      float snowMask = 1.0 - hkSnAmt * 0.82;
+      float capFloor = 0.52 + vBio.x * 1.25 + capFreckle;
+      // 压芯约 30%：保留通透翡翠菌盖纹理与柔和自发光，绝不炸白
+      float glowAmt = capFloor * bioPulse * wetBoost * envBoost * bioAlive * snowMask * 0.70;
+      vec3 gillGlow = vec3(0.28, 1.00, 0.88);
+      vec3 rimGlow  = vec3(0.42, 0.96, 0.94);
+      vec3 bioTint  = mix(rimGlow, gillGlow, smoothstep(0.30, 0.90, vBio.x));
+      outgoingLight += bioTint * glowAmt * mix(0.84, 1.18, smoothstep(0.50, 0.95, vBio.x));
+    }
   }
 }
 #include <opaque_fragment>`
       );
     };
-    mat.customProgramCacheKey = () => 'hikari_bio_cap_v1_snow2';
+    mat.customProgramCacheKey = () => 'hikari_bio_fungus_v2_snow2';
     mat.needsUpdate = true;
     _bioCapMat = mat;
     return mat;
@@ -3301,14 +3407,14 @@ vAllowSnow = aSway.z;
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', `#include <common>
 attribute vec3 aSway;
-attribute vec2 aStemGlow;
+attribute vec3 aDrop;
 uniform float uWindTime;
 uniform float uWindStrength;
 uniform vec2 uWindDir;
 varying vec2 vStemGlow;
 varying float vAllowSnow;`)
         .replace('#include <begin_vertex>', `#include <begin_vertex>
-vStemGlow = aStemGlow;
+vStemGlow = aDrop.xy;
 vAllowSnow = aSway.z;
 {
   float bW = aSway.x;
@@ -3362,6 +3468,7 @@ vAllowSnow = aSway.z;
 attribute vec2 aCorner;
 attribute vec4 aSporeParam;
 attribute vec3 aSporeColor;
+attribute float aGlowKind;
 uniform float uWindTime;
 uniform float uWindStrength;
 uniform vec2 uWindDir;
@@ -3369,54 +3476,80 @@ uniform float uNightMix;
 varying vec2 vCorner;
 varying vec3 vSporeColor;
 varying float vAlpha;
+varying float vKind;
+varying float vPhase;
 
 void main() {
-  float period = max(4.0, aSporeParam.x);
-  float ph = fract(uWindTime / period + aSporeParam.y);
-  float riseH = aSporeParam.z;
-  float sz = aSporeParam.w;
-  float fadeIn = smoothstep(0.0, 0.14, ph);
-  float fadeOut = 1.0 - smoothstep(0.70, 1.0, ph);
-  float alpha = fadeIn * fadeOut;
-
-  float swirlAng = ph * 5.2 + aSporeParam.y * 12.56;
-  float swirlR = (0.018 + 0.045 * ph);
-  float windPush = (0.06 + uWindStrength * 0.34) * ph;
-  vec3 worldOff = vec3(
-    cos(swirlAng) * swirlR + uWindDir.x * windPush,
-    riseH * ph,
-    sin(swirlAng) * swirlR + uWindDir.y * windPush * 0.85
-  );
-
-  vec4 mvPos = modelViewMatrix * vec4(position + worldOff, 1.0);
-  float pulse = 0.82 + 0.18 * sin(uWindTime * 3.2 + aSporeParam.y * 19.0);
-  float dynSz = sz * pulse * (0.72 + 0.38 * alpha) * mix(0.88, 1.18, uNightMix);
-  mvPos.xy += aCorner * dynSz;
-  gl_Position = projectionMatrix * mvPos;
-
   vCorner = aCorner;
   vSporeColor = aSporeColor;
-  vAlpha = alpha;
+  vKind = aGlowKind;
+  vPhase = aSporeParam.y;
+  if (aGlowKind < 0.5) {
+    float period = max(4.0, aSporeParam.x);
+    float ph = fract(uWindTime / period + aSporeParam.y);
+    float riseH = aSporeParam.z;
+    float sz = aSporeParam.w;
+    float fadeIn = smoothstep(0.0, 0.14, ph);
+    float fadeOut = 1.0 - smoothstep(0.70, 1.0, ph);
+    float alpha = fadeIn * fadeOut;
+
+    float swirlAng = ph * 5.2 + aSporeParam.y * 12.56;
+    float swirlR = (0.018 + 0.045 * ph);
+    float windPush = (0.06 + uWindStrength * 0.34) * ph;
+    vec3 worldOff = vec3(
+      cos(swirlAng) * swirlR + uWindDir.x * windPush,
+      riseH * ph,
+      sin(swirlAng) * swirlR + uWindDir.y * windPush * 0.85
+    );
+
+    vec4 mvPos = modelViewMatrix * vec4(position + worldOff, 1.0);
+    float pulse = 0.82 + 0.18 * sin(uWindTime * 3.2 + aSporeParam.y * 19.0);
+    float dynSz = sz * pulse * (0.72 + 0.38 * alpha) * mix(0.88, 1.18, uNightMix);
+    mvPos.xy += aCorner * dynSz;
+    gl_Position = projectionMatrix * mvPos;
+    vAlpha = alpha;
+  } else {
+    // Kinds 1/2 are the soft bio halo (billboard) and ground bounce (authored XZ disc).
+    // They share this draw call so a mushroom cluster stays at 1 transparent DC.
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    if (aGlowKind < 1.5) mvPos.xy += aCorner * vec2(aSporeParam.z, aSporeParam.w);
+    gl_Position = projectionMatrix * mvPos;
+    vAlpha = aSporeParam.x;
+  }
 }`,
       fragmentShader: `
+uniform float uWindTime;
 uniform float uNightMix;
 uniform float uWetness;
 varying vec2 vCorner;
 varying vec3 vSporeColor;
 varying float vAlpha;
+varying float vKind;
+varying float vPhase;
 
 void main() {
   float d = length(vCorner);
   if (d > 1.0) discard;
-  float core = smoothstep(1.0, 0.08, d);
-  float hot = smoothstep(0.45, 0.0, d);
-  vec3 col = mix(vSporeColor, vec3(0.92, 1.0, 0.98), hot * 0.65);
-  float envOp = mix(0.55, 0.96, uNightMix) * (1.0 + uWetness * 0.12);
-  gl_FragColor = vec4(col, core * vAlpha * envOp);
+  if (vKind < 0.5) {
+    float core = smoothstep(1.0, 0.08, d);
+    float hot = smoothstep(0.45, 0.0, d);
+    vec3 col = mix(vSporeColor, vec3(0.92, 1.0, 0.98), hot * 0.65);
+    float envOp = mix(0.55, 0.96, uNightMix) * (1.0 + uWetness * 0.12);
+    gl_FragColor = vec4(col, core * vAlpha * envOp);
+  } else {
+    float soft = 0.42 * pow(max(0.0, 1.0 - d), 1.8);
+    float pulse = 0.86 + 0.14 * sin(uWindTime * 1.45 + vPhase);
+    float env = mix(vKind < 1.5 ? 0.03 : 0.06, vKind < 1.5 ? 0.22 : 0.36, uNightMix) * pulse * vAlpha;
+    gl_FragColor = vec4(vSporeColor, soft * env);
+  }
 }`,
       transparent: true,
       depthWrite: false,
       side: T.DoubleSide,
+      blending: T.AdditiveBlending,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
     });
     _bioSporeMat = mat;
     return mat;
@@ -3448,7 +3581,7 @@ void main() {
         acc.norm.push(nx, ny, nz);
         acc.col.push(tmpC.r, tmpC.g, tmpC.b);
         acc.sway.push(sw, wc, 0);
-        acc.glow.push(sg, phase);
+        acc.drop.push(sg, phase, -1);
       }
     }
     const stride = radialSegs + 1;
@@ -3469,7 +3602,7 @@ void main() {
     acc.norm.push(tipT.x, tipT.y, tipT.z);
     acc.col.push(colTip.r, colTip.g, colTip.b);
     acc.sway.push(swayFn(1), _calcWaveCoord(tipP), allowSnow);
-    acc.glow.push(glowTip, phase);
+    acc.drop.push(glowTip, phase, -1);
     const lastRow = baseIdx + segs * stride;
     for (let j = 0; j < radialSegs; j++) {
       acc.idx.push(lastRow + j, lastRow + j + 1, tipIdx);
@@ -3501,8 +3634,9 @@ void main() {
       const idx = acc.pos.length / 3;
       acc.pos.push(p.x, p.y, p.z);
       acc.col.push(col.r, col.g, col.b);
-      acc.sway.push(swayW, waveCoord, allowSnow);
-      acc.bio.push(gw, phase, rm, aliveFactor);
+      // aliveFactor rides aSway.z (0 => normal snow-capable wild mushrooms); glow/phase/rim ride aDrop.
+      acc.sway.push(swayW, waveCoord, aliveFactor);
+      acc.drop.push(gw, phase, rm);
       return idx;
     };
 
@@ -3787,6 +3921,7 @@ void main() {
       acc.corner.push(corners[i][0], corners[i][1]);
       acc.param.push(period, phase, riseH, size);
       acc.col.push(col.r, col.g, col.b);
+      acc.kind.push(0);
     }
     acc.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
   }
@@ -3872,9 +4007,9 @@ void main() {
     const cSpore = new T.Color(pal.spore || 0x7dfce4).lerp(new T.Color(0x88aaa0), weathering * 0.45);
     const cMycelium = new T.Color(isBio ? 0xbcded2 : 0xd6cdb8).lerp(new T.Color(0x757468), weathering * 0.68);
 
-    const stemAcc = { pos: [], norm: [], col: [], sway: [], glow: [], idx: [] };
-    const capAcc = { pos: [], col: [], sway: [], bio: [], idx: [] };
-    const sporeAcc = { pos: [], corner: [], param: [], col: [], idx: [] };
+    const stemAcc = { pos: [], norm: [], col: [], sway: [], drop: [], idx: [] };
+    const capAcc = { pos: [], col: [], sway: [], drop: [], idx: [] };
+    const sporeAcc = { pos: [], corner: [], param: [], col: [], kind: [], idx: [] };
 
     const sporeAnchors = [];
     const placedCaps = [];
@@ -3934,6 +4069,90 @@ void main() {
         }
         const c3 = new T.CatmullRomCurve3(pts);
         _pushBioTube(stemAcc, c3, 4, 3, u => 0.0036 * (1 - u * 0.72), () => 0, cMycelium, cStemBot, 0.0, 0, allowSnow);
+      }
+    };
+
+    // 把腐殖土/苔斑/碎石直接折进共享菌柄 Mesh（Vertex Color + 零风摆），
+    // 这样每簇菌菇只剩「菌柄/土床 + 菌盖 + 透明荧光层」3 个 Mesh，且菌盖/菌柄可跨实例静态合批。
+    const _pushGeoToStem = (geo, colLow, colHigh, yLow, yHigh, allowSnow, ox = 0, oy = 0, oz = 0) => {
+      const pos = geo && geo.attributes && geo.attributes.position;
+      if (!pos) return;
+      const nrm = geo.attributes.normal;
+      const base = stemAcc.pos.length / 3;
+      const cc = new T.Color();
+      const invSpan = 1 / Math.max(1e-4, yHigh - yLow);
+      for (let i = 0; i < pos.count; i++) {
+        const y = pos.getY(i);
+        const t = clamp((y - yLow) * invSpan, 0, 1);
+        cc.copy(colLow).lerp(colHigh, t);
+        stemAcc.pos.push(pos.getX(i) + ox, y + oy, pos.getZ(i) + oz);
+        if (nrm) stemAcc.norm.push(nrm.getX(i), nrm.getY(i), nrm.getZ(i));
+        else stemAcc.norm.push(0, 1, 0);
+        stemAcc.col.push(cc.r, cc.g, cc.b);
+        stemAcc.sway.push(0, 0, allowSnow);
+        stemAcc.drop.push(0, 0, -1);
+      }
+      if (geo.index) {
+        const idx = geo.index;
+        for (let i = 0; i < idx.count; i++) stemAcc.idx.push(base + idx.getX(i));
+      } else {
+        for (let i = 0; i < pos.count; i++) stemAcc.idx.push(base + i);
+      }
+    };
+
+    // 与该簇原 _addGroundSoilBase 保持完全相同的 rng 消耗顺序（主土丘→次土丘→苔斑→碎石），
+    // 保证后续蘑菇布点随机序列不变。
+    const addMushroomBase = (rx, ry, rz, baseOpts = {}) => {
+      const allowSnow = isBio ? 0 : 1;
+      const soilHex = new T.Color(weathering > 0.65 ? 0x8a7d68 : 0x766854);
+      const soilLow = soilHex.clone().multiplyScalar(0.44);
+      const soilHigh = soilHex.clone();
+      const moundGeo = _buildOrganicMoundGeo(rx, ry, rz, rn, 2, 8);
+      _pushGeoToStem(moundGeo, soilLow, soilHigh, 0, ry, allowSnow, 0, -0.004, 0);
+
+      const subCount = Math.min(1, baseOpts.subMounds != null ? baseOpts.subMounds : 2);
+      for (let i = 0; i < subCount; i++) {
+        const a = (i / Math.max(1, subCount)) * TAU + rn() * 1.4;
+        const dist = rx * (0.35 + rn() * 0.35);
+        const srx = rx * (0.42 + rn() * 0.22);
+        const sry = ry * (0.65 + rn() * 0.3);
+        const srz = rz * (0.40 + rn() * 0.22);
+        const sm = _buildOrganicMoundGeo(srx, sry, srz, rn, 2, 6);
+        _pushGeoToStem(sm, soilLow, soilHigh, 0, sry, allowSnow, Math.cos(a) * dist, -0.004, Math.sin(a) * dist * (rz / Math.max(0.01, rx)));
+      }
+
+      const mossRatio = Math.max(0, 1 - weathering * 0.85);
+      if (baseOpts.withMoss && mossRatio > 0.12) {
+        const mossHigh = new T.Color(0x689a4c).lerp(new T.Color(0x92a054), weathering);
+        const mossLow = mossHigh.clone().multiplyScalar(0.52);
+        const patches = Math.min(1, Math.max(1, Math.round((1 + Math.floor(rn() * 2)) * mossRatio)));
+        for (let i = 0; i < patches; i++) {
+          const a = rn() * TAU;
+          const d = rx * (0.18 + rn() * 0.45);
+          const mrx = rx * (0.24 + rn() * 0.16) * mossRatio;
+          const mry = 0.014 + rn() * 0.012;
+          const mrz = rz * (0.22 + rn() * 0.16) * mossRatio;
+          const mp = _buildOrganicMoundGeo(mrx, mry, mrz, rn, 1, 6);
+          _pushGeoToStem(mp, mossLow, mossHigh, 0, mry, allowSnow, Math.cos(a) * d, ry * 0.32, Math.sin(a) * d * (rz / Math.max(0.01, rx)));
+        }
+      }
+
+      const pebbles = Math.min(1, baseOpts.pebbles != null ? baseOpts.pebbles : 1);
+      const pebbleCol = new T.Color(0x9a9486).lerp(new T.Color(0x6c685e), weathering * 0.45);
+      for (let i = 0; i < pebbles; i++) {
+        const a = rn() * TAU;
+        const d = rx * (0.32 + rn() * 0.58);
+        const pr = (baseOpts.pebbleScale || 0.024) * (0.65 + rn() * 0.9);
+        const pg = new T.DodecahedronGeometry(pr, 0);
+        const sx = 1.15 + rn() * 0.45;
+        const sy = 0.48 + rn() * 0.32;
+        const sz = 0.9 + rn() * 0.4;
+        const rxr = rn() * 0.6;
+        const ryr = rn() * TAU;
+        const rzr = rn() * 0.6;
+        pg.scale(sx, sy, sz);
+        pg.rotateX(rxr); pg.rotateY(ryr); pg.rotateZ(rzr);
+        _pushGeoToStem(pg, pebbleCol, pebbleCol, 0, 1, allowSnow, Math.cos(a) * d, pr * 0.36, Math.sin(a) * d * (rz / Math.max(0.01, rx)));
       }
     };
 
@@ -4039,18 +4258,14 @@ void main() {
 
     if (variant === 'shelfBracket') {
       // ==================== 2) 壁缝层叠多孔菌（带层叠防穿模排斥） ====================
-      const mossPadCol = new T.Color(0x456b3b).lerp(new T.Color(0x635c44), weathering * 0.72).getHex();
-      const mossPadMat = HKP.makeWeatheredMat(mossPadCol, { seed: seed + 11, weathering, style: 'concrete', noSnow: isBio });
+      const mossPadCol = new T.Color(0x456b3b).lerp(new T.Color(0x635c44), weathering * 0.72);
+      const padAllowSnow = isBio ? 0 : 1;
       for (let i = 0; i < 3; i++) {
         const mx = (rn() - 0.5) * 0.34;
         const my = 0.20 + i * 0.13 + (rn() - 0.5) * 0.05;
         const gPad = _buildOrganicMoundGeo(0.11 + rn() * 0.07, 0.022 + rn() * 0.012, 0.08 + rn() * 0.05, rn, 2, 6);
         gPad.rotateX(Math.PI * 0.5);
-        const mPad = new T.Mesh(gPad, mossPadMat);
-        mPad.position.set(mx, my, 0.002);
-        mPad.castShadow = false;
-        mPad.receiveShadow = true;
-        mossG.add(mPad);
+        _pushGeoToStem(gPad, mossPadCol, mossPadCol, 0, 1, padAllowSnow, mx, my, 0.002);
       }
       addMyceliumStrands(0, 0.38, 0.002, 4, 0.24, true);
 
@@ -4116,7 +4331,7 @@ void main() {
 
     } else if (variant === 'bellLantern') {
       // ==================== 3) 吊钟小菇群（纤细弧柄 + 钟形/鬼伞小菇，防穿模散射） ====================
-      _addGroundSoilBase(mossG, rn, weathering, 0.28, 0.036, 0.26, seed, { subMounds: 2, pebbles: 4, pebbleScale: 0.022, withMoss: true, noSnow: isBio });
+      addMushroomBase(0.28, 0.036, 0.26, { subMounds: 2, pebbles: 4, pebbleScale: 0.022, withMoss: true });
       addMyceliumStrands(0, 0.032, 0, 3, 0.18, false);
 
       const count = 8 + Math.floor(rn() * 3);
@@ -4133,10 +4348,9 @@ void main() {
 
     } else if (variant === 'sporeLog') {
       // ==================== 4) 朽木菌床生态组（半埋腐木 + 混生菌菇） ====================
-      _addGroundSoilBase(mossG, rn, weathering, 0.42, 0.038, 0.30, seed, { subMounds: 3, pebbles: 5, pebbleScale: 0.024, withMoss: true, noSnow: isBio });
+      addMushroomBase(0.42, 0.038, 0.30, { subMounds: 3, pebbles: 5, pebbleScale: 0.024, withMoss: true });
 
-      const logCol = new T.Color(0x524030).lerp(new T.Color(0x3f3932), weathering * 0.65).getHex();
-      const logMat = HKP.makeWeatheredMat(logCol, { seed: seed + 23, weathering: Math.min(1, weathering + 0.25), style: 'wood', noSnow: isBio });
+      const logCol = new T.Color(0x524030).lerp(new T.Color(0x3f3932), weathering * 0.65);
       const logCurve = new T.CatmullRomCurve3([
         V(-0.34, 0.055, 0.04),
         V(-0.10, 0.078, -0.02),
@@ -4149,26 +4363,26 @@ void main() {
         u => (0.088 - u * 0.016) * (0.94 + Math.sin(u * 24.0 + seed) * 0.06),
         () => 0, 2.5, true
       );
-      if (isBio) {
+      {
         const lGeo = new T.BufferGeometry();
         lGeo.setAttribute('position', new T.Float32BufferAttribute(logAcc.pos, 3));
         lGeo.setAttribute('normal', new T.Float32BufferAttribute(logAcc.norm, 3));
         lGeo.setAttribute('uv', new T.Float32BufferAttribute(logAcc.uv, 2));
         lGeo.setIndex(logAcc.idx);
-        mesh(lGeo, logMat, mossG, false, true);
-      } else {
-        _buildTubeAccMesh(logAcc, logMat, mossG, false);
+        _pushGeoToStem(lGeo, logCol.clone().multiplyScalar(0.58), logCol, -0.02, 0.16, allowSnow);
       }
 
-      const mossPatchCol = new T.Color(0x4a743d).lerp(new T.Color(0x6b6043), weathering * 0.72).getHex();
-      const mossPatchMat = HKP.makeWeatheredMat(mossPatchCol, { seed: seed + 31, weathering, style: 'concrete', noSnow: isBio });
+      const mossPatchCol = new T.Color(0x4a743d).lerp(new T.Color(0x6b6043), weathering * 0.72);
+      const mossPatchLow = mossPatchCol.clone().multiplyScalar(0.55);
       for (let i = 0; i < 3; i++) {
         const u = 0.16 + i * 0.28 + (rn() - 0.5) * 0.08;
         const lp = logCurve.getPoint(u);
-        const mp = new T.Mesh(_buildOrganicMoundGeo(0.085 + rn() * 0.04, 0.018, 0.065 + rn() * 0.03, rn, 2, 6), mossPatchMat);
-        mp.position.set(lp.x, lp.y + 0.064, lp.z + (rn() - 0.5) * 0.02);
-        mp.receiveShadow = true;
-        mossG.add(mp);
+        const mrx = 0.085 + rn() * 0.04;
+        const mry = 0.018;
+        const mrz = 0.065 + rn() * 0.03;
+        const mp = _buildOrganicMoundGeo(mrx, mry, mrz, rn, 2, 6);
+        const mzOff = (rn() - 0.5) * 0.02;
+        _pushGeoToStem(mp, mossPatchLow, mossPatchCol, 0, mry, allowSnow, lp.x, lp.y + 0.064, lp.z + mzOff);
       }
       addMyceliumStrands(-0.14, 0.022, 0.03, 2, 0.14, false);
       addMyceliumStrands(0.14, 0.022, -0.02, 2, 0.14, false);
@@ -4193,7 +4407,7 @@ void main() {
 
     } else {
       // ==================== 1) cluster（默认）：潮湿地衣菌菇主丛（先主菇后子菇 + 3D 防穿模） ====================
-      _addGroundSoilBase(mossG, rn, weathering, 0.32, 0.042, 0.30, seed, { subMounds: 3, pebbles: 5, pebbleScale: 0.024, withMoss: true, noSnow: isBio });
+      addMushroomBase(0.32, 0.042, 0.30, { subMounds: 3, pebbles: 5, pebbleScale: 0.024, withMoss: true });
       addMyceliumStrands(0, 0.038, 0, 4, 0.22, false);
 
       const count = 6 + Math.floor(rn() * 3);
@@ -4231,16 +4445,60 @@ void main() {
       }
     }
 
-    // 构建合批 Mesh（1 Draw Call 菌柄 + 1 Draw Call 菌盖与菌褶 + 0~1 Draw Call 孢子）
+    // 3-in-1 透明荧光层：孢子 + 体积柔光晕 + 贴地柔光盘共用同一 ShaderMaterial/Draw Call，
+    // 由 aGlowKind 分支驱动（0 孢子 / 1 光晕 / 2 地面反光），不再为每簇额外出 2 个透明 Mesh/Sprite。
+    if (isBio) {
+      const haloSc = (variant === 'sporeLog' ? 1.18 : 1.02) * Math.max(0.90, Number(opts.scale) || 1.0);
+      const haloH = haloSc * 0.54;
+      const haloPhase = (seed * 1.37) % TAU;
+      const haloCol = cSpore.clone().lerp(new T.Color(0x66ffe8), 0.55);
+      {
+        const hx = 0, hy = Math.max(0.26, haloH * 0.5 + 0.02), hz = variant === 'shelfBracket' ? 0.14 : 0;
+        const base = sporeAcc.pos.length / 3;
+        const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+        for (let i = 0; i < 4; i++) {
+          sporeAcc.pos.push(hx, hy, hz);
+          sporeAcc.corner.push(corners[i][0], corners[i][1]);
+          sporeAcc.param.push(aliveGlobal, haloPhase, haloSc * 0.5, haloH * 0.5);
+          sporeAcc.col.push(haloCol.r, haloCol.g, haloCol.b);
+          sporeAcc.kind.push(1);
+        }
+        sporeAcc.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+      }
+      {
+        const bounceR = (variant === 'sporeLog' ? 2.75 : 2.35) * Math.max(0.90, Number(opts.scale) || 1.0);
+        const bounceCol = cSpore.clone().lerp(new T.Color(0x48ffe8), 0.60);
+        const segs = 24;
+        const base = sporeAcc.pos.length / 3;
+        sporeAcc.pos.push(0, 0.022, 0);
+        sporeAcc.corner.push(0, 0);
+        sporeAcc.param.push(aliveGlobal, haloPhase, 0, 0);
+        sporeAcc.col.push(bounceCol.r, bounceCol.g, bounceCol.b);
+        sporeAcc.kind.push(2);
+        for (let s = 0; s < segs; s++) {
+          const a = (s / segs) * TAU;
+          const cx = Math.cos(a), sz = Math.sin(a);
+          sporeAcc.pos.push(cx * bounceR, 0.022, sz * bounceR);
+          sporeAcc.corner.push(cx, sz);
+          sporeAcc.param.push(aliveGlobal, haloPhase, 0, 0);
+          sporeAcc.col.push(bounceCol.r, bounceCol.g, bounceCol.b);
+          sporeAcc.kind.push(2);
+        }
+        for (let s = 0; s < segs; s++) sporeAcc.idx.push(base, base + 1 + s, base + 1 + ((s + 1) % segs));
+      }
+    }
+
+    // 构建合批 Mesh（1 Draw Call 菌柄 + 1 Draw Call 菌盖与菌褶 + 0~1 Draw Call 透明荧光层）
     if (stemAcc.idx.length > 0) {
       const stemGeo = new T.BufferGeometry();
       stemGeo.setAttribute('position', new T.Float32BufferAttribute(stemAcc.pos, 3));
       stemGeo.setAttribute('normal', new T.Float32BufferAttribute(stemAcc.norm, 3));
       stemGeo.setAttribute('color', new T.Float32BufferAttribute(stemAcc.col, 3));
       stemGeo.setAttribute('aSway', new T.Float32BufferAttribute(stemAcc.sway, 3));
-      stemGeo.setAttribute('aStemGlow', new T.Float32BufferAttribute(stemAcc.glow, 2));
+      stemGeo.setAttribute('aDrop', new T.Float32BufferAttribute(stemAcc.drop, 3));
       stemGeo.setIndex(stemAcc.idx);
-      const stemMesh = new T.Mesh(stemGeo, _getBioStemMat());
+      // 与菌盖共用同一套材质（aDrop.z<0 区分菌柄），跨实例时可与菌盖一起合批为 1 个 DC。
+      const stemMesh = new T.Mesh(stemGeo, _getBioCapMat());
       // 微缩发光菌菇不投射太阳硬阴影（仅保留自发光与地面柔光，省去数万阴影三角）
       stemMesh.castShadow = false;
       stemMesh.receiveShadow = true;
@@ -4252,7 +4510,7 @@ void main() {
       capGeo.setAttribute('position', new T.Float32BufferAttribute(capAcc.pos, 3));
       capGeo.setAttribute('color', new T.Float32BufferAttribute(capAcc.col, 3));
       capGeo.setAttribute('aSway', new T.Float32BufferAttribute(capAcc.sway, 3));
-      capGeo.setAttribute('aBio', new T.Float32BufferAttribute(capAcc.bio, 4));
+      capGeo.setAttribute('aDrop', new T.Float32BufferAttribute(capAcc.drop, 3));
       capGeo.setIndex(capAcc.idx);
       capGeo.computeVertexNormals();
       const capMesh = new T.Mesh(capGeo, _getBioCapMat());
@@ -4261,99 +4519,33 @@ void main() {
       capsG.add(capMesh);
     }
 
+    let glowMesh = null;
     if (sporeAcc.idx.length > 0) {
       const sporeGeo = new T.BufferGeometry();
       sporeGeo.setAttribute('position', new T.Float32BufferAttribute(sporeAcc.pos, 3));
       sporeGeo.setAttribute('aCorner', new T.Float32BufferAttribute(sporeAcc.corner, 2));
       sporeGeo.setAttribute('aSporeParam', new T.Float32BufferAttribute(sporeAcc.param, 4));
       sporeGeo.setAttribute('aSporeColor', new T.Float32BufferAttribute(sporeAcc.col, 3));
+      sporeGeo.setAttribute('aGlowKind', new T.Float32BufferAttribute(sporeAcc.kind, 1));
       sporeGeo.setIndex(sporeAcc.idx);
-      const sporeMesh = new T.Mesh(sporeGeo, _getBioSporeMat());
+      const sporeMat = _getBioSporeMat();
+      const sporeMesh = new T.Mesh(sporeGeo, sporeMat);
       sporeMesh.frustumCulled = false;
+      sporeMesh.renderOrder = 6;
+      sporeMesh.userData.noCollider = true;
+      sporeMesh.userData.ignoreBounds = true;
       sporesG.add(sporeMesh);
+      sporesG.userData.__bounceMat = sporeMat;
+      glowMesh = sporeMesh;
     }
 
-    // 柔和体积光晕精灵（兜底自发光：即便未分到 6 盏实光槽位，夜晚在洞穴/墙角仍通透发亮）
-    if (isBio && typeof document !== 'undefined') {
-      if (!window.__hkBioHaloTex) {
-        // 柔和纯白无白芯渐变：颜色完全由材质 color 单次着色，避免绿色叠加出过曝白团
-        const hc = document.createElement('canvas'); hc.width = 128; hc.height = 128;
-        const hctx = hc.getContext('2d');
-        const hg = hctx.createRadialGradient(64, 64, 4, 64, 64, 62);
-        hg.addColorStop(0.0, 'rgba(255, 255, 255, 0.42)');
-        hg.addColorStop(0.38, 'rgba(255, 255, 255, 0.18)');
-        hg.addColorStop(0.74, 'rgba(255, 255, 255, 0.045)');
-        hg.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
-        hctx.fillStyle = hg; hctx.fillRect(0, 0, 128, 128);
-        const ht = new T.CanvasTexture(hc);
-        ht.colorSpace = T.SRGBColorSpace;
-        window.__hkBioHaloTex = ht;
-      }
-      const haloMat = new T.SpriteMaterial({
-        map: window.__hkBioHaloTex,
-        color: cSpore.clone().lerp(new T.Color(0x66ffe8), 0.55),
-        transparent: true,
-        opacity: 0.22 * aliveGlobal,
-        blending: T.AdditiveBlending,
-        depthWrite: false,
-      });
-      const haloSp = new T.Sprite(haloMat);
-      const haloSc = (variant === 'sporeLog' ? 1.18 : 1.02) * Math.max(0.90, Number(opts.scale) || 1.0);
-      const haloH = haloSc * 0.54;
-      haloSp.position.set(0, Math.max(0.26, haloH * 0.5 + 0.02), variant === 'shelfBracket' ? 0.14 : 0);
-      haloSp.scale.set(haloSc, haloH, 1);
-      sporesG.add(haloSp);
-      let bioPhase = (seed * 1.37) % TAU;
-      const prevBioUpd = root.userData.update;
-      root.userData.update = (dt) => {
-        if (prevBioUpd) prevBioUpd(dt);
-        bioPhase += Math.min(0.05, Math.max(0.001, dt || 0.016)) * 1.45;
-        const isStudio = !!(typeof window !== 'undefined' && window.__hkStudio);
-        const nK = (typeof globalNightK !== 'undefined' && globalNightK) ? Number(globalNightK.value) : 0;
-        const rtSnap = (typeof window !== 'undefined' && window.HKRuntime && window.HKRuntime.envDirector && typeof window.HKRuntime.envDirector.getSnapshot === 'function')
-          ? window.HKRuntime.envDirector.getSnapshot() : null;
-        const nMix = isStudio ? 0.88 : Math.max(nK || 0, rtSnap && Number(rtSnap.nightK) || 0);
-        const pulse = 0.86 + 0.14 * Math.sin(bioPhase);
-        haloMat.opacity = Math.min(0.22, (0.03 + 0.19 * nMix) * pulse * aliveGlobal);
-        if (sporesG.userData.__bounceMat) {
-          sporesG.userData.__bounceMat.opacity = Math.min(0.36, (0.06 + 0.30 * nMix) * pulse * aliveGlobal);
-        }
-      };
-    }
-
-    // 显式触发碰撞（v3.2 植被类规范）：粗粒度 trigger 触发体（仅包络实体菌菇，不含下方贴地光晕盘！）
+    // 显式触发碰撞（v3.2 植被类规范）：粗粒度 trigger 触发体仅包络实体菌菇，
+    // 临时隐藏合并后的透明荧光层，避免 2.35m 贴地反光盘把触发体撑成巨型 OBB。
+    if (glowMesh) glowMesh.visible = false;
     const mTrig = HKP.colliderFromNode(root, { id: 'mushroom_trigger', kind: 'trigger', pad: 0.04 });
+    if (glowMesh) glowMesh.visible = true;
     if (mTrig) delete mTrig.node;
     root.userData.colliders = mTrig ? [mTrig] : [HKP.colliderCylinder('mushroom_trigger', [0, 0, 0], [0, 0.24, 0], 0.28, { kind: 'trigger' })];
-
-    // 贴地柔光反光盘（在碰撞体计算之后挂载，不膨胀物理包络；不受 GPU 6 槽 PointLight 抽签影响，同屏任意数量菌菇 100% 一致照地）
-    if (isBio && typeof document !== 'undefined') {
-      const bounceTex = _ensureBioGroundBounceTex();
-      if (bounceTex) {
-        const bounceMat = new T.MeshBasicMaterial({
-          map: bounceTex,
-          color: cSpore.clone().lerp(new T.Color(0x48ffe8), 0.60),
-          transparent: true,
-          opacity: 0.36 * aliveGlobal,
-          blending: T.AdditiveBlending,
-          depthWrite: false,
-          polygonOffset: true,
-          polygonOffsetFactor: -1,
-          polygonOffsetUnits: -1,
-          toneMapped: true,
-          side: T.DoubleSide,
-        });
-        const bounceR = (variant === 'sporeLog' ? 2.75 : 2.35) * Math.max(0.90, Number(opts.scale) || 1.0);
-        const bounceMesh = new T.Mesh(new T.CircleGeometry(bounceR, 24), bounceMat);
-        bounceMesh.rotation.x = -Math.PI * 0.5;
-        bounceMesh.position.set(0, 0.022, 0);
-        bounceMesh.renderOrder = 6;
-        bounceMesh.userData.noCollider = true;
-        bounceMesh.userData.ignoreBounds = true;
-        sporesG.add(bounceMesh);
-        sporesG.userData.__bounceMat = bounceMat;
-      }
-    }
 
     // 资产库原生绑定真实 3D 荧光实光（架构强制：所有 bio 菌菇必带实光，禁止 noLocalLight 旁路；不需要发光请使用 mode:'normal'）
     if (isBio) {
@@ -4380,6 +4572,8 @@ void main() {
       }
     }
 
+    root.userData.__hkAllowGuardedFlatten = true;
+    root.userData.__hkDynamicParts = [stemsG, capsG, sporesG];
     return HKP.finalizeProp(
       root,
       { mossBase: mossG, stems: stemsG, caps: capsG, spores: sporesG },
@@ -4734,14 +4928,12 @@ float hkCanopyNoise(vec3 p) {
     const tipL = origin.clone().addScaledVector(vec, 0.96).addScaledVector(across, -width * 0.52).addScaledVector(bend, -width * 0.03);
     const tipR = origin.clone().addScaledVector(vec, 0.96).addScaledVector(across,  width * 0.52).addScaledVector(bend, -width * 0.03);
     const cleft = origin.clone().addScaledVector(vec, 0.84).addScaledVector(bend, width * 0.04);
-    const apex = origin.clone().addScaledVector(vec, 0.50).addScaledVector(bend, width * 0.13);
 
-    _pushFacetTri(acc, origin, midL, apex, color, 0.90, branchW, waveCoord, origin, dropParams, tiltK);
-    _pushFacetTri(acc, origin, apex, midR, color, 0.99, branchW, waveCoord, origin, dropParams, tiltK);
-    _pushFacetTri(acc, midL, tipL, apex, color, 0.96, branchW, waveCoord, origin, dropParams, tiltK);
-    _pushFacetTri(acc, tipL, cleft, apex, color, 1.03, branchW, waveCoord, origin, dropParams, tiltK);
-    _pushFacetTri(acc, cleft, tipR, apex, color, 1.07, branchW, waveCoord, origin, dropParams, tiltK);
-    _pushFacetTri(acc, tipR, midR, apex, color, 1.02, branchW, waveCoord, origin, dropParams, tiltK);
+    // 4 三角扇面保留扇形外轮廓与顶端裂口，去掉内部 apex（微缩远景不可见），面数 6 -> 4。
+    _pushFacetTri(acc, origin, midL, tipL, color, 0.94, branchW, waveCoord, origin, dropParams, tiltK);
+    _pushFacetTri(acc, origin, tipL, cleft, color, 1.03, branchW, waveCoord, origin, dropParams, tiltK);
+    _pushFacetTri(acc, origin, cleft, tipR, color, 1.07, branchW, waveCoord, origin, dropParams, tiltK);
+    _pushFacetTri(acc, origin, tipR, midR, color, 1.02, branchW, waveCoord, origin, dropParams, tiltK);
   }
 
   // 纯 3D 立体黑松针叶簇（3 瓣放射状尖挺针束，零 alpha 边缘杂点，苍松感极强！）
@@ -4764,8 +4956,15 @@ float hkCanopyNoise(vec3 p) {
       const pL = origin.clone().addScaledVector(bDir, L * 0.42).addScaledVector(bSide, -w).addScaledVector(up, w * 0.22);
       const pR = origin.clone().addScaledVector(bDir, L * 0.42).addScaledVector(bSide,  w).addScaledVector(up, w * 0.22);
       const shadeMul = k === 1 ? 1.05 : 0.94;
-      _pushFacetTri(acc, origin, pL, bTip, color, shadeMul * 0.94, branchW, waveCoord, origin, dropParams, tiltK);
-      _pushFacetTri(acc, origin, bTip, pR, color, shadeMul * 1.04, branchW, waveCoord, origin, dropParams, tiltK);
+      // 中针保持 2 三角，左右外针各 1 三角（针形尖束剪影不变），6 -> 4。
+      if (k === 1) {
+        _pushFacetTri(acc, origin, pL, bTip, color, shadeMul * 0.94, branchW, waveCoord, origin, dropParams, tiltK);
+        _pushFacetTri(acc, origin, bTip, pR, color, shadeMul * 1.04, branchW, waveCoord, origin, dropParams, tiltK);
+      } else if (k === 0) {
+        _pushFacetTri(acc, origin, pL, bTip, color, shadeMul * 0.94, branchW, waveCoord, origin, dropParams, tiltK);
+      } else {
+        _pushFacetTri(acc, origin, bTip, pR, color, shadeMul * 1.04, branchW, waveCoord, origin, dropParams, tiltK);
+      }
     }
   }
 
@@ -4820,8 +5019,15 @@ float hkCanopyNoise(vec3 p) {
       const pL = origin.clone().addScaledVector(lDir, L * 0.45).addScaledVector(lSide, -W);
       const pR = origin.clone().addScaledVector(lDir, L * 0.45).addScaledVector(lSide,  W);
       const sh = k === 2 ? 1.06 : (k === 1 || k === 3 ? 1.0 : 0.92);
-      _pushFacetTri(acc, center, pL, tip, color, sh * 0.95, branchW, waveCoord, origin, dropParams, tiltK);
-      _pushFacetTri(acc, center, tip, pR, color, sh * 1.04, branchW, waveCoord, origin, dropParams, tiltK);
+      // 最外侧两瓣各省 1 三角，中间 3 瓣保持双三角，仍保留五裂星形轮廓，10 -> 8。
+      if (k === 0) {
+        _pushFacetTri(acc, center, pL, tip, color, sh * 0.95, branchW, waveCoord, origin, dropParams, tiltK);
+      } else if (k === 4) {
+        _pushFacetTri(acc, center, tip, pR, color, sh * 1.04, branchW, waveCoord, origin, dropParams, tiltK);
+      } else {
+        _pushFacetTri(acc, center, pL, tip, color, sh * 0.95, branchW, waveCoord, origin, dropParams, tiltK);
+        _pushFacetTri(acc, center, tip, pR, color, sh * 1.04, branchW, waveCoord, origin, dropParams, tiltK);
+      }
     }
   }
 
@@ -5017,7 +5223,8 @@ float hkCanopyNoise(vec3 p) {
   function _pushHeroCanopyCluster(coreAcc, leafAcc, cx, cy, cz, rx, ry, rz, shade, palette, opts) {
     const { rn, species, branchW, lobeCount, leafPerLobe, leafSizeMin, leafSizeMax, pickDropFn, isDryProb, stemAcc, sproutTwigs = 0 } = opts;
     // 三渲二减面：冗余重叠叶簇精简，由外缘单叶 +16% 宽幅与核心切面云团补偿蓬松度
-    const leafPerLobeFinal = Math.max(4, Math.round((leafPerLobe || 0) * 0.55));
+    // [Wave-2] 微缩远景再降 20% 外缘叶数；轮廓由核心切面云团与加宽叶幅兜底。
+    const leafPerLobeFinal = Math.max(4, Math.round((leafPerLobe || 0) * 0.42));
     const phase = rn() * TAU;
     const upWorld = new T.Vector3(0, 1, 0);
     const nLobes = lobeCount || 6;
@@ -7906,28 +8113,33 @@ float hkCanopyNoise(vec3 p) {
     });
     const bubbles = [];
     const bGeo = new T.SphereGeometry(1, 7, 6);
+    const bubblesMesh = new T.InstancedMesh(bGeo, bubbleMat, 16);
+    const bubbleM4 = new T.Matrix4();
     for (let bi = 0; bi < 16; bi++) {
-      const bm = new T.Mesh(bGeo, bubbleMat);
       const bR = (0.005 + rn() * 0.0105) * sc * (bi < 4 ? 1.35 : 1.0);
-      bm.scale.setScalar(bR);
       const bAng = rn() * TAU;
       const bRad = Math.sqrt(rn()) * 0.30 * sc;
       const bx = Math.cos(bAng) * bRad;
       const bz = Math.sin(bAng) * bRad;
       const by0 = (0.08 + rn() * 0.90) * maxH;
-      bm.position.set(bx, by0, bz);
-      bm.userData.noBatch = true;
-      bm.userData.noMerge = true;
-      bm.userData.noCollider = true;
-      bm.userData.ignoreBounds = true;
-      sporesG.add(bm);
       bubbles.push({
-        m: bm, bx, bz, ph: rn() * TAU,
+        i: bi, bR, bx, bz, y: by0, ph: rn() * TAU,
         spd: 0.07 + rn() * 0.09,
         sway: 0.022 + rn() * 0.032,
         hMax: maxH * (1.02 + rn() * 0.20),
       });
+      bubbleM4.makeScale(bR, bR, bR);
+      bubbleM4.setPosition(bx, by0, bz);
+      bubblesMesh.setMatrixAt(bi, bubbleM4);
     }
+    bubblesMesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
+    bubblesMesh.instanceMatrix.needsUpdate = true;
+    bubblesMesh.frustumCulled = false;
+    bubblesMesh.userData.noBatch = true;
+    bubblesMesh.userData.noMerge = true;
+    bubblesMesh.userData.noCollider = true;
+    bubblesMesh.userData.ignoreBounds = true;
+    sporesG.add(bubblesMesh);
 
     // 水流摇曳 + 真实 3D 河床柔光（向 16 槽 HKBio3DLights 注册，点亮周围真实鹅卵石/沙床/桥墩）
     const bioLightAnchor = group(root, 0, 0.28 * sc, 0, 'bw_bioLightAnchor');
@@ -7979,15 +8191,18 @@ float hkCanopyNoise(vec3 p) {
 
       for (let i = 0; i < bubbles.length; i++) {
         const b = bubbles[i];
-        let ny = b.m.position.y + stepDt * b.spd;
-        if (ny > b.hMax) ny = 0.05 * sc;
+        b.y += stepDt * b.spd;
+        if (b.y > b.hMax) b.y = 0.05 * sc;
         const swirl = bwPh * 1.15 + b.ph;
-        b.m.position.set(
+        bubbleM4.makeScale(b.bR, b.bR, b.bR);
+        bubbleM4.setPosition(
           b.bx + Math.sin(swirl) * b.sway * sc,
-          ny,
+          b.y,
           b.bz + Math.cos(swirl * 0.86) * b.sway * sc
         );
+        bubblesMesh.setMatrixAt(b.i, bubbleM4);
       }
+      bubblesMesh.instanceMatrix.needsUpdate = true;
     };
 
     root.userData.glowBudget = {
@@ -7997,6 +8212,7 @@ float hkCanopyNoise(vec3 p) {
       toneMapped: true,
     };
     root.userData.hkGroundExempt = { reason: 'underwater_riverbed', note: '水下荧光水草丛' };
+    root.userData.__hkDynamicParts = [frondsG, bubblesMesh];
     root.userData.colliders = [
       HKP.colliderCylinder('waterweed_trigger', [0, 0, 0], [0, maxH * 0.75, 0], 0.34 * sc, { kind: 'trigger' }),
     ];

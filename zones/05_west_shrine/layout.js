@@ -760,6 +760,10 @@ function sculptedRock(parent, x, y, z, sx, sy, sz, seed = 1, mat = WP.stone, ry 
     m.userData.noMerge = true;
     m.userData.propSource = 'zone05/sculptedRock';
     m.userData.colliders = colsArr;
+    // [Factory Merge v2] Colliders are immutable multi-sphere primitives captured before batching.
+    // Let batchStatic fold the decorative rock mesh into the static batch while the carrier node
+    // stays logically visible for collider / wildlife / [B] queries.
+    m.userData.__hkStaticColliderBaked = true;
     if (window.HKRuntime && window.HKRuntime.lifecycle) {
       window.HKRuntime.lifecycle.registerProp(m, { propSource: 'zone05/sculptedRock', skipWorldInteract: true });
     }

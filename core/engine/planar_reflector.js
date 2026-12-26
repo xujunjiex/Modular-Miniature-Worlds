@@ -697,6 +697,7 @@
         continue;
       }
       // [0-Lag Fix] Whenever the camera moves/orbits/zooms, update reflection ON THIS EXACT FRAME (0-frame lag!).
+      // Never defer a reflection pass across camera motion — stale reflection matrices ghost and teleport on water!
       // When stationary, relax to cfg.interval (6 frames med / 4 frames high) to save iGPU budget.
       const camMoved = camSig !== plane.lastCamSig;
       const planeInterval = camMoved ? 1 : Math.max(effectiveInterval, 4);

@@ -1239,8 +1239,8 @@
     chimeGlow.position.set(0, 3.36, 0.24);
     housingG.add(chimeGlow);
 
-    _slTag(dialsG, 'fastForward');
-    _slTag(housingG, 'chime');
+    dialsG.userData.interactTag = 'fastForward';
+    housingG.userData.interactTag = 'chime';
 
     let simSeconds = (17 * 3600) + (25 * 60); // 默认 17:25 夕阳放学时刻
     let fastTimer = 0, chimeTimer = 0, stutterTimer = 0, localT = 0;
@@ -1296,6 +1296,15 @@
     });
 
     HKP.bindColliders(root, colliders);
+    // --- Wave-2 DC budget pass ------------------------------------------------------
+    // Guard the six clock-hand pivots (and their tagged dial/housing groups); static
+    // plinth, column, housing panels and dial faces batch into shared-material draws.
+    {
+      const _clkDyn = [dialsG, housingG];
+      handPivots.forEach((p) => { _clkDyn.push(p.hPiv, p.mPiv, p.sPiv); });
+      root.userData.__hkAllowGuardedFlatten = true;
+      root.userData.__hkDynamicParts = _clkDyn;
+    }
     return HKP.finalizeProp(root, {
       plinth: plinthG, column: columnG, housing: housingG, dials: dialsG, glass: glassG,
     }, 'scene_landmarks/schoolClockTower', seed, weathering);
@@ -1388,7 +1397,7 @@
         { type: 'box', tag: 'pickup', center: [0, 0, 0], size: [0.095, 0.016, 0.064], bindTo: ticketMesh }
       );
       root.userData.pickupables = [{ id: 'station_ticket', label: '光坂电车硬纸车票', mesh: ticketMesh, partKey: 'dispenser', action: 'pickup', supportedActions: ['pickup', 'inspect', 'return'] }];
-      _slTag(dispenserG, 'buy'); _slTag(screenG, 'power');
+      dispenserG.userData.interactTag = 'buy'; screenG.userData.interactTag = 'power';
 
       let ticketTimer = 0;
       HKP.attachElectronicFX(root, {
@@ -1428,6 +1437,9 @@
       });
 
       HKP.bindColliders(root, colliders);
+      // --- Wave-2 DC budget pass ----------------------------------------------------
+      root.userData.__hkAllowGuardedFlatten = true;
+      root.userData.__hkDynamicParts = [dispenserG, screenG, ticketMesh];
       return HKP.finalizeProp(root, {
         base: baseG, chassis: chassisG, screen: screenG, controls: controlsG, dispenser: dispenserG,
       }, 'scene_landmarks/stationGateAndTicket', seed, weathering);
@@ -1524,7 +1536,7 @@
     gateGlow.position.set(0, 0.98, 0.52);
     indicatorG.add(gateGlow);
 
-    _slTag(flapsG, 'pass'); _slTag(topPanelG, 'pass'); _slTag(indicatorG, 'mode');
+    flapsG.userData.interactTag = 'pass'; topPanelG.userData.interactTag = 'pass'; indicatorG.userData.interactTag = 'mode';
 
     let openTimer = 0, gateOpen = false, blockedMode = false, localT = 0, openRatio = 0;
     HKP.attachElectronicFX(root, {
@@ -1591,6 +1603,10 @@
     });
 
     HKP.bindColliders(root, colliders);
+    // --- Wave-2 DC budget pass ------------------------------------------------------
+    // Four sliding flap leaves animate independently; chassis/panels/indicators batch.
+    root.userData.__hkAllowGuardedFlatten = true;
+    root.userData.__hkDynamicParts = [leaf1L, leaf2L, leaf1R, leaf2R, flapsG, topPanelG, indicatorG];
     return HKP.finalizeProp(root, {
       base: baseG, chassis: chassisG, topPanel: topPanelG, flaps: flapsG, indicator: indicatorG,
     }, 'scene_landmarks/stationGateAndTicket', seed, weathering);
@@ -1877,7 +1893,7 @@
       { type: 'cylinder', tag: 'branch', a: [0, 0, 0], b: [0.13, 0.032, 0], radius: 0.022, radialSegs: 8, bindTo: brkPiv },
       { type: 'cylinder', tag: 'branch', a: [0.10, 0.76, 0.16], b: [0.10, 0.79, 0.16], radius: 0.026, radialSegs: 12 }
     );
-    _iwTag(throttleG, 'throttle'); _iwTag(brakeG, 'ebrake'); _iwTag(gaugesG, 'throttle');
+    throttleG.userData.interactTag = 'throttle'; brakeG.userData.interactTag = 'ebrake'; gaugesG.userData.interactTag = 'throttle';
 
     let notch = 0, speed = 0, pressure = 0.35, ebrakeTimer = 0;
     HKP.attachElectronicFX(root, {
@@ -1920,6 +1936,11 @@
     });
 
     HKP.bindColliders(root, colliders);
+    // --- Wave-2 DC budget pass ------------------------------------------------------
+    // Closure-animated nodes: throttle/brake pivots, emergency button, dial needles.
+    // Static console/stool/panel geometry batches under the tagged groups.
+    root.userData.__hkAllowGuardedFlatten = true;
+    root.userData.__hkDynamicParts = [thPiv, brkPiv, eBtn, _tdOpenDoor].concat(dialPivots);
     return HKP.finalizeProp(root, {
       console: consoleG, gauges: gaugesG, throttle: throttleG, brake: brakeG, stool: stoolG,
     }, 'station_campus/trainControlDesk', seed, weathering);
@@ -2273,8 +2294,8 @@
       bevelEnabled: bevel > 0,
       bevelThickness: bevel,
       bevelSize: bevel,
-      bevelSegments: 2,
-      curveSegments: 4,
+      bevelSegments: 1,
+      curveSegments: 2,
     });
     geo.rotateX(Math.PI / 2);
     geo.computeBoundingBox();
@@ -2335,7 +2356,7 @@
     }
     function buildFootprintShape(scale) {
       const shape = new T.Shape();
-      const N = 26;
+      const N = 18;
       const pts = [];
       for (let i = 0; i <= N; i++) {
         const t = i / N;
@@ -2381,7 +2402,7 @@
         const th = Math.PI * u;
         return [w * Math.cos(th), baseY + h * Math.sin(th), zAt(t)];
       };
-      const vampGeo = _uwbGridGeo(16, 14, vampPosOuter, (u, v) => [u * 2.0, v * 1.4]);
+      const vampGeo = _uwbGridGeo(11, 10, vampPosOuter, (u, v) => [u * 2.0, v * 1.4]);
       const vamp = addTo(upperP, vampGeo, canvasMat, side, true);
       // 内里衬面（真鞋腔厚壁）
       const vampPosInner = (u, v) => {
@@ -2390,7 +2411,7 @@
         const th = Math.PI * u;
         return [w * Math.cos(th), baseY + h * Math.sin(th), zAt(t)];
       };
-      addTo(upperP, _uwbGridGeo(14, 12, vampPosInner, (u, v) => [u * 2.0, v * 1.4]), canvasInMat, side, false);
+      addTo(upperP, _uwbGridGeo(10, 9, vampPosInner, (u, v) => [u * 2.0, v * 1.4]), canvasInMat, side, false);
 
       const tWallEnd = 0.58;
       const zWallEnd = zAt(tWallEnd);
@@ -2402,14 +2423,14 @@
           const xMag = w * (1 - 0.10 * v * v) + 0.0025 * Math.sin(Math.PI * v);
           return [sign * xMag, baseY + H * v, zBack + (zWallEnd - zBack) * u];
         };
-        const wallOuter = addTo(upperP, _uwbGridGeo(12, 10, wallPos, (u, v) => [u * 1.6, v * 1.3]), canvasMat, side, true);
+        const wallOuter = addTo(upperP, _uwbGridGeo(9, 8, wallPos, (u, v) => [u * 1.6, v * 1.3]), canvasMat, side, true);
         const wallInnerPos = (u, v) => {
           const t = tWallEnd * u;
           const w = Math.max(0.004, wAt(t) * (1 - 0.10 * v * v) - wallT);
           const H = Math.max(0.006, _uwbCurveSample(wallHpts, t) - wallT);
           return [sign * w, baseY + H * v, zBack + (zWallEnd - zBack) * u];
         };
-        addTo(upperP, _uwbGridGeo(12, 9, wallInnerPos, (u, v) => [u * 1.6, v * 1.3]), canvasInMat, side, false);
+        addTo(upperP, _uwbGridGeo(9, 7, wallInnerPos, (u, v) => [u * 1.6, v * 1.3]), canvasInMat, side, false);
       }
       // 后跟弧形包覆墙（与侧墙圆滑相接，真双面壁厚）
       const w0 = wAt(0), H0 = _uwbCurveSample(wallHpts, 0);
@@ -2419,14 +2440,14 @@
         const z = zBack - 0.011 * (1 - vv * vv);
         return [x, baseY + H0 * v * (0.94 + 0.06 * (1 - vv * vv)), z];
       };
-      addTo(upperP, _uwbGridGeo(10, 9, backPos, (u, v) => [u * 1.2, v * 1.1]), canvasMat, side, true);
+      addTo(upperP, _uwbGridGeo(8, 7, backPos, (u, v) => [u * 1.2, v * 1.1]), canvasMat, side, true);
       const backInnerPos = (u, v) => {
         const vv = u * 2 - 1;
         const x = Math.max(-0.004, w0 - wallT) * vv * (1 - 0.08 * v * v);
         const z = zBack - 0.011 * (1 - vv * vv) + wallT;
         return [x, baseY + Math.max(0.006, H0 - wallT) * v * (0.94 + 0.06 * (1 - vv * vv)), z];
       };
-      addTo(upperP, _uwbGridGeo(9, 8, backInnerPos, (u, v) => [u * 1.2, v * 1.1]), canvasInMat, side, false);
+      addTo(upperP, _uwbGridGeo(7, 6, backInnerPos, (u, v) => [u * 1.2, v * 1.1]), canvasInMat, side, false);
 
       // 4) 标志性微翘圆润彩色橡胶包头（覆盖鞋头 20%，与帆布鞋面自然错层 1.8mm）
       const toeStartT = 0.805;
@@ -2436,9 +2457,9 @@
         const th = Math.PI * u;
         return [w * Math.cos(th), baseY + Math.max(0.003, h) * Math.sin(th), zAt(t)];
       };
-      const toeCap = addTo(upperP, _uwbGridGeo(8, 14, toePos, (u, v) => [u * 1.3, v * 0.9]), rubberMat, side, true);
+      const toeCap = addTo(upperP, _uwbGridGeo(7, 9, toePos, (u, v) => [u * 1.3, v * 0.9]), rubberMat, side, true);
       // 圆润鞋尖封闭鼻头 + 微翘橡胶包头前沿
-      const nose = addTo(upperP, new T.SphereGeometry(0.018, 14, 10), rubberMat, side, true);
+      const nose = addTo(upperP, new T.SphereGeometry(0.018, 10, 7), rubberMat, side, true);
       nose.scale.set(1.0, 0.72, 0.74);
       nose.position.set(0, baseY + 0.012, zFront - 0.001);
       // 包头弧形缝线压条（手绘帆布折痕）
@@ -2491,7 +2512,7 @@
         const thh = Math.PI * u;
         return [w * Math.cos(thh), baseY + Math.max(0.004, h) * Math.sin(thh) + 0.0018, z];
       };
-      const strapGeo = _uwbGridGeo(18, 4, strapPos, (u, v) => [u * 2, v]);
+      const strapGeo = _uwbGridGeo(14, 4, strapPos, (u, v) => [u * 2, v]);
       addTo(strapP, strapGeo, accentMat, side, true);
       const label = addTo(strapP, new T.PlaneGeometry(0.034, 0.013), labelMat, side, false);
       label.position.set(0, baseY + hS + 0.0068, zStrap);
@@ -2539,7 +2560,9 @@
       }
     }
     HKP.bindColliders(root, colliders);
-    _slTag(root, 'uwabakiShoes', variant, tier, { seed, weathering, portable: true });
+    // Root-level tag keeps every part clickable without pinning each mesh in the batch.
+    root.userData.interactTag = 'uwabakiShoes';
+    root.userData.__hkAllowGuardedFlatten = true;
     return HKP.finalizeProp(root, { sole: soleG, upper: upperG, strap: strapG }, 'station_campus/uwabakiShoes', seed, weathering);
   }
 
@@ -2844,7 +2867,11 @@
       colliders.push(lidCol);
     }
     HKP.bindColliders(root, colliders);
-    _slTag(root, 'sportsEquipmentBox', variant, tier, { seed, weathering, hollow: true });
+    // Root-level tag keeps clicks working; the hinged lid is the only moving part
+    // (registered via interactables/collider as well as explicitly below).
+    root.userData.interactTag = 'sportsEquipmentBox';
+    root.userData.__hkAllowGuardedFlatten = true;
+    root.userData.__hkDynamicParts = [lidPivot];
     return HKP.finalizeProp(root, { hull: hullG, hardware: hardwareG, contents: contentsG, lid: lidPivot }, 'station_campus/sportsEquipmentBox', seed, weathering);
   }
 

@@ -8,6 +8,158 @@
   const HKP = window.HKProps;
   if (!HKP) return;
 
+  // [Wave-2 DC optimization] Consolidate opaque front-side toon materials into a single
+  // shared atlas material (texture tiles + per-mesh vertex tint). finalizeProp's guarded
+  // flatten then collapses each guarded vehicle subtree to ONE draw call while preserving
+  // the authored paint/metal/rubber/plate textures. Transparent glass, wind-animated foliage,
+  // emissive and non-toon materials stay untouched; vintageCar may opt into absorbing its
+  // static DoubleSide wheel-well liners (same atlas becomes DoubleSide).
+  function _hkAtlasToonMaterials(root, opts) {
+    if (!root || !root.isObject3D || typeof T === 'undefined' || !T.MeshToonMaterial) return false;
+    if (typeof document === 'undefined' || !document.createElement) return false;
+    const TILE = (opts && opts.tileSize) || 256;
+    const allowDoubleSided = !!(opts && opts.allowDoubleSided);
+    const skipMat = opts && typeof opts.skipMaterial === 'function' ? opts.skipMaterial : null;
+    const meshes = [];
+    root.traverse((o) => {
+      if (!o || !o.isMesh || o.isSkinnedMesh || Array.isArray(o.material) || !o.material) return;
+      const mat = o.material;
+      if (!mat.isMeshToonMaterial) return;
+      if (mat.transparent || mat.depthWrite === false || mat.blending === T.AdditiveBlending) return;
+      if (mat.side !== T.FrontSide && !(allowDoubleSided && mat.side === T.DoubleSide)) return;
+      if (mat.alphaTest && mat.alphaTest > 0) return;
+      if (mat.emissive && typeof mat.emissive.getHex === 'function' && mat.emissive.getHex() !== 0) return;
+      // Never fold wind-animated foliage into the static atlas material.
+      if (mat.userData && mat.userData.__toonOpts && Number(mat.userData.__toonOpts.wind) > 0) return;
+      const g = o.geometry;
+      if (!g || !g.attributes || !g.attributes.position || !g.attributes.uv) return;
+      if (skipMat && skipMat(mat, o)) return;
+      meshes.push(o);
+    });
+    if (!meshes.length) return false;
+    const tiles = [null];
+    const tileByMap = new Map();
+    const matTile = new Map();
+    const matList = [];
+    let sawDoubleSided = false;
+    for (let i = 0; i < meshes.length; i++) {
+      const mat = meshes[i].material;
+      if (mat.side === T.DoubleSide) sawDoubleSided = true;
+      if (matTile.has(mat)) continue;
+      const img = (mat.map && mat.map.image && mat.map.image.width > 0) ? mat.map.image : null;
+      let tile = 0;
+      if (img) {
+        const key = mat.map.uuid || mat.uuid;
+        if (!tileByMap.has(key)) { tile = tiles.length; tiles.push(img); tileByMap.set(key, tile); }
+        else tile = tileByMap.get(key);
+      }
+      matTile.set(mat, tile);
+      matList.push(mat);
+    }
+    const tileCount = tiles.length;
+    const cols = Math.min(4, Math.max(1, Math.ceil(Math.sqrt(tileCount))));
+    const rows = Math.ceil(tileCount / cols);
+    const cv = document.createElement('canvas');
+    cv.width = cols * TILE; cv.height = rows * TILE;
+    const ctx = cv.getContext && cv.getContext('2d');
+    if (!ctx) return false;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, cv.width, cv.height);
+    for (let t = 1; t < tiles.length; t++) {
+      const col = t % cols, row = (t / cols) | 0;
+      try { ctx.drawImage(tiles[t], col * TILE, row * TILE, TILE, TILE); } catch (_e) {}
+    }
+    const atlasTex = new T.CanvasTexture(cv);
+    atlasTex.colorSpace = T.SRGBColorSpace;
+    atlasTex.wrapS = atlasTex.wrapT = T.ClampToEdgeWrapping;
+    atlasTex.needsUpdate = true;
+    let baseMat = meshes[0].material;
+    for (let i = 0; i < matList.length; i++) {
+      if ((matTile.get(matList[i]) || 0) !== 0) { baseMat = matList[i]; break; }
+    }
+    const atlasMat = (typeof HKP.cloneToonMaterial === 'function') ? HKP.cloneToonMaterial(baseMat) : baseMat.clone();
+    atlasMat.map = atlasTex;
+    if (atlasMat.color) atlasMat.color.setHex(0xffffff);
+    atlasMat.vertexColors = true;
+    atlasMat.transparent = false;
+    atlasMat.blending = T.NormalBlending;
+    atlasMat.depthWrite = true;
+    atlasMat.alphaTest = 0;
+    if (allowDoubleSided && sawDoubleSided) atlasMat.side = T.DoubleSide;
+    atlasMat.needsUpdate = true;
+    if (atlasMat.userData) {
+      atlasMat.userData.noColorBake = true;
+      delete atlasMat.userData.__hkSharedMat;
+      delete atlasMat.userData.__hkWeatheredTint;
+      delete atlasMat.userData.__hkWeatheredTexKey;
+    }
+    const geoCache = new Map();
+    const tmpColor = new T.Color();
+    for (let i = 0; i < meshes.length; i++) {
+      const o = meshes[i];
+      const mat = o.material;
+      if (mat.map) {
+        const rep = mat.map.repeat, off = mat.map.offset;
+        if ((rep && (Math.abs(rep.x - 1) > 1e-3 || Math.abs(rep.y - 1) > 1e-3)) ||
+            (off && (Math.abs(off.x) > 1e-3 || Math.abs(off.y) > 1e-3)) ||
+            (mat.map.rotation && Math.abs(mat.map.rotation) > 1e-3)) {
+          continue;
+        }
+      }
+      const origUv = o.geometry && o.geometry.attributes && o.geometry.attributes.uv;
+      if (origUv) {
+        let outOfUnit = false;
+        for (let k = 0; k < origUv.count; k++) {
+          const u0 = origUv.getX(k), v0 = origUv.getY(k);
+          if (u0 < -0.02 || u0 > 1.02 || v0 < -0.02 || v0 > 1.02) { outOfUnit = true; break; }
+        }
+        if (outOfUnit) continue;
+      }
+      const tile = matTile.get(mat) || 0;
+      const colorKey = mat.color ? mat.color.getHexString() : 'ffffff';
+      const ckey = o.geometry.uuid + '|' + tile + '|' + colorKey;
+      let ng = geoCache.get(ckey);
+      if (!ng) {
+        ng = o.geometry.clone();
+        const uv = ng.attributes.uv;
+        const n = ng.attributes.position.count;
+        const uvArr = new Float32Array(n * 2);
+        const col0 = tile % cols, row0 = (tile / cols) | 0;
+        const eps = 0.002;
+        for (let k = 0; k < n; k++) {
+          const u = uv ? Math.max(0, Math.min(1, uv.getX(k))) : 0.5;
+          const v = uv ? Math.max(0, Math.min(1, uv.getY(k))) : 0.5;
+          const uu = eps + u * (1 - 2 * eps);
+          const vv = eps + v * (1 - 2 * eps);
+          uvArr[k * 2] = (col0 + uu) / cols;
+          uvArr[k * 2 + 1] = ((rows - 1 - row0) + vv) / rows;
+        }
+        ng.setAttribute('uv', new T.BufferAttribute(uvArr, 2));
+        if (mat.color) tmpColor.copy(mat.color); else tmpColor.setHex(0xffffff);
+        const oldCol = ng.attributes.color;
+        const colArr = new Float32Array(n * 3);
+        for (let k = 0; k < n; k++) {
+          if (oldCol && oldCol.itemSize >= 3) {
+            colArr[k * 3] = oldCol.getX(k) * tmpColor.r;
+            colArr[k * 3 + 1] = oldCol.getY(k) * tmpColor.g;
+            colArr[k * 3 + 2] = oldCol.getZ(k) * tmpColor.b;
+          } else {
+            colArr[k * 3] = tmpColor.r;
+            colArr[k * 3 + 1] = tmpColor.g;
+            colArr[k * 3 + 2] = tmpColor.b;
+          }
+        }
+        ng.setAttribute('color', new T.BufferAttribute(colArr, 3));
+        geoCache.set(ckey, ng);
+      }
+      o.geometry = ng;
+      o.material = atlasMat;
+      o.castShadow = true;
+      o.receiveShadow = true;
+    }
+    return true;
+  }
+
   // 共享：高精辐条车轮（橡胶胎 + 金属圈 + 12 根辐条标 noSnow: true）
   function buildSpokedWheel(target, tireMat, rimMat, R, tubeR, spokeCount) {
     const wg = group(target, 0, 0, 0);
@@ -101,7 +253,7 @@
     const ksEnd = kickstandFolded
       ? [rx - 0.20 * sc, wy - 0.03 * sc, 0.06 * sc]
       : [rx + 0.02 * sc, 0.01, 0.17 * sc];
-    cylinder(frameG, chromeMat, [rx + 0.08 * sc, wy - 0.02 * sc, 0.04 * sc], ksEnd, 0.009 * sc, 6);
+    const kickstandMesh = cylinder(frameG, chromeMat, [rx + 0.08 * sc, wy - 0.02 * sc, 0.04 * sc], ksEnd, 0.009 * sc, 6);
 
     // 儿童车双侧辅助小轮
     if (isKids) {
@@ -161,11 +313,20 @@
     cylinder(crankG, chromeMat, [0, 0, 0.062 * sc], [rdx, rdy, 0.062 * sc], 0.009 * sc, 8);
     const rSpindle = cylinder(crankG, chromeMat, [rdx, rdy, 0.056 * sc], [rdx, rdy, 0.125 * sc], 0.006 * sc, 6);
     rSpindle.rotation.x = Math.PI * 0.5;
-    const rPedal = rounded(crankG, tireMat, rdx, rdy, 0.102 * sc, 0.082 * sc, 0.022 * sc, 0.066 * sc, 0.005 * sc);
+    // 左右脚踏合并为 1 根共享 InstancedMesh；rPedal/lPedal 作为枢轴控制器保留逐帧反向旋转（保持水平）。
+    const rPedal = group(crankG, rdx, rdy, 0.102 * sc, 'bk_pedalR');
+    const lPedal = group(crankG, -rdx, -rdy, -0.102 * sc, 'bk_pedalL');
+    const _pedalProtoHolder = new T.Group();
+    const _pedalProto = rounded(_pedalProtoHolder, tireMat, 0, 0, 0, 0.082 * sc, 0.022 * sc, 0.066 * sc, 0.005 * sc);
+    const pedalInst = new T.InstancedMesh(_pedalProto.geometry, tireMat, 2);
+    pedalInst.name = 'bk_pedals';
+    pedalInst.castShadow = true;
+    pedalInst.receiveShadow = true;
+    pedalInst.frustumCulled = false;
+    crankG.add(pedalInst);
     cylinder(crankG, chromeMat, [0, 0, -0.062 * sc], [-rdx, -rdy, -0.062 * sc], 0.009 * sc, 8);
     const lSpindle = cylinder(crankG, chromeMat, [-rdx, -rdy, -0.125 * sc], [-rdx, -rdy, -0.056 * sc], 0.006 * sc, 6);
     lSpindle.rotation.x = Math.PI * 0.5;
-    const lPedal = rounded(crankG, tireMat, -rdx, -rdy, -0.102 * sc, 0.082 * sc, 0.022 * sc, 0.066 * sc, 0.005 * sc);
 
     // 6) 前铁丝车筐（mamachari & deliveryBike）
     if (isMama || isDeliv) {
@@ -192,6 +353,7 @@
     }
 
     // 7) 后货架（mamachari & deliveryBike）
+    let rackPolishMat = null;
     if (isMama || isDeliv) {
       const rW = isDeliv ? 0.24 : 0.16, rL = isDeliv ? 0.44 : 0.36;
       const ry = wy + R + 0.07 * sc;
@@ -204,6 +366,11 @@
       for (const rz of [-rW * 0.45, rW * 0.45]) {
         cylinder(rackG, chromeMat, [rx, wy, rz * 0.5], [rx - rL * 0.35, ry, rz], 0.008, 6);
       }
+      // prop_static_polish 在 finalize 之后继续向 bk_rack 追加两根支撑臂，并直接复用 racks 表面材质。
+      // 给 racks 保留一份专用非 atlas 材质（原料染色 + 普通金属纹理 + raw UV），避免支臂采样到图集。
+      rackPolishMat = (typeof HKP.cloneToonMaterial === 'function') ? HKP.cloneToonMaterial(chromeMat) : chromeMat;
+      if (rackPolishMat.userData) rackPolishMat.userData.noColorBake = true;
+      rackG.traverse((o) => { if (o && o.isMesh) o.material = rackPolishMat; });
     }
 
     // 真实推动与前后车轮 + 牙盘曲柄 + 辅助轮同步物理滚动（angle = -dist / R）
@@ -219,6 +386,11 @@
       crankG.rotation.z = cAng;
       rPedal.rotation.z = -cAng; // 脚踏板保持水平
       lPedal.rotation.z = -cAng;
+      rPedal.updateMatrix();
+      lPedal.updateMatrix();
+      pedalInst.setMatrixAt(0, rPedal.matrix);
+      pedalInst.setMatrixAt(1, lPedal.matrix);
+      pedalInst.instanceMatrix.needsUpdate = true;
       for (const tw of trainWheels) tw.rotation.z = -dist / 0.089;
     };
     const itRoll = { id: 'roll', label: '推动/车轮滚动', type: 'slide', node: rollG, value: 0, setValue(v) { this.value = v; setBikeRoll(v); } };
@@ -275,6 +447,17 @@
       }
     }
     root.userData.colliders = bkCols;
+    root.userData.__hkAllowGuardedFlatten = true;
+    // Only nodes the closure moves independently: rollG translates, wheels/crank/pedals rotate.
+    // Other authored groups (handlebar/saddle/basket/rack) stay static relative to rollG and merge into it.
+    // racks are kept as a merge context for the two variants whose post-finalize support arms look up
+    // the rack's surface material; kidsBike's kickstand is removed by post-finalize polish.
+    const bikeDyn = [rollG, crankG, rw, fw, rPedal, lPedal, pedalInst].concat(trainWheels);
+    if (isMama || isDeliv) bikeDyn.push(rackG);
+    if (isKids && kickstandMesh) bikeDyn.push(kickstandMesh);
+    root.userData.__hkDynamicParts = bikeDyn;
+    // rackPolishMat must stay off the atlas so post-finalize polish arms keep valid UVs.
+    _hkAtlasToonMaterials(root, { skipMaterial: (mat) => mat === rackPolishMat });
     HKP.snapToGround(root, 0);
 
     // Static overview: bicycle is a fixed authored display prop (colliders bound to rollG; no dynamic body).
@@ -304,6 +487,8 @@
     const basketG = group(rollG, 0, 0, 0, 'sc_basket');
     const childG = group(rollG, 0, 0, 0, 'sc_childSeat');
     const handleG = group(rollG, 0, 0, 0, 'sc_handle');
+    root.userData.__hkAllowGuardedFlatten = true;
+    root.userData.__hkDynamicParts = [rollG];
 
     const chromeMat = HKP.makeWeatheredMat(0xc0c8ce, { seed: 721, weathering, style: 'metal', noSnow: true });
     const redPlasMat = HKP.makeWeatheredMat(0xc43c2c, { seed: 722, weathering, style: 'plastic' });
@@ -532,6 +717,7 @@
     bQuad('basket_wall_f', ptOnWall(1, 0, -1), ptOnWall(1, 0,  1), ptOnWall(1, 1, -1), ptOnWall(1, 1,  1));
     bQuad('basket_wall_b', ptOnWall(0, 0, -1), ptOnWall(0, 0,  1), ptOnWall(0, 1, -1), ptOnWall(0, 1,  1));
     root.userData.colliders = scCols;
+    root.userData.__hkDynamicParts = [rollG].concat(scWheelPivots);
 
     HKP.snapToGround(root, 0);
     return HKP.finalizeProp(root, { frame: frameG, wheels: wheelsG, basket: basketG, childSeat: childG, handle: handleG }, 'vehicles_mobility/shoppingCart', seed, weathering);
@@ -551,6 +737,9 @@
     const handleG = group(rollG, 0, 0, 0, 'ht_handle');
     const htWheelPivots = [];
     let htWheelRadius = 0.054;
+    let htPolishLeg = null;
+    root.userData.__hkAllowGuardedFlatten = true;
+    root.userData.__hkDynamicParts = [rollG];
 
     const blueMat = HKP.makeWeatheredMat(0x2d6898, { seed: 731, weathering, style: 'plastic' });
     const blueDarkMat = HKP.makeWeatheredMat(0x214e74, { seed: 738, weathering, style: 'plastic' });
@@ -755,7 +944,7 @@
         cylinder(frameG, steelMat, [wheelX - 0.04, wheelY + 0.02, sgn * 0.09], [0.34, 0.44, sgn * 0.16], 0.011, 6);
       }
       // 后撑脚横连杆 + 前倾倒防撞圆弧护弓
-      cylinder(frameG, steelMat, [-0.20, 0.12, -0.19], [-0.20, 0.12, 0.19], 0.011, 6);
+      htPolishLeg = cylinder(frameG, steelMat, [-0.20, 0.12, -0.19], [-0.20, 0.12, 0.19], 0.011, 6);
       curve(frameG, steelMat, [
         [wheelX, wheelY, -0.085],
         [wheelX + 0.22, wheelY + 0.06, -0.085],
@@ -864,6 +1053,8 @@
     root.userData.setOpen = (t = 0) => itRoll.setValue(t);
     itRoll.setValue(opts.openAmount ?? 0);
 
+    root.userData.__hkDynamicParts = [rollG].concat(htWheelPivots);
+    if (htPolishLeg) root.userData.__hkDynamicParts.push(htPolishLeg);
     HKP.snapToGround(root, 0);
     return HKP.finalizeProp(root, { frame: frameG, bed: bedG, wheels: wheelsG, handle: handleG }, 'vehicles_mobility/handTruck', seed, weathering);
   }
@@ -1188,7 +1379,7 @@
     hoodG.userData.interactTag = 'hood';
     hoodG.rotation.z = SPEC.hoodOpenRad;
     const hoodPanelMesh = mesh(hoodGeo, bodyPaint, hoodG, true, true);
-    hoodPanelMesh.userData.interactTag = 'hood';
+    // 引擎盖交互 tag 由 hoodG 组统一提供，避免单网格 tag 阻止盖板与百叶合批。
     for (let lv = 0; lv < 4; lv++) {
       rounded(hoodG, darkMat, 0.12 + lv * 0.034, 0.038, 0, 0.012, 0.008, 0.42, 0.003);
     }
@@ -1732,6 +1923,12 @@
       { id: 'vc_cabin',   type: 'box', center: [-0.15, 0.94, 0], size: [1.46, 0.54, 1.24] },
     ]);
     if (!isBuried) HKP.snapToGround(root, opts.y || 0);
+    root.userData.__hkAllowGuardedFlatten = true;
+    root.userData.__hkDynamicParts = [hoodG, hoodPropRod].concat(
+      carHeadlamps, carHeadlampHalos,
+      headlampSpots.map((sp) => sp && sp.light).filter(Boolean)
+    );
+    _hkAtlasToonMaterials(root, { allowDoubleSided: true });
     return HKP.finalizeProp(root, { body: bodyG, cabin: cabinG, wheels: wheelsG, roofGarden: gardenG, details: detailG }, 'vehicles_mobility/vintageCar', seed, weathering);
   }
 
