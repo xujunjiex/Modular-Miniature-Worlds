@@ -1,0 +1,232 @@
+{
+  "id": "04_south_park_subway",
+  "num": 4,
+  "name": "南侧破败口袋公园・地铁南口・地下站台与溶洞剖面",
+  "bounds": {
+    "x": [
+      -7.25,
+      14.8
+    ],
+    "z": [
+      7.25,
+      18.0
+    ],
+    "baseY": -4.75,
+    "streetY": 0.055
+  },
+  "uses": [
+    "water_spec"
+  ],
+  "defaultCamera": {
+    "pos": [
+      2.2,
+      11.2,
+      34.0
+    ],
+    "target": [
+      3.5,
+      0.9,
+      13.0
+    ],
+    "zoom": 1.65
+  },
+  "seams": {
+    "north": {
+      "neighbor": "01_core_street",
+      "edgeZ": 7.25,
+      "elevation": 0.055
+    },
+    "east": {
+      "neighbor": "03_viaduct_rail",
+      "edgeX": 14.8,
+      "elevation": 0.055
+    },
+    "west": {
+      "neighbor": "05_west_shrine",
+      "edgeX": -7.25,
+      "elevation": 0.055
+    }
+  },
+  "color": "#89c2a3",
+  "status": "committed",
+  "assetsDir": "assets/",
+  "assetsManifest": "assets.manifest.json",
+  "entry": "layout.js",
+  "wildlifeSpawns": [
+    "butterflies",
+    "salamander",
+    "bat",
+    "underground_fish"
+  ],
+  "spawnPoint": {
+    "x": 1.5,
+    "y": 0.12,
+    "z": 12.0,
+    "yaw": 0.0
+  },
+  "propPacks": [
+    "atomic_food_drink",
+    "foliage_erosion",
+    "street_municipal",
+    "containers_debris",
+    "industrial_infra",
+    "park_playground",
+    "station_campus"
+  ],
+  "wildlifeConfig": {
+    "anchors": {
+      "pond.salamander": {
+        "x": -5.25,
+        "y": -4.009,
+        "z": -5.15,
+        "yaw": 0.5
+      },
+      "pond.butterfly": {
+        "x": -2.65,
+        "y": 0.12,
+        "z": 13.55
+      },
+      "cave.batRoost": {
+        "x": -4.4,
+        "y": -1.62,
+        "z": -3.9
+      },
+      "shelter.pavilion": {
+        "x": -5.25,
+        "y": 0.12,
+        "z": 12.2
+      },
+      "cave.fish": {
+        "x": -3.8,
+        "y": -4.16,
+        "z": -4.2
+      }
+    },
+    "ground": {
+      "salamander": {
+        "home": [
+          -5.25,
+          -5.15
+        ]
+      }
+    },
+    "air": {
+      "bat": {
+        "radius": 1.6,
+        "rise": 0.45
+      }
+    },
+    "obstacles": [
+      {
+        "x": -6.15,
+        "z": 8.45,
+        "r": 0.78
+      },
+      {
+        "x": -6.3,
+        "z": 9.15,
+        "r": 0.55
+      },
+      {
+        "x": -5.45,
+        "z": 9.15,
+        "r": 0.55
+      },
+      {
+        "x": -4.6,
+        "z": 9.15,
+        "r": 0.55
+      },
+      {
+        "x": -3.95,
+        "z": 9.15,
+        "r": 0.45
+      },
+      {
+        "x": -0.15,
+        "z": 9.15,
+        "r": 0.52
+      },
+      {
+        "x": 0.7,
+        "z": 9.15,
+        "r": 0.55
+      },
+      {
+        "x": 1.55,
+        "z": 9.15,
+        "r": 0.55
+      },
+      {
+        "x": 2.4,
+        "z": 9.15,
+        "r": 0.55
+      },
+      {
+        "x": -5.3,
+        "z": 12.6,
+        "r": 0.78
+      },
+      {
+        "x": -4.35,
+        "z": 12.65,
+        "r": 0.78
+      },
+      {
+        "x": -3.45,
+        "z": 12.8,
+        "r": 0.65
+      },
+      {
+        "x": -2.2,
+        "z": 11.4,
+        "r": 1.48
+      },
+      {
+        "x": -0.68,
+        "z": 14.2,
+        "r": 0.55
+      },
+      {
+        "x": 1.95,
+        "z": 14.8,
+        "r": 0.55
+      },
+      {
+        "x": 1.2,
+        "z": 10.6,
+        "r": 0.65
+      },
+      {
+        "x": -3.15,
+        "z": 15.85,
+        "r": 0.82
+      },
+      {
+        "x": -5.95,
+        "z": 14.35,
+        "r": 0.55
+      },
+      {
+        "x": -4.85,
+        "z": 14.55,
+        "r": 0.55
+      },
+      {
+        "x": -4.15,
+        "z": 14.65,
+        "r": 0.48
+      },
+      {
+        "x": -5.55,
+        "z": 16.25,
+        "r": 0.92
+      },
+      {
+        "x": -6.65,
+        "z": 15.35,
+        "r": 0.75
+      }
+    ]
+  }
+}

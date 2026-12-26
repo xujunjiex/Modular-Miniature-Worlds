@@ -1,0 +1,49 @@
+{
+  "schemaVersion": "2.2",
+  "zoneId": "99_template_demo",
+  "ownership": "zone-private",
+  "note": "零核心改动无限扩展模板演示区私有资产清单；仅做教学示例，不参与 8 区主世界合并（templateOnly=true）。",
+  "stats": {
+    "namedNodes": 1,
+    "interactables": 0,
+    "localBuilders": 0,
+    "linesOfCode": 70
+  },
+  "sharedPropsUsed": [
+    {
+      "propSource": "street_municipal/phoneBooth",
+      "instances": 1
+    },
+    {
+      "propSource": "street_municipal/parkBench",
+      "instances": 1
+    },
+    {
+      "propSource": "street_municipal/streetPost",
+      "instances": 1
+    },
+    {
+      "propSource": "containers_debris/utilityBins",
+      "instances": 1
+    },
+    {
+      "propSource": "foliage_erosion/groundFlora",
+      "instances": 2
+    }
+  ],
+  "namedNodes": [
+    {
+      "name": "99模板演示区_静态",
+      "kind": "group",
+      "approxPos": [
+        "0",
+        "0",
+        "0"
+      ]
+    }
+  ],
+  "interactables": [],
+  "localBuilders": [],
+  "localMaterialTables": [],
+  "customWildlife": []
+}

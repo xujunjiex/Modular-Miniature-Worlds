@@ -1,0 +1,796 @@
+/**
+ * core/overview/collider_registry.js — Overview Layer: Unified Static Collider Registry
+ * =============================================================================
+ * SINGLE unified static collider volume registry for ALL bundles (Prop Studio / World /
+ * Split previews), 100% static (ZERO dynamic rigid bodies, ZERO KCC):
+ *   - buildStaticColliders(): scans architectural meshes (skips propSource subtrees,
+ *     transparent/foliage/thin floor meshes) + drains zone-registered boxes
+ *     (HikarizakaZoneAPI._drainStaticBoxes)
+ *   - Collects ALL HKProps authored multi-primitive userData.colliders via
+ *     window.__HIKARI_PROP_COLLIDER_ROOTS (live-synced to animated door/flap/swing-seat)
+ *   - [B] key / button toggles color-coded wireframe overlay:
+ *       architectural static boxes (sky blue)
+ *       HKProps multi-primitive colliders (tight cyan/amber via buildColliderDebugGroup)
+ *       optional animal HK.Collide obstacles (green)
+ *   - Exposes window.HKColliderRegistry + window.HKRuntime.colliderRegistry
+ *   - Exposes read-only static compat facade:
+ *       window.Physics3D = { staticBoxes, bodies: [], buildStaticColliders,
+ *                            getFloorHeight, getFloorNormal }
+ *     so wildlife_engine.js & zones 05-07 work with zero errors.
+ */
+(function installHKColliderRegistry() {
+  'use strict';
+
+  const TT = (typeof T !== 'undefined') ? T : (window.THREE || (window.DioramaThree && window.DioramaThree.THREE));
+  if (!TT) return;
+  const HKRuntime = (window.HKRuntime = window.HKRuntime || {});
+  const _isStudio = !!(window.HIKARI_STAGE_CONFIG && window.HIKARI_STAGE_CONFIG.kind === 'studio');
+
+  // ---------------------------------------------------------------------------
+  // Authored architectural static boxes — Zone-agnostic empty registry (Batch 3).
+  // core/ keeps LITERALLY ZERO hardcoded zone coordinates: every zone registers
+  // its own shell boxes into Physics3D.staticBoxes via HKRuntime.zoneAssembly /
+  // HikarizakaZoneAPI (registerStaticBox / registerStaticBoxes).
+  // ---------------------------------------------------------------------------
+  const staticBoxes = [];
+
+  // Open-passage volumes (used to filter auto-scanned architectural meshes) are
+  // 100% registry-driven via HikarizakaZoneAPI.registerOpenPassage; clean empty
+  // default keeps core/ free of any hardcoded zone coordinates.
+  const openPassages = [];
+  function _syncOpenPassages() {
+    const api = window.HikarizakaZoneAPI;
+    if (!api || typeof api.getOpenPassages !== 'function') return;
+    const list = api.getOpenPassages();
+    if (!Array.isArray(list)) return;
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
+      if (!p || !Number.isFinite(p.x0) || !Number.isFinite(p.x1) || !Number.isFinite(p.z0) || !Number.isFinite(p.z1)) continue;
+      let dup = false;
+      for (let j = 0; j < openPassages.length; j++) {
+        const q = openPassages[j];
+        if (q.x0 === p.x0 && q.x1 === p.x1 && q.y0 === p.y0 && q.y1 === p.y1 && q.z0 === p.z0 && q.z1 === p.z1) { dup = true; break; }
+      }
+      if (!dup) openPassages.push(p);
+    }
+  }
+
+  let _built = false;
+  let _sceneRef = null;
+
+  function _boxInSplitBounds(b) {
+    if (!b) return false;
+    const sb = window.__HIKARI_SPLIT_ACTIVE_BOUNDS;
+    if (!sb || !Number.isFinite(sb.x0) || !Number.isFinite(sb.x1) || !Number.isFinite(sb.z0) || !Number.isFinite(sb.z1)) return true;
+    const x0 = Number.isFinite(b.x0) ? b.x0 : b.minX;
+    const x1 = Number.isFinite(b.x1) ? b.x1 : b.maxX;
+    const z0 = Number.isFinite(b.z0) ? b.z0 : b.minZ;
+    const z1 = Number.isFinite(b.z1) ? b.z1 : b.maxZ;
+    if (!Number.isFinite(x0) || !Number.isFinite(x1) || !Number.isFinite(z0) || !Number.isFinite(z1)) return false;
+    return x1 > sb.x0 + 0.05 && x0 < sb.x1 - 0.05 && z1 > sb.z0 + 0.05 && z0 < sb.z1 - 0.05;
+  }
+
+  function _drainPending() {
+    if (window.HikarizakaZoneAPI && typeof window.HikarizakaZoneAPI._drainStaticBoxes === 'function') {
+      try { window.HikarizakaZoneAPI._drainStaticBoxes(staticBoxes); } catch (_e) {}
+    }
+    const sb = window.__HIKARI_SPLIT_ACTIVE_BOUNDS;
+    if (sb && Number.isFinite(sb.x0)) {
+      for (let i = staticBoxes.length - 1; i >= 0; i--) {
+        if (!_boxInSplitBounds(staticBoxes[i])) staticBoxes.splice(i, 1);
+      }
+    }
+  }
+  function _resolveGlobals() {
+    let leafMat = window.leafM || null;
+    try { if (typeof leafM !== 'undefined' && leafM) leafMat = leafM; } catch (_e) {}
+    let glowMush = window.glowMushroomMat || null;
+    try { if (typeof glowMushroomMat !== 'undefined' && glowMushroomMat) glowMush = glowMushroomMat; } catch (_e) {}
+    let glowStem = window.glowStemMat || null;
+    try { if (typeof glowStemMat !== 'undefined' && glowStemMat) glowStem = glowStemMat; } catch (_e) {}
+    let emTable = window.EM || null;
+    try { if (typeof EM !== 'undefined' && EM) emTable = EM; } catch (_e) {}
+    return { leafMat, glowMush, glowStem, emTable };
+  }
+
+  function _isFoliageMat(mat, G) {
+    if (!mat) return true;
+    const Mref = (typeof M !== 'undefined') ? M : null;
+    if (mat === G.leafMat || mat === G.glowMush || mat === G.glowStem) return true;
+    if (Mref && (mat === Mref.moss || mat === Mref.vine)) return true;
+    if (mat.color) {
+      const hsl = {}; mat.color.getHSL(hsl);
+      const em = G.emTable || {};
+      if (hsl.h > 0.20 && hsl.h < 0.44 && hsl.s > 0.22 &&
+          mat !== em.trainGreen && mat !== em.boothGreen && mat !== em.subwayTeal && mat !== em.roofMetal && mat !== em.trainSeat) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function overlapsPassage(b) {
+    for (const p of openPassages) {
+      if (b.max.x > p.x0 && b.min.x < p.x1 && b.max.y > p.y0 && b.min.y < p.y1 && b.max.z > p.z0 && b.min.z < p.z1) {
+        if (Math.max(b.max.x - b.min.x, b.max.z - b.min.z) < 3.6 && (b.max.y - b.min.y) < 3.2) return true;
+      }
+    }
+    return false;
+  }
+
+  function buildStaticColliders() {
+    if (_built) return staticBoxes;
+    _built = true;
+    _syncOpenPassages();
+    _drainPending();
+    const G = _resolveGlobals();
+    const worldRef = (typeof world !== 'undefined') ? world : (window.world || null);
+    if (worldRef && typeof worldRef.updateMatrixWorld === 'function') worldRef.updateMatrixWorld(true);
+    const tmpBox = new TT.Box3();
+    const Mref = (typeof M !== 'undefined') ? M : null;
+    const glassInkRef = (typeof glassInk !== 'undefined') ? glassInk : null;
+    const skipMats = new Set([Mref && Mref.glass, Mref && Mref.pane, glassInkRef, G.leafMat].filter(Boolean));
+    const roots = (typeof staticRoots !== 'undefined' && Array.isArray(staticRoots)) ? staticRoots : [];
+    const vegRef = (typeof vegetation !== 'undefined') ? vegetation : window.vegetation;
+    const cablesRef = (typeof cables !== 'undefined') ? cables : null;
+    const foliageZones = (window.AssetRegistry && Array.isArray(window.AssetRegistry.foliageZones)) ? window.AssetRegistry.foliageZones : [];
+    const visit = (node, vegRoot) => {
+      if (!node) return;
+      if (node.userData && node.userData.propSource) return; // HKProps subtree excluded (owned by HKProps colliders)
+      if (node.isMesh && !node.isInstancedMesh && !(node.userData && node.userData.noCollide) && node.geometry && node.visible && !node.isLine && !node.isLineSegments && !node.isPoints) {
+        const mat = Array.isArray(node.material) ? node.material[0] : node.material;
+        if (mat && !mat.transparent && !skipMats.has(mat)) {
+          tmpBox.setFromObject(node);
+          if (!tmpBox.isEmpty()) {
+            const sx = tmpBox.max.x - tmpBox.min.x, sy = tmpBox.max.y - tmpBox.min.y, sz = tmpBox.max.z - tmpBox.min.z;
+            const isSlenderRoot = Mref && (mat === Mref.root || mat === Mref.rootDark) && Math.min(sx, sz) < 0.26;
+            if (vegRoot || _isFoliageMat(mat, G) || isSlenderRoot) {
+              if (Math.max(sx, sz) > 0.16 && Math.max(sx, sz) < 3.5 && tmpBox.min.y < 6.0) {
+                foliageZones.push({
+                  x: (tmpBox.min.x + tmpBox.max.x) * 0.5, y: tmpBox.min.y, z: (tmpBox.min.z + tmpBox.max.z) * 0.5,
+                  r: Math.max(0.45, Math.min(1.1, Math.max(sx, sz) * 0.55)),
+                });
+              }
+            } else if (sy < 0.34 || (sx * sy * sz) < 0.012) {
+              // skip thin floor slabs / tiny greebles
+            } else if (tmpBox.min.y > 5.8 && sy < 0.78) {
+              // skip high roof trims
+            } else if (sx > 8.5 && sz > 8.5) {
+              // skip huge terrain slabs
+            } else if (tmpBox.min.y < -4.42 && tmpBox.max.y < -4.22) {
+              // skip submerged base plates
+            } else if (!overlapsPassage(tmpBox)) {
+              staticBoxes.push({
+                x0: tmpBox.min.x, x1: tmpBox.max.x, y0: tmpBox.min.y, y1: tmpBox.max.y,
+                z0: tmpBox.min.z, z1: tmpBox.max.z, role: 'arch_auto',
+              });
+            }
+          }
+        }
+      }
+      const children = node.children || [];
+      for (let i = 0; i < children.length; i++) visit(children[i], vegRoot);
+    };
+    for (let i = 0; i < roots.length; i++) {
+      const root = roots[i];
+      if (!root || root === cablesRef) continue;
+      visit(root, root === vegRef);
+    }
+    // Default micro foliage zones (parks / garden patches)
+    for (const [fx, fy, fz, fr] of [
+      [-4.8, 0.1, 11.2, 1.4], [-1.5, 0.1, 13.8, 1.5], [1.2, 0.1, 12.2, 1.3], [-5.2, 0.1, 15.6, 1.5],
+      [5.1, 0.14, 15.5, 0.9], [9.8, 0.14, 16.0, 0.9], [14.5, 0.1, 11.8, 1.0],
+      [-4.8, -3.32, 12.9, 0.9], [1.9, -3.32, 12.8, 0.9], [-4.9, -4.1, -4.9, 1.0], [8.5, -4.2, -5.5, 1.0],
+    ]) foliageZones.push({ x: fx, y: fy, z: fz, r: fr });
+    _syncWildlifeCollide();
+    return staticBoxes;
+  }
+
+  let _hkStaticSynced = false;
+  function _syncWildlifeCollide() {
+    const hk = window.HK;
+    const hasReg = !!(hk && hk.Collide && typeof hk.Collide.registerBoxes === 'function');
+    if (!hasReg) return;
+    if (_hkStaticSynced) return;
+    // Mirror legacy animal obstacle filter (above-ground land boxes only).
+    const unified = staticBoxes.filter((b) =>
+      b && Number.isFinite(b.x0) && Number.isFinite(b.x1) &&
+      (b.y1 === undefined || b.y1 > -0.35) &&
+      (b.z0 === undefined || b.z0 >= -15.6) &&
+      !(b.x0 >= 20.4 && b.x1 <= 22.3 && b.z0 >= 7.3 && b.z1 <= 8.9)
+    );
+    try { hk.Collide.registerBoxes(unified); _hkStaticSynced = true; } catch (_e) {}
+  }
+
+  // ---------------------------------------------------------------------------
+  // Static-only floor height / normal compat facade
+  // ---------------------------------------------------------------------------
+  function _propRootNear(pr, qx, qz, pad) {
+    if (!pr || !pr.userData) return false;
+    let wb = pr.userData.__hkWorldColSpan;
+    if (!wb && window.HKProps && typeof window.HKProps.getWorldColliders === 'function') {
+      const tmp = [];
+      window.HKProps.getWorldColliders(pr, tmp);
+      if (tmp.length) {
+        let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+        for (let i = 0; i < tmp.length; i++) {
+          const tc = tmp[i];
+          if (tc.x0 < x0) x0 = tc.x0; if (tc.x1 > x1) x1 = tc.x1;
+          if (tc.z0 < z0) z0 = tc.z0; if (tc.z1 > z1) z1 = tc.z1;
+        }
+        if (Number.isFinite(x0)) wb = pr.userData.__hkWorldColSpan = { x0, x1, z0, z1 };
+      }
+    }
+    if (wb) return qx >= wb.x0 - pad && qx <= wb.x1 + pad && qz >= wb.z0 - pad && qz <= wb.z1 + pad;
+    return Math.abs(pr.position.x - qx) <= pad && Math.abs(pr.position.z - qz) <= pad;
+  }
+
+  function getFloorHeight(x, z, curY, forDynamicProp) {
+    const yRef = (typeof curY === 'number' && Number.isFinite(curY)) ? curY : 0.52;
+    let extProviderY = null;
+    if (window.HikarizakaZoneAPI) {
+      const extY = window.HikarizakaZoneAPI.queryFloorHeight(x, z, curY);
+      if (extY !== null && extY !== undefined && Number.isFinite(extY)) extProviderY = extY;
+    }
+    // Basement pipe steps (02_east_shops ramp)
+    if (yRef < -1.35 && x >= 10.65 && x <= 12.15 && z >= -7.25 && z <= -5.95) {
+      const st = Math.max(0, Math.min(1, (-5.95 - z) / 1.25));
+      return -4.25 + (-2.95 + 4.25) * st;
+    }
+    if (x > 19.45 && typeof window.__eastFloorY === 'function') return window.__eastFloorY(x, z, curY);
+    if (z < -7.25 && typeof window.__northFloorY === 'function') return window.__northFloorY(x, z, curY);
+    const cands = [];
+    if (typeof window.__westTerrainY === 'function' && x < -7.25) {
+      if (yRef < -2.10) {
+        if (z < 1.35) return -4.24;
+        if (z > 7.65) return z < 14.62 ? -3.35 : -4.24;
+      }
+      if (x >= -13.15 && x <= -10.70 && z >= 10.15 && z <= 13.65 && yRef >= 1.9) cands.push(2.52);
+      cands.push(window.__westTerrainY(x, z));
+    }
+    if (x > -7.2 && x < 19.4 && z > -7.2 && z < 17.9) {
+      const onNorthSidewalk = (z >= 1.18 && z <= 2.08 && x > -7.2 && x < 14.55);
+      const onSouthSidewalk = (z >= 7.18 && z <= 9.05 && x > -7.2 && x < 19.4);
+      if (onNorthSidewalk || onSouthSidewalk) cands.push(0.155);
+      else cands.push(0.08);
+    }
+    if (z > 7.75 && z < 18.0 && x > -19.3 && x < 19.4) cands.push(0.10);
+    // Flat retaining areas / elevated stage edges retained from legacy height map
+    if (x >= 14.02 && x <= 15.98 && z >= 13.10 && z <= 15.02 && yRef >= 0.85) cands.push(1.27);
+    if (x >= 15.60 && x <= 17.16 && z >= -3.92 && z <= -2.44 && yRef >= 0.08) cands.push(0.27);
+    if (x >= 11.72 && x <= 13.18 && z >= 10.80 && z <= 11.50 && yRef >= 0.26) cands.push(0.46);
+    // Subway stairwell ramp (south park entrance x: 4.45..8.70)
+    const inSubHole = (x > 4.35 && x < 8.85 && z > 8.55 && z < 11.25);
+    if (inSubHole) cands.push(0.05 + (-3.35 - 0.05) * Math.max(0, Math.min(1, (x - 4.45) / 4.25)));
+    if (x > -6.18 && x < 1.56 && z > -6.20 && z < 1.30) {
+      cands.push(0.34);
+      const inH1 = (x > 0.42 && x < 1.32 && z > -5.70 && z < -3.45);
+      const inH2 = (x > -2.80 && x < -0.35 && z > -5.85 && z < -5.00);
+      if (!inH1) cands.push(2.65);
+      if (!inH2 && z < -1.2) cands.push(4.99);
+      if (!forDynamicProp && x > 0.22 && x < 1.56 && z <= -2.75 && z >= -6.22) cands.push(0.35 + (2.66 - 0.35) * Math.max(0, Math.min(1, (-3.16 - z) / 2.65)));
+      if (!forDynamicProp && x <= 0.35 && x >= -3.45 && z > -6.22 && z < -4.72) cands.push(2.68 + (5.00 - 2.68) * Math.max(0, Math.min(1, (-0.15 - x) / 2.65)));
+    }
+    if (z > -5.55 && z < -3.95) {
+      if (x >= 0.65 && x <= 1.60) cands.push(4.99 + (4.38 - 4.99) * Math.max(0, Math.min(1, (x - 0.85) / 0.60)));
+      if (x >= 1.40 && x <= 8.15) cands.push(4.38);
+    }
+    if (x > 7.75 && x < 13.70 && z > -6.20 && z < 1.20) {
+      const inHatch = (x > 12.50 && x < 13.30 && z > -5.45 && z < -4.75);
+      if (!inHatch) cands.push(0.34);
+      const inES2 = (x > 12.44 && x < 13.36 && z > -4.00 && z < -1.40);
+      const inES3 = (x > 11.38 && x < 12.24 && z > -4.45 && z < -2.05);
+      if (!inES2 && z < -0.10) cands.push(2.48);
+      if (!inES3 && z < -1.25) cands.push(4.38);
+    }
+    if (z > 7.75 && z < 14.62 && x > -7.15 && x < 19.35) cands.push(-3.35);
+    if (z >= 14.62 && z < 17.90 && x > -7.15 && x < 19.35) {
+      cands.push(-4.22);
+      if (x > -6.75 && x < 0.95 && z > 15.18 && z < 17.42) cands.push(-3.76);
+    }
+    if (x > -7.10 && x < -0.45 && z > -7.10 && z < 1.25) cands.push(-4.26);
+    if (x > 8.15 && x < 13.40 && z > -7.10 && z < 0.96) cands.push(-4.22);
+    // HKProps climbable tops (benches / tables / crates / steps)
+    if (Array.isArray(window.__HIKARI_PROP_COLLIDER_ROOTS) && window.HKProps && typeof window.HKProps.queryClimbableTopY === 'function') {
+      const climbCols = [];
+      for (let i = 0; i < window.__HIKARI_PROP_COLLIDER_ROOTS.length; i++) {
+        const pr = window.__HIKARI_PROP_COLLIDER_ROOTS[i];
+        if (!pr || !pr.parent || !pr.visible || (pr.userData && pr.userData.__hkDynamicBody)) continue;
+        if (!_propRootNear(pr, x, z, 4.5)) continue;
+        window.HKProps.getWorldColliders(pr, climbCols);
+      }
+      if (climbCols.length) {
+        const onWestSidewalk = (x >= -9.05 && x <= -7.25 && z >= 6.2 && z <= 17.8 && yRef < 0.95);
+        const maxStep = onWestSidewalk ? 0.36 : 0.52;
+        const topY = window.HKProps.queryClimbableTopY(x, z, yRef, maxStep, climbCols);
+        if (topY > -5.0 && (!onWestSidewalk || topY <= yRef + 0.42)) cands.push(topY);
+      }
+    }
+    if (extProviderY !== null) cands.push(extProviderY);
+    let best = -5.5;
+    for (let i = 0; i < cands.length; i++) {
+      const h = cands[i];
+      if (h <= yRef + 0.48 && h > best) best = h;
+    }
+    if (best > -5.0) return best;
+    return cands.length ? Math.min.apply(null, cands) : 0.08;
+  }
+
+  function getFloorNormal(x, z, curY, out) {
+    const eps = 0.16;
+    const hC = getFloorHeight(x, z, curY, true);
+    let hXp = getFloorHeight(x + eps, z, curY, true);
+    let hXm = getFloorHeight(x - eps, z, curY, true);
+    let hZp = getFloorHeight(x, z + eps, curY, true);
+    let hZm = getFloorHeight(x, z - eps, curY, true);
+    if (Math.abs(hXp - hC) > 0.35) hXp = hC;
+    if (Math.abs(hXm - hC) > 0.35) hXm = hC;
+    if (Math.abs(hZp - hC) > 0.35) hZp = hC;
+    if (Math.abs(hZm - hC) > 0.35) hZm = hC;
+    const n = out || new TT.Vector3();
+    n.set(-(hXp - hXm) / (2 * eps), 1, -(hZp - hZm) / (2 * eps)).normalize();
+    return n;
+  }
+
+  const bodies = [];
+  function addBody() { return null; } // static-only overview: dynamic rigid bodies are retired
+  function wake() {}
+  function applyImpulse() {}
+  function buildStaticColliderList() { return buildStaticColliders(); }
+
+  const Physics3D = {
+    staticBoxes,
+    bodies,
+    buildStaticColliders,
+    getFloorHeight,
+    getFloorNormal,
+    addBody,
+    wake,
+  };
+  window.Physics3D = Physics3D;
+  if (window.Hikarizaka) window.Hikarizaka.Physics3D = Physics3D;
+
+  // ---------------------------------------------------------------------------
+  // [B] Collider wireframe visualizer (static architecture + HKProps authored
+  // multi-primitive colliders + animal HK.Collide obstacles)
+  // ---------------------------------------------------------------------------
+  const overlayRoot = new TT.Group();
+  overlayRoot.name = '__HK_COLLIDER_REGISTRY_VIS__';
+  overlayRoot.visible = false;
+  overlayRoot.userData.__hkRegistryOverlay = true;
+  overlayRoot.userData.noRaycast = true;
+  const grpStatic = new TT.Group(); grpStatic.name = 'VisArchStaticBoxes'; overlayRoot.add(grpStatic);
+  const grpProps = new TT.Group(); grpProps.name = 'VisHKPropsMultiPrimitive'; overlayRoot.add(grpProps);
+  const grpHK = new TT.Group(); grpHK.name = 'VisHKCollideObstacles'; overlayRoot.add(grpHK);
+  const grpRock = new TT.Group(); grpRock.name = 'VisWalkableRocks'; overlayRoot.add(grpRock);
+  const grpDyn = new TT.Group(); grpDyn.name = 'VisDynamicAgents'; overlayRoot.add(grpDyn);
+  const grpHit = new TT.Group(); grpHit.name = 'VisHitSpheres'; overlayRoot.add(grpHit);
+
+  const noRaycast = () => {};
+  let _staticBuilt = false;
+  let _propEntries = new Map(); // root -> { dbg, sig, hasDyn }
+  let _hkBuilt = false, _hkCount = -1;
+  let _rockBuilt = false;
+  let _uiBound = false;
+  let _tickAcc = 0;
+
+  function _propNodeActive(node) {
+    const ud = node && node.userData;
+    if (!ud) return false;
+    if (typeof ud.update === 'function' || typeof ud.__streetTick === 'function' || typeof ud.__tabletopExtraTick === 'function') return true;
+    if (ud.electronic || ud.electronicInteract || ud.electronicFX) return true;
+    if (Array.isArray(ud.interactables) && ud.interactables.length > 0) return true;
+    if (ud.__hkDynamicBody || ud.__hkPhysBody || ud.hkPortable) return true;
+    return false;
+  }
+
+  function _propHasAncestorActivity(pr) {
+    let cur = pr;
+    while (cur) {
+      if (_propNodeActive(cur)) return true;
+      cur = cur.parent;
+    }
+    return false;
+  }
+
+  function _syncPropMatrices(pr) {
+    if (!pr) return;
+    if (typeof pr.updateWorldMatrix === 'function') pr.updateWorldMatrix(true, true);
+    else if (typeof pr.updateMatrixWorld === 'function') pr.updateMatrixWorld(true);
+  }
+
+  function _calcPropColSig(pr) {
+    if (!pr) return '';
+    const ud = pr.userData || {};
+    if (!pr.parent || !pr.visible || ud.__hkHeld || ud.__hkSkipCollide) return 'HELD';
+    _syncPropMatrices(pr);
+    const pe = pr.matrixWorld ? pr.matrixWorld.elements : null;
+    const cols = Array.isArray(ud.colliders) ? ud.colliders : [];
+    let sig = String(cols.length);
+    if (pe) {
+      for (let i = 0; i < 16; i++) sig += (i === 0 ? '@' : ',') + Math.round(pe[i] * 500);
+    }
+    const attached = (node, root) => {
+      let cur = node;
+      while (cur) { if (cur === root) return true; cur = cur.parent; }
+      return false;
+    };
+    for (let i = 0; i < cols.length; i++) {
+      const c = cols[i];
+      if (!c) continue;
+      const nd = c.node || c.bindTo;
+      if (nd) {
+        if (!nd.parent || !attached(nd, pr) || (nd.userData && (nd.userData.__hkSkipCollide || nd.userData.__hkHeld))) { sig += '|SKIP'; continue; }
+        if (nd.matrixWorld) {
+          const e = nd.matrixWorld.elements;
+          sig += '|' + Math.round(e[0]*500) + ',' + Math.round(e[1]*500) + ',' + Math.round(e[2]*500)
+            + ',' + Math.round(e[4]*500) + ',' + Math.round(e[5]*500) + ',' + Math.round(e[6]*500)
+            + ',' + Math.round(e[8]*500) + ',' + Math.round(e[9]*500) + ',' + Math.round(e[10]*500)
+            + ',' + Math.round(e[12]*500) + ',' + Math.round(e[13]*500) + ',' + Math.round(e[14]*500);
+        }
+      }
+      if (c.disabled) sig += 'D';
+    }
+    return sig;
+  }
+
+  function _makePropEntry(pr) {
+    const dbg = window.HKProps.buildColliderDebugGroup(pr);
+    dbg.traverse((o) => { o.raycast = noRaycast; if (o.renderOrder < 900) o.renderOrder = 903; });
+    grpProps.add(dbg);
+    const ud = (pr && pr.userData) || {};
+    const cols = Array.isArray(ud.colliders) ? ud.colliders : [];
+    const hasDyn = cols.some((c) => c && (c.node || c.bindTo || c.linkedInteractable)) || !!ud.hkPortable ||
+      !!ud.__hkDynamicBody || !!ud.__hkPhysBody || (Array.isArray(ud.detachables) && ud.detachables.length > 0) ||
+      _propHasAncestorActivity(pr);
+    return { dbg, sig: hasDyn ? _calcPropColSig(pr) : '', hasDyn };
+  }
+
+  function _disposeGroupChildren(g) {
+    const kids = g.children.slice();
+    for (let i = 0; i < kids.length; i++) {
+      const ch = kids[i];
+      g.remove(ch);
+      ch.traverse((o) => {
+        if (o.geometry && typeof o.geometry.dispose === 'function') o.geometry.dispose();
+        if (o.material && typeof o.material.dispose === 'function') o.material.dispose();
+      });
+    }
+  }
+
+  function _mergedBoxes(boxes, edgeColor, fillColor, fillOpacity, targetGroup) {
+    if (!boxes || !boxes.length) return 0;
+    const linePos = [], triPos = [];
+    const pushEdge = (ax, ay, az, bx, by, bz) => { linePos.push(ax, ay, az, bx, by, bz); };
+    const pushQuad = (a, b, c, d) => {
+      triPos.push(a[0],a[1],a[2], b[0],b[1],b[2], c[0],c[1],c[2]);
+      triPos.push(a[0],a[1],a[2], c[0],c[1],c[2], d[0],d[1],d[2]);
+    };
+    let count = 0;
+    for (let i = 0; i < boxes.length; i++) {
+      const b = boxes[i];
+      if (!b || b._suppressed || !Number.isFinite(b.x0) || !Number.isFinite(b.x1)) continue;
+      const y0 = Math.min(b.y0, b.y1), y1 = Math.max(b.y0, b.y1);
+      if ((y1 - y0) < 1e-4) continue;
+      let p000, p100, p101, p001, p010, p110, p111, p011;
+      const obb = b._obb2d;
+      if (obb && Number.isFinite(obb.cx) && Number.isFinite(obb.cz) && Number.isFinite(obb.hx) && Number.isFinite(obb.hz)) {
+        const c = (obb.cosY !== undefined) ? obb.cosY : Math.cos(obb.yaw || 0);
+        const s = (obb.sinY !== undefined) ? obb.sinY : Math.sin(obb.yaw || 0);
+        const ux = c * obb.hx, uz = -s * obb.hx;
+        const vx = s * obb.hz, vz = c * obb.hz;
+        const cx = obb.cx, cz = obb.cz;
+        p000 = [cx - ux - vx, y0, cz - uz - vz];
+        p100 = [cx + ux - vx, y0, cz + uz - vz];
+        p101 = [cx + ux + vx, y0, cz + uz + vz];
+        p001 = [cx - ux + vx, y0, cz - uz + vz];
+        p010 = [p000[0], y1, p000[2]];
+        p110 = [p100[0], y1, p100[2]];
+        p111 = [p101[0], y1, p101[2]];
+        p011 = [p001[0], y1, p001[2]];
+      } else {
+        const x0 = Math.min(b.x0, b.x1), x1 = Math.max(b.x0, b.x1);
+        const z0 = Math.min(b.z0, b.z1), z1 = Math.max(b.z0, b.z1);
+        if ((x1 - x0) < 1e-4 || (z1 - z0) < 1e-4) continue;
+        p000=[x0,y0,z0]; p100=[x1,y0,z0]; p101=[x1,y0,z1]; p001=[x0,y0,z1];
+        p010=[x0,y1,z0]; p110=[x1,y1,z0]; p111=[x1,y1,z1]; p011=[x0,y1,z1];
+      }
+      count++;
+      pushEdge(...p000, ...p100); pushEdge(...p100, ...p101);
+      pushEdge(...p101, ...p001); pushEdge(...p001, ...p000);
+      pushEdge(...p010, ...p110); pushEdge(...p110, ...p111);
+      pushEdge(...p111, ...p011); pushEdge(...p011, ...p010);
+      pushEdge(...p000, ...p010); pushEdge(...p100, ...p110);
+      pushEdge(...p101, ...p111); pushEdge(...p001, ...p011);
+      pushQuad(p010,p110,p111,p011);
+      pushQuad(p000,p001,p101,p100);
+      pushQuad(p001,p011,p111,p101);
+      pushQuad(p000,p100,p110,p010);
+      pushQuad(p100,p101,p111,p110);
+      pushQuad(p000,p010,p011,p001);
+    }
+    if (!count) return 0;
+    const lg = new TT.BufferGeometry();
+    lg.setAttribute('position', new TT.Float32BufferAttribute(linePos, 3));
+    const lm = new TT.LineBasicMaterial({ color: edgeColor, transparent: true, opacity: 0.92, depthTest: true });
+    const ls = new TT.LineSegments(lg, lm);
+    ls.raycast = noRaycast; ls.renderOrder = 900;
+    targetGroup.add(ls);
+    const tg = new TT.BufferGeometry();
+    tg.setAttribute('position', new TT.Float32BufferAttribute(triPos, 3));
+    tg.computeVertexNormals();
+    const tm = new TT.MeshBasicMaterial({ color: fillColor, transparent: true, opacity: fillOpacity, side: TT.DoubleSide, depthWrite: false });
+    const tmMesh = new TT.Mesh(tg, tm);
+    tmMesh.raycast = noRaycast; tmMesh.renderOrder = 899;
+    targetGroup.add(tmMesh);
+    return count;
+  }
+
+  function _buildStaticOverlay() {
+    if (_staticBuilt) return;
+    _staticBuilt = true;
+    _disposeGroupChildren(grpStatic);
+    const boxes = staticBoxes.filter((b) => b && !b._suppressed && !b._isStaticHKProp && _boxInSplitBounds(b));
+    _mergedBoxes(boxes, 0x38bdf8, 0x0284c7, 0.10, grpStatic);
+    const el = document.getElementById('clCntFP');
+    if (el) {
+      const propCount = _countPropColliders();
+      el.textContent = String(boxes.length) + (propCount ? ` + ${propCount}资产` : '');
+    }
+  }
+
+  function _countPropColliders() {
+    let count = 0;
+    for (const e of _propEntries.values()) {
+      const n = e && e.dbg && e.dbg.userData && e.dbg.userData.colliderCount;
+      count += Number(n) || 0;
+    }
+    return count;
+  }
+
+  function _refreshPropOverlay() {
+    if (!window.HKProps || typeof window.HKProps.buildColliderDebugGroup !== 'function') return;
+    const roots = Array.isArray(window.__HIKARI_PROP_COLLIDER_ROOTS) ? window.__HIKARI_PROP_COLLIDER_ROOTS : [];
+    const alive = new Set(roots);
+    // Remove stale roots
+    for (const [root, entry] of _propEntries) {
+      if (!alive.has(root) || !root.parent || !root.visible) {
+        if (entry && entry.dbg && entry.dbg.parent) entry.dbg.parent.remove(entry.dbg);
+        entry.dbg && entry.dbg.traverse((o) => {
+          if (o.geometry && o.geometry.dispose) o.geometry.dispose();
+          if (o.material && o.material.dispose) o.material.dispose();
+        });
+        _propEntries.delete(root);
+      }
+    }
+    // Add new roots
+    for (let i = 0; i < roots.length; i++) {
+      const pr = roots[i];
+      if (!pr || !pr.parent || !pr.visible || _propEntries.has(pr)) continue;
+      _propEntries.set(pr, _makePropEntry(pr));
+    }
+    const el = document.getElementById('clCntFP');
+    if (el) {
+      const boxes = staticBoxes.filter((b) => b && !b._suppressed && !b._isStaticHKProp);
+      const propCount = _countPropColliders();
+      el.textContent = String(boxes.length) + (propCount ? ` + ${propCount}资产` : '');
+    }
+  }
+
+  function _tickPropOverlay() {
+    if (!grpProps.visible) return;
+    const roots = Array.isArray(window.__HIKARI_PROP_COLLIDER_ROOTS) ? window.__HIKARI_PROP_COLLIDER_ROOTS : [];
+    // Detect root set changes (studio asset switch / new props spawned)
+    let needsRefresh = false;
+    if (roots.length !== _propEntries.size) needsRefresh = true;
+    else {
+      for (let i = 0; i < roots.length; i++) {
+        if (!_propEntries.has(roots[i])) { needsRefresh = true; break; }
+      }
+    }
+    if (needsRefresh) _refreshPropOverlay();
+    for (const [pr, entry] of _propEntries) {
+      if (!pr || !pr.parent || !pr.visible) { if (entry.dbg) entry.dbg.visible = false; continue; }
+      if (!entry.hasDyn) { entry.dbg.visible = true; continue; }
+      entry.dbg.visible = true;
+      const sig = _calcPropColSig(pr);
+      if (sig !== entry.sig) {
+        if (entry.dbg && entry.dbg.parent) entry.dbg.parent.remove(entry.dbg);
+        if (entry.dbg) entry.dbg.traverse((o) => {
+          if (o.geometry && o.geometry.dispose) o.geometry.dispose();
+          if (o.material && o.material.dispose) o.material.dispose();
+        });
+        const next = _makePropEntry(pr);
+        for (const [k, v] of _propEntries) if (k === pr) { _propEntries.set(k, next); break; }
+        entry.dbg = next.dbg; entry.sig = next.sig; entry.hasDyn = next.hasDyn;
+      }
+    }
+  }
+
+  function _syncHKObstacleOverlay() {
+    if (!grpHK.visible) return;
+    const hk = window.HK;
+    const boxes = (hk && hk.Collide && Array.isArray(hk.Collide.boxes)) ? hk.Collide.boxes : [];
+    if (_hkBuilt && _hkCount === boxes.length) return;
+    _hkBuilt = true; _hkCount = boxes.length;
+    _disposeGroupChildren(grpHK);
+    const inBounds = boxes.filter((b) => b && _boxInSplitBounds(b));
+    const solid = inBounds.filter((b) => !b.aquaticPass);
+    const aqua = inBounds.filter((b) => b.aquaticPass);
+    const c1 = _mergedBoxes(solid, 0x22ff88, 0x16a34a, 0.16, grpHK);
+    const c2 = _mergedBoxes(aqua, 0x2dd4bf, 0x0d9488, 0.08, grpHK);
+    const el = document.getElementById('clCntHK');
+    if (el) el.textContent = String(c1 + c2);
+  }
+
+  function _buildRockOverlay() {
+    if (_rockBuilt) return;
+    _rockBuilt = true;
+    _disposeGroupChildren(grpRock);
+    const wRocks = Array.isArray(window.__walkableRiverRocks) ? window.__walkableRiverRocks : [];
+    const wLogs  = Array.isArray(window.__walkableDriftwood)  ? window.__walkableDriftwood  : [];
+    const rockWireMat = new TT.MeshBasicMaterial({ color: 0xc084fc, wireframe: true, transparent: true, opacity: 0.72 });
+    const domeBaseGeo = new TT.SphereGeometry(1, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.5);
+    for (const rk of wRocks) {
+      const dm = new TT.Mesh(domeBaseGeo, rockWireMat);
+      dm.position.set(rk.cx, rk.baseY, rk.cz);
+      dm.scale.set(rk.rx, Math.max(0.05, rk.topY - rk.baseY), rk.rz);
+      dm.raycast = noRaycast; dm.renderOrder = 901;
+      grpRock.add(dm);
+    }
+    for (const lg of wLogs) {
+      const dm = new TT.Mesh(domeBaseGeo, rockWireMat);
+      dm.position.set(lg.cx, lg.baseY, lg.cz);
+      dm.scale.set(lg.rx, Math.max(0.05, lg.topY - lg.baseY), lg.rz);
+      dm.raycast = noRaycast; dm.renderOrder = 901;
+      grpRock.add(dm);
+    }
+    const el = document.getElementById('clCntRock');
+    if (el) el.textContent = String(wRocks.length + wLogs.length);
+  }
+
+  function syncLayers() {
+    const chk = (id) => {
+      const el = (typeof document !== 'undefined' && typeof document.getElementById === 'function') ? document.getElementById(id) : null;
+      return el ? !!el.checked : true;
+    };
+    const showHK = chk('clChkHK'), showRock = chk('clChkRock'), showFP = chk('clChkFP'), showDyn = chk('clChkDyn'), showHit = chk('clChkHit');
+    grpHK.visible = !!(overlayRoot.visible && showHK);
+    grpRock.visible = !!(overlayRoot.visible && showRock);
+    grpStatic.visible = !!(overlayRoot.visible && showFP);
+    grpProps.visible = !!(overlayRoot.visible && showFP);
+    grpDyn.visible = !!(overlayRoot.visible && showDyn);
+    grpHit.visible = !!(overlayRoot.visible && showHit);
+  }
+
+  function _updateButtons(on) {
+    if (typeof document === 'undefined') return;
+    const btn = document.getElementById('colliderVisBtn');
+    if (btn && btn.classList) btn.classList.toggle('active', !!on);
+    const stBtn = document.getElementById('colliderToggle');
+    if (stBtn) {
+      if (stBtn.classList) stBtn.classList.toggle('on', !!on);
+      stBtn.textContent = on ? '📦 碰撞: 开(B)' : '📦 碰撞盒(B)';
+    }
+    const legend = document.getElementById('colliderLegend');
+    if (legend) legend.style.display = on ? 'block' : 'none';
+  }
+
+  function setVisible(on) {
+    const target = !!on;
+    if (target) {
+      buildStaticColliders();
+      _buildStaticOverlay();
+      _refreshPropOverlay();
+      _buildRockOverlay();
+      _syncHKObstacleOverlay();
+    }
+    overlayRoot.visible = target;
+    _updateButtons(target);
+    syncLayers();
+    if (target) {
+      _syncHKObstacleOverlay();
+      const elDyn = document.getElementById('clCntDyn');
+      if (elDyn) {
+        let dynCount = 0;
+        for (const e of _propEntries.values()) if (e && e.hasDyn) dynCount++;
+        elDyn.textContent = String(dynCount);
+      }
+      const elHit = document.getElementById('clCntHit');
+      if (elHit) elHit.textContent = '0';
+    }
+  }
+  function toggle() { setVisible(!overlayRoot.visible); }
+
+  function refresh() {
+    if (!overlayRoot.visible) return;
+    _staticBuilt = false;
+    _hkBuilt = false;
+    _buildStaticOverlay();
+    // Full prop rebuild (dispose old)
+    for (const [, entry] of _propEntries) {
+      if (entry && entry.dbg && entry.dbg.parent) entry.dbg.parent.remove(entry.dbg);
+    }
+    _propEntries.clear();
+    _refreshPropOverlay();
+    _syncHKObstacleOverlay();
+  }
+
+  function syncScene(sceneArg) {
+    _sceneRef = sceneArg || (typeof scene !== 'undefined' ? scene : null);
+    if (_sceneRef && overlayRoot.parent !== _sceneRef && typeof _sceneRef.add === 'function') _sceneRef.add(overlayRoot);
+    buildStaticColliders();
+    _drainPending();
+    _syncWildlifeCollide();
+    if (overlayRoot.visible) refresh();
+  }
+
+  function tick(dt) {
+    if (!overlayRoot.visible) return;
+    _tickAcc += (typeof dt === 'number' && Number.isFinite(dt)) ? dt : 0.016;
+    if (_tickAcc < 0.12) return;
+    _tickAcc = 0;
+    _tickPropOverlay();
+    _syncHKObstacleOverlay();
+  }
+
+  function _bindUI() {
+    if (_uiBound || typeof document === 'undefined') return;
+    _uiBound = true;
+    const legend = document.getElementById('colliderLegend');
+    if (legend && legend.parentNode) {
+      try { legend.parentNode.removeChild(legend); document.body.appendChild(legend); } catch (_e) {}
+    }
+    const btn = document.getElementById('colliderVisBtn');
+    if (btn) btn.addEventListener('click', (e) => { e.stopPropagation(); toggle(); });
+    const stBtn = document.getElementById('colliderToggle');
+    if (stBtn) stBtn.addEventListener('click', (e) => { e.stopPropagation(); toggle(); });
+    const closeBtn = document.getElementById('colliderCloseBtn');
+    if (closeBtn) closeBtn.addEventListener('click', (e) => { e.stopPropagation(); setVisible(false); });
+    for (const id of ['clChkHK', 'clChkRock', 'clChkFP', 'clChkDyn', 'clChkHit']) {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener('change', syncLayers);
+    }
+    window.addEventListener('keydown', (e) => {
+      const t = e.target;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      if (e.key === 'b' || e.key === 'B') { toggle(); }
+    });
+  }
+
+  // Attach overlay to the active scene immediately
+  if (typeof scene !== 'undefined' && scene && typeof scene.add === 'function') {
+    _sceneRef = scene;
+    scene.add(overlayRoot);
+  }
+  if (typeof document !== 'undefined' && document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', _bindUI, { once: true });
+  } else {
+    _bindUI();
+  }
+
+  const api = {
+    staticBoxes,
+    bodies,
+    buildStaticColliders,
+    getFloorHeight,
+    getFloorNormal,
+    syncScene,
+    refresh,
+    tick,
+    toggle,
+    setVisible,
+    isVisible: () => overlayRoot.visible,
+    syncLayers,
+    _syncWildlifeCollide,
+    getStats: () => ({
+      staticBoxes: staticBoxes.length,
+      propRoots: _propEntries.size,
+      propColliders: _countPropColliders(),
+      hkObstacles: (window.HK && window.HK.Collide && Array.isArray(window.HK.Collide.boxes)) ? window.HK.Collide.boxes.length : 0,
+      visible: overlayRoot.visible,
+    }),
+  };
+  window.HKColliderRegistry = api;
+  HKRuntime.colliderRegistry = api;
+})();

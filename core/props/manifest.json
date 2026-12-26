@@ -1,0 +1,1589 @@
+{
+  "schemaVersion": "3.1",
+  "libraryName": "光坂町公共可复用资产库（HKProps v3.2 · 12 独立包 / 74 族 / 226 变体）",
+  "updatedAt": "2026-12-20",
+  "specRefs": [
+    "docs/specs/00_GLOBAL_SPEC.md",
+    "docs/specs/01_SPECIAL_WATER_SPEC.md",
+    "docs/specs/02_SPECIAL_FOLIAGE_SPEC.md",
+    "docs/specs/03_SPECIAL_STREET_INDUSTRIAL_SPEC.md",
+    "docs/specs/04_SPECIAL_INTERACTION_SPEC.md",
+    "docs/specs/05_SPECIAL_LIGHTING_SPEC.md"
+  ],
+  "designRules": [
+    "1. 12 包 / 74 族 / 226 变体全部遵循 00~05 六份正交 SSOT 规范（无重复、无遗漏）。",
+    "2. 公共资产库与主世界共享同一份纯静态微缩总览运行时内核（tools/runtime_manifest.py 为脚本加载顺序唯一真源：统一 toon() 做旧材质缓存、低/中/高三档质量与光照配置、共享资源池 HKResourcePool 与合批代理 HKBatchProxy），严禁另起炉灶复制第二套渲染/物理实现。",
+    "3. 受控灯光遵循 05_SPECIAL_LIGHTING_SPEC.md：T0~T2 通电灯具允许受控物理点/聚光灯（decay>=1.5，严禁假光锥与 RectAreaLight），T3 废土态（weathering>=0.80）默认断电熄灯。",
+    "4. 所有公共资产默认按真实尺度建模、局部底座严丝合缝贴地（ground/mounted/hanging/ceiling 规范对齐），支持独立 seed 与 weathering (0..1) 演进，并通过 finalizeProp(...).dispose() 完成可逆生命周期回收。"
+  ],
+  "packs": [
+    {
+      "id": "atomic_food_drink",
+      "label": "饮食与生鲜小件包",
+      "file": "core/props/atomic_food_drink.js",
+      "defaultEnabled": true,
+      "description": "原子层饮食与生鲜小组件：瓶罐与牛乳组（9 款）、冷饮冰品、纯喫茶甜品、高精蔬果生鲜",
+      "items": [
+        {
+          "id": "bottlesAndCans",
+          "fnName": "buildBottlesAndCans",
+          "fn": "HKProps.buildBottlesAndCans(parent, opts)",
+          "mountType": "surface",
+          "variantMountTypes": {
+            "comboScene": "ground"
+          },
+          "label": "瓶罐与牛乳组（清酒 / 汽水 / 咖啡 / 光坂牛乳）",
+          "variants": [
+            "comboScene",
+            "sakeBottle",
+            "ramuneBottle",
+            "sodaCan",
+            "coffeeCan",
+            "milkBottle"
+          ],
+          "parts": [
+            "body",
+            "liquid",
+            "cap",
+            "label",
+            "glass"
+          ]
+        },
+        {
+          "id": "frozenTreats",
+          "fnName": "buildFrozenTreats",
+          "fn": "HKProps.buildFrozenTreats(parent, opts)",
+          "mountType": "surface",
+          "variantMountTypes": {
+            "comboScene": "ground"
+          },
+          "label": "昭和冷饮冰品（冰棍 / 纸杯 / 甜筒）",
+          "variants": [
+            "comboScene",
+            "popsicle",
+            "iceCreamCup",
+            "iceCreamCone"
+          ],
+          "parts": [
+            "treat"
+          ]
+        },
+        {
+          "id": "cafeDessertSet",
+          "fnName": "buildCafeDessertSet",
+          "fn": "HKProps.buildCafeDessertSet(parent, opts)",
+          "mountType": "surface",
+          "variantMountTypes": {
+            "comboScene": "ground"
+          },
+          "label": "纯喫茶甜品与餐具组（布丁 / 蛋糕 / 吐司 / 保温杯）",
+          "variants": [
+            "comboScene",
+            "pudding",
+            "shortcake",
+            "toast",
+            "thermos"
+          ],
+          "parts": [
+            "dish",
+            "food"
+          ]
+        },
+        {
+          "id": "produceItems",
+          "fnName": "buildProduceItems",
+          "fn": "HKProps.buildProduceItems(parent, opts)",
+          "mountType": "surface",
+          "variantMountTypes": {
+            "comboScene": "ground"
+          },
+          "label": "昭和八百屋蔬果生鲜（8 品类：蜜柑 / 卷心菜 / 苹果 / 萝卜 / 西瓜 / 胡萝卜 / 茄子 / 南瓜）",
+          "variants": [
+            "comboScene",
+            "mikan",
+            "cabbage",
+            "apple",
+            "daikon",
+            "watermelon",
+            "carrot",
+            "eggplant",
+            "kabocha"
+          ],
+          "parts": [
+            "body",
+            "leaf"
+          ]
+        }
+      ],
+      "usesAssets": [
+        "interior_furnishings/tablesAndDesks:cafeTable"
+      ]
+    },
+    {
+      "id": "containers_debris",
+      "label": "容器与日常小件包",
+      "file": "core/props/containers_debris.js",
+      "defaultEnabled": true,
+      "description": "底层通用容器与日常仓储小件：箱筐储液箱、桶锥垃圾箱、酒窖橡木桶/珈琲豆袋、清扫工具/废纸回收、街角生活散件",
+      "items": [
+        {
+          "id": "cratesAndBoxes",
+          "fnName": "buildCratesAndBoxes",
+          "fn": "HKProps.buildCratesAndBoxes(parent, opts)",
+          "mountType": "ground",
+          "variantMountTypes": {
+            "woodCrate": "ground",
+            "beerCrate": "ground",
+            "cardboardBox": "ground",
+            "produceCrate": "ground",
+            "jerryCan": "ground",
+            "milkBox": "wall"
+          },
+          "label": "箱筐与储液箱（6 款·复用牛乳/蔬果）",
+          "variants": [
+            "comboScene",
+            "woodCrate",
+            "beerCrate",
+            "cardboardBox",
+            "produceCrate",
+            "jerryCan",
+            "milkBox"
+          ],
+          "parts": [
+            "frame",
+            "body",
+            "lid",
+            "contents"
+          ]
+        },
+        {
+          "id": "utilityBins",
+          "fnName": "buildUtilityBins",
+          "fn": "HKProps.buildUtilityBins(parent, opts)",
+          "mountType": "ground",
+          "label": "桶锥 / 分类垃圾箱 / 油桶（6 款）",
+          "variants": [
+            "comboScene",
+            "trashBin",
+            "trafficCone",
+            "hollowBucket",
+            "streetBin",
+            "polyBin",
+            "oilDrum"
+          ],
+          "parts": [
+            "body",
+            "lid",
+            "detail"
+          ]
+        },
+        {
+          "id": "cellarStorageItems",
+          "fnName": "buildCellarStorageItems",
+          "fn": "HKProps.buildCellarStorageItems(parent, opts)",
+          "mountType": "ground",
+          "label": "酒窖仓储单品（橡木酒桶 / 珈琲豆袋）",
+          "variants": [
+            "comboScene",
+            "standingBarrel",
+            "horizontalBarrel",
+            "burlapSack"
+          ],
+          "parts": [
+            "barrel",
+            "water",
+            "sack"
+          ]
+        },
+        {
+          "id": "cleaningAndPaper",
+          "fnName": "buildCleaningAndPaper",
+          "fn": "HKProps.buildCleaningAndPaper(parent, opts)",
+          "mountType": "ground",
+          "label": "清扫工具与废纸回收（6 款小件）",
+          "variants": [
+            "comboScene",
+            "soapNet",
+            "woodenMop",
+            "scrubBrush",
+            "newspaper",
+            "paperWad",
+            "cardboardPile"
+          ],
+          "parts": [
+            "main",
+            "detail"
+          ]
+        },
+        {
+          "id": "debrisScatter",
+          "fnName": "buildDebrisScatter",
+          "fn": "HKProps.buildDebrisScatter(parent, opts)",
+          "mountType": "ground",
+          "variantMountTypes": {
+            "bookStack": "surface",
+            "umbrella": "ground",
+            "pottedPlant": "ground",
+            "tire": "ground"
+          },
+          "label": "街角生活散件（旧书堆 / 塑料伞 / 花盆 / 轮胎 / 灭火器 / 信封）",
+          "variants": [
+            "comboScene",
+            "bookStack",
+            "umbrella",
+            "pottedPlant",
+            "tire",
+            "fireExtinguisher",
+            "mailLetter"
+          ],
+          "parts": [
+            "main",
+            "detail"
+          ]
+        }
+      ],
+      "usesAssets": [
+        "interior_furnishings/tablesAndDesks:cafeTable",
+        "atomic_food_drink/bottlesAndCans:*",
+        "atomic_food_drink/produceItems:*"
+      ]
+    },
+    {
+      "id": "foliage_erosion",
+      "label": "废土生态侵蚀包",
+      "file": "core/props/foliage_erosion.js",
+      "defaultEnabled": true,
+      "description": "光坂町默认常驻画风基因：攀墙/悬垂藤蔓、地表草蕨灌木、荧光菌菇群、破砖/外露钢筋",
+      "items": [
+        {
+          "id": "wallVinesAndIvy",
+          "fnName": "buildWallVinesAndIvy",
+          "fn": "HKProps.buildWallVinesAndIvy(parent, opts)",
+          "mountType": "wall",
+          "label": "攀墙与悬垂藤蔓类（含花簇垂藤）",
+          "variants": [
+            "wallClimber",
+            "hangingCurtain",
+            "cornerWrap",
+            "witheredLattice",
+            "blossomCascade"
+          ],
+          "parts": [
+            "stems",
+            "rootlets",
+            "leaves",
+            "flowers"
+          ]
+        },
+        {
+          "id": "groundFlora",
+          "fnName": "buildGroundFlora",
+          "fn": "HKProps.buildGroundFlora(parent, opts)",
+          "mountType": "ground",
+          "label": "地表植被类（灌木 / 蕨类 / 野草 / 蒲公英 / 青苔 / 野花丛）",
+          "variants": [
+            "wildShrub",
+            "fern",
+            "grassTuft",
+            "dandelion",
+            "moss",
+            "wildflowerMeadow"
+          ],
+          "parts": [
+            "stems",
+            "foliage",
+            "blossoms"
+          ]
+        },
+        {
+          "id": "bioMushrooms",
+          "fnName": "buildBioMushrooms",
+          "fn": "HKProps.buildBioMushrooms(parent, opts)",
+          "mountType": "ground",
+          "label": "幽微荧光菌菇群",
+          "variants": [
+            "cluster",
+            "shelfBracket",
+            "bellLantern",
+            "sporeLog"
+          ],
+          "parts": [
+            "mossBase",
+            "stems",
+            "caps",
+            "spores"
+          ]
+        },
+        {
+          "id": "bioWaterweed",
+          "fnName": "buildBioWaterweed",
+          "fn": "HKProps.buildBioWaterweed(parent, opts)",
+          "mountType": "ground",
+          "label": "水下冷青蓝荧光水草丛",
+          "variants": [
+            "kelpRibbon",
+            "fanFrond",
+            "driftingCurtain"
+          ],
+          "parts": [
+            "holdfast",
+            "fronds",
+            "spores"
+          ]
+        },
+        {
+          "id": "bioWaterLily",
+          "fnName": "buildBioWaterLily",
+          "fn": "HKProps.buildBioWaterLily(parent, opts)",
+          "mountType": "water",
+          "label": "水面夜光睡莲簇",
+          "variants": [
+            "moonLotus",
+            "amberDew"
+          ],
+          "parts": [
+            "pads",
+            "blossom",
+            "stems"
+          ]
+        },
+        {
+          "id": "fireflySwarm",
+          "fnName": "buildFireflySwarm",
+          "fn": "HKProps.buildFireflySwarm(parent, opts)",
+          "mountType": "ground",
+          "label": "夏夜萤火虫群（含配套微光与点击惊散交互）",
+          "variants": [
+            "meadow",
+            "canopy",
+            "ruinCorner",
+            "caveSpores"
+          ],
+          "parts": [
+            "particles"
+          ]
+        },
+        {
+          "id": "heroTrees",
+          "fnName": "buildHeroTrees",
+          "fn": "HKProps.buildHeroTrees(parent, opts)",
+          "mountType": "ground",
+          "label": "英雄树种（古银杏 / 苍松 / 枯死老树 / 老樱树 / 红枫）",
+          "variants": [
+            "ginkgo",
+            "pine",
+            "deadTree",
+            "sakura",
+            "autumnMaple"
+          ],
+          "parts": [
+            "trunk",
+            "branches",
+            "canopy",
+            "fallenLeaves",
+            "detail"
+          ]
+        },
+        {
+          "id": "riverbankProps",
+          "fnName": "buildRiverbankProps",
+          "fn": "HKProps.buildRiverbankProps(parent, opts)",
+          "mountType": "ground",
+          "variantMountTypes": {
+            "driftwood": "ground",
+            "reedClump": "ground",
+            "susukiClump": "ground",
+            "wildRoseBush": "ground",
+            "lilyPadCluster": "water"
+          },
+          "label": "水岸自然小件（漂流木 / 芦苇丛 / 芒草丛 / 野蔷薇灌木 / 睡莲叶簇）",
+          "variants": [
+            "driftwood",
+            "reedClump",
+            "susukiClump",
+            "wildRoseBush",
+            "lilyPadCluster"
+          ],
+          "parts": [
+            "body",
+            "detail"
+          ]
+        },
+        {
+          "id": "landscapeRocks",
+          "fnName": "buildLandscapeRocks",
+          "fn": "HKProps.buildLandscapeRocks(parent, opts)",
+          "mountType": "ground",
+          "label": "自然景观岩石（青苔巨石 / 塌方棱角巨岩）",
+          "variants": [
+            "mossBoulder",
+            "landslideRock",
+            "rubbleStone"
+          ],
+          "parts": [
+            "rock",
+            "detail"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "street_municipal",
+      "label": "市政街具包",
+      "file": "core/props/street_municipal.js",
+      "defaultEnabled": true,
+      "description": "室外道路高频标配：管状护栏、木钢长椅、铁丝网围栏、断电路灯/站牌/警示牌",
+      "items": [
+        {
+          "id": "guardrail",
+          "fnName": "buildGuardrail",
+          "fn": "HKProps.buildGuardrail(parent, opts)",
+          "mountType": "ground",
+          "label": "市政管状护栏",
+          "variants": [
+            "standard",
+            "linkedRun",
+            "curvedEnd",
+            "waveBeam",
+            "waveBeamRun"
+          ],
+          "parts": [
+            "leftPost",
+            "rightPost",
+            "rails",
+            "concreteFoot"
+          ]
+        },
+        {
+          "id": "highwayLamp",
+          "fnName": "buildHighwayLamp",
+          "fn": "HKProps.buildHighwayLamp(parent, opts)",
+          "mountType": "ground",
+          "label": "公路高杆悬臂路灯（原版 / 废弃偶闪）",
+          "variants": [
+            "standard",
+            "abandoned"
+          ],
+          "parts": [
+            "base",
+            "pole",
+            "arm",
+            "luminaire",
+            "detail"
+          ]
+        },
+        {
+          "id": "bridgeBeacon",
+          "fnName": "buildBridgeBeacon",
+          "fn": "HKProps.buildBridgeBeacon(parent, opts)",
+          "mountType": "ground",
+          "label": "铁桥慢闪暗红警示航标灯",
+          "variants": [
+            "railTruss",
+            "pierWarning"
+          ],
+          "parts": [
+            "mount",
+            "cage",
+            "lens"
+          ]
+        },
+        {
+          "id": "parkBench",
+          "fnName": "buildParkBench",
+          "fn": "HKProps.buildParkBench(parent, opts)",
+          "mountType": "ground",
+          "label": "昭和木钢长椅",
+          "variants": [
+            "classicIron",
+            "concreteBase",
+            "backless"
+          ],
+          "parts": [
+            "legsL",
+            "legsR",
+            "seatSlats",
+            "backSlats"
+          ]
+        },
+        {
+          "id": "chainFence",
+          "fnName": "buildChainFence",
+          "fn": "HKProps.buildChainFence(parent, opts)",
+          "mountType": "ground",
+          "label": "昭和铁丝网围栏",
+          "variants": [
+            "standard",
+            "barbedTop",
+            "lowGuard"
+          ],
+          "parts": [
+            "curb",
+            "posts",
+            "topBar",
+            "meshPanel"
+          ]
+        },
+        {
+          "id": "streetPost",
+          "fnName": "buildStreetPost",
+          "fn": "HKProps.buildStreetPost(parent, opts)",
+          "mountType": "ground",
+          "label": "断电路灯 / 站牌 / 警示牌",
+          "variants": [
+            "streetLamp",
+            "busStop",
+            "warningSign"
+          ],
+          "parts": [
+            "base",
+            "pole",
+            "head",
+            "signBoard"
+          ]
+        },
+        {
+          "id": "vendingMachine",
+          "fnName": "buildVendingMachine",
+          "fn": "HKProps.buildVendingMachine(parent, opts)",
+          "mountType": "ground",
+          "label": "断电自动贩卖机",
+          "variants": [
+            "drinkTall",
+            "retroBox"
+          ],
+          "parts": [
+            "body",
+            "displayWindow",
+            "drinks",
+            "panel",
+            "flap",
+            "feet"
+          ]
+        },
+        {
+          "id": "streetLandmarks",
+          "fnName": "buildStreetLandmarks",
+          "fn": "HKProps.buildStreetLandmarks(parent, opts)",
+          "mountType": "ground",
+          "label": "街角标志设施（凸面镜 / 邮筒 / 消火栓 / 防撞柱 / 街边花坛）",
+          "variants": [
+            "convexMirror",
+            "postBoxRound",
+            "postBoxSquare",
+            "fireHydrant",
+            "roadBollard",
+            "streetPlanter"
+          ],
+          "parts": [
+            "base",
+            "post",
+            "body",
+            "detail"
+          ]
+        },
+        {
+          "id": "phoneBooth",
+          "fnName": "buildPhoneBooth",
+          "fn": "HKProps.buildPhoneBooth(parent, opts)",
+          "mountType": "ground",
+          "variantMountTypes": {
+            "greenGlass": "ground",
+            "openHood": "wall"
+          },
+          "label": "昭和旧式公用电话亭",
+          "variants": [
+            "greenGlass",
+            "openHood"
+          ],
+          "parts": [
+            "base",
+            "frame",
+            "glass",
+            "door",
+            "phone"
+          ]
+        },
+        {
+          "id": "roadSurfaceProps",
+          "fnName": "buildRoadSurfaceProps",
+          "fn": "HKProps.buildRoadSurfaceProps(parent, opts)",
+          "mountType": "ground",
+          "label": "路面井盖与排水件",
+          "variants": [
+            "manholeRound",
+            "drainGrate"
+          ],
+          "parts": [
+            "frame",
+            "cover",
+            "detail"
+          ]
+        },
+        {
+          "id": "trafficSignal",
+          "fnName": "buildTrafficSignal",
+          "fn": "HKProps.buildTrafficSignal(parent, opts)",
+          "mountType": "ground",
+          "label": "日式街角交通信号灯（精修版）",
+          "variants": [
+            "standard"
+          ],
+          "parts": [
+            "pole",
+            "controller",
+            "head",
+            "lamps"
+          ]
+        },
+        {
+          "id": "retroSignboard",
+          "fnName": "buildRetroSignboard",
+          "fn": "HKProps.buildRetroSignboard(parent, opts)",
+          "mountType": "ground",
+          "variantMountTypes": {
+            "kissaNeon": "ground",
+            "kawamatsuriPoster": "ground",
+            "subwayPylon": "ground",
+            "busStop": "ground",
+            "cafeSign": "wall",
+            "storefront": "wall"
+          },
+          "label": "主场景昭和招牌与站牌组（6 款原版）",
+          "variants": [
+            "kissaNeon",
+            "kawamatsuriPoster",
+            "subwayPylon",
+            "busStop",
+            "cafeSign",
+            "storefront"
+          ],
+          "parts": [
+            "frame",
+            "panel"
+          ]
+        },
+        {
+          "id": "newsKiosk",
+          "fnName": "buildNewsKiosk",
+          "fn": "HKProps.buildNewsKiosk(parent, opts)",
+          "mountType": "ground",
+          "label": "昭和街角报刊亭",
+          "variants": [
+            "standard"
+          ],
+          "parts": [
+            "body",
+            "awning",
+            "magazines",
+            "foliage"
+          ]
+        }
+      ],
+      "usesAssets": [
+        "atomic_food_drink/bottlesAndCans:*"
+      ]
+    },
+    {
+      "id": "vehicles_mobility",
+      "label": "载具与移动器械包",
+      "file": "core/props/vehicles_mobility.js",
+      "defaultEnabled": true,
+      "description": "昭和街角、商店街与工地高频载具：4 款通勤自行车、超市手推车/提篮、平板/独轮手推车",
+      "items": [
+        {
+          "id": "bicycle",
+          "fnName": "buildBicycle",
+          "fn": "HKProps.buildBicycle(parent, opts)",
+          "mountType": "ground",
+          "label": "昭和通勤旧自行车（4 款）",
+          "variants": [
+            "mamachari",
+            "roadClassic",
+            "deliveryBike",
+            "kidsBike"
+          ],
+          "parts": [
+            "rearWheel",
+            "frontWheel",
+            "frame",
+            "handlebar",
+            "saddle",
+            "drivetrain",
+            "basket",
+            "rack"
+          ]
+        },
+        {
+          "id": "shoppingCart",
+          "fnName": "buildShoppingCart",
+          "fn": "HKProps.buildShoppingCart(parent, opts)",
+          "mountType": "ground",
+          "variantMountTypes": {
+            "cartStandard": "ground",
+            "handBasket": "surface",
+            "basketStack": "ground"
+          },
+          "label": "超市金属手推车 / 手提篮",
+          "variants": [
+            "cartStandard",
+            "handBasket",
+            "basketStack"
+          ],
+          "parts": [
+            "frame",
+            "wheels",
+            "basket",
+            "childSeat",
+            "handle"
+          ]
+        },
+        {
+          "id": "handTruck",
+          "fnName": "buildHandTruck",
+          "fn": "HKProps.buildHandTruck(parent, opts)",
+          "mountType": "ground",
+          "label": "杂货 / 工地手推车（3 款）",
+          "variants": [
+            "flatCart",
+            "sackTruck",
+            "wheelbarrow"
+          ],
+          "parts": [
+            "frame",
+            "bed",
+            "wheels",
+            "handle"
+          ]
+        },
+        {
+          "id": "vintageCar",
+          "fnName": "buildVintageCar",
+          "fn": "HKProps.buildVintageCar(parent, opts)",
+          "mountType": "ground",
+          "label": "昭和复古旧轿车（完整/废土双变体）",
+          "variants": [
+            "sedan",
+            "sedanWasteland"
+          ],
+          "parts": [
+            "body",
+            "cabin",
+            "wheels",
+            "roofGarden",
+            "details"
+          ]
+        }
+      ],
+      "usesAssets": [
+        "atomic_food_drink/bottlesAndCans:*",
+        "atomic_food_drink/produceItems:*",
+        "containers_debris/cratesAndBoxes:*",
+        "containers_debris/utilityBins:*",
+        "containers_debris/cellarStorageItems:*",
+        "containers_debris/debrisScatter:*",
+        "industrial_infra/railAndWorkYard:toolBox"
+      ]
+    },
+    {
+      "id": "interior_furnishings",
+      "label": "室内家具与昭和旧物包",
+      "file": "core/props/interior_furnishings.js",
+      "defaultEnabled": true,
+      "description": "教室、喫茶店、和室与杂货店全套室内件：5 款桌案柜台、6 款椅凳沙发、5 款柜架、8 款断电昭和旧家电",
+      "items": [
+        {
+          "id": "tablesAndDesks",
+          "fnName": "buildTablesAndDesks",
+          "fn": "HKProps.buildTablesAndDesks(parent, opts)",
+          "mountType": "ground",
+          "label": "桌案类（4 款）",
+          "variants": [
+            "schoolDesk",
+            "workBench",
+            "cafeTable",
+            "kotatsuLow"
+          ],
+          "parts": [
+            "top",
+            "legs",
+            "underShelf"
+          ]
+        },
+        {
+          "id": "seating",
+          "fnName": "buildSeating",
+          "fn": "HKProps.buildSeating(parent, opts)",
+          "mountType": "ground",
+          "label": "椅凳与卡座沙发（6 款）",
+          "variants": [
+            "woodChair",
+            "foldingChair",
+            "cafeStool",
+            "schoolChair",
+            "retroSofa",
+            "pianoStool"
+          ],
+          "parts": [
+            "seat",
+            "backrest",
+            "legs"
+          ]
+        },
+        {
+          "id": "shelvingAndStorage",
+          "fnName": "buildShelvingAndStorage",
+          "fn": "HKProps.buildShelvingAndStorage(parent, opts)",
+          "mountType": "ground",
+          "label": "柜架与储物（7 款）",
+          "variants": [
+            "bookshelf",
+            "libraryBookshelf",
+            "cabinet",
+            "steelRack",
+            "lockerUnit",
+            "displayShelf",
+            "shopCounter"
+          ],
+          "parts": [
+            "frame",
+            "shelves",
+            "backPanel",
+            "contentsOrDoors"
+          ]
+        },
+        {
+          "id": "retroAppliances",
+          "fnName": "buildRetroAppliances",
+          "fn": "HKProps.buildRetroAppliances(parent, opts)",
+          "mountType": "surface",
+          "variantMountTypes": {
+            "woodRadio": "surface",
+            "bankerLamp": "surface",
+            "wallClock": "wall",
+            "pendantLamp": "ceiling",
+            "crtTV": "surface",
+            "deskFan": "surface",
+            "rotaryPhone": "surface",
+            "keroseneHeater": "ground"
+          },
+          "label": "昭和断电旧家电（8 款）",
+          "variants": [
+            "woodRadio",
+            "bankerLamp",
+            "wallClock",
+            "pendantLamp",
+            "crtTV",
+            "deskFan",
+            "rotaryPhone",
+            "keroseneHeater"
+          ],
+          "parts": [
+            "body",
+            "detail",
+            "trim"
+          ]
+        },
+        {
+          "id": "oldPiano",
+          "fnName": "buildOldPiano",
+          "fn": "HKProps.buildOldPiano(parent, opts)",
+          "mountType": "ground",
+          "label": "昭和立式旧钢琴",
+          "variants": [
+            "upright"
+          ],
+          "parts": [
+            "body",
+            "lid",
+            "keys",
+            "pedals",
+            "score",
+            "stool"
+          ]
+        },
+        {
+          "id": "chestFreezer",
+          "fnName": "buildChestFreezer",
+          "fn": "HKProps.buildChestFreezer(parent, opts)",
+          "mountType": "ground",
+          "label": "商店卧式玻璃冰柜（复用冷饮/饮料小组件）",
+          "variants": [
+            "shopFreezer"
+          ],
+          "parts": [
+            "body",
+            "inner",
+            "lidLeft",
+            "lidRight",
+            "fx"
+          ]
+        },
+        {
+          "id": "cafeShowcase",
+          "fnName": "buildCafeShowcase",
+          "fn": "HKProps.buildCafeShowcase(parent, opts)",
+          "mountType": "ground",
+          "label": "纯喫茶甜品冷藏展示柜（复用甜点小组件）",
+          "variants": [
+            "cafe"
+          ],
+          "parts": [
+            "body",
+            "glass",
+            "shelf",
+            "desserts"
+          ]
+        }
+      ],
+      "usesAssets": [
+        "atomic_food_drink/bottlesAndCans:*",
+        "atomic_food_drink/cafeDessertSet:*",
+        "atomic_food_drink/frozenTreats:*",
+        "atomic_food_drink/produceItems:*",
+        "containers_debris/cleaningAndPaper:*",
+        "containers_debris/debrisScatter:*"
+      ]
+    },
+    {
+      "id": "industrial_infra",
+      "label": "工业基建与建筑外挂包",
+      "file": "core/props/industrial_infra.js",
+      "defaultEnabled": true,
+      "description": "工地、铁道、后巷与建筑外立面高频构件：涵管、管阀配电箱、空调外机、煤气钢瓶/落水管、电线杆与工务围挡",
+      "items": [
+        {
+          "id": "concretePipes",
+          "fnName": "buildConcretePipes",
+          "fn": "HKProps.buildConcretePipes(parent, opts)",
+          "mountType": "ground",
+          "label": "钟口水泥涵管（单管 / 三管叠堆）",
+          "variants": [
+            "single",
+            "pyramid3"
+          ],
+          "parts": [
+            "barrel",
+            "pipeBL",
+            "pipeBR",
+            "pipeTop",
+            "chocks"
+          ]
+        },
+        {
+          "id": "pipesAndValves",
+          "fnName": "buildPipesAndValves",
+          "fn": "HKProps.buildPipesAndValves(parent, opts)",
+          "mountType": "ground",
+          "variantMountTypes": {
+            "valveAssembly": "ground",
+            "breakerBox": "ground",
+            "wallMeterBox": "wall"
+          },
+          "label": "工业管阀 / 配电箱 / 壁挂表箱",
+          "variants": [
+            "valveAssembly",
+            "breakerBox",
+            "wallMeterBox"
+          ],
+          "parts": [
+            "pipes",
+            "handwheel",
+            "gauge",
+            "box",
+            "door",
+            "conduit"
+          ]
+        },
+        {
+          "id": "acOutdoorUnit",
+          "fnName": "buildAcOutdoorUnit",
+          "fn": "HKProps.buildAcOutdoorUnit(parent, opts)",
+          "mountType": "ground",
+          "variantMountTypes": {
+            "floorSingle": "ground",
+            "stackedDouble": "ground",
+            "wallBracket": "wall"
+          },
+          "label": "昭和空调外机（落地 / 双层 / 壁挂）",
+          "variants": [
+            "floorSingle",
+            "stackedDouble",
+            "wallBracket"
+          ],
+          "parts": [
+            "frame",
+            "body",
+            "grille",
+            "pipes"
+          ]
+        },
+        {
+          "id": "wallUtilities",
+          "fnName": "buildWallUtilities",
+          "fn": "HKProps.buildWallUtilities(parent, opts)",
+          "mountType": "ground",
+          "variantMountTypes": {
+            "propaneTwin": "ground",
+            "drainPipeSet": "wall",
+            "rooftopVent": "ground"
+          },
+          "label": "外墙煤气钢瓶 / 落水管 / 屋顶排烟",
+          "variants": [
+            "propaneTwin",
+            "drainPipeSet",
+            "rooftopVent"
+          ],
+          "parts": [
+            "body",
+            "pipes",
+            "detail"
+          ]
+        },
+        {
+          "id": "utilityPole",
+          "fnName": "buildUtilityPole",
+          "fn": "HKProps.buildUtilityPole(parent, opts)",
+          "mountType": "ground",
+          "label": "日式电线杆与柱上变压器",
+          "variants": [
+            "concretePole",
+            "woodPole"
+          ],
+          "parts": [
+            "pole",
+            "crossarms",
+            "transformer",
+            "detail"
+          ]
+        },
+        {
+          "id": "railAndWorkYard",
+          "fnName": "buildRailAndWorkYard",
+          "fn": "HKProps.buildRailAndWorkYard(parent, opts)",
+          "mountType": "ground",
+          "label": "工务构件（工具箱 / 枕木 / 线盘 / 施工围挡）",
+          "variants": [
+            "toolBox",
+            "woodSleeper",
+            "cableReel",
+            "workBarrier"
+          ],
+          "parts": [
+            "body",
+            "lid",
+            "interiorTools",
+            "lowerLayer",
+            "upperLayer"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "park_playground",
+      "label": "公园游乐设施包",
+      "file": "core/props/park_playground.js",
+      "defaultEnabled": true,
+      "description": "公园与展望台纯游乐设施单体：破损双人秋千架、锈蚀儿童滑梯、投币双筒望远镜",
+      "items": [
+        {
+          "id": "parkSwing",
+          "fnName": "buildParkSwing",
+          "fn": "HKProps.buildParkSwing(parent, opts)",
+          "mountType": "ground",
+          "label": "公园破损双人秋千架",
+          "variants": [
+            "doubleSwing"
+          ],
+          "parts": [
+            "footings",
+            "frame",
+            "hardware",
+            "leftSwing",
+            "rightSwing"
+          ]
+        },
+        {
+          "id": "parkSlide",
+          "fnName": "buildParkSlide",
+          "fn": "HKProps.buildParkSlide(parent, opts)",
+          "mountType": "ground",
+          "label": "锈蚀儿童滑梯",
+          "variants": [
+            "metalSlide"
+          ],
+          "parts": [
+            "footings",
+            "legs",
+            "ladder",
+            "platform",
+            "chute"
+          ]
+        },
+        {
+          "id": "coinTelescope",
+          "fnName": "buildCoinTelescope",
+          "fn": "HKProps.buildCoinTelescope(parent, opts)",
+          "mountType": "ground",
+          "label": "展望台投币双筒望远镜",
+          "variants": [
+            "overlook"
+          ],
+          "parts": [
+            "base",
+            "pillar",
+            "coinBox",
+            "head",
+            "lenses"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shrine_heritage",
+      "label": "里山神社与石造物包",
+      "file": "core/props/shrine_heritage.js",
+      "defaultEnabled": true,
+      "description": "里山神社参道与山林石造物单体：明神朱红鸟居、日式石灯笼、神社绘马架、莲座地藏与蹲坐狛狐",
+      "items": [
+        {
+          "id": "toriiGate",
+          "fnName": "buildToriiGate",
+          "fn": "HKProps.buildToriiGate(parent, opts)",
+          "mountType": "ground",
+          "label": "明神朱红鸟居",
+          "variants": [
+            "myojin"
+          ],
+          "parts": [
+            "base",
+            "pillars",
+            "lintel",
+            "plaque",
+            "details"
+          ]
+        },
+        {
+          "id": "stoneLantern",
+          "fnName": "buildStoneLantern",
+          "fn": "HKProps.buildStoneLantern(parent, opts)",
+          "mountType": "ground",
+          "label": "日式石灯笼",
+          "variants": [
+            "standing"
+          ],
+          "parts": [
+            "base",
+            "shaft",
+            "platform",
+            "firebox",
+            "roof"
+          ]
+        },
+        {
+          "id": "emaRack",
+          "fnName": "buildEmaRack",
+          "fn": "HKProps.buildEmaRack(parent, opts)",
+          "mountType": "ground",
+          "label": "神社绘马架",
+          "variants": [
+            "shrineEma"
+          ],
+          "parts": [
+            "base",
+            "posts",
+            "roof",
+            "rails",
+            "plaques"
+          ]
+        },
+        {
+          "id": "jizoAndFox",
+          "fnName": "buildJizoAndFox",
+          "fn": "HKProps.buildJizoAndFox(parent, opts)",
+          "mountType": "ground",
+          "label": "莲座地藏小龛与蹲坐狛狐",
+          "variants": [
+            "jizoShrine",
+            "komainuFox"
+          ],
+          "parts": [
+            "plinth",
+            "frame",
+            "roof",
+            "statue",
+            "detail"
+          ]
+        },
+        {
+          "id": "stoneStairs",
+          "fn": "HKProps.buildStoneStairs(parent, opts)",
+          "mountType": "ground",
+          "fnName": "buildStoneStairs",
+          "label": "山道风化石阶（逐级 climbable OBB）",
+          "variants": [
+            "curvedPath"
+          ],
+          "parts": [
+            "steps"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "station_campus",
+      "label": "车站与校园设施单体包",
+      "file": "core/props/station_campus.js",
+      "defaultEnabled": true,
+      "description": "车站月台与分校校园专有单体设施：校园公告栏、双面时钟塔、投币闸机与售票机、广播号角、驾驶操纵台",
+      "items": [
+        {
+          "id": "noticeBoard",
+          "fnName": "buildNoticeBoard",
+          "fn": "HKProps.buildNoticeBoard(parent, opts)",
+          "mountType": "ground",
+          "label": "昭和木质公告栏",
+          "variants": [
+            "school",
+            "town"
+          ],
+          "parts": [
+            "base",
+            "posts",
+            "board",
+            "roof",
+            "notices"
+          ]
+        },
+        {
+          "id": "schoolClockTower",
+          "fnName": "buildSchoolClockTower",
+          "fn": "HKProps.buildSchoolClockTower(parent, opts)",
+          "mountType": "ground",
+          "label": "校庭双面机械时钟塔",
+          "variants": [
+            "campusClock"
+          ],
+          "parts": [
+            "plinth",
+            "column",
+            "housing",
+            "dials",
+            "glass"
+          ]
+        },
+        {
+          "id": "stationGateAndTicket",
+          "fnName": "buildStationGateAndTicket",
+          "fn": "HKProps.buildStationGateAndTicket(parent, opts)",
+          "mountType": "ground",
+          "label": "地下铁改札闸机与售票机",
+          "variants": [
+            "ticketGate",
+            "ticketMachine"
+          ],
+          "parts": [
+            "base",
+            "chassis",
+            "topPanel",
+            "flaps",
+            "indicator"
+          ]
+        },
+        {
+          "id": "paHornSpeaker",
+          "fnName": "buildPaHornSpeaker",
+          "fn": "HKProps.buildPaHornSpeaker(parent, opts)",
+          "mountType": "ground",
+          "variantMountTypes": {
+            "wallHorn": "wall",
+            "parkPole": "ground"
+          },
+          "label": "昭和广播号角与防灾电线杆",
+          "variants": [
+            "wallHorn",
+            "parkPole"
+          ],
+          "parts": [
+            "base",
+            "pole",
+            "controlBox",
+            "solar",
+            "horns"
+          ]
+        },
+        {
+          "id": "trainControlDesk",
+          "fnName": "buildTrainControlDesk",
+          "fn": "HKProps.buildTrainControlDesk(parent, opts)",
+          "mountType": "ground",
+          "label": "昭和地下铁驾驶操纵台",
+          "variants": [
+            "subwayCab"
+          ],
+          "parts": [
+            "console",
+            "gauges",
+            "throttle",
+            "brake",
+            "stool"
+          ]
+        },
+        {
+          "id": "campusStationery",
+          "fnName": "buildCampusStationery",
+          "fn": "HKProps.buildCampusStationery(parent, opts)",
+          "mountType": "surface",
+          "label": "教职员室与教室便携文具餐具组",
+          "variants": [
+            "teacupSaucer",
+            "penCup",
+            "deskCalendar",
+            "lessonLedger",
+            "schoolTextbook"
+          ],
+          "parts": [
+            "body",
+            "detail"
+          ]
+        },
+        {
+          "id": "uwabakiShoes",
+          "fnName": "buildUwabakiShoes",
+          "fn": "HKProps.buildUwabakiShoes(parent, opts)",
+          "mountType": "ground",
+          "label": "高精日式校园室内鞋（上履き）",
+          "variants": [
+            "redToe",
+            "blueToe"
+          ],
+          "parts": [
+            "sole",
+            "upper",
+            "strap"
+          ]
+        },
+        {
+          "id": "sportsEquipmentBox",
+          "fnName": "buildSportsEquipmentBox",
+          "fn": "HKProps.buildSportsEquipmentBox(parent, opts)",
+          "mountType": "ground",
+          "label": "真中空可开合昭和小学体育用具箱",
+          "variants": [
+            "schoolChest"
+          ],
+          "parts": [
+            "hull",
+            "hardware",
+            "contents",
+            "lid"
+          ]
+        },
+        {
+          "id": "campusSportsGear",
+          "fnName": "buildCampusSportsGear",
+          "fn": "HKProps.buildCampusSportsGear(parent, opts)",
+          "mountType": "ground",
+          "label": "操场体育器材组（石灰划线车 / 排球 / 接力棒）",
+          "variants": [
+            "chalkLineCart",
+            "volleyball",
+            "relayBaton"
+          ],
+          "parts": [
+            "main",
+            "detail"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "water_facilities",
+      "label": "💧 水体设施与微水景包",
+      "file": "core/props/water_facilities.js",
+      "defaultEnabled": true,
+      "description": "统一接入三渲二物理水体（HKProps.Water v1.1）的滨水设施、饮水排水与庭院微水景资产",
+      "items": [
+        {
+          "id": "woodenRowboat",
+          "fnName": "buildWoodenRowboat",
+          "fn": "HKProps.buildWoodenRowboat(parent, opts)",
+          "mountType": "water",
+          "label": "昭和河道和船木舟与系泊桩",
+          "variants": [
+            "riverWasen"
+          ],
+          "parts": [
+            "hull",
+            "seats",
+            "oars",
+            "mooring",
+            "details"
+          ]
+        },
+        {
+          "id": "chozubachi",
+          "fnName": "buildChozubachi",
+          "fn": "HKProps.buildChozubachi(parent, opts)",
+          "mountType": "ground",
+          "label": "竹笕细水流手水舍",
+          "variants": [
+            "bambooBasin"
+          ],
+          "parts": [
+            "base",
+            "basin",
+            "bambooPipe",
+            "ladleRack",
+            "ladle",
+            "water"
+          ]
+        },
+        {
+          "id": "waterPumpWell",
+          "fnName": "buildWaterPumpWell",
+          "fn": "HKProps.buildWaterPumpWell(parent, opts)",
+          "mountType": "ground",
+          "label": "手压铸铁老水井与排水池",
+          "variants": [
+            "castIronPump"
+          ],
+          "parts": [
+            "base",
+            "body",
+            "spout",
+            "lever",
+            "water"
+          ]
+        },
+        {
+          "id": "parkDrinkingFountain",
+          "fnName": "buildParkDrinkingFountain",
+          "fn": "HKProps.buildParkDrinkingFountain(parent, opts)",
+          "mountType": "ground",
+          "label": "昭和公园圆弧水磨石直饮水台",
+          "variants": [
+            "terrazzoDual"
+          ],
+          "parts": [
+            "base",
+            "column",
+            "highBasin",
+            "lowBasin",
+            "faucets",
+            "water"
+          ]
+        },
+        {
+          "id": "gardenStandpipe",
+          "fnName": "buildGardenStandpipe",
+          "fn": "HKProps.buildGardenStandpipe(parent, opts)",
+          "mountType": "ground",
+          "label": "日式红砖立水栓与浇花软管盘",
+          "variants": [
+            "dualTapStandpipe"
+          ],
+          "parts": [
+            "pad",
+            "pillar",
+            "pan",
+            "faucet",
+            "hose",
+            "water"
+          ]
+        },
+        {
+          "id": "rainwaterBarrelSet",
+          "fnName": "buildRainwaterBarrelSet",
+          "fn": "HKProps.buildRainwaterBarrelSet(parent, opts)",
+          "mountType": "ground",
+          "label": "昭和屋檐天沟雨水收集桶站",
+          "variants": [
+            "eaveCollector"
+          ],
+          "parts": [
+            "eaveWall",
+            "stand",
+            "barrel",
+            "downspout",
+            "tap",
+            "bucket",
+            "water"
+          ]
+        },
+        {
+          "id": "bioFish",
+          "fnName": "buildBioFish",
+          "fn": "HKProps.buildBioFish(parent, opts)",
+          "mountType": "water",
+          "label": "溶洞发光水生小鱼",
+          "variants": [
+            "caveGhost",
+            "goldenKoi"
+          ],
+          "parts": [
+            "body",
+            "fins",
+            "tail",
+            "glow"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "composite_assemblies",
+      "label": "🧩 大型复合场景资产组",
+      "file": "core/props/composite_assemblies.js",
+      "defaultEnabled": true,
+      "description": "多组件拼装的场景级组合设施（均声明 uses 依赖清单与主场景坐标）",
+      "items": [
+        {
+          "id": "cellarBarrelStack",
+          "fnName": "buildCellarBarrelStack",
+          "fn": "HKProps.buildCellarBarrelStack(parent, opts)",
+          "mountType": "ground",
+          "label": "地下室酒窖储物组合",
+          "variants": [
+            "coffeeCellar"
+          ],
+          "parts": [
+            "pallet",
+            "barrels",
+            "sacks",
+            "crates",
+            "details",
+            "water"
+          ]
+        },
+        {
+          "id": "schoolWashbasin",
+          "fnName": "buildSchoolWashbasin",
+          "fn": "HKProps.buildSchoolWashbasin(parent, opts)",
+          "mountType": "ground",
+          "label": "4 龙头瓷砖户外洗手池（复合设施组）",
+          "variants": [
+            "concreteTrough"
+          ],
+          "parts": [
+            "legs",
+            "trough",
+            "backsplash",
+            "plumbing",
+            "faucets",
+            "canopyFrame",
+            "canopyRoof",
+            "accessories"
+          ]
+        }
+      ]
+    }
+  ],
+  "runtimePre": [
+    "core/engine/lighting_profiles.js",
+    "core/engine/water_bridge.js"
+  ],
+  "runtimePost": [
+    "core/props/prop_static_polish.js"
+  ],
+  "studioOnlyRuntime": []
+}

@@ -1,0 +1,452 @@
+{
+  "schemaVersion": "1.0",
+  "zoneId": "09_west_satoyama",
+  "generatedAt": "2026-12-23T18:19:10.981Z",
+  "direction": "west",
+  "sharedEdge": {
+    "axis": "x",
+    "value": -19.25,
+    "neighborEast": "05_west_shrine",
+    "neighborEastBounds": {
+      "x": [
+        -19.25,
+        -7.25
+      ],
+      "z": [
+        -7.25,
+        18
+      ],
+      "baseY": -4.75,
+      "streetY": 0.055
+    },
+    "neighborNorthEast": "06_north_river_east_wetland",
+    "neighborNorthEastWaterY": -2.15,
+    "neighborSouthEast": "08_south_canal",
+    "neighborSouthEastBounds": {
+      "x": [
+        -7.25,
+        19.5
+      ],
+      "z": [
+        18,
+        32
+      ],
+      "baseY": -4.75,
+      "streetY": 0.055
+    }
+  },
+  "keyLandmarksOnSeam": {
+    "northCliffStart": {
+      "z": -7.25,
+      "y": 4.147
+    },
+    "shrineBackTrailAnchor": {
+      "z": 1.4,
+      "y": 3.886
+    },
+    "midGrassSlopeMid": {
+      "z": 7,
+      "y": 3.175
+    },
+    "landslideCollapseRimZ": 12.271,
+    "landslideRimY": 3.218,
+    "southSubwayCavityEnd": {
+      "z": 18,
+      "y": -3.95
+    },
+    "subwayTrackAxisZ": 16.3,
+    "subwayFloorY": -4.1,
+    "subwayRoofY": -1.48
+  },
+  "undergroundSeamBoxes": [
+    {
+      "id": "zone05_bunker_south_wall",
+      "x0": -19.25,
+      "x1": -7.25,
+      "y0": -4.3,
+      "y1": -1.3,
+      "z0": 1.05,
+      "z1": 1.45
+    },
+    {
+      "id": "zone05_buried_subway_wall",
+      "x0": -19.25,
+      "x1": -14.5,
+      "y0": -4.3,
+      "y1": -1.2,
+      "z0": 7.75,
+      "z1": 12.6
+    },
+    {
+      "id": "zone05_subcar2_north_1",
+      "x0": -15.3,
+      "x1": -13.98,
+      "y0": -4.1,
+      "y1": -1.48,
+      "z0": 15.1,
+      "z1": 15.32
+    },
+    {
+      "id": "zone05_subcar2_south_1",
+      "x0": -15.3,
+      "x1": -13.98,
+      "y0": -4.1,
+      "y1": -1.48,
+      "z0": 17.28,
+      "z1": 17.5
+    },
+    {
+      "id": "zone05_subcar2_west_end",
+      "x0": -15.35,
+      "x1": -14.9,
+      "y0": -4.1,
+      "y1": -1.48,
+      "z0": 15.1,
+      "z1": 17.5
+    },
+    {
+      "id": "zone05_bunker_collapse_soil",
+      "x0": -16.2,
+      "x1": -10.15,
+      "y0": -3.9,
+      "y1": -1.15,
+      "z0": 7.85,
+      "z1": 14.65
+    },
+    {
+      "id": "zone05_landslide_buried_cavity",
+      "x0": -19.25,
+      "x1": -14.85,
+      "y0": -4.4,
+      "y1": -1.15,
+      "z0": 14.4,
+      "z1": 18.05
+    },
+    {
+      "id": "zone05_south_cutaway_guard",
+      "x0": -14.85,
+      "x1": -9.8,
+      "y0": -4.4,
+      "y1": -1.1,
+      "z0": 17.42,
+      "z1": 18.15
+    }
+  ],
+  "samples": [
+    {
+      "z": -7.25,
+      "y": 4.1468,
+      "slopeDx": -0.2192
+    },
+    {
+      "z": -6.75,
+      "y": 4.1219,
+      "slopeDx": -0.2444
+    },
+    {
+      "z": -6.25,
+      "y": 4.0972,
+      "slopeDx": -0.248
+    },
+    {
+      "z": -5.75,
+      "y": 4.0768,
+      "slopeDx": -0.2492
+    },
+    {
+      "z": -5.25,
+      "y": 4.0562,
+      "slopeDx": -0.2428
+    },
+    {
+      "z": -4.75,
+      "y": 4.0378,
+      "slopeDx": -0.2172
+    },
+    {
+      "z": -4.25,
+      "y": 4.0265,
+      "slopeDx": -0.1916
+    },
+    {
+      "z": -3.75,
+      "y": 4.023,
+      "slopeDx": -0.1732
+    },
+    {
+      "z": -3.25,
+      "y": 4.0257,
+      "slopeDx": -0.1584
+    },
+    {
+      "z": -2.75,
+      "y": 4.0314,
+      "slopeDx": -0.142
+    },
+    {
+      "z": -2.25,
+      "y": 4.0328,
+      "slopeDx": -0.1172
+    },
+    {
+      "z": -1.75,
+      "y": 4.0143,
+      "slopeDx": -0.0804
+    },
+    {
+      "z": -1.25,
+      "y": 3.9723,
+      "slopeDx": -0.0264
+    },
+    {
+      "z": -0.75,
+      "y": 3.9332,
+      "slopeDx": 0.0196
+    },
+    {
+      "z": -0.25,
+      "y": 3.9241,
+      "slopeDx": 0.0464
+    },
+    {
+      "z": 0.25,
+      "y": 3.9327,
+      "slopeDx": 0.0448
+    },
+    {
+      "z": 0.75,
+      "y": 3.9217,
+      "slopeDx": 0.002
+    },
+    {
+      "z": 1.25,
+      "y": 3.8936,
+      "slopeDx": 0.0104
+    },
+    {
+      "z": 1.75,
+      "y": 3.8696,
+      "slopeDx": 0.0188
+    },
+    {
+      "z": 2.25,
+      "y": 3.8455,
+      "slopeDx": 0.048
+    },
+    {
+      "z": 2.75,
+      "y": 3.7564,
+      "slopeDx": 0.174
+    },
+    {
+      "z": 3.25,
+      "y": 3.5855,
+      "slopeDx": 0.23
+    },
+    {
+      "z": 3.75,
+      "y": 3.3871,
+      "slopeDx": 0.2192
+    },
+    {
+      "z": 4.25,
+      "y": 3.2443,
+      "slopeDx": 0.142
+    },
+    {
+      "z": 4.75,
+      "y": 3.2212,
+      "slopeDx": 0.054
+    },
+    {
+      "z": 5.25,
+      "y": 3.2184,
+      "slopeDx": 0.0112
+    },
+    {
+      "z": 5.75,
+      "y": 3.211,
+      "slopeDx": -0.0264
+    },
+    {
+      "z": 6.25,
+      "y": 3.1987,
+      "slopeDx": -0.0528
+    },
+    {
+      "z": 6.75,
+      "y": 3.1828,
+      "slopeDx": -0.062
+    },
+    {
+      "z": 7.25,
+      "y": 3.1666,
+      "slopeDx": -0.0532
+    },
+    {
+      "z": 7.75,
+      "y": 3.1541,
+      "slopeDx": -0.0272
+    },
+    {
+      "z": 8.25,
+      "y": 3.1486,
+      "slopeDx": 0.0116
+    },
+    {
+      "z": 8.75,
+      "y": 3.1524,
+      "slopeDx": 0.0564
+    },
+    {
+      "z": 9.25,
+      "y": 3.1659,
+      "slopeDx": 0.0996
+    },
+    {
+      "z": 9.75,
+      "y": 3.1873,
+      "slopeDx": 0.1336
+    },
+    {
+      "z": 10.25,
+      "y": 3.2133,
+      "slopeDx": 0.1532
+    },
+    {
+      "z": 10.75,
+      "y": 3.2384,
+      "slopeDx": 0.1556
+    },
+    {
+      "z": 11.25,
+      "y": 3.2504,
+      "slopeDx": 0.1408
+    },
+    {
+      "z": 11.75,
+      "y": 3.2446,
+      "slopeDx": 0.1124
+    },
+    {
+      "z": 12.25,
+      "y": 3.2196,
+      "slopeDx": 0.0756
+    },
+    {
+      "z": 12.75,
+      "y": 2.93,
+      "slopeDx": -0.1764
+    },
+    {
+      "z": 13.25,
+      "y": 1.8214,
+      "slopeDx": -0.2448
+    },
+    {
+      "z": 13.75,
+      "y": 0.7677,
+      "slopeDx": -0.0864
+    },
+    {
+      "z": 14.25,
+      "y": -0.2539,
+      "slopeDx": 0.0556
+    },
+    {
+      "z": 14.75,
+      "y": -1.0865,
+      "slopeDx": 0.1224
+    },
+    {
+      "z": 15.25,
+      "y": -1.7457,
+      "slopeDx": 0.106
+    },
+    {
+      "z": 15.75,
+      "y": -2.2798,
+      "slopeDx": 0.0396
+    },
+    {
+      "z": 16.25,
+      "y": -2.7114,
+      "slopeDx": -0.0216
+    },
+    {
+      "z": 16.75,
+      "y": -3.0982,
+      "slopeDx": -0.0368
+    },
+    {
+      "z": 17.25,
+      "y": -3.5096,
+      "slopeDx": -0.0048
+    },
+    {
+      "z": 17.75,
+      "y": -3.95,
+      "slopeDx": 0
+    }
+  ],
+  "tolerance": {
+    "seamElevationMaxDeltaM": 0.02,
+    "boundaryLeakToleranceM": 0.08
+  },
+  "approvedGate0": {
+    "bounds": {
+      "x": [
+        -33.25,
+        -19.25
+      ],
+      "z": [
+        -34.75,
+        18
+      ],
+      "baseY": -4.75,
+      "streetY": 0.055,
+      "waterY": -2.15
+    },
+    "widthX": 14,
+    "lengthZ": 52.75,
+    "theme": "Rising West Satoyama Mountain & Collapsed Subway Portal (Cable-Car Station / Pavilion Excluded): continuous westward-rising mountain terrain (4.0m -> 6.2m reserved clean stone retaining-wall terrace -> 8.8m+ cedar/maple ridge), winding stone stairs, bamboo grove, northwest gorge stream with stone weir & 3D waterfall into 06 river (waterY=-2.15), and south-foot collapsed concrete subway tunnel portal aligned to z=16.30, y=-4.10.",
+    "nightLightingMood": "quiet_natural",
+    "lockedAt": "2026-12-23T18:21:10.580Z",
+    "elevationTrend": {
+      "direction": "rising_westward",
+      "seamEastY": {
+        "northCliff": 4.15,
+        "backTrail": 3.89,
+        "midSlope": 3.18
+      },
+      "targetWestY": {
+        "midStoneTerraceReserved": 6.2,
+        "westMountainRidge": 8.8,
+        "southTunnelPortalFloor": -4.1,
+        "northRiverWaterY": -2.15
+      },
+      "rule": "Terrain MUST continue climbing steadily higher westward (4.0m -> 6.2m -> 8.8m+ mountain ridge); NO valley cut through the shrine hill. Mid-mountain stone terrace (~6.2m) is kept clean and reserved with NO pavilion or cable-car station. Northern river continues as a rock gorge stream with stone weir stepping down to waterY=-2.15."
+    },
+    "gate1Reference": {
+      "approvedBase": "image_a60ada.jpg (Day Master watermarked_img_8933170054681142909.jpg / Night Relight watermarked_img_5637438506160644659.jpg)",
+      "excludedElements": [
+        "cable_car_station_building",
+        "tea_pavilion",
+        "observatory"
+      ],
+      "reservedTerrace": "Clean open stone retaining-wall terrace (~5.5m x 4.5m at y=6.2m) reserved for a future hero building."
+    },
+    "updatedAt": "2026-12-24T22:05:00.000Z"
+  },
+  "northRiverSeam": {
+    "neighborEast": "06_north_river_east_wetland",
+    "edgeX": -19.25,
+    "zRange": [
+      -34.75,
+      -7.25
+    ],
+    "waterY": -2.15,
+    "riverbedApproxY": -3.55,
+    "northwestBankTransitionZ": -7.25
+  }
+}

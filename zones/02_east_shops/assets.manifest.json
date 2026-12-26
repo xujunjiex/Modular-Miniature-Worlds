@@ -1,0 +1,139 @@
+{
+  "schemaVersion": "2.1",
+  "zoneId": "02_east_shops",
+  "ownership": "zone-private",
+  "note": "此区块独立资产库清单；任何新增/修改的道具、建筑构件、交互体与本区专属小动物均归属本区块目录。",
+  "stats": {
+    "namedNodes": 10,
+    "interactables": 0,
+    "localBuilders": 6,
+    "linesOfCode": 620
+  },
+  "namedNodes": [
+    {
+      "name": "东侧商铺地台与街道",
+      "kind": "group",
+      "approxPos": [
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    {
+      "name": "旧木板小桥",
+      "kind": "group",
+      "approxPos": [
+        "7.45",
+        "0.09",
+        "4.75"
+      ]
+    },
+    {
+      "name": "純喫茶ひかり与旧书店",
+      "kind": "group",
+      "approxPos": [
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    {
+      "name": "地下室活板门",
+      "kind": "group",
+      "approxPos": [
+        "12.90",
+        "0.34",
+        "-5.10"
+      ]
+    },
+    {
+      "name": "纯喫茶招牌",
+      "kind": "group",
+      "approxPos": [
+        "7.72",
+        "2.65",
+        "-0.65"
+      ]
+    },
+    {
+      "name": "东建筑北墙破败细节",
+      "kind": "group",
+      "approxPos": [
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    {
+      "name": "昭和电表箱",
+      "kind": "group",
+      "approxPos": [
+        "10.78",
+        "1.60",
+        "-6.25"
+      ]
+    },
+    {
+      "name": "废弃空调锈支架",
+      "kind": "group",
+      "approxPos": [
+        "13.02",
+        "1.72",
+        "-6.19"
+      ]
+    },
+    {
+      "name": "天台水塔",
+      "kind": "group",
+      "approxPos": [
+        "12.90",
+        "6.19",
+        "-4.85"
+      ]
+    },
+    {
+      "name": "ひかり坂地铁通行卡",
+      "kind": "group",
+      "approxPos": [
+        "chosenCardSpot.pos.x",
+        "chosenCardSpot.pos.y",
+        "chosenCardSpot.pos.z"
+      ]
+    }
+  ],
+  "interactables": [],
+  "localBuilders": [
+    "buildEastShopsGround",
+    "buildEastStair",
+    "buildEastStairwellRailings",
+    "buildShatteredWestWall",
+    "buildBrokenWallEdge",
+    "addEastBldgNorthWallDecay"
+  ],
+  "localMaterialTables": [],
+  "structures": [
+    "东侧商铺地台与街道",
+    "旧木板小桥",
+    "純喫茶ひかり与旧书店",
+    "地下室活板门",
+    "纯喫茶招牌",
+    "东建筑北墙破败细节",
+    "昭和电表箱",
+    "废弃空调锈支架",
+    "天台水塔",
+    "ひかり坂地铁通行卡",
+    "书店与纯喫茶秘密地下室",
+    "古书修复工作台",
+    "地下室北墙与涵管入口细节",
+    "掉落地下室地面的破损圆形防水盖"
+  ],
+  "wildlife": [
+    "东侧积水马路白鹭"
+  ],
+  "sharedPropsUsed": [
+    {
+      "propSource": "street_municipal/guardrail",
+      "instances": 1
+    }
+  ]
+}

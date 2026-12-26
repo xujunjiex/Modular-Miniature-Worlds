@@ -1,0 +1,108 @@
+{
+  "id": "05_west_shrine",
+  "num": 5,
+  "name": "西山神社「ひかり稲荷」・鸟居石阶・观景台・防空洞",
+  "bounds": {
+    "x": [
+      -19.25,
+      -7.25
+    ],
+    "z": [
+      -7.25,
+      18.0
+    ],
+    "baseY": -4.75,
+    "streetY": 0.055
+  },
+  "uses": [
+    "wildlife_kit"
+  ],
+  "defaultCamera": {
+    "pos": [
+      1.8,
+      18.8,
+      29.0
+    ],
+    "target": [
+      -12.8,
+      2.0,
+      4.2
+    ],
+    "zoom": 1.35
+  },
+  "seams": {
+    "east": {
+      "neighbor": "01_core_street",
+      "edgeX": -7.25,
+      "elevation": 0.055
+    },
+    "north": {
+      "neighbor": "06_north_river_east_wetland",
+      "edgeZ": -7.25,
+      "elevation": 0.055
+    }
+  },
+  "color": "#d9a95b",
+  "status": "committed",
+  "assetsDir": "assets/",
+  "assetsManifest": "assets.manifest.json",
+  "entry": "layout.js",
+  "wildlifeSpawns": [
+    "fox"
+  ],
+  "spawnPoint": {
+    "x": -8.3,
+    "y": 0.12,
+    "z": 5.15,
+    "yaw": 1.48
+  },
+  "propPacks": [
+    "foliage_erosion",
+    "street_municipal",
+    "containers_debris",
+    "interior_furnishings",
+    "industrial_infra",
+    "shrine_heritage",
+    "water_facilities",
+    "atomic_food_drink",
+    "park_playground",
+    "station_campus"
+  ],
+  "wildlifeConfig": {
+    "anchors": {
+      "garden.foxPost": {
+        "x": -15.8,
+        "y": 3.85,
+        "z": -1.2,
+        "terrainY": "west"
+      }
+    },
+    "ground": {
+      "fox": {
+        "home": [
+          -14.6,
+          0.65
+        ],
+        "yaw": 0.65,
+        "wps": [
+          [
+            -14.6,
+            0.65
+          ],
+          [
+            -13.4,
+            1.35
+          ],
+          [
+            -15.6,
+            0.35
+          ],
+          [
+            -14.3,
+            -0.55
+          ]
+        ]
+      }
+    }
+  }
+}

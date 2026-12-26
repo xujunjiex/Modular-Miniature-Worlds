@@ -1,0 +1,114 @@
+{
+  "schemaVersion": "2.0",
+  "zoneId": "05_west_shrine",
+  "ownership": "zone-private",
+  "note": "此区块独立资产库清单；任何新增/修改的道具、建筑构件、交互体与局部贴图均归属本区块目录，供本地Agent与对话区快速定位。",
+  "stats": {
+    "namedNodes": 6,
+    "interactables": 12,
+    "localBuilders": 13,
+    "linesOfCode": 1719,
+    "wildlifeCount": 1
+  },
+  "namedNodes": [
+    {
+      "name": "西侧里山神社ひかり稲荷",
+      "kind": "group",
+      "approxPos": [
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    {
+      "name": "西侧动态与生态",
+      "kind": "group",
+      "approxPos": [
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    {
+      "name": "地铁车顶逃生天窗",
+      "kind": "group",
+      "approxPos": [
+        "subHatchCenter.x",
+        "subHatchCenter.y",
+        "subHatchCenter.z"
+      ]
+    },
+    {
+      "name": "地铁天窗盖转轴",
+      "kind": "group",
+      "approxPos": [
+        "subHatchCenter.x - 0.44",
+        "subHatchCenter.y + 0.075",
+        "subHatchCenter.z"
+      ]
+    },
+    {
+      "name": "地下站台倾倒绿垃圾桶",
+      "kind": "group",
+      "approxPos": [
+        "-8.75",
+        "-3.16",
+        "11.45"
+      ]
+    },
+    {
+      "name": "展望台旧保温杯",
+      "kind": "group",
+      "approxPos": [
+        "0.09",
+        "0.51",
+        "0.52"
+      ]
+    }
+  ],
+  "interactables": [
+    "[E] 摇动拜殿古铜铃绪",
+    "[E] 拨动地藏风车",
+    "[E] 坐在展望台木长椅",
+    "[E] 查看旧绘马架",
+    "[E] 按压防空洞手摇压水井",
+    "[E] 观察被巨榕撑裂的防空洞隔墙",
+    "[E] 查看半埋的「港南方面」碎站牌",
+    "[E] 调查西行地铁隧道塌方处",
+    "[E] 查看摔裂木路标",
+    "[E] 观察长满菌类的枯木",
+    "[E] 轻触山坡青苔巨石",
+    "[E] 轻轻抚摸野生赤狐"
+  ],
+  "localBuilders": [
+    "buildWestHighCraft",
+    "makeWeatheredWoodTex",
+    "makeBrickWallTex",
+    "makeVermilionTex",
+    "makeTileRoofTex",
+    "makeSubwayTileTex",
+    "buildColoredMountainMesh",
+    "addSkirtStrip",
+    "addCohesiveCanopy",
+    "buildHeroGinkgo",
+    "buildSculptedPine",
+    "buildLanternAt",
+    "buildEmbeddedCobbleWall"
+  ],
+  "localMaterialTables": [
+    "WP"
+  ],
+  "wildlifeSpawns": [
+    "fox"
+  ],
+  "sharedPropsUsed": [
+    {
+      "propSource": "containers_debris/utilityBins",
+      "instances": 1
+    },
+    {
+      "propSource": "street_municipal/parkBench",
+      "instances": 1
+    }
+  ]
+}

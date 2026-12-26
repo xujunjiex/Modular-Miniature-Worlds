@@ -1,0 +1,72 @@
+{
+  "id": "03_viaduct_rail",
+  "num": 3,
+  "name": "纵贯高架铁路、双断桥与悬空电车",
+  "bounds": {
+    "x": [
+      14.8,
+      19.5
+    ],
+    "z": [
+      -7.25,
+      18.0
+    ],
+    "baseY": -4.75,
+    "streetY": 0.055,
+    "railY": 5.3
+  },
+  "uses": [
+    "water_spec"
+  ],
+  "defaultCamera": {
+    "pos": [
+      29.5,
+      13.5,
+      24.5
+    ],
+    "target": [
+      16.9,
+      4.2,
+      6.8
+    ],
+    "zoom": 1.55
+  },
+  "seams": {
+    "west": {
+      "neighbor": "02_east_shops",
+      "edgeX": 14.8,
+      "elevation": 0.055
+    },
+    "east": {
+      "neighbor": "07_east_school",
+      "edgeX": 19.5,
+      "elevation": 0.055
+    },
+    "north": {
+      "neighbor": "06_north_river_east_wetland",
+      "edgeZ": -7.25,
+      "elevation": 5.3
+    }
+  },
+  "color": "#c98a7c",
+  "status": "committed",
+  "assetsDir": "assets/",
+  "assetsManifest": "assets.manifest.json",
+  "entry": "layout.js",
+  "wildlifeSpawns": [],
+  "spawnPoint": {
+    "x": 16.5,
+    "y": 0.08,
+    "z": 4.0,
+    "yaw": 0.0
+  },
+  "propPacks": [
+    "atomic_food_drink",
+    "foliage_erosion",
+    "street_municipal",
+    "containers_debris",
+    "vehicles_mobility",
+    "interior_furnishings",
+    "industrial_infra"
+  ]
+}

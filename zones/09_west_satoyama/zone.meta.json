@@ -1,0 +1,73 @@
+{
+  "id": "09_west_satoyama",
+  "num": 9,
+  "name": "西侧深山里山・石垣预留台地・溪谷拦水堰・塌方地铁洞门",
+  "bounds": {
+    "x": [
+      -33.25,
+      -19.25
+    ],
+    "z": [
+      -34.75,
+      18.0
+    ],
+    "baseY": -4.75,
+    "streetY": 0.055,
+    "waterY": -2.15
+  },
+  "uses": [
+    "water_spec"
+  ],
+  "defaultCamera": {
+    "pos": [
+      -12.5,
+      21.5,
+      26.0
+    ],
+    "target": [
+      -25.8,
+      3.5,
+      -2.0
+    ],
+    "zoom": 1.15
+  },
+  "seams": {
+    "east_south": {
+      "neighbor": "05_west_shrine",
+      "edgeX": -19.25,
+      "zRange": [
+        -7.25,
+        18.0
+      ],
+      "elevation": 3.886
+    },
+    "east_north": {
+      "neighbor": "06_north_river_east_wetland",
+      "edgeX": -19.25,
+      "zRange": [
+        -34.75,
+        -7.25
+      ],
+      "elevation": -2.15
+    }
+  },
+  "color": "#5f8c5a",
+  "status": "committed",
+  "assetsDir": "assets/",
+  "assetsManifest": "assets.manifest.json",
+  "entry": "layout.js",
+  "wildlifeSpawns": [],
+  "spawnPoint": {
+    "x": -25.5,
+    "y": 6.3,
+    "z": 0.8,
+    "yaw": 1.57
+  },
+  "propPacks": [
+    "foliage_erosion",
+    "shrine_heritage",
+    "water_facilities",
+    "street_municipal",
+    "industrial_infra"
+  ]
+}

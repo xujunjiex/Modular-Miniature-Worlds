@@ -1,0 +1,57 @@
+{
+  "policy": {
+    "exemptPolicy": "explicit_hkGroundExempt_only_no_per_asset_special_casing",
+    "collisionBoundary": "arch_wall_staticBoxes_plus_100pct_HKProps_for_props_and_foliage",
+    "legacyGate": "ratchet_down_only_per_zone"
+  },
+  "zones": {
+    "01_core_street": {
+      "legacyPrim": 36,
+      "boxOnRock": 1,
+      "manStaticBox": 0,
+      "privDef": 0
+    },
+    "02_east_shops": {
+      "legacyPrim": 10,
+      "boxOnRock": 3,
+      "manStaticBox": 0,
+      "privDef": 0
+    },
+    "03_viaduct_rail": {
+      "legacyPrim": 12,
+      "boxOnRock": 1,
+      "manStaticBox": 0,
+      "privDef": 0
+    },
+    "04_south_park_subway": {
+      "legacyPrim": 0,
+      "boxOnRock": 0,
+      "manStaticBox": 0,
+      "privDef": 0
+    },
+    "05_west_shrine": {
+      "legacyPrim": 14,
+      "boxOnRock": 12,
+      "manStaticBox": 1,
+      "privDef": 0
+    },
+    "06_north_river_east_wetland": {
+      "legacyPrim": 56,
+      "boxOnRock": 11,
+      "manStaticBox": 3,
+      "privDef": 0
+    },
+    "07_east_school": {
+      "legacyPrim": 0,
+      "boxOnRock": 9,
+      "manStaticBox": 0,
+      "privDef": 0
+    },
+    "08_south_canal": {
+      "legacyPrim": 0,
+      "boxOnRock": 0,
+      "manStaticBox": 0,
+      "privDef": 0
+    }
+  }
+}

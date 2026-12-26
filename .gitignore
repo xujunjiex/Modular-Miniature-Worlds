@@ -1,0 +1,71 @@
+# === Secrets, credentials & local env (anti-leak) ===
+.env
+.env.*
+*.env
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.crt
+*.cer
+*.kdbx
+*secret*
+*credential*
+*token*
+id_rsa*
+id_ed25519*
+.netrc
+.npmrc
+.pypirc
+*.sqlite
+*.sqlite3
+*.db
+
+# === Build outputs, handoff zips & QA screenshots (regenerable via tools/build_world.py) ===
+dist/
+*.zip
+*.7z
+*.rar
+*.tar.gz
+
+# === Third-party references, scratch & browser bench profiles ===
+_ref/
+ref/
+scratch/
+.chrome-bench-profile/
+tmp/
+temp/
+
+# === Logs, temp & backup files ===
+*.log
+*.tmp
+*.bak
+*.orig
+*.swp
+*~
+tools/_old_gate_evidence.txt
+
+# === Python ===
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+
+# === Node ===
+node_modules/
+.npm/
+.cache/
+
+# === IDE / Agent / OS ===
+.vscode/
+.idea/
+.cursor/
+.claude/
+.gemini/
+.DS_Store
+Thumbs.db
+desktop.ini

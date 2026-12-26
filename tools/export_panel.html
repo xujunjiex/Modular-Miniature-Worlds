@@ -1,0 +1,600 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>光坂町 · 单 HTML 模块导出面板</title>
+<style>
+  :root {
+    --bg: #f4efe4;
+    --paper: #fbf8f0;
+    --card: #ffffff;
+    --ink: #243530;
+    --muted: #60736c;
+    --line: #d9d1c0;
+    --accent: #3d7a64;
+    --accent-hover: #2e6250;
+    --warm: #c97a3d;
+    --soft: #ebf3ee;
+    --danger: #b84a39;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Microsoft YaHei", "PingFang SC", "Yu Gothic", sans-serif;
+    line-height: 1.5;
+  }
+  header {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    background: rgba(251, 248, 240, 0.94);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--line);
+    padding: 14px 24px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .brand h1 {
+    margin: 0;
+    font-size: 19px;
+    font-weight: 700;
+    letter-spacing: 0.3px;
+  }
+  .brand p {
+    margin: 2px 0 0;
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+  .nav-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .nav-links a, button {
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    border-radius: 9px;
+    padding: 7px 13px;
+    cursor: pointer;
+    text-decoration: none;
+    transition: all 0.14s ease;
+    border: 1px solid var(--line);
+    background: var(--card);
+    color: var(--ink);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .nav-links a:hover, button:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  button.primary {
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--accent);
+  }
+  button.primary:hover {
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
+    color: #fff;
+  }
+  button.primary:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  button.warm {
+    background: var(--warm);
+    color: #fff;
+    border-color: var(--warm);
+  }
+  button.warm:hover {
+    filter: brightness(0.92);
+    color: #fff;
+  }
+  main {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 20px 24px 64px;
+    display: grid;
+    gap: 22px;
+  }
+  section.panel {
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 18px 20px;
+    box-shadow: 0 4px 16px rgba(36, 53, 48, 0.05);
+  }
+  .panel-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .panel-head h2 {
+    margin: 0;
+    font-size: 16px;
+  }
+  .panel-head .sub {
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    background: var(--soft);
+    border: 1px solid #cfe0d6;
+    border-radius: 10px;
+    margin-bottom: 14px;
+  }
+  .toolbar label.opt {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12.5px;
+    color: var(--ink);
+    cursor: pointer;
+    user-select: none;
+  }
+  .spacer { flex: 1; }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+    gap: 12px;
+  }
+  .card {
+    background: var(--card);
+    border: 1.5px solid var(--line);
+    border-radius: 11px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    transition: border-color 0.14s, box-shadow 0.14s;
+  }
+  .card.selected {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(61, 122, 100, 0.14);
+    background: #f9fcfb;
+  }
+  .card-top {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    cursor: pointer;
+  }
+  .card-top input[type="checkbox"] {
+    margin-top: 3px;
+    width: 16px;
+    height: 16px;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+  .swatch {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    display: inline-block;
+    margin-right: 5px;
+    vertical-align: middle;
+  }
+  .zid {
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .zname {
+    font-size: 14px;
+    font-weight: 700;
+    margin-top: 1px;
+  }
+  .meta-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 11.5px;
+  }
+  .pill {
+    background: #f0ece1;
+    color: #465852;
+    padding: 2px 7px;
+    border-radius: 999px;
+  }
+  .pill.wl {
+    background: #e6f2ec;
+    color: #2c6550;
+  }
+  .card-actions {
+    display: flex;
+    gap: 7px;
+    margin-top: auto;
+    padding-top: 4px;
+  }
+  .card-actions button, .card-actions a {
+    font-size: 12px;
+    padding: 5px 10px;
+    border-radius: 7px;
+    border: 1px solid var(--line);
+    background: var(--paper);
+    color: var(--ink);
+    text-decoration: none;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .card-actions button:hover, .card-actions a:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .pack-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 8px;
+  }
+  .pack-chip {
+    background: var(--card);
+    border: 1.5px solid var(--line);
+    border-radius: 9px;
+    padding: 8px 10px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    font-size: 12.5px;
+    user-select: none;
+  }
+  .pack-chip.selected {
+    border-color: var(--accent);
+    background: #f5fbf8;
+  }
+  .pack-chip input {
+    accent-color: var(--accent);
+    width: 15px;
+    height: 15px;
+  }
+  .pack-chip .cnt {
+    margin-left: auto;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  #resultBar {
+    display: none;
+    position: sticky;
+    bottom: 14px;
+    z-index: 30;
+    background: #1f332d;
+    color: #f4faf7;
+    border-radius: 12px;
+    padding: 12px 16px;
+    box-shadow: 0 10px 28px rgba(15, 28, 24, 0.3);
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  #resultBar.show { display: flex; }
+  #resultBar.error { background: var(--danger); }
+  #resultBar .msg { font-size: 13px; flex: 1; min-width: 240px; }
+  #resultBar a {
+    background: #ffffff;
+    color: #1f332d;
+    padding: 6px 12px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    font-weight: 700;
+    text-decoration: none;
+  }
+  #resultBar a.dl {
+    background: #6ee0b0;
+    color: #102a20;
+  }
+  .muted-note {
+    font-size: 12px;
+    color: var(--muted);
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1>光坂町 Hikarizaka · 单 HTML 勾选导出面板</h1>
+    <p>零 WebGL 轻量管理页 · 勾选任意单个/多个模块或资产库，一键生成离线可预览单 HTML</p>
+  </div>
+  <div class="nav-links">
+    <a href="/studio" target="_blank">🎨 双资产工坊 (/studio)</a>
+    <a href="/" target="_blank">🌍 完整工程预览 (/)</a>
+    <button class="warm" id="btnBuildMerged">🌐 导出完整主世界单 HTML</button>
+  </div>
+</header>
+
+<main>
+  <!-- 1. 场景模块勾选导出 -->
+  <section class="panel">
+    <div class="panel-head">
+      <div>
+        <h2>1. 选择场景模块导出单 HTML（支持单区或任意多区组合）</h2>
+        <div class="sub">每个区独立读取 <code>zones/&lt;id&gt;/layout.js</code> + <code>zone.meta.json</code>，自动按需挂载静态资产包与动物物种包。</div>
+      </div>
+      <div style="display:flex;gap:6px;">
+        <button id="btnZonesClear">清空勾选</button>
+        <button id="btnZonesAll">全选正式区 (01~08)</button>
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <strong id="zoneSelInfo">未选择模块</strong>
+      <label class="opt" title="把全部 12 个静态资产包都打进单 HTML（默认仅按需打包本区用到的包，体积更小）">
+        <input type="checkbox" id="optAllProps" /> 携带全部 12 静态资产包
+      </label>
+      <label class="opt" title="即使所选区未声明动物，也强制挂载全部 7 个动物物种包">
+        <input type="checkbox" id="optAllWildlife" /> 强制挂载全部动物
+      </label>
+      <label class="opt">
+        <input type="checkbox" id="optAutoDownload" checked /> 生成后自动下载
+      </label>
+      <span class="spacer"></span>
+      <button id="btnLiveSelected" disabled>⚡ 实时组合预览</button>
+      <button class="primary" id="btnExportZones" disabled>📦 导出所选模块单 HTML</button>
+    </div>
+
+    <div class="grid" id="zonesGrid">正在加载模块清单…</div>
+  </section>
+
+  <!-- 2. 资产库双工坊勾选导出 -->
+  <section class="panel">
+    <div class="panel-head">
+      <div>
+        <h2>2. 选择资产库导出单 HTML（静态资产库 + 动物动作库）</h2>
+        <div class="sub">离线双 Tab 工坊，内置与主场景 100% 统一的天气、时间、光学水体与实时水位调节。</div>
+      </div>
+      <div style="display:flex;gap:6px;">
+        <button id="btnPropsAll">全选静态包</button>
+        <button id="btnPropsClear">清空静态包</button>
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <strong id="propSelInfo">已选 12/12 静态包</strong>
+      <label class="opt">
+        <input type="checkbox" id="optStudioWildlife" checked /> 包含动物动作库（Tab 2 · 7物种包 / 20物种）
+      </label>
+      <span class="spacer"></span>
+      <button class="primary" id="btnExportStudio">🎨 导出所选资产库单 HTML</button>
+    </div>
+
+    <div class="pack-grid" id="propPacksGrid">正在加载静态资产包…</div>
+  </section>
+
+  <div id="resultBar">
+    <div class="msg" id="resultMsg"></div>
+    <a id="resultPreview" href="#" target="_blank" style="display:none;">👁️ 浏览器打开预览</a>
+    <a id="resultDownload" class="dl" href="#" style="display:none;">⬇️ 下载 HTML</a>
+  </div>
+</main>
+
+<script>
+(function () {
+  'use strict';
+  let ZONES = [];
+  let PROP_PACKS = [];
+  const selectedZones = new Set();
+  const selectedPropPacks = new Set();
+
+  const $ = (id) => document.getElementById(id);
+
+  function fmtSize(bytes) {
+    if (!Number.isFinite(bytes)) return '';
+    if (bytes >= 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+    return Math.round(bytes / 1024) + ' KB';
+  }
+
+  function showStatus(msg, opts) {
+    const bar = $('resultBar');
+    const o = opts || {};
+    bar.className = 'show' + (o.error ? ' error' : '');
+    $('resultMsg').textContent = msg;
+    const prev = $('resultPreview');
+    const dl = $('resultDownload');
+    if (o.previewUrl) { prev.href = o.previewUrl; prev.style.display = 'inline-block'; }
+    else prev.style.display = 'none';
+    if (o.downloadUrl) { dl.href = o.downloadUrl; dl.style.display = 'inline-block'; }
+    else dl.style.display = 'none';
+  }
+
+  function triggerDownload(url) {
+    if (!url || !$('optAutoDownload').checked) return;
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = '';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  function renderZones() {
+    const grid = $('zonesGrid');
+    grid.innerHTML = '';
+    for (const z of ZONES) {
+      const checked = selectedZones.has(z.id);
+      const card = document.createElement('div');
+      card.className = 'card' + (checked ? ' selected' : '');
+      const propCnt = Array.isArray(z.propPacks) ? z.propPacks.length : 0;
+      const wlCnt = Array.isArray(z.wildlifeSpawns) ? z.wildlifeSpawns.length : 0;
+      const seams = z.seams ? Object.values(z.seams).map(s => s && s.neighbor).filter(Boolean) : [];
+      card.innerHTML = `
+        <label class="card-top">
+          <input type="checkbox" data-zid="${z.id}" ${checked ? 'checked' : ''} />
+          <div>
+            <div class="zid"><span class="swatch" style="background:${z.color || '#7ec88b'}"></span>${z.id}${z.templateOnly ? ' · 模板' : ''}</div>
+            <div class="zname">${z.name || z.id}</div>
+          </div>
+        </label>
+        <div class="meta-row">
+          <span class="pill">📦 静态包 ${propCnt}</span>
+          <span class="pill wl">🐾 动物 ${wlCnt}</span>
+          ${seams.length ? `<span class="pill">🔗 邻区 ${seams.length}</span>` : ''}
+        </div>
+        <div class="card-actions">
+          <a href="/?zones=${encodeURIComponent(z.id)}" target="_blank">⚡ 实时单区预览</a>
+          <button data-quick-export="${z.id}">📥 导出此区单 HTML</button>
+        </div>
+      `;
+      card.querySelector('input[type="checkbox"]').addEventListener('change', (e) => {
+        if (e.target.checked) selectedZones.add(z.id);
+        else selectedZones.delete(z.id);
+        renderZones();
+      });
+      card.querySelector('[data-quick-export]').addEventListener('click', () => exportZones([z.id]));
+      grid.appendChild(card);
+    }
+    const cnt = selectedZones.size;
+    $('zoneSelInfo').textContent = cnt ? `已选 ${cnt} 个模块：${Array.from(selectedZones).join(' + ')}` : '未选择模块（点击上方复选框勾选）';
+    $('btnExportZones').disabled = cnt === 0;
+    $('btnLiveSelected').disabled = cnt === 0;
+  }
+
+  function renderPropPacks() {
+    const grid = $('propPacksGrid');
+    grid.innerHTML = '';
+    for (const p of PROP_PACKS) {
+      const checked = selectedPropPacks.has(p.id);
+      const itemCnt = Array.isArray(p.items) ? p.items.length : 0;
+      const chip = document.createElement('label');
+      chip.className = 'pack-chip' + (checked ? ' selected' : '');
+      chip.innerHTML = `
+        <input type="checkbox" ${checked ? 'checked' : ''} />
+        <span>${p.label || p.id}</span>
+        <span class="cnt">${itemCnt}族</span>
+      `;
+      chip.querySelector('input').addEventListener('change', (e) => {
+        if (e.target.checked) selectedPropPacks.add(p.id);
+        else selectedPropPacks.delete(p.id);
+        renderPropPacks();
+      });
+      grid.appendChild(chip);
+    }
+    $('propSelInfo').textContent = `已选 ${selectedPropPacks.size}/${PROP_PACKS.length} 静态包`;
+  }
+
+  async function exportZones(zoneIds) {
+    if (!zoneIds || !zoneIds.length) return;
+    showStatus(`⏳ 正在生成单 HTML（${zoneIds.join(' + ')}）…`);
+    try {
+      const res = await fetch('/api/split', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          zones: zoneIds,
+          target: zoneIds[0],
+          refs: zoneIds.slice(1),
+          allProps: $('optAllProps').checked,
+          withWildlife: $('optAllWildlife').checked,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || '导出失败');
+      showStatus(
+        `✅ 已导出 ${data.filename}（${fmtSize(data.sizeBytes)} · ${data.lines} 行） -> ${data.distRelPath}`,
+        { previewUrl: data.previewUrl, downloadUrl: data.downloadUrl }
+      );
+      triggerDownload(data.downloadUrl);
+    } catch (err) {
+      showStatus(`❌ 导出失败：${err.message}`, { error: true });
+    }
+  }
+
+  async function exportStudio() {
+    const packs = selectedPropPacks.size === PROP_PACKS.length ? ['all'] : Array.from(selectedPropPacks);
+    const includeWildlife = $('optStudioWildlife').checked;
+    if (!packs.length && !includeWildlife) {
+      showStatus('❌ 请至少勾选 1 个静态资产包或勾选「包含动物动作库」', { error: true });
+      return;
+    }
+    showStatus('⏳ 正在生成资产库工坊单 HTML…');
+    try {
+      const res = await fetch('/api/props/export', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          packs: packs.length ? packs : ['all'],
+          includeWildlife,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || '导出失败');
+      showStatus(
+        `✅ 已导出资产库工坊 ${data.filename}（${fmtSize(data.sizeBytes)} · ${data.lines} 行）`,
+        { previewUrl: data.previewUrl, downloadUrl: data.downloadUrl }
+      );
+      triggerDownload(data.downloadUrl);
+    } catch (err) {
+      showStatus(`❌ 资产库导出失败：${err.message}`, { error: true });
+    }
+  }
+
+  async function buildMerged() {
+    showStatus('⏳ 正在打包完整主世界单 HTML（8个正式区 + 全部静态/动物资产）…');
+    try {
+      const res = await fetch('/api/build-merged', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || '打包失败');
+      showStatus(
+        `✅ 已生成完整主世界 ${data.filename}（${fmtSize(data.sizeBytes)} · ${data.lines} 行）`,
+        { previewUrl: data.previewUrl, downloadUrl: data.downloadUrl }
+      );
+      triggerDownload(data.downloadUrl);
+    } catch (err) {
+      showStatus(`❌ 打包失败：${err.message}`, { error: true });
+    }
+  }
+
+  $('btnZonesClear').addEventListener('click', () => { selectedZones.clear(); renderZones(); });
+  $('btnZonesAll').addEventListener('click', () => {
+    selectedZones.clear();
+    for (const z of ZONES) if (!z.templateOnly) selectedZones.add(z.id);
+    renderZones();
+  });
+  $('btnExportZones').addEventListener('click', () => exportZones(Array.from(selectedZones)));
+  $('btnLiveSelected').addEventListener('click', () => {
+    if (!selectedZones.size) return;
+    window.open('/?zones=' + encodeURIComponent(Array.from(selectedZones).join(',')), '_blank');
+  });
+  $('btnPropsAll').addEventListener('click', () => {
+    for (const p of PROP_PACKS) selectedPropPacks.add(p.id);
+    renderPropPacks();
+  });
+  $('btnPropsClear').addEventListener('click', () => { selectedPropPacks.clear(); renderPropPacks(); });
+  $('btnExportStudio').addEventListener('click', exportStudio);
+  $('btnBuildMerged').addEventListener('click', buildMerged);
+
+  fetch('/api/zones')
+    .then((r) => r.json())
+    .then((data) => {
+      ZONES = data.zones || [];
+      PROP_PACKS = data.propPacks || [];
+      for (const p of PROP_PACKS) selectedPropPacks.add(p.id);
+      renderZones();
+      renderPropPacks();
+    })
+    .catch((err) => {
+      $('zonesGrid').textContent = '加载失败：' + err.message;
+    });
+})();
+</script>
+</body>
+</html>
