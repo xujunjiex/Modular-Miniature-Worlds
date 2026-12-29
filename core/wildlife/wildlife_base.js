@@ -3730,39 +3730,62 @@
   function createWaterRipplePool(parent, getSurfaceY, getShaderInfo) {
     const MAX_RINGS = 20;
     const rings = [];
-    const quadGeo = new T.PlaneGeometry(2.0, 2.0, 1, 1);
-    quadGeo.rotateX(-Math.PI * 0.5);
+    let quadGeo = null;
+    let fallbackBuilt = false;
     const poolGroup = new T.Group();
     poolGroup.name = 'HKWaterRipplePool';
     if (parent) parent.add(poolGroup);
-
-    for (let i = 0; i < MAX_RINGS; i++) {
-      const mat = new T.ShaderMaterial({
-        vertexShader: RIPPLE_VERT,
-        fragmentShader: RIPPLE_FRAG,
-        transparent: true,
-        depthWrite: false,
-        uniforms: {
-          uProgress: { value: 1.0 },
-          uSeed: { value: (i * 1.73 + 0.5) },
-          uStrength: { value: 0.85 },
-        },
-      });
-      const m = new T.Mesh(quadGeo, mat);
-      m.visible = false;
-      m.renderOrder = 5;
-      poolGroup.add(m);
-      rings.push({ mesh: m, mat, active: false, age: 0, life: 1.15, maxRad: 0.48, x: 0, z: 0 });
-    }
     let cursor = 0;
     let lastT = 0;
+
+    function getWaterSystem() {
+      const host = (typeof window !== 'undefined') ? window : global;
+      const ws = host && host.HKWaterSystem;
+      return (ws && typeof ws.spawnRipple === 'function') ? ws : null;
+    }
+
+    // 兼容回退：仅当宿主未提供 HKWaterSystem.spawnRipple 时才懒构建 20 片 2D 圆环贴片。
+    function buildFlatFallback() {
+      if (fallbackBuilt) return;
+      fallbackBuilt = true;
+      quadGeo = new T.PlaneGeometry(2.0, 2.0, 1, 1);
+      quadGeo.rotateX(-Math.PI * 0.5);
+      for (let i = 0; i < MAX_RINGS; i++) {
+        const mat = new T.ShaderMaterial({
+          vertexShader: RIPPLE_VERT,
+          fragmentShader: RIPPLE_FRAG,
+          transparent: true,
+          depthWrite: false,
+          uniforms: {
+            uProgress: { value: 1.0 },
+            uSeed: { value: (i * 1.73 + 0.5) },
+            uStrength: { value: 0.85 },
+          },
+        });
+        const m = new T.Mesh(quadGeo, mat);
+        m.visible = false;
+        m.renderOrder = 5;
+        poolGroup.add(m);
+        rings.push({ mesh: m, mat, active: false, age: 0, life: 1.15, maxRad: 0.48, x: 0, z: 0 });
+      }
+    }
 
     function spawn(x, z, scale = 0.55) {
       if (!Number.isFinite(x) || !Number.isFinite(z)) return;
       const sc = clamp(Number(scale) || 0.5, 0.22, 1.6);
-      const wy = typeof getSurfaceY === 'function' ? getSurfaceY(x, z) : 0;
 
-      // 1) 直连 HKProps.Water GPU 光学水面 Shader 原生波纹（PlaneGeometry -PI/2 下 lp = vec2(worldX, worldZ)，无需取反 Z！）
+      // 1) 宿主提供 HKWaterSystem.spawnRipple 时直接转发真实深度驱动 GPU 波纹，绝不叠加 2D 平面贴片。
+      const ws = getWaterSystem();
+      if (ws) {
+        const strength = clamp(0.42 + sc * 0.52, 0.35, 1.10);
+        const radius = 0.26 + sc * 0.34;
+        try { ws.spawnRipple(x, z, strength, radius); } catch (_e) {}
+        return;
+      }
+
+      // 2) 兼容回退（Node 沙箱 / 无 HKWaterSystem 的旧宿主）：保留原有柔边 GLSL 毛细波纹贴片。
+      buildFlatFallback();
+      const wy = typeof getSurfaceY === 'function' ? getSurfaceY(x, z) : 0;
       let hasGpuWater = false;
       if (typeof getShaderInfo === 'function') {
         const info = getShaderInfo();
@@ -3774,7 +3797,6 @@
         }
       }
 
-      // 2) 柔边 GLSL 有机毛细波纹贴片（与光学水体叠加时轻柔和融合，主世界同样丝滑清晰）
       const slot = rings[cursor];
       cursor = (cursor + 1) % MAX_RINGS;
       slot.active = true;
@@ -3792,6 +3814,7 @@
     }
 
     function update(t) {
+      if (!fallbackBuilt || !rings.length) return;
       const dt = HK.math.frameDt(t, lastT || (t - 0.016));
       lastT = t;
       for (let i = 0; i < MAX_RINGS; i++) {
@@ -4119,8 +4142,9 @@
       home: V(0.35, 0, 0),
       pickTarget: (rng) => studioWater.pickWaterTarget(rng),
       spawnSwimRipple: (x, z, scale) => {
+        if (!Number.isFinite(x) || !Number.isFinite(z)) return;
         if (isWaterHab && (getStudioWaterY() - studioBedAt(x, z)) > 0.02) {
-          ripplePool.spawn(x, z, scale);
+          if (ripplePool && typeof ripplePool.spawn === 'function') ripplePool.spawn(x, z, scale);
         }
       },
       sleep: (i) => i === 0 ? [-1.42, 0.22] : [-1.35, -0.28],

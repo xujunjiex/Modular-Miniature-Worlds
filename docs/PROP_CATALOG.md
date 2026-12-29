@@ -1,6 +1,6 @@
 # 光坂町静态公共资产速查目录（PROP_CATALOG）
 
-> 自动生成自 `core/props/manifest.json`（**12 包 / 73 族 / 219 变体**）。
+> 自动生成自 `core/props/manifest.json`（**12 包 / 74 族 / 226 变体**）。
 > **选型阶段只读本表，严禁全文读取 `core/props/*.js` 源码！** 仅在需要修改某包或新增损坏变体时，再打开对应的单个 `.js` 文件。
 > 通用调用：`const { root, parts } = HKProps.<fnName>(zoneRoot, { variant, x, y, z, ry, scale, seed, weathering });`
 > 使用某包资产后，必须在 `zones/<id>/zone.meta.json` 的 `propPacks` 中声明该包 ID。
@@ -31,34 +31,34 @@ _光坂町默认常驻画风基因：攀墙/悬垂藤蔓、地表草蕨灌木、
 
 | 族 ID | 函数名 (`HKProps.*`) | 贴地 | 变体 (`variants`) | 说明 |
 |---|---|---|---|---|
-| `wallVinesAndIvy` | `buildWallVinesAndIvy` | `wall` | `wallClimber`, `hangingCurtain`, `cornerWrap`, `witheredLattice` | 攀墙与悬垂藤蔓类 |
-| `groundFlora` | `buildGroundFlora` | `ground` | `wildShrub`, `fern`, `grassTuft`, `dandelion`, `moss` | 地表植被类（灌木 / 蕨类 / 野草 / 蒲公英 / 青苔） |
+| `wallVinesAndIvy` | `buildWallVinesAndIvy` | `wall` | `wallClimber`, `hangingCurtain`, `cornerWrap`, `witheredLattice`, `blossomCascade` | 攀墙与悬垂藤蔓类（含花簇垂藤） |
+| `groundFlora` | `buildGroundFlora` | `ground` | `wildShrub`, `fern`, `grassTuft`, `dandelion`, `moss`, `wildflowerMeadow` | 地表植被类（灌木 / 蕨类 / 野草 / 蒲公英 / 青苔 / 野花丛） |
 | `bioMushrooms` | `buildBioMushrooms` | `ground` | `cluster`, `shelfBracket`, `bellLantern`, `sporeLog` | 幽微荧光菌菇群 |
+| `bioWaterweed` | `buildBioWaterweed` | `ground` | `kelpRibbon`, `fanFrond`, `driftingCurtain` | 水下冷青蓝荧光水草丛 |
+| `bioWaterLily` | `buildBioWaterLily` | `water` | `moonLotus`, `amberDew` | 水面夜光睡莲簇 |
+| `fireflySwarm` | `buildFireflySwarm` | `ground` | `meadow`, `canopy`, `ruinCorner`, `caveSpores` | 夏夜萤火虫群（含配套微光与点击惊散交互） |
 | `heroTrees` | `buildHeroTrees` | `ground` | `ginkgo`, `pine`, `deadTree`, `sakura`, `autumnMaple` | 英雄树种（古银杏 / 苍松 / 枯死老树 / 老樱树 / 红枫） |
-| `riverbankProps` | `buildRiverbankProps` | `ground` | `driftwood`, `reedClump`, `susukiClump`, `wildRoseBush` | 水岸自然小件（漂流木 / 芦苇丛 / 芒草丛 / 野蔷薇灌木） |
+| `riverbankProps` | `buildRiverbankProps` | `ground` | `driftwood`, `reedClump`, `susukiClump`, `wildRoseBush`, `lilyPadCluster` | 水岸自然小件（漂流木 / 芦苇丛 / 芒草丛 / 野蔷薇灌木 / 睡莲叶簇） |
 | `landscapeRocks` | `buildLandscapeRocks` | `ground` | `mossBoulder`, `landslideRock`, `rubbleStone` | 自然景观岩石（青苔巨石 / 塌方棱角巨岩） |
-| `aquaticFlora` | `buildAquaticFlora` | `water` | `lilyPadCluster`, `pondReeds` | 水坑睡莲与浅水草簇 |
-| `blossomVine` | `buildBlossomVine` | `wall` | `facadeBlossom`, `wireDrape`, `bridgeHang` | 高饱和花簇攀墙 / 电线垂藤 |
-| `wildflowerPatch` | `buildWildflowerPatch` | `ground` | `daisyPatch`, `pinkWildflower`, `goldWildflower`, `lushFern` | 昭和野花丛与饱满蕨簇（白雏菊 / 粉野花 / 金花 / 蕨类） |
 
 ## `street_municipal` — 市政街具包 (`core/props/street_municipal.js`)
 _室外道路高频标配：管状护栏、木钢长椅、铁丝网围栏、断电路灯/站牌/警示牌_
 
 | 族 ID | 函数名 (`HKProps.*`) | 贴地 | 变体 (`variants`) | 说明 |
 |---|---|---|---|---|
-| `guardrail` | `buildGuardrail` | `ground` | `standard`, `curvedEnd`, `waveBeam` | 市政管状护栏 |
+| `guardrail` | `buildGuardrail` | `ground` | `standard`, `linkedRun`, `curvedEnd`, `waveBeam`, `waveBeamRun` | 市政管状护栏 |
+| `highwayLamp` | `buildHighwayLamp` | `ground` | `standard`, `abandoned` | 公路高杆悬臂路灯（原版 / 废弃偶闪） |
+| `bridgeBeacon` | `buildBridgeBeacon` | `ground` | `railTruss`, `pierWarning` | 铁桥慢闪暗红警示航标灯 |
 | `parkBench` | `buildParkBench` | `ground` | `classicIron`, `concreteBase`, `backless` | 昭和木钢长椅 |
 | `chainFence` | `buildChainFence` | `ground` | `standard`, `barbedTop`, `lowGuard` | 昭和铁丝网围栏 |
 | `streetPost` | `buildStreetPost` | `ground` | `streetLamp`, `busStop`, `warningSign` | 断电路灯 / 站牌 / 警示牌 |
 | `vendingMachine` | `buildVendingMachine` | `ground` | `drinkTall`, `retroBox` | 断电自动贩卖机 |
-| `streetLandmarks` | `buildStreetLandmarks` | `ground` | `convexMirror`, `postBoxRound`, `postBoxSquare`, `fireHydrant` | 街角标志设施（凸面镜 / 邮筒 / 消火栓） |
+| `streetLandmarks` | `buildStreetLandmarks` | `ground` | `convexMirror`, `postBoxRound`, `postBoxSquare`, `fireHydrant`, `roadBollard`, `streetPlanter` | 街角标志设施（凸面镜 / 邮筒 / 消火栓 / 防撞柱 / 街边花坛） |
 | `phoneBooth` | `buildPhoneBooth` | `ground` | `greenGlass`, `openHood` | 昭和旧式公用电话亭 |
 | `roadSurfaceProps` | `buildRoadSurfaceProps` | `ground` | `manholeRound`, `drainGrate` | 路面井盖与排水件 |
 | `trafficSignal` | `buildTrafficSignal` | `ground` | `standard` | 日式街角交通信号灯（精修版） |
 | `retroSignboard` | `buildRetroSignboard` | `ground` | `kissaNeon`, `kawamatsuriPoster`, `subwayPylon`, `busStop`, `cafeSign`, `storefront` | 主场景昭和招牌与站牌组（6 款原版） |
-| `newsKiosk` | `buildNewsKiosk` | `ground` | `overgrown`, `standard` | 昭和街角报刊亭（藤蔓吞没 / 标准） |
-| `concretePlanter` | `buildConcretePlanter` | `ground` | `longBox`, `narrowBox`, `wideBox` | 混凝土街边花坛（长条 / 窄长 / 宽长） |
-| `roadBollard` | `buildRoadBollard` | `ground` | `rustedPost`, `straightPost` | 路边警示防撞柱（倾斜锈蚀 / 直立） |
+| `newsKiosk` | `buildNewsKiosk` | `ground` | `standard` | 昭和街角报刊亭 |
 
 ## `vehicles_mobility` — 载具与移动器械包 (`core/props/vehicles_mobility.js`)
 _昭和街角、商店街与工地高频载具：4 款通勤自行车、超市手推车/提篮、平板/独轮手推车_
@@ -68,7 +68,7 @@ _昭和街角、商店街与工地高频载具：4 款通勤自行车、超市�
 | `bicycle` | `buildBicycle` | `ground` | `mamachari`, `roadClassic`, `deliveryBike`, `kidsBike` | 昭和通勤旧自行车（4 款） |
 | `shoppingCart` | `buildShoppingCart` | `ground` | `cartStandard`, `handBasket`, `basketStack` | 超市金属手推车 / 手提篮 |
 | `handTruck` | `buildHandTruck` | `ground` | `flatCart`, `sackTruck`, `wheelbarrow` | 杂货 / 工地手推车（3 款） |
-| `vintageCar` | `buildVintageCar` | `ground` | `sedanBuried`, `sedanRust` | 昭和复古旧轿车（半埋生态车顶 / 锈蚀停放） |
+| `vintageCar` | `buildVintageCar` | `ground` | `sedan`, `sedanWasteland` | 昭和复古旧轿车（完整/废土双变体） |
 
 ## `interior_furnishings` — 室内家具与昭和旧物包 (`core/props/interior_furnishings.js`)
 _教室、喫茶店、和室与杂货店全套室内件：5 款桌案柜台、6 款椅凳沙发、5 款柜架、8 款断电昭和旧家电_
@@ -141,6 +141,7 @@ _统一接入三渲二物理水体（HKProps.Water v1.1）的滨水设施、饮�
 | `parkDrinkingFountain` | `buildParkDrinkingFountain` | `ground` | `terrazzoDual` | 昭和公园圆弧水磨石直饮水台 |
 | `gardenStandpipe` | `buildGardenStandpipe` | `ground` | `dualTapStandpipe` | 日式红砖立水栓与浇花软管盘 |
 | `rainwaterBarrelSet` | `buildRainwaterBarrelSet` | `ground` | `eaveCollector` | 昭和屋檐天沟雨水收集桶站 |
+| `bioFish` | `buildBioFish` | `water` | `caveGhost`, `goldenKoi` | 溶洞发光水生小鱼 |
 
 ## `composite_assemblies` — 🧩 大型复合场景资产组 (`core/props/composite_assemblies.js`)
 _多组件拼装的场景级组合设施（均声明 uses 依赖清单与主场景坐标）_

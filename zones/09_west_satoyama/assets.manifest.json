@@ -1,0 +1,59 @@
+{
+  "schemaVersion": "2.0",
+  "zoneId": "09_west_satoyama",
+  "ownership": "zone-private",
+  "note": "09_west_satoyama Stage 4 实机地形与核心大骨架（含 05/06 水密焊接、中层 6.2m 预留空台地、西北岩谷溪流拦水堰 3D 跌水、南侧塌方地铁隧道洞门与双轨）。待地形验收后进入 Stage 5 贴地分批布置公共资产。",
+  "stats": {
+    "namedNodes": 6,
+    "interactables": 0,
+    "localBuilders": 6,
+    "linesOfCode": 0,
+    "wildlifeCount": 0
+  },
+  "namedNodes": [
+    {
+      "name": "西侧深山里山_静态地形与骨架",
+      "kind": "group",
+      "approxPos": ["0", "0", "0"]
+    },
+    {
+      "name": "西侧深山里山_动态水体",
+      "kind": "group",
+      "approxPos": ["0", "0", "0"]
+    },
+    {
+      "name": "中层石垣预留空台地",
+      "kind": "group",
+      "approxPos": ["-26.05", "6.20", "0.75"]
+    },
+    {
+      "name": "盘山石阶系统",
+      "kind": "group",
+      "approxPos": ["-23.5", "5.5", "-1.0"]
+    },
+    {
+      "name": "西北岩谷拦水堰与3D跌水",
+      "kind": "group",
+      "approxPos": ["-29.2", "-1.0", "-18.5"]
+    },
+    {
+      "name": "南侧塌方地铁隧道洞门",
+      "kind": "group",
+      "approxPos": ["-26.5", "-2.7", "16.3"]
+    }
+  ],
+  "interactables": [],
+  "localBuilders": [
+    "zone09TerrainY",
+    "buildWeldedSatoyamaTerrain",
+    "buildStoneRetainingWalls",
+    "buildMountainStoneStairs",
+    "buildNorthwestGorgeAndWeir",
+    "buildCollapsedSubwayPortal"
+  ],
+  "localMaterialTables": [
+    "Z9M"
+  ],
+  "wildlifeSpawns": [],
+  "sharedPropsUsed": []
+}

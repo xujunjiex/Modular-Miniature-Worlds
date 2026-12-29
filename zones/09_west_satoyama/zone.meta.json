@@ -1,0 +1,69 @@
+{
+  "id": "09_west_satoyama",
+  "num": 9,
+  "name": "西侧神庙山体・半山茶屋正交石垣・塌方地铁洞门",
+  "bounds": {
+    "x": [
+      -41.25,
+      -19.25
+    ],
+    "z": [
+      -7.25,
+      18.0
+    ],
+    "baseY": -4.75,
+    "streetY": 0.055,
+    "waterY": -2.15
+  },
+  "uses": [],
+  "defaultCamera": {
+    "pos": [
+      -10.5,
+      21.5,
+      26.0
+    ],
+    "target": [
+      -29.5,
+      5.2,
+      4.5
+    ],
+    "zoom": 1.12
+  },
+  "seams": {
+    "east_south": {
+      "neighbor": "05_west_shrine",
+      "edgeX": -19.25,
+      "zRange": [
+        -7.25,
+        18.0
+      ],
+      "elevation": 3.886
+    },
+    "north": {
+      "neighbor": "10_west_dam_river",
+      "edgeZ": -7.25,
+      "xRange": [
+        -41.25,
+        -19.25
+      ],
+      "elevation": 4.147
+    }
+  },
+  "color": "#5f8c5a",
+  "status": "stage4_terrain_ready",
+  "assetsDir": "assets/",
+  "assetsManifest": "assets.manifest.json",
+  "entry": "layout.js",
+  "wildlifeSpawns": [],
+  "spawnPoint": {
+    "x": -28.0,
+    "y": 7.4,
+    "z": 1.0,
+    "yaw": 1.57
+  },
+  "propPacks": [
+    "foliage_erosion",
+    "shrine_heritage",
+    "street_municipal"
+  ]
+}

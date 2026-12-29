@@ -1,0 +1,88 @@
+{
+  "zoneId": "10_west_dam_river",
+  "capturedAt": "2026-12-29T02:34:39.425Z",
+  "zonesLoaded": [
+    "05_west_shrine",
+    "06_north_river_east_wetland",
+    "09_west_satoyama",
+    "10_west_dam_river"
+  ],
+  "hour": 13.5,
+  "shadowsDisabled": false,
+  "viewport": {
+    "width": 1600,
+    "height": 1000
+  },
+  "plinthBox": null,
+  "gpuRenderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x000046A3) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+  "rigs": [
+    {
+      "key": "surroundings_view1_hero34",
+      "label": "View 1 Hero 3/4",
+      "pos": [
+        5,
+        23.5,
+        -36
+      ],
+      "target": [
+        -29,
+        1.5,
+        -20.5
+      ],
+      "zoom": 0.9,
+      "file": "surroundings_view1_hero34.png",
+      "bytes": 1616455
+    },
+    {
+      "key": "surroundings_view2_topdown",
+      "label": "View 2 Top-Down",
+      "pos": [
+        -27,
+        68,
+        -18.5
+      ],
+      "target": [
+        -27,
+        0,
+        -19.2
+      ],
+      "zoom": 0.78,
+      "file": "surroundings_view2_topdown.png",
+      "bytes": 1265634
+    },
+    {
+      "key": "surroundings_view3_nw_upstream",
+      "label": "View 3 NW Upstream",
+      "pos": [
+        -65,
+        26,
+        -46
+      ],
+      "target": [
+        -28.5,
+        1.8,
+        -19.5
+      ],
+      "zoom": 0.9,
+      "file": "surroundings_view3_nw_upstream.png",
+      "bytes": 1558897
+    },
+    {
+      "key": "closeup_north_abutment",
+      "label": "Close-Up North Dam Abutment & Right Bank",
+      "pos": [
+        -11.5,
+        15.5,
+        -35.5
+      ],
+      "target": [
+        -31,
+        1.2,
+        -29.5
+      ],
+      "zoom": 1.65,
+      "file": "closeup_north_abutment.png",
+      "bytes": 1767019
+    }
+  ]
+}

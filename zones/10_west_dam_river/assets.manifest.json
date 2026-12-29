@@ -1,0 +1,27 @@
+{
+  "schemaVersion": "2.0",
+  "zoneId": "10_west_dam_river",
+  "ownership": "zone-private",
+  "note": "由原 09_west_satoyama 沿 z = -7.25 物理拆分迁出的北侧河岸/大坝/水库/瀑布/红砖机房基台独立地块。当前处于冻结状态，待 09_west_satoyama 实机截图验收通过后进入专项精修。",
+  "stats": {
+    "namedNodes": 1,
+    "interactables": 0,
+    "localBuilders": 1,
+    "linesOfCode": 0,
+    "wildlifeCount": 0
+  },
+  "namedNodes": [
+    {
+      "name": "北侧河谷大坝地块_冻结占位",
+      "kind": "group",
+      "approxPos": ["-30.25", "-2.15", "-21.0"]
+    }
+  ],
+  "interactables": [],
+  "localBuilders": [
+    "buildFrozenDamRiverPlaceholder"
+  ],
+  "localMaterialTables": [],
+  "wildlifeSpawns": [],
+  "sharedPropsUsed": []
+}

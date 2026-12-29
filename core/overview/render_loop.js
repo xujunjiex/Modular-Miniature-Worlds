@@ -157,11 +157,11 @@ if (!_isStudioBoot && window.HKPlanarReflector && typeof window.HKPlanarReflecto
     if (_rMode !== 'off') {
       window.HKPlanarReflector.init(renderer, scene);
       window.HKPlanarReflector.registerPlane('street', { y: 0.055, role: 'street' });
-      if (_rMode === 'water' || _rMode === 'only') {
-        const _splitZoneId = window.__HIKARI_SPLIT_TARGET_ZONE || '';
-        const _waterY = _splitZoneId === '06_north_river_east_wetland' ? -2.15 : -0.106;
-        window.HKPlanarReflector.registerPlane('water', { y: _waterY, role: 'water' });
-      }
+      // Register real planar water reflection by default on Medium/High (Low auto-skips via WATER_TIER_PRESETS.low.enabled=false)
+      // BEFORE tagReflectable so banks, bridge piers, steps, boats, and tram are properly tagged into REFLECT_LAYER.
+      const _splitZoneId = window.__HIKARI_SPLIT_TARGET_ZONE || '';
+      const _waterY = (_splitZoneId === '06_north_river_east_wetland' || _splitZoneId === '10_west_dam_river') ? -2.15 : -0.106;
+      window.HKPlanarReflector.registerPlane('water', { y: _waterY, role: 'water' });
       window.HKPlanarReflector.tagReflectable(scene);
     }
   } catch (err) { console.warn('[HKRenderLoop] HKPlanarReflector init error:', err); }

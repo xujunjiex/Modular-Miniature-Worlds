@@ -1365,11 +1365,11 @@ function batchStatic(roots) {
     }
   }
 
-  // Spatial chunking (zone id or 32m world grid) is always active now; it is no longer
-  // gated behind HIKARI_LOCAL_DEV so full-city frustum culling stays tight.
-  // [P1 Perf Fix] HKBatchProxy already tracks per-prop ranges inside multi-prop batches and supports detachProp();
-  // splitting every propSource into separate buckets in single-zone dev mode needlessly multiplied DrawCalls!
-  const _localPropSplit = false;
+  // Spatial chunking (zone id) is always active so every static batch belongs strictly
+  // to ONE authored zone (preserving 01-10 modular edit boundaries & per-zone culling).
+  // In single-zone dev mode (HIKARI_SPLIT_CONFIG), also isolate each propSource into its
+  // own bucket so Modular Asset Edit highlights every asset family & building shell cleanly.
+  const _localPropSplit = Boolean(typeof window !== 'undefined' && window.HIKARI_LOCAL_DEV && window.HIKARI_SPLIT_CONFIG);
 
   function _resolveZoneId(obj) {
     let cur = obj;
@@ -1626,8 +1626,9 @@ function batchStatic(roots) {
       const g = object.geometry;
       const posAttr = g && g.attributes && g.attributes.position;
       if (posAttr && posAttr.count >= 2 && posAttr.usage !== _dynUsage && !g.index) {
-        const key = _matBatchKey(object.material) + '|' + spatialKey;
-        if (!lineStripBuckets.has(key)) lineStripBuckets.set(key, { items: [], spatialKey: spatialKey, zoneId: zoneId });
+        const pKeyLn = _localPropSplit ? _resolvePropSource(object) : '';
+        const key = _matBatchKey(object.material) + '|' + zoneId + '|' + spatialKey + (pKeyLn ? '|' + pKeyLn : '');
+        if (!lineStripBuckets.has(key)) lineStripBuckets.set(key, { items: [], spatialKey: spatialKey, zoneId: zoneId, propSource: pKeyLn });
         lineStripBuckets.get(key).items.push(object);
       }
       return;
@@ -1648,7 +1649,9 @@ function batchStatic(roots) {
           const dropSize = attrs.aDrop ? attrs.aDrop.itemSize : 0;
           const depthId = object.customDepthMaterial ? object.customDepthMaterial.uuid : '';
           const pKey = _localPropSplit ? _resolvePropSource(object) : '';
-          const looseKey = [_matBatchKey(object.material), depthId, type, object.castShadow ? 1 : 0, object.receiveShadow ? 1 : 0, colSize, swaySize, pivSize, dropSize, pKey, lodTier].join('/');
+          // Keep zoneId strictly inside looseKey so static batches NEVER cross authored
+          // modular zone boundaries (01-10) in Modular Edit Mode or per-zone culling.
+          const looseKey = [_matBatchKey(object.material), depthId, type, object.castShadow ? 1 : 0, object.receiveShadow ? 1 : 0, colSize, swaySize, pivSize, dropSize, pKey, lodTier, zoneId].join('/');
           const key = looseKey + '/' + spatialKey;
           if (!buckets.has(key)) {
             buckets.set(key, { items: [], lodTier: lodTier, spatialKey: spatialKey, zoneId: zoneId, looseKey: looseKey });
@@ -1680,7 +1683,8 @@ function batchStatic(roots) {
         if (!c || !c.isLine || c.children.length || protectedSet.has(c) || _isProtectedRuntimeNode(c)) return;
       }
     }
-    const transBaseKey = 'TR|' + mat.uuid + '|' + (object.renderOrder || 0) + '|' + mat.side;
+    const pKeyTr = _localPropSplit ? _resolvePropSource(object) : '';
+    const transBaseKey = 'TR|' + mat.uuid + '|' + (object.renderOrder || 0) + '|' + mat.side + '|' + zoneId + (pKeyTr ? '|' + pKeyTr : '');
     const transKey = transBaseKey + '|' + spatialKey;
     if (!buckets.has(transKey)) {
       buckets.set(transKey, {
@@ -2077,12 +2081,14 @@ function batchStatic(roots) {
     if (first.isLineSegments && !isMesh) targetParent.add(batch);
     if (first.customDepthMaterial) batch.customDepthMaterial = first.customDepthMaterial;
     const _ps = _resolvePropSource(first);
-    if (_ps) batch.userData.propSource = _ps;
+    // Only stamp propSource on a batch when 100% of merged items belong to that exact
+    // propSource — never misattribute mixed multi-prop or architecture batches to `first`.
+    if (_ps && items.every((it) => _resolvePropSource(it) === _ps)) {
+      batch.userData.propSource = _ps;
+    }
     const _sourceZoneId = _resolveZoneId(first);
-    // Cross-zone consolidations pass an explicit empty zoneId; never stamp a single
-    // source zone onto a city/super-region batch (it would let one zone cull the rest).
-    const _batchZoneId = (meta && Object.prototype.hasOwnProperty.call(meta, 'zoneId'))
-      ? (meta.zoneId || '')
+    const _batchZoneId = (meta && Object.prototype.hasOwnProperty.call(meta, 'zoneId') && meta.zoneId)
+      ? meta.zoneId
       : (_sourceZoneId || '');
     if (_batchZoneId) batch.userData.__hikariZoneId = _batchZoneId;
     if (useLocalMatrix && first.userData && first.userData.interactTag) batch.userData.interactTag = first.userData.interactTag;
@@ -2195,12 +2201,10 @@ function batchStatic(roots) {
     return true;
   }
 
-  // Resolve cross-zone buckets before merging. Globally compatible buckets (identical
-  // material / shader / shadow / attribute / lodTier signature, plus groundFlora isolation)
-  // fold into one city-wide chunk for small/medium materials (and outlines) or one chunk per
-  // spatial super-region for huge materials, cutting 8-9 zone chunks to 1-3 while preserving
-  // zoom-in frustum culling. Transparent batches only consolidate within the same
-  // material + renderOrder + side + super-region to keep alpha ordering deterministic.
+  // Resolve within-zone spatial buckets before merging. Every bucket's looseKey and
+  // transBaseKey includes `zoneId`, so consolidation NEVER crosses authored modular zone
+  // boundaries (01-10). Within a multi-cell zone (e.g. 06_west + 06_east), small materials
+  // and outlines collapse to one clean zone chunk while preserving exact `__hikariZoneId`.
   {
     const _bucketTriCount = (entry) => {
       const items = (entry && entry.items) || [];
@@ -2219,15 +2223,6 @@ function batchStatic(roots) {
       const items = (entry && entry.items) || [];
       return items.length > 0 && items.every((it) => _resolvePropSource(it) === 'foliage_erosion/groundFlora');
     };
-    const _zonesOfItems = (items) => {
-      const set = new Set();
-      for (let i = 0; i < items.length; i++) set.add(_resolveZoneId(items[i]) || '');
-      return set;
-    };
-    const _singleZoneId = (items) => {
-      const zones = _zonesOfItems(items);
-      return zones.size === 1 ? (zones.values().next().value || '') : '';
-    };
     const plan = [];
     const looseGroups = new Map();
     const transGroups = new Map();
@@ -2235,11 +2230,10 @@ function batchStatic(roots) {
       if (!entry || !entry.items || !entry.items.length) continue;
       if (entry.transparent) {
         const base = entry.transBaseKey ||
-          String(entry.looseKey || '').split('|').slice(0, 4).join('|');
-        const superRegion = _resolveSuperRegion(entry.spatialKey, entry.zoneId);
-        const tk = base + '|' + superRegion;
+          String(entry.looseKey || '').split('|').slice(0, 5).join('|');
+        const tk = base;
         if (!transGroups.has(tk)) {
-          transGroups.set(tk, { base: base, superRegion: superRegion, entries: [], items: [] });
+          transGroups.set(tk, { base: base, zoneId: entry.zoneId || '', entries: [], items: [] });
         }
         const tg = transGroups.get(tk);
         tg.entries.push(entry);
@@ -2254,6 +2248,7 @@ function batchStatic(roots) {
     for (const group of looseGroups.values()) {
       const first = group[0];
       const tier = first.lodTier || 'macro';
+      const zid = first.zoneId || '';
       let totalTris = 0;
       const items = [];
       for (let i = 0; i < group.length; i++) {
@@ -2265,34 +2260,22 @@ function batchStatic(roots) {
         for (let i = 0; i < group.length; i++) plan.push(group[i]);
         continue;
       }
+      if (group.length === 1) {
+        plan.push(group[0]);
+        continue;
+      }
+      // Multiple spatial sub-cells inside the SAME zone (e.g. 06_west + 06_east):
+      // fold small materials & outlines into one clean zone chunk; keep huge materials per cell.
       if (totalTris <= 26000 || tier === 'outline') {
         plan.push({
-          items: items, lodTier: tier, spatialKey: 'city', zoneId: '',
-          transparent: false,
+          items: items, lodTier: tier, spatialKey: zid ? ('z:' + zid) : (first.spatialKey || ''),
+          zoneId: zid, transparent: false,
         });
         continue;
       }
-      // Huge materials keep three spatial super-regions for zoom-in frustum culling.
-      const superGroups = new Map();
       for (let gi = 0; gi < group.length; gi++) {
         const b = group[gi];
-        const sr = _resolveSuperRegion(b.spatialKey, b.zoneId);
-        if (!superGroups.has(sr)) superGroups.set(sr, []);
-        superGroups.get(sr).push(b);
-      }
-      for (const [sr, bucketList] of superGroups) {
-        const subItems = [];
-        for (let bi = 0; bi < bucketList.length; bi++) {
-          for (let j = 0; j < bucketList[bi].items.length; j++) subItems.push(bucketList[bi].items[j]);
-        }
-        if (subItems.length < 2) {
-          for (let bi = 0; bi < bucketList.length; bi++) plan.push(bucketList[bi]);
-          continue;
-        }
-        plan.push({
-          items: subItems, lodTier: tier, spatialKey: sr,
-          zoneId: _singleZoneId(subItems), transparent: false,
-        });
+        if (b.items.length >= 2) plan.push(b);
       }
     }
 
@@ -2306,9 +2289,11 @@ function batchStatic(roots) {
       for (let i = 0; i < tg.entries.length; i++) {
         if (tg.entries[i].renderOrder) { renderOrder = tg.entries[i].renderOrder; break; }
       }
+      const zid = tg.zoneId || '';
       plan.push({
-        items: items, lodTier: 'macro', spatialKey: tg.superRegion,
-        zoneId: _singleZoneId(items), transparent: true, renderOrder: renderOrder,
+        items: items, lodTier: 'macro',
+        spatialKey: zid ? ('z:' + zid) : (tg.entries[0] ? tg.entries[0].spatialKey : ''),
+        zoneId: zid, transparent: true, renderOrder: renderOrder,
         transBaseKey: tg.base,
       });
     }
@@ -2368,6 +2353,8 @@ function batchStatic(roots) {
     ls.userData.__hkOutlineLine = true;
     ls.userData.__hkLodTier = 'outline';
     ls.userData.__hkSpatialKey = entry.spatialKey || '';
+    if (entry.zoneId) ls.userData.__hikariZoneId = entry.zoneId;
+    if (entry.propSource) ls.userData.propSource = entry.propSource;
     baked.add(ls);
     _notePendingLod(ls, 'outline', entry.spatialKey || '', entry.zoneId || '');
     _mergedMeshesIn += lines.length;
@@ -2409,7 +2396,7 @@ function batchStatic(roots) {
       while (cur) {
         if (_movingNodes.has(cur)) return true;
         const ud = cur.userData;
-        if (ud && _isPhysicsRoot(ud)) return true;
+        if (ud && (_isPhysicsRoot(ud) || ud.hkCutawayId || ud.dynamic)) return true;
         if (cur.name && _movingPartNameRe.test(cur.name)) return true;
         if (cur === baked) break;
         cur = cur.parent;
@@ -2423,7 +2410,7 @@ function batchStatic(roots) {
       const m = o.material;
       if (!m.isLineBasicMaterial || m.map || m.alphaMap) return null;
       const ud = o.userData;
-      if (ud && (ud.__hkBatchProxy || ud.hkPortable)) return null;
+      if (ud && (ud.__hkBatchProxy || ud.hkPortable || ud.__hkBatchHidden)) return null;
       const g = o.geometry;
       if (!g || !g.attributes || !g.attributes.position) return null;
       if (g.attributes.position.usage === _dynUsage) return null;
@@ -2431,9 +2418,11 @@ function batchStatic(roots) {
       const attrs = Object.keys(g.attributes).sort().join(',');
       const col = (m.color && typeof m.color.getHex === 'function') ? m.color.getHex() : 0xffffff;
       const op = Math.round(((m.opacity != null ? m.opacity : 1)) * 1000);
+      const zOut = _resolveZoneId(o) || '';
+      const pOut = _localPropSplit ? _resolvePropSource(o) : '';
       return [m.type || 'LineBasicMaterial', col, op, m.transparent ? 1 : 0, m.depthTest ? 1 : 0,
         m.depthWrite ? 1 : 0, m.blending, m.vertexColors ? 1 : 0, m.toneMapped ? 1 : 0,
-        m.fog ? 1 : 0, attrs, g.index ? 1 : 0, o.renderOrder || 0, _resolveSpatialKey(o, _worldSpanMax)].join('|');
+        m.fog ? 1 : 0, attrs, g.index ? 1 : 0, o.renderOrder || 0, zOut, pOut, _resolveSpatialKey(o, _worldSpanMax)].join('|');
     };
     const _outlineBuckets = new Map();
     for (let ri = 0; ri < roots.length; ri++) {
@@ -2448,6 +2437,7 @@ function batchStatic(roots) {
             items: [],
             spatialKey: _resolveSpatialKey(o, _worldSpanMax),
             zoneId: _resolveZoneId(o) || '',
+            propSource: _localPropSplit ? _resolvePropSource(o) : '',
           });
         }
         _outlineBuckets.get(key).items.push(o);
@@ -2481,6 +2471,8 @@ function batchStatic(roots) {
       ls.userData.__hkOutlineLine = true;
       ls.userData.__hkLodTier = 'outline';
       ls.userData.__hkSpatialKey = entry.spatialKey || '';
+      if (entry.zoneId) ls.userData.__hikariZoneId = entry.zoneId;
+      if (entry.propSource) ls.userData.propSource = entry.propSource;
       ls.visible = _showOutlines;
       baked.add(ls);
       _notePendingLod(ls, 'outline', entry.spatialKey || '', entry.zoneId || '');

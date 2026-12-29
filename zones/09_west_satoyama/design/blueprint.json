@@ -1,0 +1,93 @@
+{
+  "zoneId": "09_west_satoyama",
+  "version": "8.0-vggt-satoyama-south",
+  "splitNote": "北侧河谷/水坝/水库/机房（z ∈ [-34.75, -7.25]）已拆分迁至 zones/10_west_dam_river/design/blueprint.json；本蓝图仅覆盖 09_west_satoyama 实际范围。",
+  "visualMasters": {
+    "status": "external_not_committed",
+    "note": "双视角参考原图尚未纳入仓库目录；落地参考图 QA 时请将原图放入 expectedRepoPath 对应位置。",
+    "front34": {
+      "sourceFile": "watermarked_img_17195919675000412730.jpg",
+      "expectedRepoPath": "zones/09_west_satoyama/design/ref_front_34.jpg"
+    },
+    "topDown": {
+      "sourceFile": "watermarked_img_3000970559502875883.jpg",
+      "expectedRepoPath": "zones/09_west_satoyama/design/ref_top_down.jpg"
+    }
+  },
+  "terrainMetrics": {
+    "source": "VGGT-Omega 96x108 quantized uint16 heightfield + RGB vertex colors",
+    "grid": [96, 108],
+    "dx": 0.229,
+    "dz": 0.234,
+    "minY": -4.266,
+    "maxY": 11.4,
+    "eastSeamMaxC0": 0.0,
+    "eastSeamMaxC1": 0.198,
+    "vegetationStage": "stage4_bare_terrain_zero_foliage"
+  },
+  "bounds": {
+    "x": [-41.25, -19.25],
+    "z": [-7.25, 18.0],
+    "baseY": -4.75,
+    "streetY": 0.055,
+    "waterY": -2.15
+  },
+  "seams": {
+    "east": { "neighbor": "05_west_shrine", "edgeX": -19.25, "zRange": [-7.25, 18.0] },
+    "north": { "neighbor": "10_west_dam_river", "edgeZ": -7.25, "xRange": [-41.25, -19.25] }
+  },
+  "features": {
+    "eastMeadow": {
+      "xRange": [-30.0, -19.25],
+      "zRange": [-4.5, 9.5],
+      "elevationRange": [3.2, 4.4],
+      "note": "东中洼地平缓草坪，1:1 接续 05_west_shrine"
+    },
+    "westRockTerraces": {
+      "xRange": [-41.25, -33.2],
+      "zRange": [-1.5, 8.5],
+      "tiers": 3,
+      "note": "西侧弧形 3 级阶梯岩坎山丘"
+    },
+    "nwGraniteOverlook": {
+      "x": -36.8,
+      "z": -5.0,
+      "note": "西北主山背与平顶花岗岩悬台"
+    },
+    "landslideBowl": {
+      "xRange": [-39.2, -29.8],
+      "zRange": [9.2, 17.5],
+      "note": "隧道上方半圆形塌方碗坑与竖向冲沟"
+    },
+    "stoneTrail": {
+      "type": "pixel_registered_s_curve_stepping_stones",
+      "waypointsXZ": [
+        [-19.25, 1.47],
+        [-21.3, 2.2],
+        [-23.6, 4.8],
+        [-25.03, 7.87],
+        [-27.6, 8.1],
+        [-29.9, 6.2],
+        [-31.45, 3.2],
+        [-32.6, 0.3],
+        [-34.6, -1.75],
+        [-36.9, -2.4],
+        [-38.91, -2.38]
+      ]
+    },
+    "subwayPortal": {
+      "portalX": -35.0,
+      "trackZ": 16.3,
+      "floorY": -4.25,
+      "peakY": -0.65,
+      "barrelLen": 3.4,
+      "wingWallLen": 5.6
+    }
+  },
+  "mainCoreBuses": [
+    "WalkBus: HikarizakaZoneAPI.registerWalkBounds + registerFloorHeight + registerStaticBox + registerOpenPassage",
+    "SnowBus: HikarizakaZoneAPI.registerSnowShelter (tunnel mouth & barrel)",
+    "MaterialPaintBus: toon() unified shader without paint:'soil' on main relief terrain (R1 compliant)",
+    "PlinthSeamBus: baseY:-4.75 plinth (y=-4.575, h=0.35) + bidirectional C0/C1 east seam weld x=-19.25"
+  ]
+}

@@ -11,6 +11,7 @@
 | `03_SPECIAL_STREET_INDUSTRIAL_SPEC.md` | v3.2 | Pack 02/04/05/06–10 硬表面结构、中空腔体、单源配载清单、标准质量与库仑摩擦数据表 |
 | `04_SPECIAL_INTERACTION_SPEC.md` | v6.1 | 双模交互原语、FP 距离门禁、`TabletopPhysics` / `VehiclePhysics` / `CargoCarrier` 全部动力学求解细则 |
 | `05_SPECIAL_LIGHTING_SPEC.md` | v1.5 | 全库光源池、灯罩光学分离、实时阴影遮挡、自发光上限与昼/昏/夜四态联动 |
+| `docs/expansion/README.md` | v2.0 | **新分区扩展与外部 3D 管线唯一隔离入口**（采图/蓝图/地形接缝/分区级灯光与 `HKProps` 接入，零重复；门禁 `tools/audit_zone_expansion.js`） |
 
 ---
 

@@ -1,0 +1,62 @@
+{
+  "zoneId": "09_west_satoyama",
+  "widthMeters": 22.0,
+  "lengthMeters": 25.25,
+  "splitNote": "北侧 z ∈ [-34.75, -7.25] 接缝（与 06_north_river_east_wetland）及水体契约已迁至 zones/10_west_dam_river/design/seam_profile.json。",
+  "bounds": {
+    "x": [-41.25, -19.25],
+    "z": [-7.25, 18.0],
+    "baseY": -4.75,
+    "streetY": 0.055,
+    "waterY": -2.15
+  },
+  "eastSeamX": -19.25,
+  "northSeamZ": -7.25,
+  "verifiedFromSource": [
+    "zones/05_west_shrine/layout.js:345-414 (westTerrainY, collapseRimZ, nx=48 dx=0.25m, nz=64)",
+    "zones/09_west_satoyama/layout.js (v8.0 VGGT-Omega 96x108, east C0=0.000m, C1 max=0.198)"
+  ],
+  "subwayPortalContract": {
+    "trackAxisZ": 16.3,
+    "floorY": -4.25,
+    "peakY": -0.65,
+    "barrelLen": 3.4,
+    "cavityY": [-4.4, -0.65],
+    "cavityZ": [14.96, 17.64],
+    "portalX": -35.0
+  },
+  "samples": [
+    { "z": -7.25, "neighbor": "05_west_shrine", "y": 4.1468, "dydx": -0.2175 },
+    { "z": -5.25, "neighbor": "05_west_shrine", "y": 4.0562, "dydx": -0.2479 },
+    { "z": -3.25, "neighbor": "05_west_shrine", "y": 4.0257, "dydx": -0.1501 },
+    { "z": -1.25, "neighbor": "05_west_shrine", "y": 3.9723, "dydx": -0.0076 },
+    { "z": 0.75, "neighbor": "05_west_shrine", "y": 3.9217, "dydx": 0.0127 },
+    { "z": 1.75, "neighbor": "05_west_shrine", "y": 3.8696, "dydx": 0.0214 },
+    { "z": 3.25, "neighbor": "05_west_shrine", "y": 3.5855, "dydx": 0.2539 },
+    { "z": 5.25, "neighbor": "05_west_shrine", "y": 3.2184, "dydx": 0.0145 },
+    { "z": 7.25, "neighbor": "05_west_shrine", "y": 3.1666, "dydx": -0.0519 },
+    { "z": 9.25, "neighbor": "05_west_shrine", "y": 3.1659, "dydx": 0.1034 },
+    { "z": 11.25, "neighbor": "05_west_shrine", "y": 3.2504, "dydx": 0.1588 },
+    { "z": 12.25, "neighbor": "05_west_shrine", "y": 3.2196, "dydx": 0.0919 },
+    { "z": 13.25, "neighbor": "05_west_shrine", "y": 1.8214, "dydx": -0.1475 },
+    { "z": 14.25, "neighbor": "05_west_shrine", "y": -0.2539, "dydx": 0.0532 },
+    { "z": 15.25, "neighbor": "05_west_shrine", "y": -1.7457, "dydx": 0.0242 },
+    { "z": 16.25, "neighbor": "05_west_shrine", "y": -2.7114, "dydx": -0.0405 },
+    { "z": 17.25, "neighbor": "05_west_shrine", "y": -3.5096, "dydx": 0.0871 },
+    { "z": 17.75, "neighbor": "05_west_shrine", "y": -3.95, "dydx": 0.0 }
+  ],
+  "northSamples": [
+    { "x": -41.25, "neighbor": "10_west_dam_river", "y": 10.75 },
+    { "x": -39.25, "neighbor": "10_west_dam_river", "y": 10.805 },
+    { "x": -37.25, "neighbor": "10_west_dam_river", "y": 11.04 },
+    { "x": -35.25, "neighbor": "10_west_dam_river", "y": 11.298 },
+    { "x": -33.25, "neighbor": "10_west_dam_river", "y": 11.4 },
+    { "x": -31.25, "neighbor": "10_west_dam_river", "y": 11.4 },
+    { "x": -29.25, "neighbor": "10_west_dam_river", "y": 11.319 },
+    { "x": -27.25, "neighbor": "10_west_dam_river", "y": 10.442 },
+    { "x": -25.25, "neighbor": "10_west_dam_river", "y": 8.151 },
+    { "x": -23.25, "neighbor": "10_west_dam_river", "y": 5.049 },
+    { "x": -21.25, "neighbor": "10_west_dam_river", "y": 5.21 },
+    { "x": -19.25, "neighbor": "10_west_dam_river", "y": 4.147 }
+  ]
+}

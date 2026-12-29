@@ -39,6 +39,179 @@
   const _bio3dOwned = new Set();
   let _bio3dRafQueued = false;
 
+  const MAX_RIPPLES = 16;
+  const MAX_FALLS = 8;
+  let _noiseTex = null;
+  let _noiseTexTried = false;
+  let _norioTried = false;
+  const _norioTex = { normal: null, foam: null, caustic: null, noisePack: null };
+  let _norioLoadedCount = 0;
+  let _qualityLodSubscribed = false;
+  const _depthCamProj = new Float32Array(16);
+  const _depthCamWorld = new Float32Array(16);
+  let _depthCamValid = false;
+  const _fallFields = new Map();
+  const _fallZoneOrder = [];
+  let _fallActiveCount = 0;
+
+  function _hkHash2i(ix, iy, seed) {
+    let h = Math.imul(ix | 0, 374761393) ^ Math.imul(iy | 0, 668265263) ^ Math.imul(seed | 0, 1442695041);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    h ^= h >>> 16;
+    return (h >>> 0) / 4294967295;
+  }
+  function _hkWrapCell(i, n) {
+    const r = i % n;
+    return r < 0 ? r + n : r;
+  }
+  function _hkTileValue(x, y, cells, seed) {
+    const fx = x * cells, fy = y * cells;
+    const x0 = Math.floor(fx), y0 = Math.floor(fy);
+    const tx = fx - x0, ty = fy - y0;
+    const ux = tx * tx * (3 - 2 * tx), uy = ty * ty * (3 - 2 * ty);
+    const cx0 = _hkWrapCell(x0, cells), cx1 = _hkWrapCell(x0 + 1, cells);
+    const cy0 = _hkWrapCell(y0, cells), cy1 = _hkWrapCell(y0 + 1, cells);
+    const a = _hkHash2i(cx0, cy0, seed), b = _hkHash2i(cx1, cy0, seed);
+    const c = _hkHash2i(cx0, cy1, seed), d = _hkHash2i(cx1, cy1, seed);
+    const top = a + (b - a) * ux;
+    const bot = c + (d - c) * ux;
+    return top + (bot - top) * uy;
+  }
+  function _hkTileFbm(x, y, base, octaves, seed) {
+    let sum = 0, amp = 0.5, norm = 0, cells = base;
+    for (let o = 0; o < octaves; o++) {
+      sum += amp * _hkTileValue(x, y, cells, seed + o * 101);
+      norm += amp;
+      cells *= 2;
+      amp *= 0.5;
+    }
+    return norm > 0 ? sum / norm : 0;
+  }
+  function _hkTileCells(x, y, cells, seed) {
+    const fx = x * cells, fy = y * cells;
+    const ix = Math.floor(fx), iy = Math.floor(fy);
+    const tx = fx - ix, ty = fy - iy;
+    let best = 1;
+    for (let oy = -1; oy <= 1; oy++) {
+      for (let ox = -1; ox <= 1; ox++) {
+        const wx = _hkWrapCell(ix + ox, cells), wy = _hkWrapCell(iy + oy, cells);
+        const jx = _hkHash2i(wx, wy, seed);
+        const jy = _hkHash2i(wx, wy, seed + 37);
+        const dx = ox + jx - tx, dy = oy + jy - ty;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < best) best = d2;
+      }
+    }
+    return Math.min(1, Math.sqrt(best));
+  }
+  // Procedural tileable 256² RGBA8 noise: R=dissolve fbm, G=foam cell/fbm, B=low-freq UV warp, A=fine.
+  // Built lazily once; if DataTexture is unavailable (minimal Node sandbox) returns null and the GLSL
+  // falls back to its analytic periodic noise path.
+  function _ensureNoiseTexture(T) {
+    if (_noiseTex) return _noiseTex;
+    if (_noiseTexTried) return null;
+    _noiseTexTried = true;
+    if (!T || typeof T.DataTexture !== 'function') return null;
+    try {
+      const S = 256;
+      const data = new Uint8Array(S * S * 4);
+      const toByte = (v) => Math.max(0, Math.min(255, Math.round(v * 255)));
+      for (let y = 0; y < S; y++) {
+        const v = (y + 0.5) / S;
+        for (let x = 0; x < S; x++) {
+          const u = (x + 0.5) / S;
+          const r = _hkTileFbm(u, v, 4, 4, 11);
+          const gFbm = _hkTileFbm(u, v, 6, 3, 37);
+          const gCell = 1 - _hkTileCells(u, v, 9, 53);
+          const g = Math.max(0, Math.min(1, gFbm * 0.45 + gCell * 0.55));
+          const b = _hkTileFbm(u, v, 2, 3, 71);
+          const a = _hkTileFbm(u, v, 24, 2, 97);
+          const i = (y * S + x) * 4;
+          data[i] = toByte(r);
+          data[i + 1] = toByte(g);
+          data[i + 2] = toByte(b);
+          data[i + 3] = toByte(a);
+        }
+      }
+      const tex = new T.DataTexture(data, S, S, T.RGBAFormat);
+      tex.wrapS = T.RepeatWrapping;
+      tex.wrapT = T.RepeatWrapping;
+      tex.minFilter = T.LinearMipmapLinearFilter;
+      tex.magFilter = T.LinearFilter;
+      tex.generateMipmaps = true;
+      if (T.NoColorSpace !== undefined) tex.colorSpace = T.NoColorSpace;
+      else if ('colorSpace' in tex) tex.colorSpace = '';
+      tex.needsUpdate = true;
+      tex.name = 'hk_water_noise_rgba_256';
+      _noiseTex = tex;
+      return tex;
+    } catch (_e) {
+      _noiseTex = null;
+      return null;
+    }
+  }
+
+  // Lazy-load the 4 real MIT-licensed norio/three-stylized-water PNG textures in browser only.
+  // Node test sandboxes never touch network or Image().
+  function _ensureNorioTextures(T, shared) {
+    if (_norioTried || !T || typeof T.TextureLoader !== 'function') return;
+    const isBrowserHttp = (
+      typeof window !== 'undefined' &&
+      typeof Image !== 'undefined' &&
+      window.location &&
+      /^https?:/i.test(String(window.location.href || '')) &&
+      !(global.navigator && global.navigator.userAgent === 'node-perf-gate')
+    );
+    if (!isBrowserHttp) return;
+    _norioTried = true;
+    try {
+      const loader = new T.TextureLoader();
+      const entries = [
+        ['normal', '/core/assets/textures/water/normal1.png', 'uNorioNormal'],
+        ['foam', '/core/assets/textures/water/foam1.png', 'uNorioFoam'],
+        ['caustic', '/core/assets/textures/water/caustic1.png', 'uNorioCaustic'],
+        ['noisePack', '/core/assets/textures/water/noise_pack_rgba.png', 'uNorioNoisePack'],
+      ];
+      entries.forEach(([key, url, uniKey]) => {
+        loader.load(
+          url,
+          (tex) => {
+            try {
+              tex.wrapS = T.RepeatWrapping;
+              tex.wrapT = T.RepeatWrapping;
+              tex.minFilter = T.LinearMipmapLinearFilter;
+              tex.magFilter = T.LinearFilter;
+              tex.generateMipmaps = true;
+              if ('anisotropy' in tex) tex.anisotropy = 8;
+              if (T.NoColorSpace !== undefined) tex.colorSpace = T.NoColorSpace;
+              else if ('colorSpace' in tex) tex.colorSpace = '';
+              tex.needsUpdate = true;
+              _norioTex[key] = tex;
+              if (shared && shared[uniKey]) shared[uniKey].value = tex;
+              _norioLoadedCount++;
+              if (_norioLoadedCount >= 4 && shared && shared.uHasNorioTex) {
+                shared.uHasNorioTex.value = 1.0;
+              }
+            } catch (_e) {}
+          },
+          undefined,
+          () => { /* fallback stays active on offline/error */ }
+        );
+      });
+    } catch (_e) {}
+  }
+
+  function _readQualityWaterLod() {
+    try {
+      const q = global.HKQuality;
+      if (q && typeof q.getConfig === 'function') {
+        const cfg = q.getConfig();
+        if (cfg && cfg.waterLod != null) return Number(cfg.waterLod) || 0;
+      }
+    } catch (_e) {}
+    return null;
+  }
+
   const _WATER_REFLECTION_GLSL = `
     uniform sampler2D uWaterReflMap;
     uniform float uWaterReflReady;
@@ -49,7 +222,7 @@
   function _ensureSharedUniforms() {
     if (_sharedUniforms) return _sharedUniforms;
     const T = _getTHREE();
-    const mkV4 = (x, y, z, w) => (T && T.Vector4 ? new T.Vector4(x, y, z, w) : { x, y, z, w, set(a, b, c, d) { this.x = a; this.y = b; this.z = c; this.w = d; } });
+    const mkV4 = (x, y, z, w) => (T && T.Vector4 ? new T.Vector4(x, y, z, w) : { x, y, z, w, set(a, b, c, d) { this.x = a; this.y = b; this.z = c; this.w = d; }, copy(v) { this.x = v.x; this.y = v.y; this.z = v.z; this.w = v.w; } });
     const mkV3 = (x, y, z) => (T && T.Vector3 ? new T.Vector3(x, y, z) : { x, y, z, set(a, b, c) { this.x = a; this.y = b; this.z = c; }, copy(v) { this.x = v.x; this.y = v.y; this.z = v.z; } });
     const mkV2 = (x, y) => (T && T.Vector2 ? new T.Vector2(x, y) : { x, y, set(a, b) { this.x = a; this.y = b; } });
 
@@ -59,10 +232,26 @@
       lightPos.push(mkV4(0, -999, 0, 1));
       lightCol.push(mkV4(0, 0, 0, 0));
     }
+    const ripples = [];
+    for (let i = 0; i < MAX_RIPPLES; i++) ripples.push(mkV4(0, 0, -999, 0));
+    const fallA = [], fallB = [], fallC = [];
+    for (let i = 0; i < MAX_FALLS; i++) {
+      fallA.push(mkV4(99, 99, 0.35, 0));
+      fallB.push(mkV4(1, 0, 0.5, 0));
+      fallC.push(mkV4(0, 0, 0, 0));
+    }
 
     const wx = global.HKWeatherUniforms || {};
     if (wx.uSceneLightPos) wx.uSceneLightPos.value = lightPos;
     if (wx.uSceneLightCol) wx.uSceneLightCol.value = lightCol;
+
+    const qLod = _readQualityWaterLod();
+    const noiseTex = _ensureNoiseTexture(T);
+    const foamTintVal = (T && T.Color)
+      ? new T.Color(0.93, 0.98, 0.97)
+      : { r: 0.93, g: 0.98, b: 0.97, setRGB(r, g, b) { this.r = r; this.g = g; this.b = b; } };
+    const mkv4 = T && T.Matrix4 ? new T.Matrix4() : null;
+    const mkv4b = T && T.Matrix4 ? new T.Matrix4() : null;
 
     _sharedUniforms = {
       uTime: (typeof clockUniform !== 'undefined' && clockUniform) ? clockUniform : { value: 0 },
@@ -80,9 +269,31 @@
       uWaterReflReady: wx.uWaterReflReady || { value: 0 },
       uWaterReflMatrix: wx.uWaterReflMatrix || { value: T ? new T.Matrix4() : null },
       uWaterReflY: wx.uWaterReflY || { value: -0.106 },
+      // Shared scene-depth & opaque color (single _depthPrepassRT) for true screen-space refraction.
       uSceneDepth: { value: null },
       uHasSceneDepth: { value: 0.0 },
+      uSceneColor: { value: null },
+      uHasSceneColor: { value: 0.0 },
       uDepthRes: { value: mkV2(1, 1) },
+      uInvProj: { value: mkv4 },
+      uInvView: { value: mkv4b },
+      uWaterLod: { value: qLod != null ? qLod : 1.0 },
+      uWaterLevelDelta: { value: 0.0 },
+      uNoiseTex: { value: noiseTex || null },
+      uHasNoiseTex: { value: noiseTex ? 1.0 : 0.0 },
+      // Real MIT norio/three-stylized-water textures (shared by HKWaterSystem + HKWaterfallFX).
+      uNorioNormal: { value: _norioTex.normal || null },
+      uNorioFoam: { value: _norioTex.foam || null },
+      uNorioCaustic: { value: _norioTex.caustic || null },
+      uNorioNoisePack: { value: _norioTex.noisePack || null },
+      uHasNorioTex: { value: _norioLoadedCount >= 4 ? 1.0 : 0.0 },
+      uFoamTint: { value: foamTintVal },
+      uRipples: { value: ripples },
+      uRippleCount: { value: 16.0 },
+      uFallA: { value: fallA },
+      uFallB: { value: fallB },
+      uFallC: { value: fallC },
+      uFallCount: { value: 0.0 },
       uCamNear: { value: 0.1 },
       uCamFar: { value: 130.0 },
       uIsOrtho: { value: 1.0 },
@@ -99,51 +310,72 @@
       if (!wu.uWaterReflMatrix) wu.uWaterReflMatrix = _sharedUniforms.uWaterReflMatrix;
       if (!wu.uWaterReflY) wu.uWaterReflY = _sharedUniforms.uWaterReflY;
     }
+    // Kick off lazy browser-only load of the 4 real MIT norio PNG textures.
+    _ensureNorioTextures(T, _sharedUniforms);
+    // Keep uWaterLod in lockstep with HKQuality tier changes without ever touching shader code.
+    if (!_qualityLodSubscribed) {
+      _qualityLodSubscribed = true;
+      try {
+        const q = global.HKQuality;
+        if (q && typeof q.onChange === 'function') {
+          q.onChange((cfg) => {
+            if (_sharedUniforms && _sharedUniforms.uWaterLod && cfg && cfg.waterLod != null) {
+              _sharedUniforms.uWaterLod.value = Number(cfg.waterLod) || 0;
+            }
+          });
+        }
+      } catch (_e) {}
+    }
     return _sharedUniforms;
   }
 
+  // Exact norio/three-stylized-water "tropical" preset palette (crystal turquoise, airy shallows, crisp depth).
   const PRESETS = {
     pond: {
-      shallowDay: 0x7dd6c8,
-      deepDay: 0x196e7d,
-      shallowNight: 0x265d75,
-      deepNight: 0x07263f,
-      alphaRange: [0.24, 0.56],
-      roughness: 0.185,
+      shallowDay: 0x56efe0,
+      deepDay: 0x1b88a0,
+      shallowNight: 0x1a536c,
+      deepNight: 0x062038,
+      alphaRange: [0.18, 0.76],
+      waterDepth: 1.05,
+      roughness: 0.08,
       envMapIntensity: 0.52,
       indoor: 0.0,
       isFlow: 0.0,
     },
     interior: {
-      shallowDay: 0x38585c,
-      deepDay: 0x223b42,
-      shallowNight: 0x122633,
-      deepNight: 0x0a1824,
-      alphaRange: [0.10, 0.24],
-      roughness: 0.16,
-      envMapIntensity: 0.28,
+      shallowDay: 0x42b8b6,
+      deepDay: 0x1b5c6c,
+      shallowNight: 0x103042,
+      deepNight: 0x071826,
+      alphaRange: [0.14, 0.54],
+      waterDepth: 0.55,
+      roughness: 0.12,
+      envMapIntensity: 0.30,
       indoor: 1.0,
       isFlow: 0.0,
     },
     stream: {
-      shallowDay: 0x8be0d4,
-      deepDay: 0x2f8e98,
-      shallowNight: 0x28627a,
-      deepNight: 0x0d3048,
-      alphaRange: [0.28, 0.48],
-      roughness: 0.19,
-      envMapIntensity: 0.48,
+      shallowDay: 0x5cf0e4,
+      deepDay: 0x1f8fa4,
+      shallowNight: 0x1d5770,
+      deepNight: 0x082640,
+      alphaRange: [0.18, 0.70],
+      waterDepth: 0.85,
+      roughness: 0.09,
+      envMapIntensity: 0.50,
       indoor: 0.0,
       isFlow: 1.0,
     },
     river: {
-      shallowDay: 0x6ecac0,
-      deepDay: 0x145a6e,
-      shallowNight: 0x1f556e,
-      deepNight: 0x05213a,
-      alphaRange: [0.34, 0.68],
-      roughness: 0.185,
-      envMapIntensity: 0.54,
+      shallowDay: 0x52ece0,
+      deepDay: 0x168099,
+      shallowNight: 0x164c66,
+      deepNight: 0x051c32,
+      alphaRange: [0.18, 0.80],
+      waterDepth: 1.38,
+      roughness: 0.08,
+      envMapIntensity: 0.55,
       indoor: 0.0,
       isFlow: 1.0,
     },
@@ -151,10 +383,35 @@
 
   const WATER_GLSL_COMMON = `
     varying vec3 vWaterWorld;
-    varying float vEdgeDist;
-    uniform float uTime, uNightK, uSunsetK, uRainLevel, uStormIntensity, uIndoor, uIsFlow, uUseEdgeAttr;
-    uniform vec2 uFlowVec, uWaterCenter, uWaterRadius, uAlphaRange;
+
+    uniform float uTime, uNightK, uSunsetK, uRainLevel, uStormIntensity, uIndoor, uIsFlow;
+    uniform vec3 uSunDir, uSkyRefl;
+    uniform float uWaterLod, uWaterLevelDelta;
+    uniform vec2 uFlowVec, uAlphaRange;
     uniform vec3 uShallowDay, uDeepDay, uShallowNight, uDeepNight;
+    uniform vec3 uFoamTint;
+    uniform float uWaterDepth, uInterWidth, uInterDissolve;
+    uniform float uSLWaterDepth, uSLSpeed, uSLAmmount, uSLThickness;
+    uniform sampler2D uSceneDepth;
+    uniform float uHasSceneDepth;
+    uniform sampler2D uSceneColor;
+    uniform float uHasSceneColor;
+    uniform vec2 uDepthRes;
+    uniform mat4 uInvProj, uInvView;
+    uniform float uDepthValid;
+    uniform sampler2D uNoiseTex;
+    uniform float uHasNoiseTex;
+    uniform sampler2D uNorioNormal;
+    uniform sampler2D uNorioFoam;
+    uniform sampler2D uNorioCaustic;
+    uniform sampler2D uNorioNoisePack;
+    uniform float uHasNorioTex;
+    uniform vec4 uRipples[16];
+    uniform float uRippleCount;
+    uniform vec4 uFallA[8];
+    uniform vec4 uFallB[8];
+    uniform vec4 uFallC[8];
+    uniform float uFallCount;
 
     float hkWHash(vec2 p) {
       p = fract(p * vec2(123.34, 456.21));
@@ -168,13 +425,121 @@
       return mix(mix(hkWHash(i), hkWHash(i + vec2(1.0, 0.0)), u.x),
                  mix(hkWHash(i + vec2(0.0, 1.0)), hkWHash(i + vec2(1.0, 1.0)), u.x), u.y);
     }
+    float hkWNoiseFbm(vec2 p) {
+      return hkWNoise(p) * 0.55 + hkWNoise(p * 2.03 + vec2(7.7, 3.1)) * 0.30 + hkWNoise(p * 4.01 - vec2(3.1, 5.3)) * 0.15;
+    }
+    float hkWPeriodicNoise(vec2 p, float period) {
+      vec2 i = floor(p);
+      vec2 f = fract(p);
+      vec2 u = f * f * (3.0 - 2.0 * f);
+      vec2 i0 = mod(i, vec2(period));
+      vec2 i1 = mod(i + 1.0, vec2(period));
+      float a = hkWHash(i0);
+      float b = hkWHash(vec2(i1.x, i0.y));
+      float c = hkWHash(vec2(i0.x, i1.y));
+      float d = hkWHash(i1);
+      return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+    }
+    float hkWPeriodicFbm(vec2 uv, float baseCells, float octaves) {
+      float sum = 0.0;
+      float amp = 0.5;
+      float norm = 0.0;
+      float cells = baseCells;
+      for (int i = 0; i < 4; i++) {
+        if (float(i) >= octaves) break;
+        sum += amp * hkWPeriodicNoise(uv * cells, cells);
+        norm += amp;
+        cells *= 2.0;
+        amp *= 0.5;
+      }
+      return sum / max(norm, 0.001);
+    }
+    float hkWPeriodicCells(vec2 uv, float cells) {
+      vec2 p = uv * cells;
+      vec2 ip = floor(p);
+      vec2 fp = fract(p);
+      float best = 1.0;
+      for (int oy = -1; oy <= 1; oy++) {
+        for (int ox = -1; ox <= 1; ox++) {
+          vec2 g = vec2(float(ox), float(oy));
+          vec2 cell = mod(ip + g, vec2(cells));
+          float h1 = hkWHash(cell + vec2(17.3, 5.1));
+          float h2 = hkWHash(cell - vec2(9.2, 3.7));
+          vec2 jit = vec2(h1, h2);
+          vec2 d = g + jit - fp;
+          best = min(best, dot(d, d));
+        }
+      }
+      return clamp(sqrt(best), 0.0, 1.0);
+    }
+    vec4 hkNoiseSample(vec2 uv) {
+      vec4 res = vec4(0.5);
+      if (uHasNoiseTex > 0.5) {
+        res = texture2D(uNoiseTex, uv);
+      } else {
+        float diss = hkWPeriodicFbm(uv, 4.0, 4.0);
+        float foamF = hkWPeriodicFbm(uv, 6.0, 3.0) * 0.45 + (1.0 - hkWPeriodicCells(uv, 9.0)) * 0.55;
+        float low = hkWPeriodicFbm(uv, 2.0, 3.0);
+        float fine = hkWPeriodicFbm(uv, 24.0, 2.0);
+        res = vec4(diss, clamp(foamF, 0.0, 1.0), low, fine);
+      }
+      return res;
+    }
+    float hkDissolveNoise(vec2 uv) { return hkNoiseSample(uv).r; }
+    float hkFoamNoise(vec2 uv) { return hkNoiseSample(uv).g; }
+    float hkLowNoise(vec2 uv) { return hkNoiseSample(uv).b; }
+    float hkFineNoise(vec2 uv) { return hkNoiseSample(uv).a; }
+
+    // Real MIT norio/three-stylized-water texture samplers with clean procedural fallbacks.
+    // noise_pack_rgba.png channels: R=noise1 (surface distort), G=noise2 (intersection), B=noise3 (shoreline), A=noise4 (caustics distort).
+    vec4 hkNorioNoisePackSample(vec2 uv) {
+      vec4 res = vec4(0.5);
+      if (uHasNorioTex > 0.5) {
+        res = texture2D(uNorioNoisePack, uv);
+      } else {
+        vec4 fb = hkNoiseSample(uv);
+        res = vec4(fb.b, fb.g, fb.r, fb.a);
+      }
+      return res;
+    }
+    float hkNorioFoamTex(vec2 uv) {
+      float res = 0.0;
+      if (uHasNorioTex > 0.5) {
+        res = texture2D(uNorioFoam, uv).r;
+      } else {
+        res = hkFoamNoise(uv);
+      }
+      return res;
+    }
+    float hkNorioCausticSample(vec2 uv) {
+      float res = 0.0;
+      if (uHasNorioTex > 0.5) {
+        res = texture2D(uNorioCaustic, uv).r;
+      } else {
+        float c0 = hkFoamNoise(uv * 1.45);
+        res = smoothstep(0.45, 0.90, c0);
+      }
+      return res;
+    }
+    vec3 hkNorioNormalBlend(vec2 worldUv, vec2 flowOffset, float strength) {
+      vec3 res = vec3(0.0, 0.0, 1.0);
+      if (uHasNorioTex > 0.5) {
+        vec2 uv1 = worldUv * 1.42 + flowOffset * 0.52;
+        vec2 rUv = mat2(0.80, -0.60, 0.60, 0.80) * worldUv;
+        vec2 uv2 = rUv * 2.18 - flowOffset * 0.36 + vec2(0.37, 0.61);
+        vec3 n1 = texture2D(uNorioNormal, uv1).xyz * 2.0 - 1.0;
+        vec3 n2 = texture2D(uNorioNormal, uv2).xyz * 2.0 - 1.0;
+        vec3 nb = normalize(vec3((n1.xy + n2.xy) * strength, max(0.05, n1.z * n2.z)));
+        res = nb;
+      }
+      return res;
+    }
+
     // Pure normal-gradient raindrop splash + delicate wavefront glint (returns vec3(gx, gz, crest))
-    // duty: sparse/light cells for gentle drizzle (0.40) -> dense layered cells for thunderstorm (0.72)
     vec3 hkWSplash(vec2 p, float t, float duty) {
       vec2 grid = floor(p);
       float seed = hkWHash(grid + 0.56);
       float life = fract(seed * 7.0 + t * (1.35 + seed * 0.75));
-      // Natural duty cycle so raindrops feel organic, never a uniform polka-dot grid
       if (life > duty) return vec3(0.0);
       float nl = life / duty;
       vec2 v = fract(p) - 0.34 - 0.32 * vec2(seed, hkWHash(grid - 2.2));
@@ -183,11 +548,10 @@
       float env = (1.0 - nl) * smoothstep(0.0, 0.10, nl);
       float wave = exp(-260.0 * front * front) * env;
       vec2 grad = v / max(0.001, radius) * sin(90.0 * front) * wave;
-      // Razor-thin delicate capillary crest (never thick grey bullseye rings!)
       float crest = exp(-680.0 * front * front) * env;
       return vec3(grad, crest);
     }
-    // 3-layer drifting capillary wave height with distance fine-detail fadeout (ZERO aliasing / ZERO waffle grid)
+    // 3-layer drifting capillary wave height with distance fine-detail fadeout
     float hkWHeight(vec2 p, float t, float fine, vec2 flowV) {
       vec2 pf = p - flowV * t * 0.55;
       vec2 p2 = mat2(0.8, -0.6, 0.6, 0.8) * pf;
@@ -195,6 +559,42 @@
       return hkWNoise(pf * 4.5 + vec2(t * 0.28, t * 0.17)) * 0.55
            + hkWNoise(p2 * 11.5 - vec2(t * 0.34, t * 0.21)) * 0.30
            + hkWNoise(p3 * 23.0 + vec2(t * 0.42, -t * 0.29)) * 0.15 * fine;
+    }
+
+    // World-space opaque scene surface Y reconstructed from the shared prepass depth texture.
+    float hkSceneRawDepth(vec2 uv) {
+      return texture2D(uSceneDepth, clamp(uv, vec2(0.0015), vec2(0.9985))).x;
+    }
+    vec3 hkRawDepthToWorld(float raw, vec2 uv) {
+      vec4 ndc = vec4(uv * 2.0 - 1.0, raw * 2.0 - 1.0, 1.0);
+      vec4 viewP = uInvProj * ndc;
+      if (abs(viewP.w) > 1e-6) viewP.xyz /= viewP.w;
+      return (uInvView * vec4(viewP.xyz, 1.0)).xyz;
+    }
+    float hkSceneSurfaceY(vec2 uv, float waterY) {
+      vec2 safeUv = clamp(uv, vec2(0.0015), vec2(0.9985));
+      float rawNear = hkSceneRawDepth(safeUv);
+      float bestY = hkRawDepthToWorld(rawNear, safeUv).y;
+      if (uWaterLod >= 1.5) {
+        vec2 texel = 1.0 / max(uDepthRes, vec2(1.0));
+        float capY = waterY + 0.04;
+        float r1 = hkSceneRawDepth(safeUv + vec2(texel.x, 0.0));
+        if (r1 < rawNear) {
+          float y1 = hkRawDepthToWorld(r1, safeUv + vec2(texel.x, 0.0)).y;
+          if (y1 <= capY) { rawNear = r1; bestY = y1; }
+        }
+        float r2 = hkSceneRawDepth(safeUv + vec2(0.0, texel.y));
+        if (r2 < rawNear) {
+          float y2 = hkRawDepthToWorld(r2, safeUv + vec2(0.0, texel.y)).y;
+          if (y2 <= capY) { rawNear = r2; bestY = y2; }
+        }
+        float r3 = hkSceneRawDepth(safeUv + texel);
+        if (r3 < rawNear) {
+          float y3 = hkRawDepthToWorld(r3, safeUv + texel).y;
+          if (y3 <= capY) { rawNear = r3; bestY = y3; }
+        }
+      }
+      return bestY;
     }
   `;
 
@@ -208,31 +608,58 @@
     const flowVec = Array.isArray(o.flowVec)
       ? new T.Vector2(Number(o.flowVec[0]) || 0, Number(o.flowVec[1]) || 0)
       : (kind === 'stream' ? new T.Vector2(0.0, 0.55) : (kind === 'river' ? new T.Vector2(0.42, 0.0) : new T.Vector2(0.04, 0.03)));
-    const center = Array.isArray(o.center)
-      ? new T.Vector2(Number(o.center[0]) || 0, Number(o.center[1]) || 0)
-      : new T.Vector2(0, 0);
-    const radius = Array.isArray(o.radius)
-      ? new T.Vector2(Math.max(0.15, Number(o.radius[0]) || 1), Math.max(0.15, Number(o.radius[1]) || 1))
-      : new T.Vector2(2.0, 2.0);
     const alphaRange = Array.isArray(o.alphaRange) ? o.alphaRange : preset.alphaRange;
+    const numOpt = (key, fallback) => (o[key] != null && Number.isFinite(Number(o[key])) ? Number(o[key]) : fallback);
 
     const uniforms = {
       uTime: shared.uTime,
+      uSunDir: shared.uSunDir,
+      uSkyRefl: shared.uSkyRefl,
       uNightK: shared.uNightK,
       uSunsetK: shared.uSunsetK,
       uRainLevel: shared.uRainLevel,
       uStormIntensity: shared.uStormIntensity,
       uIndoor: { value: o.indoor != null ? Number(o.indoor) : preset.indoor },
       uIsFlow: { value: o.isFlow != null ? Number(o.isFlow) : preset.isFlow },
-      uUseEdgeAttr: { value: o.useEdgeAttr ? 1.0 : 0.0 },
       uFlowVec: { value: flowVec },
-      uWaterCenter: { value: center },
-      uWaterRadius: { value: radius },
       uAlphaRange: { value: new T.Vector2(alphaRange[0], alphaRange[1]) },
       uShallowDay: { value: new T.Color(o.shallowDay != null ? o.shallowDay : preset.shallowDay) },
       uDeepDay: { value: new T.Color(o.deepDay != null ? o.deepDay : preset.deepDay) },
       uShallowNight: { value: new T.Color(o.shallowNight != null ? o.shallowNight : preset.shallowNight) },
       uDeepNight: { value: new T.Color(o.deepNight != null ? o.deepNight : preset.deepNight) },
+      uWaterDepth: { value: numOpt('waterDepth', preset.waterDepth != null ? preset.waterDepth : 1.0) },
+      uInterWidth: { value: numOpt('interWidth', 0.13) },
+      uInterDissolve: { value: numOpt('interDissolve', 1.95) },
+      uSLWaterDepth: { value: numOpt('slWaterDepth', 0.34) },
+      uSLSpeed: { value: numOpt('slSpeed', 1.05) },
+      uSLAmmount: { value: numOpt('slAmmount', 0.46) },
+      uSLThickness: { value: numOpt('slThickness', 0.040) },
+      uDepthValid: { value: 0.0 },
+      // Shared depth / opaque color / noise / norio MIT maps / foam / ripples / fall field.
+      uSceneDepth: shared.uSceneDepth,
+      uHasSceneDepth: shared.uHasSceneDepth,
+      uSceneColor: shared.uSceneColor,
+      uHasSceneColor: shared.uHasSceneColor,
+      uDepthRes: shared.uDepthRes,
+      uInvProj: shared.uInvProj,
+      uInvView: shared.uInvView,
+      uWaterLod: shared.uWaterLod,
+      uWaterLevelDelta: shared.uWaterLevelDelta,
+      uNoiseTex: shared.uNoiseTex,
+      uHasNoiseTex: shared.uHasNoiseTex,
+      uNorioNormal: shared.uNorioNormal,
+      uNorioFoam: shared.uNorioFoam,
+      uNorioCaustic: shared.uNorioCaustic,
+      uNorioNoisePack: shared.uNorioNoisePack,
+      uHasNorioTex: shared.uHasNorioTex,
+      uFoamTint: shared.uFoamTint,
+      uRipples: shared.uRipples,
+      uRippleCount: shared.uRippleCount,
+      uFallA: shared.uFallA,
+      uFallB: shared.uFallB,
+      uFallC: shared.uFallC,
+      uFallCount: shared.uFallCount,
+      // Live planar reflection uniforms.
       uWaterReflMap: shared.uWaterReflMap,
       uWaterReflReady: shared.uWaterReflReady,
       uWaterReflMatrix: shared.uWaterReflMatrix,
@@ -261,106 +688,522 @@
     material.userData = material.userData || {};
     material.userData.__hkWaterMat = true;
     material.userData.waterUniforms = uniforms;
+    material.userData.spawnRipple = (lx, lz, str) => spawnRipple(lx, lz, str);
     material.customProgramCacheKey = () => 'hk_water_pbr_v3';
 
     material.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, uniforms);
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', `#include <common>\nattribute float aEdgeDist;\nvarying vec3 vWaterWorld;\nvarying float vEdgeDist;`)
-        .replace('#include <project_vertex>', `#include <project_vertex>\nvWaterWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvEdgeDist = aEdgeDist;`);
+        .replace('#include <common>', `#include <common>\nvarying vec3 vWaterWorld;`)
+        .replace('#include <project_vertex>', `#include <project_vertex>\nvWaterWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>\n${WATER_GLSL_COMMON}\n${_WATER_REFLECTION_GLSL}`)
         .replace('#include <color_fragment>', `#include <color_fragment>
-          float hkWDeep = (uUseEdgeAttr > 0.5)
-            ? clamp(vEdgeDist, 0.0, 1.0)
-            : clamp(1.0 - length((vWaterWorld.xz - uWaterCenter) / max(uWaterRadius, vec2(0.12))), 0.0, 1.0);
-          hkWDeep = smoothstep(0.0, 0.92, hkWDeep);
-          vec3 hkShallow = mix(uShallowDay, uShallowNight, uNightK);
-          vec3 hkDeepCol = mix(uDeepDay, uDeepNight, uNightK);
-          hkShallow = mix(hkShallow, hkShallow * vec3(1.12, 0.95, 0.86), uSunsetK * (1.0 - uIndoor) * 0.45);
-          diffuseColor.rgb = mix(hkShallow, hkDeepCol, hkWDeep);
-          diffuseColor.a = mix(uAlphaRange.x, uAlphaRange.y, hkWDeep);`)
+          // ===== 1:1 norio/three-stylized-water (tropical preset) WebGL2 pipeline =====
+          vec2 hkWorldUv = vec2(vWaterWorld.x, -vWaterWorld.z) * 0.105;
+          vec2 hkFlowUv = uFlowVec * uTime * 0.14;
+          float hkIndoorK = clamp(uIndoor, 0.0, 1.0);
+          float hkNightCl = clamp(uNightK, 0.0, 1.0);
+          float hkSunsetCl = clamp(uSunsetK, 0.0, 1.0);
+          vec3 hkViewPre = normalize(cameraPosition - vWaterWorld);
+          float hkViewY = max(hkViewPre.y, 0.34);
+
+          // [1] Dual-scrolling normal1.png (normals.ts)
+          float hkNormStr = 0.28 * mix(1.0, 0.48, hkIndoorK) * mix(1.0, 1.18, clamp(uIsFlow, 0.0, 1.0));
+          vec3 hkNorioN = hkNorioNormalBlend(hkWorldUv, hkFlowUv, hkNormStr);
+          vec2 hkBaseGrad = (uHasNorioTex > 0.5) ? (hkNorioN.xy * 0.22) : vec2(0.0);
+
+          // [2] Real scene-depth + screen-space refraction with foreground rejection (depth.ts + refraction.ts)
+          float hkDepthAvail = uHasSceneDepth * uDepthValid;
+          float hkSignedDepth = 1.0;
+          float hkWorldDepth = 0.0;
+          float hkRefrDepth = 0.65;
+          float hkOverhangGuard = 1.0;
+          float hkShoreFade = 1.0;
+          float hkDepthK = 0.58;
+          vec2 hkUvS = gl_FragCoord.xy / max(uDepthRes, vec2(1.0));
+          vec2 hkRefrUv = hkUvS;
+          float hkHasRefr = 0.0;
+          vec3 hkSceneCol = vec3(0.0);
+          if (hkDepthAvail > 0.5) {
+            float hkSceneY = hkSceneSurfaceY(hkUvS, vWaterWorld.y);
+            hkSignedDepth = vWaterWorld.y - hkSceneY;
+            hkOverhangGuard = smoothstep(-0.06, 0.005, hkSignedDepth);
+            hkWorldDepth = max(hkSignedDepth, 0.0);
+            hkShoreFade = smoothstep(0.0, 0.095, hkWorldDepth);
+            // Screen-space refraction offset driven by norio normal1.png
+            vec2 hkRefrOff = hkNorioN.xy * (0.014 * hkShoreFade * mix(1.0, 0.52, hkIndoorK));
+            hkRefrUv = clamp(hkUvS + hkRefrOff, vec2(0.002), vec2(0.998));
+            float hkOffSceneY = hkSceneSurfaceY(hkRefrUv, vWaterWorld.y);
+            // Foreground rejection: cancel offset if refracted pixel is above water surface!
+            if (hkOffSceneY > vWaterWorld.y + 0.025) {
+              hkRefrUv = hkUvS;
+              hkOffSceneY = hkSceneY;
+            }
+            hkRefrDepth = max(vWaterWorld.y - hkOffSceneY, 0.0);
+            float hkBaseDepthK = clamp(exp(-hkWorldDepth / max(uWaterDepth, 0.05)), 0.0, 1.0);
+            float hkRefrDepthK = clamp(exp(-hkRefrDepth / max(uWaterDepth, 0.05)), 0.0, 1.0);
+            hkDepthK = hkOverhangGuard > 0.01 ? mix(hkBaseDepthK, hkRefrDepthK, 0.85) : 0.28;
+            if (uHasSceneColor > 0.5) {
+              hkSceneCol = texture2D(uSceneColor, hkRefrUv).rgb;
+              hkHasRefr = 1.0;
+            }
+          } else {
+            hkDepthK = clamp(0.56 + (hkFineNoise(hkWorldUv * 1.7 + hkFlowUv * 0.2) - 0.5) * 0.20, 0.0, 1.0);
+          }
+
+          // [3] Base color (tropical crystal turquoise) + Beer-Lambert underwater absorption (baseColor.ts)
+          vec3 hkShallowCol = mix(uShallowDay, uShallowNight, hkNightCl);
+          vec3 hkDeepCol = mix(uDeepDay, uDeepNight, hkNightCl);
+          vec3 hkWarmCol = vec3(1.12, 0.95, 0.86);
+          float hkWarmK = hkSunsetCl * 0.42 * (1.0 - hkIndoorK);
+          hkShallowCol = mix(hkShallowCol, hkShallowCol * hkWarmCol, hkWarmK);
+          hkDeepCol = mix(hkDeepCol, hkDeepCol * hkWarmCol, hkWarmK);
+          vec3 hkWaterTint = mix(hkDeepCol, hkShallowCol, hkDepthK);
+          vec3 hkBeer = clamp(exp(-hkRefrDepth * vec3(1.32, 0.44, 0.24) / max(uWaterDepth, 0.14)), 0.0, 1.0);
+          vec3 hkUnderCol = hkSceneCol * mix(vec3(0.32, 0.80, 0.88), vec3(1.0), hkBeer);
+          if (hkDepthAvail > 0.5) {
+            hkWaterTint = mix(hkDeepCol, hkShallowCol, clamp(exp(-hkRefrDepth * vec3(1.10, 0.40, 0.25) / max(uWaterDepth, 0.14)), 0.0, 1.0));
+          }
+
+          // [4] Parallax-projected dual caustic1.png distorted by noise4.png (caustics.ts)
+          vec4 hkPackBase = hkNorioNoisePackSample(hkWorldUv * 1.15 + hkFlowUv * 0.35);
+          vec2 hkPackShift = hkWorldUv * 1.15 + hkFlowUv * 0.35 + vec2(0.41, 0.23);
+          vec4 hkPackB = hkNorioNoisePackSample(hkPackShift);
+          vec2 hkWarpUv = hkWorldUv + (vec2(hkPackBase.r, hkPackB.r) - 0.5) * 0.095;
+          vec3 hkCaustAdd = vec3(0.0);
+          if (hkDepthAvail > 0.5) {
+            vec2 hkCaustP = (hkViewPre.xz / hkViewY) * (1.0 - hkDepthK) * 0.072;
+            vec2 hkCDist = (vec2(hkPackBase.a, hkPackB.a) - 0.5) * 0.058;
+            float hkCA = hkNorioCausticSample(hkWorldUv * 2.10 + hkCaustP + hkCDist + hkFlowUv * 0.42 + vec2(uTime * 0.022, -uTime * 0.017));
+            float hkCB = hkNorioCausticSample(hkWorldUv * 2.45 + hkCaustP - hkCDist - hkFlowUv * 0.30 + vec2(-uTime * 0.018, uTime * 0.024));
+            float hkCaustMask = clamp(exp(-hkRefrDepth * 0.48 / max(uWaterDepth, 0.25)), 0.0, 1.0)
+                              * smoothstep(0.018, 0.16, hkRefrDepth) * hkOverhangGuard
+                              * (1.0 - hkNightCl * 0.90) * (1.0 - hkIndoorK * 0.45);
+            float hkCaustVal = clamp(min(hkCA, hkCB) * 1.45 + hkCA * hkCB * 0.65, 0.0, 1.0) * hkCaustMask;
+            vec3 hkCaustTint = mix(vec3(0.45, 0.94, 0.92), vec3(0.95, 0.80, 0.58), hkSunsetCl * 0.55);
+            hkCaustAdd = hkCaustTint * hkCaustVal * 0.68;
+            hkUnderCol += hkCaustAdd;
+          }
+
+          float hkWaterOpac = mix(uAlphaRange.y, uAlphaRange.x, hkDepthK);
+          diffuseColor.rgb = hkWaterTint + hkCaustAdd * (1.0 - hkHasRefr) * 0.75;
+          diffuseColor.a = clamp(hkWaterOpac, 0.06, 0.94);
+          if (hkDepthAvail > 0.5) {
+            diffuseColor.a *= mix(1.0, hkShoreFade, hkOverhangGuard);
+          }
+
+          // [5] Intersection foam (noise2.png, intersection.ts)
+          float hkIntersectionMask = 0.0;
+          // [6] Animated rolling shoreline waves (noise3.png, shoreline.ts)
+          float hkShoreMask = 0.0;
+          // [7] Underwater parallax foam shadow layer (surfaceFoam.ts buildUnderwaterLayer)
+          float hkUnderFoamMask = 0.0;
+          vec2 hkParOff = (hkViewPre.xz / hkViewY) * 0.016 * mix(0.4, 1.0, 1.0 - hkDepthK);
+          vec2 hkParUv = hkWarpUv + hkParOff;
+
+          if (hkDepthAvail > 0.5) {
+            // True norio intersection.ts dissolve (ZERO solid white sticker collar!)
+            float hkInterW = max(uInterWidth, 0.035) * mix(1.0, 0.48, hkIndoorK);
+            float hkBand = 1.0 - smoothstep(0.0, hkInterW, hkWorldDepth);
+            float hkInterN = hkNorioNoisePackSample(hkWarpUv * 5.2 + hkFlowUv * 0.72 + vec2(0.0, uTime * 0.028)).g;
+            float hkInterLace = hkNorioFoamTex(hkWarpUv * 4.4 - hkFlowUv * 0.35);
+            float hkDm = 1.0 - hkInterN * clamp(uInterDissolve, 1.35, 2.65);
+            float hkInterEdge = smoothstep(0.08, 0.30, hkBand * (hkBand + hkDm + 0.06)) * smoothstep(0.0, 0.18, hkBand);
+            hkIntersectionMask = hkInterEdge * mix(0.45, 1.0, smoothstep(0.18, 0.72, hkInterLace)) * hkOverhangGuard;
+            hkIntersectionMask *= mix(0.86, 0.36, hkIndoorK);
+
+            float hkSlN = hkNorioNoisePackSample(hkWarpUv * 3.1 + hkFlowUv * 0.48).b;
+            float hkSlPhase = fract(hkWorldDepth / max(uSLWaterDepth, 0.10) * 1.35 - uTime * max(uSLSpeed, 0.05) * 0.22 + hkSlN * 0.38);
+            float hkSlFade = 1.0 - smoothstep(0.04, max(uSLWaterDepth * 1.65, 0.18), hkWorldDepth);
+            float hkSlLine = smoothstep(0.78, 0.90, hkSlPhase) * (1.0 - smoothstep(0.93, 0.995, hkSlPhase));
+            float hkSlBreak = smoothstep(0.32, 0.76, hkSlN);
+            hkShoreMask = hkSlLine * hkSlBreak * hkSlFade * clamp(uSLAmmount, 0.0, 1.0) * 0.78 * hkOverhangGuard * (1.0 - hkIndoorK);
+
+            // Shifted lacy intersection silhouette for thick translucent jelly depth under shore foam
+            float hkInterNSub = hkNorioNoisePackSample(hkParUv * 5.2 + hkFlowUv * 0.72 + vec2(0.0, uTime * 0.028)).g;
+            float hkDmSub = 1.0 - hkInterNSub * clamp(uInterDissolve, 1.35, 2.65);
+            float hkInterBandSub = 1.0 - smoothstep(0.0, hkInterW * 1.15, max(0.0, hkWorldDepth - 0.015));
+            hkUnderFoamMask = max(hkUnderFoamMask, smoothstep(0.10, 0.32, hkInterBandSub * (hkInterBandSub + hkDmSub + 0.06)) * smoothstep(0.0, 0.18, hkInterBandSub) * hkOverhangGuard * 0.52 * (1.0 - hkIndoorK * 0.5));
+          }
+
+          // [8] Flow-driven surface foam web (foam1.png + noise1.png) + parallax shadow copy (fine miniature scale!)
+          float hkFlowK = clamp(length(uFlowVec), 0.0, 1.6);
+          float hkFoamTexA = hkNorioFoamTex(hkWarpUv * 2.85 + hkFlowUv * 0.58);
+          float hkFoamTexB = hkNorioFoamTex(mat2(0.76, -0.65, 0.65, 0.76) * hkWarpUv * 4.10 - hkFlowUv * 0.42);
+          float hkFoamWeb = smoothstep(0.48, 0.80, hkFoamTexA * 0.66 + hkFoamTexB * 0.34);
+          float hkSurfFoam = hkFoamWeb * clamp(0.06 + hkFlowK * 0.52, 0.0, 0.62) * (0.58 + 0.42 * hkPackBase.r);
+          hkSurfFoam = clamp(hkSurfFoam, 0.0, 1.0);
+          float hkFoamSubA = hkNorioFoamTex(hkParUv * 2.85 + hkFlowUv * 0.58);
+          float hkFoamSubB = hkNorioFoamTex(mat2(0.76, -0.65, 0.65, 0.76) * hkParUv * 4.10 - hkFlowUv * 0.42);
+          hkUnderFoamMask = max(hkUnderFoamMask, smoothstep(0.50, 0.82, hkFoamSubA * 0.66 + hkFoamSubB * 0.34) * clamp(0.05 + hkFlowK * 0.44, 0.0, 0.50) * 0.60);
+
+          // [9] Dynamic creature/boat/tram ripples (uRipples[16])
+          float hkRippleFoam = 0.0;
+          for (int i = 0; i < 16; i++) {
+            if (float(i) >= uRippleCount) break;
+            vec4 hkRp = uRipples[i];
+            float hkAge = uTime - hkRp.z;
+            if (hkRp.w > 0.01 && hkAge >= 0.0 && hkAge < 2.8) {
+              float hkLife = 1.0 - hkAge / 2.8;
+              vec2 hkRd = vWaterWorld.xz - hkRp.xy;
+              float hkRdist = length(hkRd * vec2(1.0, 0.94));
+              float hkRad = 0.05 + hkAge * 0.46;
+              float hkRing = 1.0 - smoothstep(0.010, 0.055, abs(hkRdist - hkRad));
+              float hkBreakup = 0.55 + 0.45 * hkNorioFoamTex(vWaterWorld.xz * 0.42 + vec2(uTime * 0.06, 0.0));
+              hkRippleFoam += hkRing * hkBreakup * hkLife * hkLife * hkRp.w;
+            }
+          }
+          hkRippleFoam = clamp(hkRippleFoam * 0.85, 0.0, 1.0);
+
+          // [10] Plan A feathered lacy waterfall plunge foam & gentle downstream tail wake (foam1.png)
+          float hkFallFoam = 0.0;
+          for (int i = 0; i < 8; i++) {
+            if (float(i) >= uFallCount) break;
+            vec4 hkFa = uFallA[i];
+            vec4 hkFb = uFallB[i];
+            vec4 hkFc = uFallC[i];
+            float hkFAmt = abs(hkFa.w);
+            if (hkFAmt > 0.01) {
+              float hkLevelMask = 1.0 - smoothstep(0.24, 0.62, abs(vWaterWorld.y - hkFc.x));
+              vec2 hkDv = vWaterWorld.xz - hkFa.xy;
+              float hkFdist = length(hkDv);
+              float hkFrad = max(hkFa.z, 0.06);
+              float hkDfe = max(hkFdist - max(hkFc.y, 0.0), 0.0);
+              float hkNfa = hkNorioFoamTex(vWaterWorld.xz * 0.24 + vec2(hkFc.z * 3.7 - hkFb.x * uTime * 0.14, hkFc.z - hkFb.y * uTime * 0.14));
+              float hkNfb = hkNorioFoamTex(vWaterWorld.xz * 0.48 - vec2(hkFb.x * uTime * 0.08, hkFc.z * 2.1 + uTime * 0.06));
+              float hkNLace = smoothstep(0.32, 0.72, hkNfa * 0.56 + hkNfb * 0.44);
+              // Plan A: gentle organic concentric rings feathering out smoothly into turquoise water
+              float hkRingPulse = smoothstep(0.36, 0.82, sin(hkFdist * 5.2 - uTime * 3.2 + hkFc.z * 6.2831) * 0.5 + 0.5);
+              vec2 hkFdir = normalize(hkFb.xy + vec2(1e-4, 0.0));
+              vec2 hkFperp = vec2(-hkFdir.y, hkFdir.x);
+              float hkFallAlong = dot(hkDv, hkFdir);
+              float hkFallLat = abs(dot(hkDv, hkFperp));
+              float hkWakeLen = max(hkFb.z, 0.08);
+              float hkWakeT = clamp(hkFallAlong / hkWakeLen, 0.0, 1.0);
+              float hkWakeW = hkFrad * (0.85 + 0.95 * hkWakeT);
+              float hkWakeShape = exp(-(hkFallLat * hkFallLat) / max(hkWakeW * hkWakeW, 0.004)) * (1.0 - smoothstep(0.35, 1.0, hkWakeT));
+              float hkWakeMask = step(0.0, hkFallAlong) * hkWakeShape * smoothstep(0.0, 0.08, hkWakeT);
+              float hkWakeFoam = hkWakeMask * hkNLace * 0.78;
+              float hkImpactCore = exp(-(hkDfe * hkDfe) / max(hkFrad * hkFrad * 0.95, 0.01));
+              float hkImpactRing = exp(-(hkDfe * hkDfe) / max(hkFrad * hkFrad * 2.6, 0.02)) * hkRingPulse * hkNLace * 0.85;
+              float hkSwirl = 0.5 + 0.5 * sin(atan(hkDv.y, hkDv.x) * 3.0 + hkFdist * 8.0 - uTime * 2.4 + hkFc.z * 6.2831);
+              float hkSwirlBand = smoothstep(0.42, 0.78, hkSwirl) * exp(-hkFdist * hkFdist / max(hkFrad * hkFrad * 4.2, 0.02)) * (1.0 - smoothstep(hkFrad * 0.9, hkFrad * 2.1, hkFdist));
+              float hkInward = step(hkFa.w, 0.0);
+              float hkGain = clamp(hkFb.w, 0.0, 1.5);
+              hkFallFoam += (hkImpactCore * 0.86 + hkImpactRing + hkWakeFoam + hkSwirlBand * (0.28 + 0.55 * hkInward)) * hkFAmt * hkGain * hkLevelMask;
+            }
+          }
+          hkFallFoam = clamp(hkFallFoam, 0.0, 1.0);
+
+          float hkFoamMask = clamp(hkIntersectionMask * 1.0 + hkShoreMask * 0.82 + hkSurfFoam * 0.42 + hkRippleFoam * 0.72 + hkFallFoam * 0.94, 0.0, 1.0);
+          diffuseColor.rgb = mix(diffuseColor.rgb, mix(diffuseColor.rgb, uFoamTint, 0.65), hkFoamMask * 0.40);`)
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
           float hkRainCrest = 0.0;
           vec3 hkWaveWorldN = vec3(0.0, 1.0, 0.0);
           {
-            vec2 wp = vWaterWorld.xz;
-            float px = length(fwidth(wp));
-            float fine = 1.0 - smoothstep(0.008, 0.03, px);
-            float e = max(0.012, px * 1.5);
-            float h0 = hkWHeight(wp, uTime, fine, uFlowVec);
-            vec2 g = vec2(
-              hkWHeight(wp + vec2(e, 0.0), uTime, fine, uFlowVec) - h0,
-              hkWHeight(wp + vec2(0.0, e), uTime, fine, uFlowVec) - h0
-            ) / e;
-            float k = 0.019 * mix(0.52, 1.0, fine) * mix(1.0, 0.42, uIndoor) * mix(1.0, 1.25, uIsFlow);
-            g *= k;
-            if (uRainLevel > 0.01 && uIndoor < 0.5) {
-              float rK = clamp(uRainLevel, 0.0, 1.0);
-              float stormK = clamp(uStormIntensity, 0.0, 1.0);
-              float duty = mix(0.40, 0.72, stormK);
-              float rippleGain = mix(0.55, 1.0, stormK);
-              vec3 sp1 = hkWSplash(wp * 2.1, uTime, duty);
-              vec3 sp2 = hkWSplash(wp * 3.1 - 3.2, uTime + 0.47, duty);
-              vec2 gradSum = sp1.xy + sp2.xy * 0.78;
-              float crestSum = sp1.z + sp2.z * 0.78;
-              if (stormK > 0.35) {
-                vec3 sp3 = hkWSplash(wp * 4.3 + 1.7, uTime + 0.83, duty);
-                gradSum += sp3.xy * 0.58;
-                crestSum += sp3.z * 0.58;
-              }
-              g += gradSum * rK * rippleGain * mix(0.22, 0.58, fine);
-              hkRainCrest = clamp(crestSum * rK * rippleGain * mix(0.45, 1.0, fine), 0.0, 1.0);
+            vec2 hkWp = vWaterWorld.xz;
+            float hkPx = length(fwidth(hkWp));
+            float hkFine = 1.0 - smoothstep(0.008, 0.03, hkPx);
+            float hkEps = max(0.012, hkPx * 1.5);
+            vec2 hkGrad = hkBaseGrad;
+            if (uHasNorioTex < 0.5) {
+              float hkH0 = hkWHeight(hkWp, uTime, hkFine, uFlowVec);
+              hkGrad += vec2(
+                hkWHeight(hkWp + vec2(hkEps, 0.0), uTime, hkFine, uFlowVec) - hkH0,
+                hkWHeight(hkWp + vec2(0.0, hkEps), uTime, hkFine, uFlowVec) - hkH0
+              ) / hkEps * (0.026 * mix(0.55, 1.0, hkFine) * mix(1.0, 0.42, uIndoor) * mix(1.0, 1.25, uIsFlow));
             }
-            // 3-layer anti-aliased wave normal in world space (drives physical liquid reflection distortion)
-            hkWaveWorldN = normalize(vec3(-g.x, 1.0, -g.y));
-            normal = normalize(normal - mat3(viewMatrix) * vec3(g.x, 0.0, g.y));
+            // Dynamic ripple normal perturbation (ducks / boat / bike / fish)
+            for (int ri = 0; ri < 16; ri++) {
+              if (float(ri) >= uRippleCount) break;
+              vec4 hkRpN = uRipples[ri];
+              float hkAgeN = uTime - hkRpN.z;
+              if (hkRpN.w > 0.01 && hkAgeN >= 0.0 && hkAgeN < 2.8) {
+                float hkLifeN = 1.0 - hkAgeN / 2.8;
+                vec2 hkRdN = hkWp - hkRpN.xy;
+                float hkDistN = length(hkRdN);
+                float hkRadN = 0.05 + hkAgeN * 0.46;
+                float hkFrontN = hkDistN - hkRadN;
+                float hkEnvN = exp(-hkFrontN * hkFrontN * 42.0) * hkLifeN * hkRpN.w;
+                hkGrad += (hkRdN / max(hkDistN, 0.04)) * sin(hkFrontN * 48.0) * hkEnvN * 0.045;
+              }
+            }
+            // Churning fall impact waves & inward intake swirl normals
+            for (int fi = 0; fi < 8; fi++) {
+              if (float(fi) >= uFallCount) break;
+              vec4 hkFaN = uFallA[fi];
+              vec4 hkFcN = uFallC[fi];
+              float hkAmtN = abs(hkFaN.w);
+              if (hkAmtN > 0.01) {
+                float hkLvlN = 1.0 - smoothstep(0.24, 0.62, abs(vWaterWorld.y - hkFcN.x));
+                vec2 hkDvN = hkWp - hkFaN.xy;
+                float hkDn = length(hkDvN);
+                float hkRn = max(hkFaN.z, 0.08);
+                float hkEnvFN = exp(-hkDn * hkDn / max(hkRn * hkRn * 3.8, 0.04)) * hkAmtN * hkLvlN;
+                float hkSignN = hkFaN.w < 0.0 ? -1.0 : 1.0;
+                hkGrad += (hkDvN / max(hkDn, 0.05)) * sin(hkDn * 11.0 - uTime * 5.2 * hkSignN + hkFcN.z * 6.2831) * hkEnvFN * 0.055;
+              }
+            }
+            if (uRainLevel > 0.01 && uIndoor < 0.5) {
+              float hkRainK = clamp(uRainLevel, 0.0, 1.0);
+              float hkStormK = clamp(uStormIntensity, 0.0, 1.0);
+              float hkDuty = mix(0.40, 0.72, hkStormK);
+              float hkRippleGain = mix(0.55, 1.0, hkStormK);
+              vec3 hkSp1 = hkWSplash(hkWp * 2.1, uTime, hkDuty);
+              vec3 hkSp2 = hkWSplash(hkWp * 3.1 - 3.2, uTime + 0.47, hkDuty);
+              vec2 hkGradSum = hkSp1.xy + hkSp2.xy * 0.78;
+              float hkCrestSum = hkSp1.z + hkSp2.z * 0.78;
+              if (hkStormK > 0.35) {
+                vec3 hkSp3 = hkWSplash(hkWp * 4.3 + 1.7, uTime + 0.83, hkDuty);
+                hkGradSum += hkSp3.xy * 0.58;
+                hkCrestSum += hkSp3.z * 0.58;
+              }
+              hkGrad += hkGradSum * hkRainK * hkRippleGain * mix(0.22, 0.58, hkFine);
+              hkRainCrest = clamp(hkCrestSum * hkRainK * hkRippleGain * mix(0.45, 1.0, hkFine), 0.0, 1.0);
+            }
+            hkWaveWorldN = normalize(vec3(-hkGrad.x, 1.0, -hkGrad.y));
+            normal = normalize(normal - mat3(viewMatrix) * vec3(hkGrad.x, 0.0, hkGrad.y));
           }`)
-        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-          totalEmissiveRadiance += mix(hkShallow, hkDeepCol, hkWDeep) * (0.015 + uNightK * 0.14) * (1.0 - uIndoor * 0.90);
-          vec3 hkCrestCol = mix(vec3(0.45, 0.62, 0.68), vec3(0.16, 0.28, 0.42), uNightK);
-          totalEmissiveRadiance += hkCrestCol * hkRainCrest * 0.42 * (1.0 - uIndoor);`)
         .replace('#include <opaque_fragment>', `
           vec3 hkViewW = normalize(cameraPosition - vWaterWorld);
           float hkNdotV = clamp(dot(hkWaveWorldN, hkViewW), 0.0, 1.0);
-          {
-            // [Real Planar Water Reflection] 3-tap 1.5-texel liquid-normal distortion (zero ghosting,
-            // hand-painted watercolor feel) fused with physical grazing-angle Fresnel. Top-down stays
-            // crystal clear (cobbles / koi / waterweed visible); grazing angles mirror tram, dock,
-            // broken bridge, bank trees and warm lamps.
-            if (uWaterReflReady > 0.5 && gl_FrontFacing) {
-              vec2 hkRipOff = hkWaveWorldN.xz * 0.055;
-              vec4 hkReflClip = uWaterReflMatrix * vec4(vWaterWorld.x + hkRipOff.x, uWaterReflY, vWaterWorld.z + hkRipOff.y, 1.0);
-              vec2 hkRuv = hkReflClip.xy / max(hkReflClip.w, 1e-4);
-              float hkBorder = smoothstep(0.0, 0.04, hkRuv.x) * smoothstep(0.0, 0.04, 1.0 - hkRuv.x)
-                             * smoothstep(0.0, 0.04, hkRuv.y) * smoothstep(0.0, 0.04, 1.0 - hkRuv.y);
-              vec2 hkRuvC = clamp(hkRuv, vec2(0.002), vec2(0.998));
-              vec3 hr0 = texture2D(uWaterReflMap, hkRuvC).rgb;
-              vec3 hr1 = texture2D(uWaterReflMap, clamp(hkRuvC + vec2(0.0028, 0.0048), vec2(0.002), vec2(0.998))).rgb;
-              vec3 hr2 = texture2D(uWaterReflMap, clamp(hkRuvC - vec2(0.0028, 0.0048), vec2(0.002), vec2(0.998))).rgb;
-              vec3 hkReflRaw = hr0 * 0.50 + (hr1 + hr2) * 0.25;
-              // Tint reflected darks toward clear glass-town teal so water never turns into a black mirror
-              vec3 hkReflTint = mix(vec3(0.84, 0.95, 0.96), vec3(0.74, 0.88, 0.99), uNightK);
-              vec3 hkReflCol = mix(hkReflRaw, hkReflRaw * hkReflTint, 0.30);
-              float hkFresnel = 0.14 + 0.62 * pow(1.0 - hkNdotV, 3.0);
-              float hkReflK = clamp(hkFresnel, 0.0, 0.78) * hkBorder;
-              outgoingLight = mix(outgoingLight, hkReflCol, hkReflK);
-              // Luminous lamp/sign reflections glisten on the water at night
-              float hkReflLum = dot(hkReflRaw, vec3(0.299, 0.587, 0.114));
-              vec3 hkEmRefl = hkReflRaw * smoothstep(0.42, 0.80, hkReflLum);
-              hkEmRefl = hkEmRefl / (vec3(1.0) + hkEmRefl * 0.6);
-              outgoingLight += hkEmRefl * hkBorder * (0.10 + 0.42 * hkFresnel) * mix(0.40, 1.0, uNightK);
-            }
-            // [No 2D water-surface bioluminescence] Underwater bio light now lives in the real
-            // 3D riverbed registry (HKBio3DLights); the water sheet only carries physical optics.
+          float hkFoamVis = clamp(hkFoamMask + hkRainCrest * 0.28, 0.0, 1.0);
+          float hkReflH = 1.0 - smoothstep(0.38, 1.15, abs(vWaterWorld.y - uWaterReflY));
+          vec3 hkFinalCol = outgoingLight;
+          if (hkHasRefr > 0.5) {
+            // True norio liquid compositing: refracted riverbed + caustics -> tropical tint -> underwater parallax foam shadow
+            hkFinalCol = mix(hkUnderCol, hkWaterTint, clamp(hkWaterOpac, 0.14, 0.82));
+            hkFinalCol = mix(hkFinalCol, hkDeepCol * 0.44, hkUnderFoamMask * (1.0 - hkFoamVis) * 0.65);
+          } else {
+            hkFinalCol = mix(hkFinalCol, hkDeepCol * 0.48, hkUnderFoamMask * (1.0 - hkFoamVis) * 0.45);
           }
-          diffuseColor.a = clamp(diffuseColor.a + dot(reflectedLight.directSpecular + reflectedLight.indirectSpecular, vec3(0.3333)) * 0.9 + hkRainCrest * 0.22, 0.0, 0.94);
+          // [Real Planar Water Reflection] Trees, piers, bridge, tram, dam & glowing lights.
+          if (uWaterReflReady > 0.5 && hkReflH > 0.01 && gl_FrontFacing) {
+            vec2 hkRipOff = hkWaveWorldN.xz * 0.042;
+            vec4 hkReflClip = uWaterReflMatrix * vec4(vWaterWorld.x + hkRipOff.x, uWaterReflY, vWaterWorld.z + hkRipOff.y, 1.0);
+            vec2 hkRuv = hkReflClip.xy / max(hkReflClip.w, 1e-4);
+            float hkBorder = smoothstep(0.0, 0.04, hkRuv.x) * smoothstep(0.0, 0.04, 1.0 - hkRuv.x)
+                           * smoothstep(0.0, 0.04, hkRuv.y) * smoothstep(0.0, 0.04, 1.0 - hkRuv.y);
+            vec2 hkRuvC = clamp(hkRuv, vec2(0.002), vec2(0.998));
+            vec3 hr0 = texture2D(uWaterReflMap, hkRuvC).rgb;
+            vec3 hr1 = texture2D(uWaterReflMap, clamp(hkRuvC + vec2(0.0022, 0.0038), vec2(0.002), vec2(0.998))).rgb;
+            vec3 hr2 = texture2D(uWaterReflMap, clamp(hkRuvC - vec2(0.0022, 0.0038), vec2(0.002), vec2(0.998))).rgb;
+            vec3 hkReflRaw = hr0 * 0.56 + (hr1 + hr2) * 0.22;
+            vec3 hkReflTint = mix(vec3(0.86, 0.98, 0.99), vec3(0.74, 0.88, 0.99), uNightK);
+            vec3 hkReflCol = mix(hkReflRaw, hkReflRaw * hkReflTint, 0.20);
+            float hkFresnel = 0.14 + 0.68 * pow(1.0 - hkNdotV, 2.5);
+            float hkReflK = clamp(hkFresnel, 0.0, 0.78) * hkBorder * hkReflH * (1.0 - hkFoamVis * 0.88);
+            hkFinalCol = mix(hkFinalCol, hkReflCol, hkReflK);
+            if (hkHasRefr < 0.5) diffuseColor.a = clamp(diffuseColor.a + hkReflK * 0.28, 0.02, 0.94);
+            float hkReflLum = dot(hkReflRaw, vec3(0.299, 0.587, 0.114));
+            vec3 hkEmRefl = hkReflRaw * smoothstep(0.42, 0.80, hkReflLum);
+            hkEmRefl = hkEmRefl / (vec3(1.0) + hkEmRefl * 0.6);
+            hkFinalCol += hkEmRefl * hkBorder * hkReflH * (0.10 + 0.42 * hkFresnel) * mix(0.45, 1.0, uNightK);
+          } else {
+            float hkSkyF = pow(1.0 - hkNdotV, 2.4) * 0.34 * (1.0 - clamp(uIndoor, 0.0, 1.0) * 0.72) * (1.0 - hkFoamVis * 0.84);
+            hkFinalCol = mix(hkFinalCol, uSkyRefl * mix(0.88, 0.25, uNightK), hkSkyF);
+          }
+          // Crisp anime/tropical specular highlight (specular.ts)
+          float hkSunDayK = (1.0 - clamp(uNightK, 0.0, 1.0)) * (1.0 - clamp(uIndoor, 0.0, 1.0));
+          if (hkSunDayK > 0.01) {
+            vec3 hkHalf = normalize(normalize(uSunDir) + hkViewW);
+            float hkSpecRaw = pow(clamp(dot(hkWaveWorldN, hkHalf), 0.0, 1.0), 140.0);
+            float hkSpecCel = smoothstep(0.22, 0.58, hkSpecRaw);
+            float hkSparkN = smoothstep(0.50, 0.84, hkNorioFoamTex(vWaterWorld.xz * 0.34 + uFlowVec * uTime * 0.12));
+            float hkGlint = (hkSpecCel * 0.72 + hkSpecRaw * hkSparkN * 0.90) * hkSunDayK * (1.0 - hkFoamVis * 0.88);
+            hkFinalCol += mix(vec3(0.96, 1.0, 0.99), vec3(1.0, 0.84, 0.60), clamp(uSunsetK, 0.0, 1.0)) * hkGlint * 0.92;
+          }
+          // Surface foam compositing on top
+          vec3 hkFoamLit = uFoamTint;
+          hkFinalCol = mix(hkFinalCol, hkFoamLit, hkFoamVis * 0.90);
+          outgoingLight = hkFinalCol;
+          if (hkHasRefr > 0.5) {
+            // Opaque inside refracted water body (prevents double-blending unrefracted seabed); feathers smoothly to 0 at shore!
+            diffuseColor.a = clamp(mix(1.0, hkShoreFade, hkOverhangGuard), 0.0, 1.0);
+            diffuseColor.a = max(diffuseColor.a, hkFoamVis * 0.92 * hkOverhangGuard);
+          } else {
+            diffuseColor.a = clamp(mix(diffuseColor.a, max(diffuseColor.a, 0.82), hkFoamVis), 0.0, 0.94);
+            diffuseColor.a = clamp(diffuseColor.a + dot(reflectedLight.directSpecular + reflectedLight.indirectSpecular, vec3(0.3333)) * 0.55, 0.0, 0.94);
+          }
           #include <opaque_fragment>`);
     };
-    material.onBeforeRender = _onWaterBeforeRender;
+    material.onBeforeRender = function (_renderer, _scene, camera, _geometry, object) {
+      try { _updateWaterPlane(); } catch (_e) {}
+      try { _syncDynamicUniforms(); } catch (_e) {}
+      try { _updateWaterLevelDelta(object); } catch (_e) {}
+      if (uniforms.uDepthValid) uniforms.uDepthValid.value = _cameraMatchesDepth(camera) ? 1.0 : 0.0;
+    };
 
     _materials.push(material);
     return material;
+  }
+
+  // ===========================================================================
+  // Shared dynamic uniform upkeep + depth signature + fall/ripple field APIs
+  // ===========================================================================
+  function _cameraMatchesDepth(cam) {
+    if (!_depthCamValid || !cam || !cam.projectionMatrix || !cam.matrixWorld) return false;
+    const pe = cam.projectionMatrix.elements;
+    const we = cam.matrixWorld.elements;
+    if (!pe || !we) return false;
+    for (let i = 0; i < 16; i++) {
+      if (Math.abs(pe[i] - _depthCamProj[i]) > 1e-4) return false;
+      if (Math.abs(we[i] - _depthCamWorld[i]) > 1e-4) return false;
+    }
+    return true;
+  }
+
+  function _syncDynamicUniforms() {
+    const shared = _ensureSharedUniforms();
+    const wx = global.HKWeatherUniforms || null;
+    let nightK = 0, sunsetK = 0;
+    try {
+      if (wx && wx.uNightMix) nightK = Number(wx.uNightMix.value) || 0;
+      else if (typeof globalNightK !== 'undefined' && globalNightK) nightK = Number(globalNightK.value) || 0;
+    } catch (_e) {}
+    try {
+      if (typeof globalSunsetK !== 'undefined' && globalSunsetK) sunsetK = Number(globalSunsetK.value) || 0;
+      else if (shared.uSunsetK) sunsetK = Number(shared.uSunsetK.value) || 0;
+    } catch (_e) {}
+    nightK = Math.max(0, Math.min(1, nightK));
+    sunsetK = Math.max(0, Math.min(1, sunsetK));
+    const tint = shared.uFoamTint && shared.uFoamTint.value;
+    if (tint) {
+      // Crisp linear-space anime foam tint (day bright white-aqua, sunset warm cream, night moonlit slate-blue).
+      let r = 0.94, g = 0.98, b = 0.99;
+      r += (0.98 - r) * sunsetK * 0.55; g += (0.82 - g) * sunsetK * 0.55; b += (0.64 - b) * sunsetK * 0.55;
+      r += (0.07 - r) * nightK * 0.92; g += (0.13 - g) * nightK * 0.92; b += (0.20 - b) * nightK * 0.92;
+      if (typeof tint.setRGB === 'function') tint.setRGB(r, g, b);
+      else { tint.r = r; tint.g = g; tint.b = b; }
+    }
+    const lod = Number(shared.uWaterLod && shared.uWaterLod.value) || 0;
+    shared.uRippleCount.value = lod < 0.5 ? 4 : (lod < 1.5 ? 8 : 16);
+    const cap = lod < 0.5 ? 2 : (lod < 1.5 ? 4 : 8);
+    shared.uFallCount.value = Math.min(_fallActiveCount, cap);
+  }
+
+  function _updateWaterLevelDelta(object) {
+    const shared = _ensureSharedUniforms();
+    if (!shared.uWaterLevelDelta) return;
+    let y = null;
+    try {
+      if (object && object.position && Number.isFinite(Number(object.position.y))) y = Number(object.position.y);
+    } catch (_e) {}
+    if (y == null) { shared.uWaterLevelDelta.value = 0; return; }
+    if (object.userData) {
+      if (!Number.isFinite(Number(object.userData.__hkWaterBaseY))) object.userData.__hkWaterBaseY = y;
+      shared.uWaterLevelDelta.value = Math.max(-1.5, Math.min(1.5, y - Number(object.userData.__hkWaterBaseY)));
+    }
+  }
+
+  function _waterChainVisible(obj) {
+    if (!obj || obj.visible === false) return false;
+    let p = obj.parent, guard = 0, hasScene = obj.isScene === true;
+    while (p && guard++ < 128) {
+      if (p.visible === false) return false;
+      if (p.isScene) { hasScene = true; break; }
+      p = p.parent;
+    }
+    return hasScene;
+  }
+
+  function needsSceneDepth(_camera) {
+    for (let i = 0; i < _waterMeshes.length; i++) {
+      const m = _waterMeshes[i];
+      if (!m || m.visible === false || !m.material) continue;
+      if (_waterChainVisible(m)) return true;
+    }
+    return false;
+  }
+
+  function spawnRipple(x, z, strength, _radius) {
+    const shared = _ensureSharedUniforms();
+    const arr = shared.uRipples && shared.uRipples.value;
+    if (!arr || !arr.length) return;
+    for (let i = arr.length - 1; i > 0; i--) {
+      if (arr[i] && arr[i - 1] && typeof arr[i].copy === 'function') arr[i].copy(arr[i - 1]);
+      else { arr[i].x = arr[i - 1].x; arr[i].y = arr[i - 1].y; arr[i].z = arr[i - 1].z; arr[i].w = arr[i - 1].w; }
+    }
+    const s = Number(strength);
+    const str = Number.isFinite(s) ? Math.max(0, Math.min(2.5, s)) : 0.6;
+    arr[0].set(Number(x) || 0, Number(z) || 0, Number(shared.uTime.value) || 0, str);
+  }
+
+  function _packFallUniforms() {
+    const shared = _ensureSharedUniforms();
+    const A = shared.uFallA && shared.uFallA.value;
+    const B = shared.uFallB && shared.uFallB.value;
+    const C = shared.uFallC && shared.uFallC.value;
+    if (!A || !B || !C) { _fallActiveCount = 0; return; }
+    for (let i = 0; i < MAX_FALLS; i++) {
+      A[i].set(99, 99, 0.35, 0);
+      B[i].set(1, 0, 0.5, 0);
+      C[i].set(0, 0, 0, 0);
+    }
+    let idx = 0;
+    for (let z = 0; z < _fallZoneOrder.length && idx < MAX_FALLS; z++) {
+      const list = _fallFields.get(_fallZoneOrder[z]);
+      if (!Array.isArray(list)) continue;
+      for (let j = 0; j < list.length && idx < MAX_FALLS; j++) {
+        const r = list[j];
+        if (!r) continue;
+        const dir = Array.isArray(r.dir) ? r.dir : null;
+        const x = Number(r.x) || 0;
+        const zc = Number(r.z) || 0;
+        const radius = Math.max(0.05, Number(r.radius) || 0.35);
+        let strength = r.signedStrength != null ? Number(r.signedStrength) : (r.strength != null ? Number(r.strength) : 0);
+        if (!Number.isFinite(strength)) strength = 0;
+        let dirX = r.dirX != null ? Number(r.dirX) : (dir ? Number(dir[0]) : 1);
+        let dirZ = r.dirZ != null ? Number(r.dirZ) : (dir ? Number(dir[1]) : 0);
+        if (!Number.isFinite(dirX)) dirX = 1;
+        if (!Number.isFinite(dirZ)) dirZ = 0;
+        const wakeLen = Math.max(0.05, Number(r.wakeLen) || 0.5);
+        const foamAmount = Math.max(0, Number(r.foamAmount) || 0.8);
+        const waterY = Number.isFinite(Number(r.waterY)) ? Number(r.waterY) : 0;
+        const foamStart = Math.max(0, Number(r.foamStart) || 0);
+        const seed = Number(r.seed) || 0;
+        const kind = Number(r.kind) || 0;
+        A[idx].set(x, zc, radius, strength);
+        B[idx].set(dirX, dirZ, wakeLen, foamAmount);
+        C[idx].set(waterY, foamStart, seed, kind);
+        idx++;
+      }
+    }
+    _fallActiveCount = idx;
+    const lod = Number(shared.uWaterLod && shared.uWaterLod.value) || 0;
+    const cap = lod < 0.5 ? 2 : (lod < 1.5 ? 4 : 8);
+    shared.uFallCount.value = Math.min(idx, cap);
+  }
+
+  function setFallField(zoneId, records) {
+    const key = String(zoneId == null ? '' : zoneId);
+    if (!key) return false;
+    const empty = !Array.isArray(records) || records.length === 0;
+    const existed = _fallFields.has(key);
+    if (empty) {
+      if (existed) {
+        _fallFields.delete(key);
+        const pos = _fallZoneOrder.indexOf(key);
+        if (pos >= 0) _fallZoneOrder.splice(pos, 1);
+      }
+    } else {
+      _fallFields.set(key, records);
+      if (!existed) _fallZoneOrder.push(key);
+    }
+    _packFallUniforms();
+    return true;
+  }
+
+  function clearFallField(zoneId) {
+    const key = String(zoneId == null ? '' : zoneId);
+    const had = _fallFields.delete(key);
+    if (had) {
+      const pos = _fallZoneOrder.indexOf(key);
+      if (pos >= 0) _fallZoneOrder.splice(pos, 1);
+    }
+    _packFallUniforms();
+    return had;
   }
 
   // ===========================================================================
@@ -446,14 +1289,15 @@
           vec3 hkSecWarm = vec3(1.12, 0.95, 0.86);
           hkSecShallow = mix(hkSecShallow, hkSecShallow * hkSecWarm, uSunsetK * 0.45);
           hkSecDeep = mix(hkSecDeep, hkSecDeep * hkSecWarm, uSunsetK * 0.45);
-          // 垂直断面与水平水面同源清透：主体保持浅水色（底部仅极轻压深），透明度整体通透均匀，
-          // 彻底消除低视角侧面看“发灰上层/深蓝下层”的断层色带。
-          vec3 hkSecBody = mix(hkSecDeep, hkSecShallow, mix(0.72, 1.0, hkSecT));
+          // 垂直断面与水平水面同源清透：Beer-Lambert 纵深过渡 + 顶部半月面折射亮边 + 轻微竖向折射波纹
+          vec3 hkSecBody = mix(hkSecDeep, hkSecShallow, mix(0.60, 1.0, hkSecT));
+          float hkSecCaust = (sin(vHkSectionWorld.x * 3.2 + vHkSectionWorld.z * 3.2 + uTime * 1.4) * 0.5 + 0.5)
+                           * (sin(vHkSectionWorld.x * 1.7 - vHkSectionWorld.z * 2.1 - uTime * 0.9) * 0.5 + 0.5);
+          hkSecBody += hkSecShallow * hkSecCaust * (0.12 + 0.14 * hkSecT) * (1.0 - uNightK * 0.72);
+          float hkMeniscus = smoothstep(0.93, 1.0, hkSecT) * (1.0 - uNightK * 0.72);
+          hkSecBody = mix(hkSecBody, mix(vec3(0.76, 0.94, 0.96), vec3(0.95, 0.84, 0.70), uSunsetK * 0.45), hkMeniscus * 0.65);
           diffuseColor.rgb = hkSecBody;
-          diffuseColor.a = mix(uAlphaRange.x + (uAlphaRange.y - uAlphaRange.x) * 0.32, uAlphaRange.x, hkSecT);
-        `)
-        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-          totalEmissiveRadiance += hkSecBody * (0.015 + uNightK * 0.14);
+          diffuseColor.a = clamp(mix(uAlphaRange.x + (uAlphaRange.y - uAlphaRange.x) * 0.36, uAlphaRange.x + 0.06, hkSecT) + hkMeniscus * 0.22, 0.08, 0.86);
         `);
     };
     // 自动跟踪被渲染网格的真实上下沿（水体涨落/平面缩放时渐变永远贴合水面到河床）
@@ -567,6 +1411,7 @@
 
   function _onWaterBeforeRender(_renderer, _scene, camera) {
     try { _updateWaterPlane(); } catch (_e) {}
+    try { _syncDynamicUniforms(); } catch (_e) {}
     try { syncBioLights(camera); } catch (_e) {}
   }
 
@@ -703,14 +1548,10 @@
   global.HKUnderwaterBioLights = bioApi;
   HKRuntime.underwaterBioLights = bioApi;
 
-  function _attachEdgeDistAttr(T, geometry, fn) {
-    const pos = geometry && geometry.attributes && geometry.attributes.position;
-    if (!T || !pos) return;
-    const arr = new Float32Array(pos.count);
-    for (let i = 0; i < pos.count; i++) {
-      arr[i] = typeof fn === 'function' ? fn(pos.getX(i), pos.getY(i), pos.getZ(i), i) : 1.0;
-    }
-    geometry.setAttribute('aEdgeDist', new T.BufferAttribute(arr, 1));
+  // Compatibility no-op: retained for older zones/props that still call it. No edge-distance
+  // attribute is authored; color/foam now derive exclusively from true scene depth.
+  function _attachEdgeDistAttr(_T, _geometry, _fn) {
+    return null;
   }
 
   function createPolygonWater(points, height, kind, opts) {
@@ -751,13 +1592,7 @@
     const rx = Math.max(0.25, (maxX - minX) * 0.5);
     const rz = Math.max(0.25, (maxZ - minZ) * 0.5);
 
-    _attachEdgeDistAttr(T, shapeGeo, () => (kind === 'stream' ? 0.45 : 0.0));
-
-    const material = createWaterMaterial(kind || 'pond', Object.assign({}, o, {
-      center: [cx, cz],
-      radius: [rx, rz],
-      useEdgeAttr: kind === 'stream',
-    }));
+    const material = createWaterMaterial(kind || 'pond', o);
 
     const parent = o.parent || ((typeof effects !== 'undefined' && effects) ? effects : null);
     const obj = (typeof mesh === 'function' && parent)
@@ -773,6 +1608,7 @@
     obj.renderOrder = 2;
     obj.userData = obj.userData || {};
     obj.userData.__hkWater = true;
+    obj.userData.__hkWaterBaseY = obj.position.y;
     obj.userData.waterKind = kind || 'pond';
     // World-space XZ footprint (geometry vertices are baked in world XZ; mesh position only holds height)
     obj.userData.__hkWaterXZ = { x: cx, z: cz, rx, rz };
@@ -782,15 +1618,19 @@
     return obj;
   }
 
-  function syncDepth(depthTex, fullW, fullH, cam) {
-    syncOpaque(null, depthTex, fullW, fullH, cam, false);
+  function syncDepth(depthTex, fullW, fullH, cam, colorTex) {
+    syncOpaque(depthTex, fullW, fullH, cam, colorTex);
   }
 
-  function syncOpaque(_colorTex, depthTex, fullW, fullH, cam) {
+  function syncOpaque(depthTex, fullW, fullH, cam, colorTex) {
     const shared = _ensureSharedUniforms();
     shared.uSceneDepth.value = depthTex || null;
     shared.uHasSceneDepth.value = depthTex ? 1.0 : 0.0;
-    if (shared.uDepthRes && shared.uDepthRes.value) shared.uDepthRes.value.set(Math.max(1, fullW || 1), Math.max(1, fullH || 1));
+    if (shared.uSceneColor) shared.uSceneColor.value = colorTex || null;
+    if (shared.uHasSceneColor) shared.uHasSceneColor.value = colorTex ? 1.0 : 0.0;
+    if (shared.uDepthRes && shared.uDepthRes.value) {
+      shared.uDepthRes.value.set(Math.max(1, Number(fullW) || 1), Math.max(1, Number(fullH) || 1));
+    }
     if (cam) {
       shared.uCamNear.value = Number.isFinite(cam.near) ? cam.near : 0.1;
       shared.uCamFar.value = Number.isFinite(cam.far) ? cam.far : 130.0;
@@ -798,6 +1638,19 @@
       if (typeof cam.getWorldDirection === 'function' && shared.uCamForward && shared.uCamForward.value) {
         cam.getWorldDirection(shared.uCamForward.value);
       }
+      try {
+        if (cam.projectionMatrix && shared.uInvProj && shared.uInvProj.value && typeof shared.uInvProj.value.copy === 'function') {
+          shared.uInvProj.value.copy(cam.projectionMatrix).invert();
+        }
+        if (cam.matrixWorld && shared.uInvView && shared.uInvView.value && typeof shared.uInvView.value.copy === 'function') {
+          shared.uInvView.value.copy(cam.matrixWorld);
+        }
+        if (cam.projectionMatrix && cam.matrixWorld && cam.projectionMatrix.elements && cam.matrixWorld.elements) {
+          _depthCamProj.set(cam.projectionMatrix.elements);
+          _depthCamWorld.set(cam.matrixWorld.elements);
+          _depthCamValid = true;
+        }
+      } catch (_e) {}
     }
   }
 
@@ -838,6 +1691,10 @@
         meshObj.userData.waterKind = n.indexOf('river') >= 0 ? 'river' : (n.indexOf('stream') >= 0 ? 'stream' : 'pond');
       }
       if (_waterMeshes.indexOf(meshObj) < 0) _waterMeshes.push(meshObj);
+      const my = Number(meshObj.position && meshObj.position.y);
+      if (!Number.isFinite(Number(meshObj.userData.__hkWaterBaseY))) {
+        meshObj.userData.__hkWaterBaseY = Number.isFinite(my) ? my : 0;
+      }
       _attachWaterMeshHook(meshObj);
     }
     _updateWaterPlane();
@@ -849,9 +1706,11 @@
 
   const api = {
     __hkWaterSystem: true,
-    version: '3.0.0',
+    version: '4.0.0',
     MAX_WATER_LIGHTS,
     MAX_BIO_LIGHTS: MAX_BIO3D_LIGHTS,
+    MAX_RIPPLES,
+    MAX_FALLS,
     WATER_LAYER,
     PRESETS,
     createWaterMaterial,
@@ -860,8 +1719,12 @@
     attachEdgeDistAttr: _attachEdgeDistAttr,
     registerExternalWater,
     getWaterMeshes: () => _waterMeshes,
+    needsSceneDepth,
     syncDepth,
     syncOpaque,
+    spawnRipple,
+    setFallField,
+    clearFallField,
     syncLights,
     syncPlanar,
     getSharedUniforms,

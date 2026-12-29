@@ -1,0 +1,32 @@
+{
+  "rigs": [
+    {
+      "key": "surroundings_view1_hero34",
+      "label": "View 1 Hero 3/4",
+      "pos": [5.0, 23.5, -36.0],
+      "target": [-29.0, 1.5, -20.5],
+      "zoom": 0.90
+    },
+    {
+      "key": "surroundings_view2_topdown",
+      "label": "View 2 Top-Down",
+      "pos": [-27.0, 68.0, -18.5],
+      "target": [-27.0, 0.0, -19.2],
+      "zoom": 0.78
+    },
+    {
+      "key": "surroundings_view3_nw_upstream",
+      "label": "View 3 NW Upstream",
+      "pos": [-65.0, 26.0, -46.0],
+      "target": [-28.5, 1.8, -19.5],
+      "zoom": 0.90
+    },
+    {
+      "key": "closeup_north_abutment",
+      "label": "Close-Up North Dam Abutment & Right Bank",
+      "pos": [-11.5, 15.5, -35.5],
+      "target": [-31.0, 1.2, -29.5],
+      "zoom": 1.65
+    }
+  ]
+}

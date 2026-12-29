@@ -538,7 +538,28 @@ function waterSurface(points,height,kind,opts) {
       parent: effects,
     }, opts || {});
     const built = window.HKWaterSystem.createPolygonWater(points, height, kind, o);
-    if (built) return built;
+    if (built) {
+      // Wire optional per-call ripple events into the unified water ripple pool (safe no-op if absent).
+      if (Array.isArray(o.rippleEvents) && typeof window.HKWaterSystem.spawnRipple === 'function') {
+        for (let i = 0; i < o.rippleEvents.length; i++) {
+          const ev = o.rippleEvents[i];
+          if (!ev) continue;
+          const ex = Array.isArray(ev) ? Number(ev[0]) : Number(ev.x);
+          const ez = Array.isArray(ev) ? Number(ev[1]) : Number(ev.z);
+          const es = Array.isArray(ev) ? Number(ev[2]) : Number(ev.strength != null ? ev.strength : ev.amount);
+          const er = Array.isArray(ev) ? Number(ev[3]) : Number(ev.radius);
+          try {
+            window.HKWaterSystem.spawnRipple(
+              Number.isFinite(ex) ? ex : 0,
+              Number.isFinite(ez) ? ez : 0,
+              Number.isFinite(es) ? es : 0.7,
+              Number.isFinite(er) ? er : 0.6
+            );
+          } catch (_e) {}
+        }
+      }
+      return built;
+    }
   }
   const geometry=shapeGeometry(points);
   const attribute=geometry.attributes.position;

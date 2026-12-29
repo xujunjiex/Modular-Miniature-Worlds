@@ -20,6 +20,7 @@
     "core/engine/shelter_map.js",
     "core/engine/planar_reflector.js",
     "core/engine/water_system.js",
+    "core/engine/waterfall_fx.js",
     "core/engine/scene_helpers.js",
     "core/engine/time_lighting_kernel.js",
     "core/engine/sky_ibl.js",
@@ -1128,6 +1129,202 @@
           }
         }
       }
+    },
+    {
+      "id": "09_west_satoyama",
+      "num": 9,
+      "name": "西侧神庙山体・半山茶屋正交石垣・塌方地铁洞门",
+      "path": "zones/09_west_satoyama",
+      "bounds": {
+        "x": [
+          -41.25,
+          -19.25
+        ],
+        "z": [
+          -7.25,
+          18.0
+        ],
+        "baseY": -4.75,
+        "streetY": 0.055,
+        "waterY": -2.15
+      },
+      "uses": [],
+      "propPacks": [
+        "foliage_erosion",
+        "shrine_heritage",
+        "street_municipal"
+      ],
+      "defaultCamera": {
+        "pos": [
+          -10.5,
+          21.5,
+          26.0
+        ],
+        "target": [
+          -29.5,
+          5.2,
+          4.5
+        ],
+        "zoom": 1.12
+      },
+      "seams": {
+        "east_south": {
+          "neighbor": "05_west_shrine",
+          "edgeX": -19.25,
+          "zRange": [
+            -7.25,
+            18.0
+          ],
+          "elevation": 3.886
+        },
+        "north": {
+          "neighbor": "10_west_dam_river",
+          "edgeZ": -7.25,
+          "xRange": [
+            -41.25,
+            -19.25
+          ],
+          "elevation": 4.147
+        }
+      },
+      "color": "#5f8c5a",
+      "status": "stage4_terrain_ready",
+      "spawnPoint": {
+        "x": -28.0,
+        "y": 7.4,
+        "z": 1.0,
+        "yaw": 1.57
+      },
+      "wildlifeSpawns": [],
+      "wildlifeConfig": null
+    },
+    {
+      "id": "10_west_dam_river",
+      "num": 10,
+      "name": "北侧河谷・昭和水电旧坝・瀑布与红砖机房基台（VGGT+Blender v4.0 Stage 4）",
+      "path": "zones/10_west_dam_river",
+      "bounds": {
+        "x": [
+          -41.25,
+          -19.25
+        ],
+        "z": [
+          -34.75,
+          -7.25
+        ],
+        "baseY": -4.75,
+        "streetY": 0.055,
+        "waterY": -2.15
+      },
+      "uses": [
+        "water_spec"
+      ],
+      "propPacks": [
+        "foliage_erosion",
+        "water_facilities",
+        "industrial_infra",
+        "street_municipal"
+      ],
+      "defaultCamera": {
+        "pos": [
+          -12.0,
+          22.0,
+          -2.0
+        ],
+        "target": [
+          -30.2,
+          1.5,
+          -24.0
+        ],
+        "zoom": 1.1
+      },
+      "seams": {
+        "east_north": {
+          "neighbor": "06_north_river_east_wetland",
+          "edgeX": -19.25,
+          "zRange": [
+            -34.75,
+            -7.25
+          ],
+          "elevation": -2.15
+        },
+        "south": {
+          "neighbor": "09_west_satoyama",
+          "edgeZ": -7.25,
+          "xRange": [
+            -41.25,
+            -19.25
+          ],
+          "elevation": 4.147
+        }
+      },
+      "color": "#4b7f8c",
+      "status": "stage4_terrain_and_dam_ready",
+      "spawnPoint": {
+        "x": -31.0,
+        "y": 4.4,
+        "z": -22.6,
+        "yaw": 0.0
+      },
+      "wildlifeSpawns": [],
+      "wildlifeConfig": null
+    },
+    {
+      "id": "11_north_bridge_bank",
+      "num": 11,
+      "name": "跨河大桥北岸・渡口小镇台地与西侧山体（DA2 标定 3D 地形预览）",
+      "path": "zones/11_north_bridge_bank",
+      "bounds": {
+        "x": [
+          -19.25,
+          35.5
+        ],
+        "z": [
+          -58.75,
+          -34.75
+        ],
+        "baseY": -4.75,
+        "streetY": 0.055,
+        "waterY": -2.15
+      },
+      "uses": [
+        "water_spec"
+      ],
+      "propPacks": [],
+      "defaultCamera": {
+        "pos": [
+          4.0,
+          38.0,
+          12.0
+        ],
+        "target": [
+          8.125,
+          -0.5,
+          -39.5
+        ],
+        "zoom": 0.42
+      },
+      "seams": {
+        "south": {
+          "neighbor": "06_north_river_east_wetland",
+          "edgeZ": -34.75,
+          "xRange": [
+            -19.25,
+            35.5
+          ],
+          "elevation": -2.15
+        }
+      },
+      "color": "#6f8d6b",
+      "status": "stage4_terrain_preview",
+      "spawnPoint": {
+        "x": 16.9,
+        "y": 5.4,
+        "z": -38.0,
+        "yaw": 0.0
+      },
+      "wildlifeSpawns": [],
+      "wildlifeConfig": null
     }
   ],
   "propLibrary": {

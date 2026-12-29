@@ -1,0 +1,92 @@
+{
+  "zoneId": "10_west_dam_river",
+  "version": "4.0-vggt-blender-j2",
+  "status": "stage4_terrain_and_dam_ready",
+  "splitNote": "从原 09_west_satoyama 北半段（z ∈ [-34.75, -7.25]）独立重建；南界 z = -7.25 与 09_west_satoyama 双边 C0/C1 焊缝，东界 x = -19.25 与 06_north_river_east_wetland 对接。",
+  "visualMasters": {
+    "status": "committed",
+    "conceptMaster": {
+      "expectedRepoPath": "zones/10_west_dam_river/design/concept_ref_view1_v4.jpg"
+    },
+    "bareView1": {
+      "expectedRepoPath": "zones/10_west_dam_river/design/concept_bare_view1.jpg"
+    },
+    "topDownView2": {
+      "expectedRepoPath": "zones/10_west_dam_river/design/concept_ref_view2_topdown.jpg"
+    }
+  },
+  "terrainMetrics": {
+    "source": "VGGT-Omega bare View 1 -> Blender 5.3.1 RANSAC leveled + J2 quantized payload (88x110, dx=0.25m)",
+    "grid": [88, 110],
+    "dx": 0.25,
+    "dz": 0.25,
+    "upperWaterY": 2.85,
+    "lowerWaterY": -2.15,
+    "damCrestY": 3.65,
+    "vegetationStage": "stage4_bare_terrain_and_dam_skeleton"
+  },
+  "bounds": {
+    "x": [-41.25, -19.25],
+    "z": [-34.75, -7.25],
+    "baseY": -4.75,
+    "streetY": 0.055,
+    "waterY": -2.15
+  },
+  "seams": {
+    "east_north": { "neighbor": "06_north_river_east_wetland", "edgeX": -19.25, "zRange": [-34.75, -7.25] },
+    "south": { "neighbor": "09_west_satoyama", "edgeZ": -7.25, "xRange": [-41.25, -19.25] }
+  },
+  "features": {
+    "dam": {
+      "type": "showa_gravity_concrete_dam",
+      "x0": -33.6,
+      "x1": -30.8,
+      "zNorth": -34.7,
+      "zSouth": -18.5,
+      "crestY": 3.65,
+      "gatesZ": [-28.6, -26.0]
+    },
+    "upperReservoir": {
+      "x0": -41.25,
+      "x1": -33.3,
+      "z0": -34.75,
+      "z1": -19.8,
+      "waterY": 2.85,
+      "bedY": 1.25,
+      "decoupledConstantWater": true
+    },
+    "lowerRiver": {
+      "x0": -31.0,
+      "x1": -19.25,
+      "z0": -34.75,
+      "z1": -21.4,
+      "waterY": -2.15,
+      "bedY": -4.18,
+      "syncedToSlider": true
+    },
+    "powerhousePad": {
+      "side": "south_downstream_riverbank",
+      "x0": -30.4,
+      "x1": -24.8,
+      "z0": -22.6,
+      "z1": -18.8,
+      "y": -0.35,
+      "stage5Target": "昭和红砖水电站机房 + 锈蚀压力钢管 (Red-Brick Hydroelectric Powerhouse & Penstock)"
+    },
+    "northApron": {
+      "x0": -30.8,
+      "x1": -22.2,
+      "z0": -34.65,
+      "z1": -31.1,
+      "y": -0.25,
+      "note": "低矮厚实岩土混凝土护坡，彻底取代旧版纸片北墙"
+    }
+  },
+  "mainCoreBuses": [
+    "WaterBus: #waterLevelSlider + window.__hkRiverWaterY + sharedZone06.onWestWaterLevel + HKRuntime.waterField",
+    "WalkBus: HikarizakaZoneAPI.registerWalkBounds + registerFloorHeight + registerStaticBox",
+    "SnowBus: HikarizakaZoneAPI.registerSnowShelter (dam sluice overhang)",
+    "MaterialPaintBus: paint:'plain' + 1024px grain + vertexColors (R1 compliant, zero zebra/camo)",
+    "PlinthSeamBus: baseY:-4.75 plinth (y=-4.575, h=0.35) + C0/C1 east(06) & south(09) seam welds"
+  ]
+}

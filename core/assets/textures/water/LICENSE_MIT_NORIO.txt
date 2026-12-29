@@ -1,0 +1,20 @@
+MIT License (Third-Party Assets — norio/three-stylized-water)
+
+The following seamless water textures in this directory were obtained from:
+  https://github.com/norio/three-stylized-water
+  https://norio.github.io/three-stylized-water/textures/water/
+
+Files:
+  - foam1.png     (SurfFoam_Map)
+  - normal1.png   (Normal_Map)
+  - caustic1.png  (Caustics_Map)
+  - noise1.png    (SurfaceDistortion_Map)
+  - noise2.png    (InterSec_Foam_Mask)
+  - noise3.png    (SL_Dissolve_Mask)
+  - noise4.png    (Caustics_Distortion_Map)
+  - noise_pack_rgba.png (Derived 512x512 RGBA pack: R=noise1, G=noise2, B=noise3, A=noise4)
+
+Upstream is distributed under the MIT License (Copyright (c) norio / Uber Stylized Water MIT port).
+Permission is hereby granted, free of charge, to any person obtaining a copy of these textures
+and associated files to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies subject to the conditions of the MIT License.

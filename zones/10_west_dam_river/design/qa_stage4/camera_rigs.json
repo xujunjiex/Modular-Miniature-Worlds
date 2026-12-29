@@ -1,0 +1,71 @@
+{
+  "zoneId": "10_west_dam_river",
+  "capturedAt": "2026-12-28T22:40:34.841Z",
+  "zonesLoaded": [
+    "05_west_shrine",
+    "06_north_river_east_wetland",
+    "09_west_satoyama",
+    "10_west_dam_river"
+  ],
+  "hour": 13.5,
+  "shadowsDisabled": false,
+  "viewport": {
+    "width": 1600,
+    "height": 1000
+  },
+  "plinthBox": null,
+  "gpuRenderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x000046A3) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+  "rigs": [
+    {
+      "key": "surroundings_view1_hero34",
+      "label": "View 1 · 东北偏东 3/4 英雄俯视（河口正对上游大坝，100% 无遮挡看清 10 空槽四角 + 06 河口 + 09 山脊）",
+      "pos": [
+        5,
+        23.5,
+        -36
+      ],
+      "target": [
+        -29,
+        1.5,
+        -20.5
+      ],
+      "zoom": 0.9,
+      "file": "surroundings_view1_hero34.png",
+      "bytes": 1606747
+    },
+    {
+      "key": "surroundings_view2_topdown",
+      "label": "View 2 · 正顶视俯视图（四周留白，1:1 锁平面边界、大坝轴线与 06/09 接缝）",
+      "pos": [
+        -27,
+        68,
+        -18.5
+      ],
+      "target": [
+        -27,
+        0,
+        -19.2
+      ],
+      "zoom": 0.78,
+      "file": "surroundings_view2_topdown.png",
+      "bytes": 1254674
+    },
+    {
+      "key": "surroundings_view3_nw_upstream",
+      "label": "View 3 · 西北上游 3/4 回望视角（补齐上游水库、大坝背面与 09 北背坡盲区）",
+      "pos": [
+        -65,
+        26,
+        -46
+      ],
+      "target": [
+        -28.5,
+        1.8,
+        -19.5
+      ],
+      "zoom": 0.9,
+      "file": "surroundings_view3_nw_upstream.png",
+      "bytes": 1570536
+    }
+  ]
+}

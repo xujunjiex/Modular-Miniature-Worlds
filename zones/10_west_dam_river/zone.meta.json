@@ -1,0 +1,72 @@
+{
+  "id": "10_west_dam_river",
+  "num": 10,
+  "name": "北侧河谷・昭和水电旧坝・瀑布与红砖机房基台（VGGT+Blender v4.0 Stage 4）",
+  "bounds": {
+    "x": [
+      -41.25,
+      -19.25
+    ],
+    "z": [
+      -34.75,
+      -7.25
+    ],
+    "baseY": -4.75,
+    "streetY": 0.055,
+    "waterY": -2.15
+  },
+  "uses": [
+    "water_spec"
+  ],
+  "defaultCamera": {
+    "pos": [
+      -12.0,
+      22.0,
+      -2.0
+    ],
+    "target": [
+      -30.2,
+      1.5,
+      -24.0
+    ],
+    "zoom": 1.1
+  },
+  "seams": {
+    "east_north": {
+      "neighbor": "06_north_river_east_wetland",
+      "edgeX": -19.25,
+      "zRange": [
+        -34.75,
+        -7.25
+      ],
+      "elevation": -2.15
+    },
+    "south": {
+      "neighbor": "09_west_satoyama",
+      "edgeZ": -7.25,
+      "xRange": [
+        -41.25,
+        -19.25
+      ],
+      "elevation": 4.147
+    }
+  },
+  "color": "#4b7f8c",
+  "status": "stage4_terrain_and_dam_ready",
+  "assetsDir": "assets/",
+  "assetsManifest": "assets.manifest.json",
+  "entry": "layout.js",
+  "wildlifeSpawns": [],
+  "spawnPoint": {
+    "x": -31.0,
+    "y": 4.4,
+    "z": -22.6,
+    "yaw": 0.0
+  },
+  "propPacks": [
+    "foliage_erosion",
+    "water_facilities",
+    "industrial_infra",
+    "street_municipal"
+  ]
+}

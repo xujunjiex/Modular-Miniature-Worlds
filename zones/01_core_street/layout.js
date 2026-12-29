@@ -1819,9 +1819,35 @@ for (const [sx, sz, h] of [[-5.8, -5.2, 0.52], [-4.5, -6.1, 0.44], [-1.8, -5.4, 
   stal.rotation.x = Math.PI;
 }
 
-// 2) 不规则有机地下渗水暗池（绕开周边岸岩）+ 水底鹅卵石河床
+// 2) 不规则有机地下渗水暗池（下凹湿石泥盆地严格兜住水体，杜绝任何悬空蓝片）+ 水底鹅卵石河床
 const cavePoolPoly = organicOutline(-3.75, -3.15, 2.95, 3.25, 18, 0.18);
-waterSurface(cavePoolPoly, -4.14, 'pond');
+waterSurface(cavePoolPoly, -4.18, 'pond');
+(function buildCavePoolBasinRim() {
+  const cx = -3.75, cz = -3.15;
+  const n = cavePoolPoly.length;
+  const pos = [], idx = [];
+  for (let i = 0; i <= n; i++) {
+    const pt = cavePoolPoly[i % n];
+    const dx = pt[0] - cx, dz = pt[1] - cz;
+    const len = Math.hypot(dx, dz) || 1;
+    const nx = dx / len, nz = dz / len;
+    // Inner submerged slope -> rim crest (7cm above water -4.18) -> outer skirt flush with cave floor (-4.38)
+    pos.push(pt[0] - nx * 0.36, -4.38, pt[1] - nz * 0.36);
+    pos.push(pt[0] + nx * 0.12, -4.10, pt[1] + nz * 0.12);
+    pos.push(pt[0] + nx * 0.56, -4.38, pt[1] + nz * 0.56);
+  }
+  for (let i = 0; i < n; i++) {
+    const a = i * 3, b = (i + 1) * 3;
+    idx.push(a, b, a + 1, a + 1, b, b + 1);
+    idx.push(a + 1, b + 1, a + 2, a + 2, b + 1, b + 2);
+  }
+  const basinGeo = new T.BufferGeometry();
+  basinGeo.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
+  basinGeo.setIndex(idx);
+  basinGeo.computeVertexNormals();
+  const basinMesh = mesh(basinGeo, M.cold, caveG, false, true);
+  basinMesh.name = 'zone01_cave_pool_basin_rim';
+})();
 for (let i = 0; i < 28; i++) {
   const px = range(-6.4, -1.1), pz = range(-6.2, 0.2);
   if (inPolygon(px, pz, cavePoolPoly)) cobble(caveG, px, -4.34, pz, range(0.08, 0.22), pick([M.base, M.cold, M.concrete]), 0.42);
@@ -1879,13 +1905,81 @@ for (let i = 0; i < 16; i++) {
   curve(caveG, M.rootDark, [[rx, -1.52, rz], [rx + range(-0.12, 0.12), -1.52 - len * 0.5, rz + range(-0.12, 0.12)], [rx + range(-0.18, 0.18), -1.52 - len, rz + range(-0.18, 0.18)]], 0.016, 8, 4);
 }
 
-// 5) 嵌入式东岩壁旧红砖暗渠排水口 + 垂落水流与白色水波纹
+// 5) 嵌入式东岩壁旧红砖暗渠排水口 + HKWaterfallFX 3D 抛物线短弧落水
+//    [Wave 2B] 旧垂直 glass 水柱与底部水平白色 torus 圆环已彻底移除；
+//    真实管端世界坐标 = 砖组 (-0.52, -2.85, -4.35) + 管端局部 (-0.45, -0.12, 0) = (-0.97, -2.97, -4.35)，
+//    向 -X 抛入洞穴水池（水面 y = -4.14）。严禁在本区贩卖机/主街水坑旁新增任何排水管或水流。
 const culvert = group(caveG, -0.52, -2.85, -4.35, '砖砌暗渠出水口');
 box(culvert, M.brick, 0, 0, 0, 0.36, 0.92, 1.05, true);
 box(culvert, M.dark, -0.14, -0.05, 0, 0.16, 0.58, 0.56);
 cylinder(culvert, M.rust, [-0.10, -0.08, 0], [-0.45, -0.12, 0], 0.14, 10).rotation.z = Math.PI / 2;
-cylinder(caveG, M.glass, [-0.95, -2.98, -4.35], [-1.06, -4.14, -4.35], 0.036, 8);
-torus(caveG, M.cream, -1.06, -4.12, -4.35, 0.22, 0.014, 14).rotation.x = Math.PI / 2;
+const ZONE01_CULVERT_ID = 'zone01_cave_brick_culvert';
+const ZONE01_POOL_Y = -4.18;
+const ZONE01_CULVERT_LIP = [-0.97, -2.97, -4.35];
+const ZONE01_CULVERT_DIR = [-1, 0]; // 2 元素 xz => 3D (-1, 0, 0)：向洞穴内侧 (-X)
+const ZONE01_CULVERT_EXIT = 0.9;
+const ZONE01_CULVERT_FLOW = 0.9;
+let zone01WaterfallRig = null;
+if (window.HKWaterfallFX && typeof window.HKWaterfallFX.createRig === 'function') {
+  zone01WaterfallRig = window.HKWaterfallFX.createRig({ zoneId: 'zone01', scene, parent: caveG });
+  if (zone01WaterfallRig) {
+    zone01WaterfallRig.addOutfall({
+      id: ZONE01_CULVERT_ID,
+      type: 'pipe',
+      lip: ZONE01_CULVERT_LIP,
+      dir: ZONE01_CULVERT_DIR,
+      exitSpeed: ZONE01_CULVERT_EXIT,
+      width: 0.34,
+      thickness: 0.14,
+      waterY: ZONE01_POOL_Y,
+      flow: ZONE01_CULVERT_FLOW,
+      state: 'pouring',
+      seed: 0.37,
+    });
+    // 1 个小圆 SDF 贴合砖渠口下沿，阻挡落水与泡沫穿入砖口下缘。
+    zone01WaterfallRig.addObstacle({
+      id: 'zone01_culvert_lip', x: -0.80, z: -4.35,
+      radius: 0.15, yMin: -3.14, yMax: -3.00, strength: 0.8, kind: 0,
+    });
+  }
+}
+function tickZone01CaveWaterfall(t) {
+  if (zone01WaterfallRig && typeof zone01WaterfallRig.tick === 'function') {
+    if (typeof zone01WaterfallRig.setWaterLevel === 'function') {
+      zone01WaterfallRig.setWaterLevel(ZONE01_CULVERT_ID, ZONE01_POOL_Y, ZONE01_CULVERT_FLOW, 'pouring');
+    }
+    zone01WaterfallRig.tick(t);
+    return;
+  }
+  // HKWaterfallFX 缺失时的安全兜底：仍将真实落水点与沸腾水花推入共享落水场。
+  const ws = window.HKWaterSystem;
+  if (ws && typeof ws.setFallField === 'function') {
+    const v0 = ZONE01_CULVERT_EXIT * (0.55 + 0.45 * ZONE01_CULVERT_FLOW);
+    const fallH = Math.max(0.02, ZONE01_CULVERT_LIP[1] - ZONE01_POOL_Y);
+    const tEnd = Math.min(4, Math.max(0.06, Math.sqrt(2 * fallH / 9.81)));
+    ws.setFallField('zone01', [{
+      x: ZONE01_CULVERT_LIP[0] - v0 * tEnd,
+      z: ZONE01_CULVERT_LIP[2],
+      radius: 0.19,
+      signedStrength: ZONE01_CULVERT_FLOW,
+      dirX: -1, dirZ: 0,
+      wakeLen: Math.max(0.35, v0 * tEnd * 1.5),
+      foamAmount: 0.95,
+      waterY: ZONE01_POOL_Y,
+      foamStart: 0,
+      seed: 0.37,
+      kind: 1,
+    }]);
+  }
+}
+if (typeof animators !== 'undefined' && Array.isArray(animators)) {
+  animators.push((t) => tickZone01CaveWaterfall(t));
+}
+window.__hkDisposeZone01Waterfall = () => {
+  try { if (zone01WaterfallRig && typeof zone01WaterfallRig.dispose === 'function') zone01WaterfallRig.dispose(); } catch (_e) {}
+  zone01WaterfallRig = null;
+};
+if (typeof window.addEventListener === 'function') window.addEventListener('pagehide', window.__hkDisposeZone01Waterfall);
 rounded(caveG, M.rust, -5.05, -4.12, -3.55, 0.38, 0.18, 0.28, 0.02).rotation.set(0.16, 0.45, -0.10);
 
 // 6) [Batch 3] 洞底岩顶荧光菌菇群与阴湿蕨类全部使用统一资产库 HKProps

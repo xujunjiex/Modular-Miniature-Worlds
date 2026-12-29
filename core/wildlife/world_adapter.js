@@ -308,7 +308,14 @@
     normalDepth: () => 1.35,
     pickTarget: (rng) => water.pickWaterTarget(rng),
     spawnSwimRipple: (x, z, scale) => {
-      if (_worldRipples) _worldRipples.spawn(x, z, scale);
+      if (!Number.isFinite(x) || !Number.isFinite(z)) return;
+      const sc = clamp(Number(scale) || 0.5, 0.22, 1.6);
+      const ws = (typeof window !== 'undefined') ? window.HKWaterSystem : null;
+      if (ws && typeof ws.spawnRipple === 'function') {
+        try { ws.spawnRipple(x, z, clamp(0.42 + sc * 0.52, 0.35, 1.10), 0.26 + sc * 0.34); } catch (_e) {}
+        return;
+      }
+      if (_worldRipples && typeof _worldRipples.spawn === 'function') _worldRipples.spawn(x, z, scale);
     },
     sleep: (i) => DUCK_SLEEPS[i % DUCK_SLEEPS.length],
   };

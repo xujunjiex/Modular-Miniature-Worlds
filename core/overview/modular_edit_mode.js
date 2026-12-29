@@ -98,6 +98,12 @@
   }
 
   function _isSkippedObj(obj) {
+    if (!obj) return true;
+    // Skip source meshes whose visible geometry was already baked into 静态场景几何
+    // (including invisible _hkBakedCarrierMat collider carriers) so edit-mode highlights
+    // only target real rendered meshes and never double-index or clone invisible carriers.
+    if (obj.userData && obj.userData.__hkBatchHidden === true) return true;
+    if (obj.material && !Array.isArray(obj.material) && obj.material.userData && obj.material.userData.__hkColliderCarrier === true) return true;
     let cur = obj;
     while (cur) {
       if (SKIP_ROOT_NAMES.has(cur.name)) return true;

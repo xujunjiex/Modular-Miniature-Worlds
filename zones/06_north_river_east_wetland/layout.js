@@ -22,7 +22,6 @@
     roadKit: null,
     riverShared: null,
     onEastWaterLevel: null,
-    noseWaterG: null,
     fpScareCd: Object.create(null),
   };
 
@@ -1764,8 +1763,6 @@
 
   // 2E. [P0 统一水体内核] Zone 06 河道直接复用 HKWaterSystem 单一 MeshPhysicalMaterial PBR 程序
   // 彻底移除旧版 240-sin/px 华夫格 fbm、Voronoi、96% 乳白塑料透明与 3 个硬编码椭圆！
-  const ripPool = [];
-  for (let i = 0; i < 12; i++) ripPool.push(new T.Vector4(0, -25, -99, 0));
   const riverUniforms = {
     uTime:     { value: 0 },
     uWaterY:   { value: curWaterY },
@@ -1774,17 +1771,20 @@
     uSunDir:   globalSunDir,
     uSunCol:   globalSunCol,
     uSkyRefl:  globalSkyRefl,
-    uRip:      { value: ripPool },
   };
-  let nextRipSlot = 0;
+  // 全部水面涟漪统一交由 HKWaterSystem 的深度驱动 GPU 波纹（真实世界坐标），不再维护私有死写入。
   function spawnShaderRipple(rx, rz, str = 1.0) {
-    ripPool[nextRipSlot % 12].set(rx, rz, riverUniforms.uTime.value, str);
-    nextRipSlot++;
+    if (typeof window === 'undefined') return;
+    const ws = window.HKWaterSystem;
+    if (!ws || typeof ws.spawnRipple !== 'function') return;
+    if (!Number.isFinite(rx) || !Number.isFinite(rz)) return;
+    const s = Number.isFinite(Number(str)) ? Number(str) : 1.0;
+    const radius = 0.35 + Math.max(0, Math.min(1.6, s)) * 0.45;
+    try { ws.spawnRipple(rx, rz, s, radius); } catch (_e) {}
   }
 
   const riverTopMat = (window.HKWaterSystem && typeof window.HKWaterSystem.createWaterMaterial === 'function')
     ? window.HKWaterSystem.createWaterMaterial('river', {
-        useEdgeAttr: true,
         flowVec: [0.42, 0.0],
         shallowDay: 0x6ecac0,
         deepDay: 0x145a6e,
@@ -1813,7 +1813,10 @@
 
   const waterLen = 18.55, waterCZ = -25.475;
   const fullWaterX1 = 35.50, fullWaterW = fullWaterX1 - xMin, fullWaterCX = (xMin + fullWaterX1) * 0.5;
-  sharedZone06.riverShared = { riverTopMat, riverSideMat, bedY, zNorth, waterLen, waterCZ, getWaterY: () => curWaterY };
+  sharedZone06.riverShared = {
+    riverTopMat, riverSideMat, bedY, zNorth, waterLen, waterCZ,
+    xMin, riverFlow: [0.42, 0.0], getWaterY: () => curWaterY,
+  };
   // 统一河床高程：河床 + 西北岸 + 东岸（x=18.50..19.50 平滑过渡，消除 0.38m 重叠区的深度接缝）
   function bedAt(x, z) {
     if (x < -5.88) return nwBankY(x, z);
@@ -1884,36 +1887,27 @@
     geo.computeBoundingSphere();
   }
   // 统一合并为单张贯穿东西全河道的连续水面与北侧水断面（原生 PBR 透明受影，从根源消除接缝与华夫格！）
-  const wPlaneGeo = new T.PlaneGeometry(fullWaterW - 0.04, waterLen, 24, 12);
-  function applyRiverEdgeDist() {
-    if (!window.HKWaterSystem || typeof window.HKWaterSystem.attachEdgeDistAttr !== 'function') return;
-    window.HKWaterSystem.attachEdgeDistAttr(T, wPlaneGeo, (vx, vy) => {
-      // PlaneGeometry 未旋转前本地 y 旋转 -PI/2 后对应世界 z = waterCZ - vy
-      const wz = waterCZ - vy;
-      const wx = fullWaterCX + vx;
-      const bed = bedAt(wx, wz);
-      return Math.max(0.0, Math.min(1.0, (curWaterY - bed) / 1.55));
-    });
-  }
-  applyRiverEdgeDist();
-  sharedZone06.refreshRiverEdgeDist = applyRiverEdgeDist;
-  const wPlane = mesh(wPlaneGeo, riverTopMat, northDynamic, false, true);
+  // 交界水色与泡沫完全由 HKWaterSystem 基于真实深度缓冲生成，不再挂载过期假白边属性。
+  const wPlane = mesh(new T.PlaneGeometry(fullWaterW - 0.04, waterLen, 24, 12), riverTopMat, northDynamic, false, true);
   wPlane.rotation.x = -Math.PI / 2; wPlane.position.set(fullWaterCX, curWaterY, waterCZ);
   wPlane.renderOrder = 2;
   wPlane.userData.__hkWater = true;
   if (window.HKWaterSystem && typeof window.HKWaterSystem.registerExternalWater === 'function') {
     window.HKWaterSystem.registerExternalWater(riverTopMat, wPlane);
   }
+  const _isWestNeighborLoaded06 = !(window.WORLD_CONTEXT && Array.isArray(window.WORLD_CONTEXT.activeZoneIds) && !window.WORLD_CONTEXT.activeZoneIds.includes('09_west_satoyama'));
   const wNorth = mesh(buildBedFittedWaterCurtain('x', zNorth + 0.01, xMin + 0.02, fullWaterX1 - 0.02, 124), riverSideMat, northDynamic, false, false);
   wNorth.name = 'zone06_river_section_north';
   const wWest = mesh(buildBedFittedWaterCurtain('z', xMin + 0.01, zNorth, zNorth + 11.40, 44), riverSideMat, northDynamic, false, false);
   wWest.name = 'zone06_river_section_west';
+  if (_isWestNeighborLoaded06) wWest.visible = false;
   sharedZone06.buildBedFittedWaterCurtain = buildBedFittedWaterCurtain;
   sharedZone06.updateBedFittedWaterCurtain = updateBedFittedWaterCurtain;
   sharedZone06.refreshRiverCurtains = () => {
     updateBedFittedWaterCurtain(wNorth, curWaterY);
-    updateBedFittedWaterCurtain(wWest, curWaterY);
+    if (!_isWestNeighborLoaded06) updateBedFittedWaterCurtain(wWest, curWaterY);
   };
+  window.__hkZone06River = sharedZone06;
 
   // [严格限定在 06 区北界至南界 z <= -7.25 内的动态波动暗渠水体；书店地下室积水、3D体积瀑布与地下室旧书/木箱已全部归位至 02_east_shops]
   const floodUniforms = {
@@ -1930,9 +1924,8 @@
       void main() {
         float flow = sin(vUv.y * 28.0 - uTime * 5.2 + sin(vUv.x * 9.0) * 1.2) * 0.5 + 0.5;
         float streak = smoothstep(0.68, 0.92, flow);
-        float edge = smoothstep(0.0, 0.16, vUv.x) * smoothstep(1.0, 0.84, vUv.x);
         vec3 col = mix(vec3(0.16, 0.44, 0.50), vec3(0.05, 0.15, 0.22), uNightK);
-        col = mix(col, vec3(0.58, 0.78, 0.80), (streak * 0.20 + (1.0 - edge) * 0.12) * (1.0 - uNightK * 0.45));
+        col = mix(col, vec3(0.58, 0.78, 0.80), (streak * 0.20) * (1.0 - uNightK * 0.45));
         gl_FragColor = vec4(col, mix(0.50, 0.38, uNightK));
       }
     `
@@ -1942,16 +1935,60 @@
   culvertWater.name = 'zone06_culvert_water';
   culvertWater.rotation.x = -Math.PI / 2;
 
+  // 河岸圆形涵口（x = 11.40, z = -17.42）负压进水涡旋：水位高于涵底 +0.04 时由 GPU 流场向内汇聚下吸，
+  // 低于阈值则清空该区 fall field，绝不创建任何瀑布网格或假瀑布。
+  const intakeZ = -17.42;
+  const intakeK = 1.0;
+  let _intakeFieldSig = null;
+  function syncIntakeVortex() {
+    if (typeof window === 'undefined') return;
+    const ws = window.HKWaterSystem;
+    if (!ws) return;
+    const active = curWaterY > -2.91;
+    const sig = active ? curWaterY : 'dry';
+    if (_intakeFieldSig === sig) return;
+    if (active) {
+      if (typeof ws.setFallField !== 'function') return;
+      try {
+        ws.setFallField('zone06', [{
+          x: culX, z: intakeZ, radius: culR * 1.35,
+          signedStrength: -1.0 * intakeK,
+          dirX: 0, dirZ: 1, wakeLen: 0.95,
+          foamAmount: 0.25, waterY: curWaterY, foamStart: 0.2, seed: 6.1, kind: 2,
+        }]);
+        _intakeFieldSig = sig;
+      } catch (_e) {}
+    } else {
+      if (typeof ws.clearFallField !== 'function') return;
+      try { ws.clearFallField('zone06'); _intakeFieldSig = sig; } catch (_e) {}
+    }
+  }
+  sharedZone06.syncIntakeVortex = syncIntakeVortex;
+  sharedZone06.dispose = () => {
+    try {
+      if (typeof window !== 'undefined' && window.HKWaterSystem && typeof window.HKWaterSystem.clearFallField === 'function') {
+        window.HKWaterSystem.clearFallField('zone06');
+      }
+    } catch (_e) {}
+    _intakeFieldSig = null;
+  };
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('pagehide', () => { try { sharedZone06.dispose(); } catch (_e) {} });
+    window.addEventListener('beforeunload', () => { try { sharedZone06.dispose(); } catch (_e) {} });
+  }
+
   function applyWaterLevel(newY, markDirty = false) {
     curWaterY = clamp(newY, -3.55, -1.65);
     riverUniforms.uWaterY.value = curWaterY;
+    syncIntakeVortex();
     const h = Math.max(0.05, curWaterY - bedY);
     const midY = (curWaterY + bedY) * 0.5;
     wPlane.position.y = curWaterY;
     // 分段水幕仅更新顶/底顶点高程，不再整片 scale.y 硬拉成直墙。
     updateBedFittedWaterCurtain(wNorth, curWaterY);
-    updateBedFittedWaterCurtain(wWest, curWaterY);
+    if (!_isWestNeighborLoaded06) updateBedFittedWaterCurtain(wWest, curWaterY);
     if (typeof sharedZone06.onEastWaterLevel === 'function') sharedZone06.onEastWaterLevel(curWaterY, bedY, h, midY);
+    if (typeof sharedZone06.onWestWaterLevel === 'function') sharedZone06.onWestWaterLevel(curWaterY, bedY, h, midY);
 
     const overCulvert = curWaterY > culFloorY + 0.04;
     culvertWater.visible = overCulvert;
@@ -2481,7 +2518,7 @@
       if (z <= -15.10) eastPts.push([x1, nwBankY(x1, z), z]);
     }
     for (let ix = 0; ix <= nx; ix++) { const x = x0 + (x1 - x0) * (ix / nx); northPts.push([x, nwBankY(x, z0), z0]); }
-    addStrataWall(westPts);
+    if (!_isWestNeighborLoaded06) addStrataWall(westPts);
     addStrataWall([...northPts].reverse());
     // 东缘 x=-5.75 深入水下与中央河床衔接，不再生成竖向土层断面墙以免透过水面露出笔直暗缝。
     const wGeo = new T.BufferGeometry();
@@ -3230,6 +3267,7 @@
     const dt = Math.min(0.05, Math.max(0.001, t - lastNorthT));
     lastNorthT = t;
     riverUniforms.uTime.value = t;
+    syncIntakeVortex();
 
     // 1) 木舟漂浮 / 枯水搁浅双态 + 软质悬链线缆绳
     const boatBedY = riverBedY(boatState.bx + boatState.ox, boatState.bz + boatState.oz) + 0.04;
@@ -3584,7 +3622,6 @@ staticRoots.push(eastScene);
     return y;
   }
   window.__eastBankY = eastBankY;
-  if (typeof sharedZone06.refreshRiverEdgeDist === 'function') sharedZone06.refreshRiverEdgeDist();
   // 东岸高程函数就绪后，重算北侧分段水幕东段底边，保证逐顶点贴合真实东岸河床。
   if (typeof sharedZone06.refreshRiverCurtains === 'function') sharedZone06.refreshRiverCurtains();
 
@@ -4274,43 +4311,7 @@ staticRoots.push(eastScene);
     [bankDropX, eastBankY(bankDropX, bankDropZ) + 0.06, bankDropZ],
   ], 0.014, 24, 5);
 
-  // 5) 【③ 重做柔和水彩动态涟漪 Shader】替代生硬椭圆白圈，随河水柔和波动扩散 + 半沉浮木与浮萍！
-  const noseWaterG = group(eastDynamic, 26.35, sharedZone06.riverShared ? sharedZone06.riverShared.getWaterY() + 0.018 : -2.13, -20.45);
-  const rippleUniforms = { uTime: { value: 0 }, uNightMix: globalNightK };
-  const softRippleMat = new T.ShaderMaterial({
-    transparent: true, depthWrite: false, side: T.DoubleSide,
-    uniforms: rippleUniforms,
-    vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-    fragmentShader: `
-      uniform float uTime, uNightMix;
-      varying vec2 vUv;
-      void main() {
-        vec2 p = (vUv - 0.5) * 2.0;
-        float ang = atan(p.y, p.x);
-        // 有机扰动半径（绝不是僵硬规则圆环！）
-        float wobble = 0.065 * sin(ang * 5.0 + uTime * 1.1) + 0.04 * cos(ang * 9.0 - uTime * 0.8);
-        float r = length(p * vec2(0.86, 1.12)) + wobble;
-        // 紧贴车头入水轮廓的柔和泡沫带
-        float foam = smoothstep(0.32, 0.44, r) * (1.0 - smoothstep(0.46, 0.62, r));
-        float fNoise = 0.55 + 0.45 * sin(ang * 13.0 + r * 18.0 - uTime * 1.4);
-        // 向外轻柔扩散的细碎水彩波纹线（外缘平滑淡出至 0）
-        float wave1 = smoothstep(0.76, 0.94, sin((r * 22.0) - uTime * 2.1 + sin(ang * 4.0) * 0.9));
-        float mask = smoothstep(0.42, 0.56, r) * (1.0 - smoothstep(0.76, 0.98, r));
-        // [图 7 白沫纠偏] 夜晚压低为深青蓝月光细水纹，彻底消除惨白塑料泡沫边（白昼 0.16 / 夜晚 0.07 上限）
-        float foamK = mix(0.16, 0.07, uNightMix);
-        float alpha = clamp(foam * fNoise * foamK + wave1 * mask * foamK * 0.55, 0.0, foamK);
-        if (alpha < 0.015) discard;
-        vec3 foamCol = mix(vec3(0.80, 0.89, 0.94), vec3(0.16, 0.28, 0.44), uNightMix);
-        gl_FragColor = vec4(foamCol, alpha);
-      }
-    `
-  });
-  const rippleMesh = new T.Mesh(new T.PlaneGeometry(4.2, 4.2), softRippleMat);
-  rippleMesh.rotation.x = -Math.PI / 2;
-  rippleMesh.rotation.z = -0.78;
-  noseWaterG.add(rippleMesh);
-  animators.push((t) => { rippleUniforms.uTime.value = t; });
-  sharedZone06.noseWaterG = noseWaterG;
+  // 5) [已移除] 沉没电车车头 2D 扁平泡沫贴片：水色、泡沫与交界均由 HKWaterSystem 真实深度缓冲水体渲染。
 
   // 严格避开车体包围盒的 3 块半埋带弯折钢筋的碎护栏混凝土块（零穿模！）
   const tmpRockV = new T.Vector3();
@@ -5073,7 +5074,6 @@ staticRoots.push(eastScene);
     ewEast.name = 'zone06_river_section_east';
     const syncEastWater = (wy, by, h, midY) => {
       sharedZone06.updateBedFittedWaterCurtain(ewEast, wy);
-      if (sharedZone06.noseWaterG) sharedZone06.noseWaterG.position.y = wy + 0.02;
     };
     const h0 = Math.max(0.05, initY - rs.bedY);
     syncEastWater(initY, rs.bedY, h0, (initY + rs.bedY) * 0.5);

@@ -549,7 +549,8 @@ window.__westTerrainY = westTerrainY;
     if (x <= -14.70) southEdgeWest.push([x, sy, z1, Math.min(sy - 0.08, -4.40)]);
     if (x >= -10.05) southEdgeEast.push([x, sy, z1, Math.min(sy - 0.08, -0.92)]);
   }
-  addSkirtStrip(westEdge);
+  const _isWestNeighborLoaded = !(window.WORLD_CONTEXT && Array.isArray(window.WORLD_CONTEXT.activeZoneIds) && !window.WORLD_CONTEXT.activeZoneIds.includes('09_west_satoyama'));
+  if (!_isWestNeighborLoaded) addSkirtStrip(westEdge);
   addSkirtStrip([...southEdgeWest].reverse());
   addSkirtStrip([...southEdgeEast].reverse());
   addSkirtStrip([...eastEdge].reverse());

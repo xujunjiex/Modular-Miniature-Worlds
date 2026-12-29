@@ -33,7 +33,7 @@
     };
     P.bio_firefly = Object.freeze(_fireflyFallback.bio_firefly);
     P.bio_mushroom = Object.freeze({
-      color: 0x3ef5dc, distance: 5.00, decay: 1.35, maxIntensity: 2.60, priority: 2,
+      color: 0x3ef5dc, distance: 4.80, decay: 1.65, maxIntensity: 2.60, priority: 2,
       mode: 'breathe', freq: 1.05, minMul: 0.80, drift: 0.0, floorClearance: 0.32,
       rainDim: 1.0, penumbra: 0.88, spotPenumbra: 0.88,
     });
@@ -77,16 +77,12 @@
     P.electric_spark = P.spark_arc;
     return Object.freeze(P);
   }
-  // bio_mushroom「压芯扩地」：放宽有效半径至 5.0m、decay 1.35，使荧光菌菇的幽青冷光
-  // 柔和铺满地面而非只在芯部堆亮；即使 HKLightingProfiles SSOT 表已加载也强制口径一致。
+  // EMITTER_PROFILES must mirror HKLightingProfiles (the SSOT) exactly — no per-subsystem
+  // distance/decay overrides (enforced by Q1.4/Q1.6 and physical decay >= 1.5 redlines).
   const EMITTER_PROFILES = Object.freeze(Object.assign({}, (function () {
-    const src = (global.HKLightingProfiles && typeof global.HKLightingProfiles === 'object')
+    return (global.HKLightingProfiles && typeof global.HKLightingProfiles === 'object')
       ? global.HKLightingProfiles
       : _fallbackEmitterProfiles();
-    const bio = src.bio_mushroom || {};
-    return Object.assign({}, src, {
-      bio_mushroom: Object.freeze(Object.assign({}, bio, { distance: 5.00, decay: 1.35 })),
-    });
   })()));
 
   const PROFILE_ALIASES = Object.freeze({
@@ -1896,7 +1892,7 @@
   let _depthOverrideMat = null;
   const _depthCamProj = new Float32Array(16);
   const _depthCamWorld = new Float32Array(16);
-  const _depthPrepassMeta = { valid: false, w: 0, h: 0, scale: 0, frame: -999, nightK: -1 };
+  const _depthPrepassMeta = { valid: false, w: 0, h: 0, scale: 0, frame: -999, nightK: -1, hasColor: false };
   let _depthRenderFrame = 0;
 
   function _ensureDepthOverrideMat(THREE_REF) {
@@ -1912,6 +1908,7 @@
 
   function _depthPrepassNeeded(cam, w, h, scale, hasWater) {
     if (!_depthPrepassMeta.valid || !_depthPrepassRT) return true;
+    if (hasWater && !_depthPrepassMeta.hasColor) return true;
     if (_depthPrepassMeta.w !== w || _depthPrepassMeta.h !== h || _depthPrepassMeta.scale !== scale) return true;
     // Refresh refracted underwater color periodically when animated fish/lighting change
     const curNK = (global.HKWeatherUniforms && global.HKWeatherUniforms.uNightMix) ? (Number(global.HKWeatherUniforms.uNightMix.value) || 0) : 0;
@@ -1941,17 +1938,35 @@
         hidden.push(obj);
         return;
       }
+      if (obj.userData && obj.userData.__hkWaterDepthExclude) {
+        obj.visible = false;
+        hidden.push(obj);
+        return;
+      }
+      const attrs = (obj.geometry && obj.geometry.attributes) ? obj.geometry.attributes : null;
+      // Shader-displaced wind foliage (merged leaf cards / instanced blades) would write
+      // rest-pose rectangular leaf depth into the water depth buffer -> ghost foam. Skip it.
+      if (attrs && (attrs.aSway || attrs.aPivot)) {
+        obj.visible = false;
+        hidden.push(obj);
+        return;
+      }
       if (obj.isMesh && obj.material) {
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         let allNonOpaque = mats.length > 0;
+        let cutoutMat = false;
         for (let i = 0; i < mats.length; i++) {
           const m = mats[i];
-          if (m && !m.transparent && m.depthWrite !== false) {
-            allNonOpaque = false;
+          if (!m) continue;
+          if ((m.alphaTest && m.alphaTest > 0) || m.alphaMap || m.alphaToCoverage) {
+            cutoutMat = true;
             break;
           }
+          if (!m.transparent && m.depthWrite !== false) {
+            allNonOpaque = false;
+          }
         }
-        if (allNonOpaque) {
+        if (cutoutMat || allNonOpaque) {
           obj.visible = false;
           hidden.push(obj);
         }
@@ -1971,6 +1986,13 @@
     _depthPrepassMeta.scale = scale;
     _depthPrepassMeta.frame = _depthRenderFrame;
     _depthPrepassMeta.nightK = (global.HKWeatherUniforms && global.HKWeatherUniforms.uNightMix) ? (Number(global.HKWeatherUniforms.uNightMix.value) || 0) : 0;
+  }
+
+  function _syncWaterDepth(depthTex, fullW, fullH, cam, colorTex) {
+    const ws = global.HKWaterSystem;
+    if (ws && typeof ws.syncOpaque === 'function') {
+      try { ws.syncOpaque(depthTex, fullW, fullH, cam, colorTex || null); } catch (_e) {}
+    }
   }
 
   function renderWithDepthTruncation(renderer, scene, cam) {
@@ -2000,11 +2022,18 @@
     const fullW = Math.max(1, Math.floor(_drawBufSize.x));
     const fullH = Math.max(1, Math.floor(_drawBufSize.y));
 
-    // [P0 Speed Fix] Water is now native transparent PBR (MeshPhysicalMaterial) in the main pass:
-    // ZERO full-screen refraction copy/blit, ZERO extra water layer pass!
-    if (!hasActiveVol || _quality === 'off' || qCfg.volumetricDepthPass === false ||
+    // [Phase 1] Wait for opaque depth (+ linear opaque scene color for real water refraction)
+    // using the SINGLE existing _depthPrepassRT (ZERO new RenderTarget, ZERO extra render pass).
+    const waterNeedsDepth = Boolean(
+      global.HKWaterSystem &&
+      typeof global.HKWaterSystem.needsSceneDepth === 'function' &&
+      global.HKWaterSystem.needsSceneDepth(cam)
+    );
+    const needDepth = hasActiveVol || waterNeedsDepth;
+    if (!needDepth || _quality === 'off' || qCfg.volumetricDepthPass === false ||
         !THREE_REF || !THREE_REF.DepthTexture || !THREE_REF.WebGLRenderTarget) {
       _bindDepthUniforms(null, 1, 1, cam);
+      _syncWaterDepth(null, 1, 1, cam, null);
       renderer.render(scene, cam);
       return;
     }
@@ -2012,18 +2041,26 @@
 
     const isFullWorld = !(global && global.__HIKARI_SPLIT_TARGET_ZONE);
     const maxScale = isFullWorld ? 0.5 : 1.0;
-    const prepassScale = Math.max(0.25, Math.min(maxScale, Number(qCfg.depthPrepassScale) || 0.5));
+    const requestedScale = Number(qCfg.depthPrepassScale) || 0.5;
+    // Water-only depth prepass is clamped to <= 0.5 resolution in full-world; single-zone high may use up to 0.75.
+    const effectiveMax = waterNeedsDepth && !hasActiveVol
+      ? (isFullWorld ? Math.min(maxScale, 0.5) : Math.min(maxScale, 0.75))
+      : maxScale;
+    const prepassScale = Math.max(0.25, Math.min(effectiveMax, requestedScale));
     const w = Math.max(1, Math.floor(fullW * prepassScale));
     const h = Math.max(1, Math.floor(fullH * prepassScale));
 
     // Skip heavy full-scene depth prepass during active zoom/pan motion in multi-zone world
     // so scroll-wheel zooming never spikes triangles by +1,500k-2,000k; refreshes cleanly once settled.
     if (isFullWorld && global && global.__hkCameraMoving === true) {
-      if (_depthPrepassRT && _depthPrepassRT.depthTexture && _depthPrepassMeta.valid) {
+      const canReuse = _depthPrepassRT && _depthPrepassRT.depthTexture && _depthPrepassMeta.valid;
+      if (canReuse) {
         _bindDepthUniforms(_depthPrepassRT.depthTexture, fullW, fullH, cam);
       } else {
         _bindDepthUniforms(null, 1, 1, cam);
       }
+      // Never hand stale prepass depth/color to water while the camera is moving (ghost foam / smear).
+      _syncWaterDepth(waterNeedsDepth ? null : (canReuse ? _depthPrepassRT.depthTexture : null), fullW, fullH, cam, null);
       renderer.render(scene, cam);
       return;
     }
@@ -2059,6 +2096,7 @@
         gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
         gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
         _bindDepthUniforms(depthRT.depthTexture, fullW, fullH, cam);
+        _syncWaterDepth(depthRT.depthTexture, fullW, fullH, cam);
         renderer.setRenderTarget(null);
         renderer.clear(true, true, false);
         _blitMat.uniforms.tDiffuse.value = msaaRT.texture;
@@ -2084,8 +2122,10 @@
       renderer.setRenderTarget(null);
     }
 
-    // Option A (默认): 仅在白天有体积光柱时运行纯深度预通道（colorMask=false + depthOverride，零重复着色器编译！）
-    const needsPrepass = _depthPrepassNeeded(cam, w, h, prepassScale, false);
+    // Option A (默认):
+    //   - Volumetric-only (waterNeedsDepth === false): pure depth prepass (colorMask=false + depthOverride, preserves frozen [Q3] gate).
+    //   - Visible water (waterNeedsDepth === true): single-pass opaque color + depth into the SAME _depthPrepassRT for true refraction!
+    const needsPrepass = _depthPrepassNeeded(cam, w, h, prepassScale, waterNeedsDepth);
     if (needsPrepass) {
       for (let i = 0; i < _volumetricZones.length; i++) _volumetricZones[i].mesh.visible = false;
       for (let i = 0; i < _canopyShaftSystems.length; i++) _canopyShaftSystems[i].root.visible = false;
@@ -2094,16 +2134,21 @@
       const gl = renderer.getContext ? renderer.getContext() : null;
       const prevOverride = scene.overrideMaterial;
       const depthOverride = _ensureDepthOverrideMat(THREE_REF);
+      const captureColor = waterNeedsDepth;
+      // Ensure water never samples the render target currently being rendered to (feedback loop guard).
+      if (captureColor) _syncWaterDepth(null, 1, 1, cam, null);
       renderer.setRenderTarget(depthRT);
-      if (typeof renderer.clear === 'function') renderer.clear(false, true, false);
-      if (colorBuf && typeof colorBuf.setMask === 'function') colorBuf.setMask(false);
-      else if (gl && typeof gl.colorMask === 'function') gl.colorMask(false, false, false, false);
+      if (typeof renderer.clear === 'function') renderer.clear(captureColor, true, false);
+      if (!captureColor) {
+        if (colorBuf && typeof colorBuf.setMask === 'function') colorBuf.setMask(false);
+        else if (gl && typeof gl.colorMask === 'function') gl.colorMask(false, false, false, false);
+      }
       if (renderer.shadowMap) {
         renderer.shadowMap.autoUpdate = false;
         renderer.shadowMap.needsUpdate = false;
       }
       const hiddenTransparent = _hideNonOpaqueForDepthPass(scene);
-      scene.overrideMaterial = depthOverride;
+      if (!captureColor) scene.overrideMaterial = depthOverride;
       try {
         renderer.render(scene, cam);
       } finally {
@@ -2113,17 +2158,22 @@
           renderer.shadowMap.autoUpdate = prevAutoUpdate;
           renderer.shadowMap.needsUpdate = prevNeedsUpdate;
         }
-        if (colorBuf && typeof colorBuf.setMask === 'function') colorBuf.setMask(true);
-        else if (gl && typeof gl.colorMask === 'function') gl.colorMask(true, true, true, true);
+        if (!captureColor) {
+          if (colorBuf && typeof colorBuf.setMask === 'function') colorBuf.setMask(true);
+          else if (gl && typeof gl.colorMask === 'function') gl.colorMask(true, true, true, true);
+        }
         if (typeof renderer.setRenderTarget === 'function') renderer.setRenderTarget(_prevRenderTarget);
         for (let i = 0; i < _volumetricZones.length; i++) _volumetricZones[i].mesh.visible = prevVis[i];
         for (let i = 0; i < _canopyShaftSystems.length; i++) _canopyShaftSystems[i].root.visible = prevCanopyVis[i];
       }
       _markDepthPrepass(cam, w, h, prepassScale);
+      _depthPrepassMeta.hasColor = captureColor;
     }
 
     // [Phase 1/P0] Always bind full drawingBuffer resolution (fullW, fullH) for uDepthRes!
+    const colorTex = (waterNeedsDepth && _depthPrepassMeta.hasColor && depthRT.texture) ? depthRT.texture : null;
     _bindDepthUniforms(depthRT.depthTexture, fullW, fullH, cam);
+    _syncWaterDepth(depthRT.depthTexture, fullW, fullH, cam, colorTex);
     renderer.render(scene, cam);
   }
 
