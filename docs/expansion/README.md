@@ -9,6 +9,7 @@
 | [01_PIPELINE_AND_CAPTURE.md](01_PIPELINE_AND_CAPTURE.md) | 6 阶段扩展流（接缝契约 → 无阴影/≥60% 采图生图 → 蓝图 → 灰模 → 精修）、外部工具插拔点 |
 | [02_TERRAIN_AND_SEAM.md](02_TERRAIN_AND_SEAM.md) | Blender / VGGT / glTF 地形工艺、`C0 + C1` 接缝数学契约、UV 相位锁与顶点色空间 |
 | [03_LIGHTING_AND_PROPS_BINDING.md](03_LIGHTING_AND_PROPS_BINDING.md) | 分区级 `HKProps` 生命周期接入、`HKLightingFX` 灯光绑定与 `uNightMix` 昼夜协议 |
+| [04_ASSET_MODELING_AND_BINDING_SPEC.md](04_ASSET_MODELING_AND_BINDING_SPEC.md) | 网页端 Gemini / Blender MCP 单资产建模、导出 JSON 与轻度绑定独立规范（含工单模板） |
 
 ## 外部建模 Skill / 3D 管线 I/O 契约
 
