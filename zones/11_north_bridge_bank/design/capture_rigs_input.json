@@ -1,0 +1,26 @@
+{
+  "zoneId": "11_north_bridge_bank",
+  "rigs": [
+    {
+      "key": "surroundings_view1_hero34",
+      "label": "View 1 · 南向北高俯视 3/4 英雄主视角（左侧山体树林 / 右侧跨河铁桥与渡口小镇，100% 无遮挡）",
+      "pos": [4.0, 38.0, 12.0],
+      "target": [8.125, -0.5, -39.5],
+      "zoom": 0.40
+    },
+    {
+      "key": "surroundings_view2_topdown",
+      "label": "View 2 · 正顶视 1:1 平面蓝图（精确锁东西 54.75m、进深 24m 与铁桥 x=16.90 轴线）",
+      "pos": [8.125, 82.0, -39.49],
+      "target": [8.125, 0.0, -39.50],
+      "zoom": 0.42
+    },
+    {
+      "key": "surroundings_view3_north_back",
+      "label": "View 3 · 北向南回望视角（对应用户截图角度，校验背面山体、小镇轮廓与断桥接缝）",
+      "pos": [8.125, 36.0, -104.0],
+      "target": [8.125, -0.5, -39.5],
+      "zoom": 0.40
+    }
+  ]
+}

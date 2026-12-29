@@ -1,0 +1,23 @@
+{
+  "schemaVersion": "2.2",
+  "zoneId": "11_north_bridge_bank",
+  "ownership": "zone-private",
+  "note": "跨河大桥北岸（11区）Stage 4 标定 3D 地形预览，基于 DepthAnythingV2 16-bit + 06 区真值锚点正交射线反投影。",
+  "stats": {
+    "namedNodes": 4,
+    "interactables": 0,
+    "localBuilders": 0,
+    "linesOfCode": 250
+  },
+  "sharedPropsUsed": [],
+  "namedNodes": [
+    { "name": "zone11_da2_terrain", "kind": "mesh", "approxPos": ["8.1", "0.0", "-46.7"] },
+    { "name": "zone11_strata_walls", "kind": "mesh", "approxPos": ["8.1", "-2.0", "-46.7"] },
+    { "name": "zone11_base_plinth", "kind": "mesh", "approxPos": ["8.1", "-4.575", "-46.7"] },
+    { "name": "zone11_river_water", "kind": "mesh", "approxPos": ["8.1", "-2.15", "-46.7"] }
+  ],
+  "interactables": [],
+  "localBuilders": [],
+  "localMaterialTables": [],
+  "customWildlife": []
+}

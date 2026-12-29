@@ -1,0 +1,102 @@
+{
+  "zoneId": "11_north_bridge_bank",
+  "description": "Non-coplanar world anchors (Three.js Y-up) for calibrated OrthographicCamera projection & anti-stretch 3D reconstruction registration.",
+  "anchors": [
+    {
+      "id": "z06_pier_n_top",
+      "world": [
+        16.9,
+        -0.5,
+        -33.85
+      ]
+    },
+    {
+      "id": "z06_pier_n_w",
+      "world": [
+        15.3,
+        -0.5,
+        -33.85
+      ]
+    },
+    {
+      "id": "z06_pier_n_e",
+      "world": [
+        18.5,
+        -0.5,
+        -33.85
+      ]
+    },
+    {
+      "id": "z06_pier_mid_top",
+      "world": [
+        16.9,
+        4.84,
+        -25.55
+      ]
+    },
+    {
+      "id": "z06_bridge_s_abut",
+      "world": [
+        16.9,
+        5.2,
+        -15.95
+      ]
+    },
+    {
+      "id": "z06_jetty_n_tip",
+      "world": [
+        28.85,
+        -1.28,
+        -24.72
+      ]
+    },
+    {
+      "id": "z06_jetty_shore",
+      "world": [
+        28.85,
+        -0.32,
+        -17.15
+      ]
+    },
+    {
+      "id": "z06_east_corner_n",
+      "world": [
+        35.5,
+        -4.08,
+        -34.2
+      ]
+    },
+    {
+      "id": "z06_west_corner_n",
+      "world": [
+        -19.25,
+        -4.111,
+        -34.75
+      ]
+    },
+    {
+      "id": "z06_center_bed_n",
+      "world": [
+        0,
+        -4.035,
+        -34.75
+      ]
+    },
+    {
+      "id": "z06_stair_west_toe",
+      "world": [
+        -5.88,
+        -3.05,
+        -19.4
+      ]
+    },
+    {
+      "id": "z06_road_north_mid",
+      "world": [
+        6,
+        0.055,
+        -14.8
+      ]
+    }
+  ]
+}

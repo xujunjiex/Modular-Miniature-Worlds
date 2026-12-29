@@ -1,0 +1,24 @@
+{
+  "routeA_da2_ray": {
+    "mode": "linear",
+    "rmseAllM": 3.735,
+    "rmseInlM": 0.599,
+    "inlierPct": 66.7,
+    "rawSeamMaxDyM": 6.764,
+    "rawSeamMeanDyM": 0.933,
+    "yMinM": -4.67,
+    "yMaxM": 5.16,
+    "directCoveragePct": 84.3
+  },
+  "routeAb_da2_bedcalib": {
+    "mode": "inverse",
+    "rmseAllM": 1.651,
+    "inlierPct": 85.0,
+    "c": 1.3,
+    "rawSeamMaxDyM": 6.953,
+    "rawSeamMeanDyM": 0.708,
+    "yMinM": -5.5,
+    "yMaxM": 3.42,
+    "directCoveragePct": 57.7
+  }
+}

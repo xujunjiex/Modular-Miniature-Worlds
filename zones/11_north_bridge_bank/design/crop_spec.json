@@ -1,0 +1,28 @@
+{
+  "views": {
+    "surroundings_view1_hero34": {
+      "crop": [402, 266, 780, 414],
+      "inputs": [
+        "surroundings_view1_hero34.png",
+        "dry_surroundings_view1_hero34.png"
+      ],
+      "outputs": [
+        "input_crop_view1.png",
+        "input_crop_dry_view1.png"
+      ],
+      "overlay": "calib_overlay_view1.png"
+    },
+    "surroundings_view2_topdown": {
+      "crop": [402, 226, 796, 486],
+      "inputs": [
+        "surroundings_view2_topdown.png",
+        "dry_surroundings_view2_topdown.png"
+      ],
+      "outputs": [
+        "input_crop_view2.png",
+        "input_crop_dry_view2.png"
+      ],
+      "overlay": "calib_overlay_view2.png"
+    }
+  }
+}

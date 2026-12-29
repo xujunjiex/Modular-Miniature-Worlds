@@ -1,0 +1,14 @@
+{
+  "vggt_view1": {
+    "ok": false,
+    "error": "Traceback (most recent call last):\n  File \"d:\\xjj20\\Desktop\\Modular-Miniature-Worlds\\hikarizaka-clean\\tools\\vggt_reconstruct.py\", line 229, in <module>\n    main()\n  File \"d:\\xjj20\\Desktop\\Modular-Miniature-Worlds\\hikarizaka-clean\\tools\\vggt_reconstruct.py\", line 210, in main\n    raise RuntimeError(f\"VGGT-Omega returned {etype}: {edata}\")\nRuntimeError: VGGT-Omega returned error: null"
+  },
+  "trellis_view1": {
+    "ok": false,
+    "error": "Queue fn=4 error: {\"error\": \"You have exceeded your ZeroGPU runs limit. Authenticate with a Hugging Face token for more quota - https://huggingface.co/settings/tokens\", \"duration\": 10, \"visible\": true, \"title\": \"ZeroGPU quota exceeded\"}"
+  },
+  "da2_view2": {
+    "ok": false,
+    "error": "DA2-v2 error: null"
+  }
+}

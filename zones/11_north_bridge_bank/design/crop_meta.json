@@ -1,0 +1,1074 @@
+{
+  "zoneId": "11_north_bridge_bank",
+  "sourceRigs": "camera_rigs.json",
+  "minCoveragePct": 60.0,
+  "allPassed": true,
+  "views": {
+    "surroundings_view1_hero34": {
+      "origSize": [
+        1600,
+        1000
+      ],
+      "cropRect": [
+        402,
+        266,
+        780,
+        414
+      ],
+      "cropSize": [
+        780,
+        414
+      ],
+      "cameraType": "OrthographicCamera",
+      "maxReprojErrPx": 0.00067,
+      "targetCoveragePct": 62.09,
+      "threeOrthoCrop": {
+        "left": -30.3475,
+        "right": 29.1275,
+        "top": 17.8425,
+        "bottom": -13.725,
+        "near": 0.1,
+        "far": 130.0,
+        "projectionMatrixCrop": [
+          0.0336276,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0633563,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          -0.0153965,
+          0.0,
+          0.0205128,
+          -0.1304348,
+          -1.0015396,
+          1.0
+        ],
+        "matrixWorldInverse": [
+          0.9968076,
+          0.0477074,
+          -0.0640207,
+          0,
+          -0.0,
+          0.8018489,
+          0.5975268,
+          0,
+          0.0798414,
+          -0.5956192,
+          0.7992891,
+          0,
+          -4.9453269,
+          -23.5136581,
+          -32.0414048,
+          1
+        ],
+        "viewProjectionMatrixCrop": [
+          0.0335202,
+          0.0030226,
+          0.0009857,
+          0.0,
+          -0.0,
+          0.0508022,
+          -0.0091998,
+          0.0,
+          0.0026849,
+          -0.0377362,
+          -0.0123062,
+          0.0,
+          -0.1457865,
+          -1.6201732,
+          -0.5082155,
+          1.0
+        ]
+      },
+      "blenderOrthoCrop": {
+        "sensor_fit": "AUTO",
+        "ortho_scale": 59.475,
+        "shift_x": -0.010256,
+        "shift_y": 0.034615,
+        "clip_start": 0.1,
+        "clip_end": 130.0,
+        "resolution_x": 780,
+        "resolution_y": 414,
+        "matrix_world": [
+          [
+            0.996808,
+            0.047707,
+            -0.064021,
+            4.0
+          ],
+          [
+            -0.079841,
+            0.595619,
+            -0.799289,
+            -12.0
+          ],
+          [
+            0.0,
+            0.801849,
+            0.597527,
+            38.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "axisMapping": "Three.js (x, y, z) -> Blender (x, -z, y)"
+      },
+      "outputs": [
+        "input_crop_view1.png",
+        "input_crop_dry_view1.png"
+      ],
+      "overlay": "calib_overlay_view1.png",
+      "anchors": [
+        {
+          "id": "z06_pier_n_top",
+          "world": [
+            16.9,
+            -0.5,
+            -33.85
+          ],
+          "pxCrop": 518.631,
+          "pyCrop": 272.644,
+          "ndcCrop": [
+            0.329822,
+            -0.317122,
+            -0.070392
+          ],
+          "reprojErrPx": 0.00034,
+          "inCrop": true
+        },
+        {
+          "id": "z06_pier_n_w",
+          "world": [
+            15.3,
+            -0.5,
+            -33.85
+          ],
+          "pxCrop": 497.714,
+          "pyCrop": 273.645,
+          "ndcCrop": [
+            0.27619,
+            -0.321958,
+            -0.071969
+          ],
+          "reprojErrPx": 0.00024,
+          "inCrop": true
+        },
+        {
+          "id": "z06_pier_n_e",
+          "world": [
+            18.5,
+            -0.5,
+            -33.85
+          ],
+          "pxCrop": 539.547,
+          "pyCrop": 271.643,
+          "ndcCrop": [
+            0.383455,
+            -0.312285,
+            -0.068815
+          ],
+          "reprojErrPx": 0.00032,
+          "inCrop": true
+        },
+        {
+          "id": "z06_pier_mid_top",
+          "world": [
+            16.9,
+            4.84,
+            -25.55
+          ],
+          "pxCrop": 527.322,
+          "pyCrop": 281.323,
+          "ndcCrop": [
+            0.352107,
+            -0.359049,
+            -0.22166
+          ],
+          "reprojErrPx": 0.00038,
+          "inCrop": true
+        },
+        {
+          "id": "z06_bridge_s_abut",
+          "world": [
+            16.9,
+            5.2,
+            -15.95
+          ],
+          "pxCrop": 537.374,
+          "pyCrop": 352.527,
+          "ndcCrop": [
+            0.377882,
+            -0.703028,
+            -0.343112
+          ],
+          "reprojErrPx": 0.00036,
+          "inCrop": true
+        },
+        {
+          "id": "z06_jetty_n_tip",
+          "world": [
+            28.85,
+            -1.28,
+            -24.72
+          ],
+          "pxCrop": 684.412,
+          "pyCrop": 344.688,
+          "ndcCrop": [
+            0.754902,
+            -0.665159,
+            -0.163793
+          ],
+          "reprojErrPx": 0.00029,
+          "inCrop": true
+        },
+        {
+          "id": "z06_jetty_shore",
+          "world": [
+            28.85,
+            -0.32,
+            -17.15
+          ],
+          "pxCrop": 692.338,
+          "pyCrop": 393.725,
+          "ndcCrop": [
+            0.775226,
+            -0.902053,
+            -0.265783
+          ],
+          "reprojErrPx": 0.00028,
+          "inCrop": true
+        },
+        {
+          "id": "z06_east_corner_n",
+          "world": [
+            35.5,
+            -4.08,
+            -34.2
+          ],
+          "pxCrop": 761.42,
+          "pyCrop": 295.92,
+          "ndcCrop": [
+            0.952359,
+            -0.429566,
+            -0.014815
+          ],
+          "reprojErrPx": 0.00019,
+          "inCrop": true
+        },
+        {
+          "id": "z06_west_corner_n",
+          "world": [
+            -19.25,
+            -4.111,
+            -34.75
+          ],
+          "pxCrop": 45.103,
+          "pyCrop": 326.205,
+          "ndcCrop": [
+            -0.88435,
+            -0.575871,
+            -0.061728
+          ],
+          "reprojErrPx": 0.00057,
+          "inCrop": true
+        },
+        {
+          "id": "z06_center_bed_n",
+          "world": [
+            0,
+            -4.035,
+            -34.75
+          ],
+          "pxCrop": 296.757,
+          "pyCrop": 313.362,
+          "ndcCrop": [
+            -0.239086,
+            -0.513826,
+            -0.043453
+          ],
+          "reprojErrPx": 0.00048,
+          "inCrop": true
+        },
+        {
+          "id": "z06_stair_west_toe",
+          "world": [
+            -5.88,
+            -3.05,
+            -19.4
+          ],
+          "pxCrop": 235.961,
+          "pyCrop": 426.588,
+          "ndcCrop": [
+            -0.394972,
+            -1.06081,
+            -0.247211
+          ],
+          "reprojErrPx": 0.00042,
+          "inCrop": false
+        },
+        {
+          "id": "z06_road_north_mid",
+          "world": [
+            6,
+            0.055,
+            -14.8
+          ],
+          "pxCrop": 396.083,
+          "pyCrop": 422.435,
+          "ndcCrop": [
+            0.015599,
+            -1.040747,
+            -0.320675
+          ],
+          "reprojErrPx": 0.00056,
+          "inCrop": false
+        },
+        {
+          "id": "plinth_sw",
+          "world": [
+            -19.25,
+            -4.4,
+            -34.75
+          ],
+          "pxCrop": 45.103,
+          "pyCrop": 329.244,
+          "ndcCrop": [
+            -0.88435,
+            -0.590553,
+            -0.05907
+          ],
+          "reprojErrPx": 0.00067,
+          "inCrop": true
+        },
+        {
+          "id": "plinth_se",
+          "world": [
+            35.5,
+            -4.4,
+            -34.75
+          ],
+          "pxCrop": 760.844,
+          "pyCrop": 294.989,
+          "ndcCrop": [
+            0.950882,
+            -0.425068,
+            -0.005103
+          ],
+          "reprojErrPx": 3e-05,
+          "inCrop": true
+        },
+        {
+          "id": "plinth_nw",
+          "world": [
+            -19.25,
+            -4.4,
+            -58.75
+          ],
+          "pxCrop": 19.973,
+          "pyCrop": 141.771,
+          "ndcCrop": [
+            -0.948787,
+            0.315117,
+            0.23628
+          ],
+          "reprojErrPx": 0.00014,
+          "inCrop": true
+        },
+        {
+          "id": "plinth_ne",
+          "world": [
+            35.5,
+            -4.4,
+            -58.75
+          ],
+          "pxCrop": 735.714,
+          "pyCrop": 107.515,
+          "ndcCrop": [
+            0.886445,
+            0.480602,
+            0.290246
+          ],
+          "reprojErrPx": 0.00059,
+          "inCrop": true
+        },
+        {
+          "id": "plinth_mid_s",
+          "world": [
+            8.125,
+            -4.4,
+            -34.75
+          ],
+          "pxCrop": 402.974,
+          "pyCrop": 312.117,
+          "ndcCrop": [
+            0.033266,
+            -0.50781,
+            -0.032086
+          ],
+          "reprojErrPx": 0.00037,
+          "inCrop": true
+        },
+        {
+          "id": "plinth_mid_n",
+          "world": [
+            8.125,
+            -4.4,
+            -58.75
+          ],
+          "pxCrop": 377.843,
+          "pyCrop": 124.643,
+          "ndcCrop": [
+            -0.031171,
+            0.397859,
+            0.263263
+          ],
+          "reprojErrPx": 0.00036,
+          "inCrop": true
+        },
+        {
+          "id": "plinth_mid_w",
+          "world": [
+            -19.25,
+            -4.4,
+            -46.75
+          ],
+          "pxCrop": 32.538,
+          "pyCrop": 235.508,
+          "ndcCrop": [
+            -0.916569,
+            -0.137718,
+            0.088605
+          ],
+          "reprojErrPx": 0.00041,
+          "inCrop": true
+        },
+        {
+          "id": "plinth_mid_e",
+          "world": [
+            35.5,
+            -4.4,
+            -46.75
+          ],
+          "pxCrop": 748.279,
+          "pyCrop": 201.252,
+          "ndcCrop": [
+            0.918664,
+            0.027767,
+            0.142572
+          ],
+          "reprojErrPx": 0.00031,
+          "inCrop": true
+        },
+        {
+          "id": "vol_top_sw",
+          "world": [
+            -19.25,
+            4,
+            -34.75
+          ],
+          "pxCrop": 45.103,
+          "pyCrop": 240.91,
+          "ndcCrop": [
+            -0.88435,
+            -0.163815,
+            -0.136348
+          ],
+          "reprojErrPx": 0.00058,
+          "inCrop": true
+        },
+        {
+          "id": "vol_top_se",
+          "world": [
+            35.5,
+            4,
+            -34.75
+          ],
+          "pxCrop": 760.844,
+          "pyCrop": 206.654,
+          "ndcCrop": [
+            0.950882,
+            0.001671,
+            -0.082381
+          ],
+          "reprojErrPx": 0.00019,
+          "inCrop": true
+        },
+        {
+          "id": "vol_top_nw",
+          "world": [
+            -19.25,
+            4,
+            -58.75
+          ],
+          "pxCrop": 19.973,
+          "pyCrop": 53.436,
+          "ndcCrop": [
+            -0.948787,
+            0.741855,
+            0.159001
+          ],
+          "reprojErrPx": 8e-05,
+          "inCrop": true
+        },
+        {
+          "id": "vol_top_ne",
+          "world": [
+            35.5,
+            4,
+            -58.75
+          ],
+          "pxCrop": 735.714,
+          "pyCrop": 19.181,
+          "ndcCrop": [
+            0.886445,
+            0.90734,
+            0.212968
+          ],
+          "reprojErrPx": 0.00058,
+          "inCrop": true
+        }
+      ]
+    },
+    "surroundings_view2_topdown": {
+      "origSize": [
+        1600,
+        1000
+      ],
+      "cropRect": [
+        402,
+        226,
+        796,
+        486
+      ],
+      "cropSize": [
+        796,
+        486
+      ],
+      "cameraType": "OrthographicCamera",
+      "maxReprojErrPx": 0.00056,
+      "targetCoveragePct": 66.64,
+      "threeOrthoCrop": {
+        "left": -28.902381,
+        "right": 28.902381,
+        "top": 19.897619,
+        "bottom": -15.395238,
+        "near": 0.1,
+        "far": 130.0,
+        "projectionMatrixCrop": [
+          0.0345992,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0566687,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          -0.0153965,
+          0.0,
+          -0.0,
+          -0.127572,
+          -1.0015396,
+          1.0
+        ],
+        "matrixWorldInverse": [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0.1197122,
+          0.9928086,
+          0,
+          0,
+          -0.9928086,
+          0.1197122,
+          0,
+          -8.125,
+          -39.2159411,
+          -77.2713684,
+          1
+        ],
+        "viewProjectionMatrixCrop": [
+          0.0345992,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0067839,
+          -0.0152857,
+          0.0,
+          0.0,
+          -0.0562612,
+          -0.0018431,
+          0.0,
+          -0.2811187,
+          -2.349888,
+          0.1881658,
+          1.0
+        ]
+      },
+      "blenderOrthoCrop": {
+        "sensor_fit": "AUTO",
+        "ortho_scale": 57.804762,
+        "shift_x": 0.0,
+        "shift_y": 0.038945,
+        "clip_start": 0.1,
+        "clip_end": 130.0,
+        "resolution_x": 796,
+        "resolution_y": 486,
+        "matrix_world": [
+          [
+            1.0,
+            0.0,
+            0.0,
+            8.125
+          ],
+          [
+            0.0,
+            0.992809,
+            -0.119712,
+            29.683599
+          ],
+          [
+            0.0,
+            0.119712,
+            0.992809,
+            81.410309
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "axisMapping": "Three.js (x, y, z) -> Blender (x, -z, y)"
+      },
+      "outputs": [
+        "input_crop_view2.png",
+        "input_crop_dry_view2.png"
+      ],
+      "overlay": "calib_overlay_view2.png",
+      "anchors": [
+        {
+          "id": "z06_pier_n_top",
+          "world": [
+            16.9,
+            -0.5,
+            -33.85
+          ],
+          "pxCrop": 518.836,
+          "pyCrop": 352.068,
+          "ndcCrop": [
+            0.303608,
+            -0.44884,
+            0.258199
+          ],
+          "reprojErrPx": 7e-05,
+          "inCrop": true
+        },
+        {
+          "id": "z06_pier_n_w",
+          "world": [
+            15.3,
+            -0.5,
+            -33.85
+          ],
+          "pxCrop": 496.803,
+          "pyCrop": 352.068,
+          "ndcCrop": [
+            0.248249,
+            -0.44884,
+            0.258199
+          ],
+          "reprojErrPx": 0.00028,
+          "inCrop": true
+        },
+        {
+          "id": "z06_pier_n_e",
+          "world": [
+            18.5,
+            -0.5,
+            -33.85
+          ],
+          "pxCrop": 540.869,
+          "pyCrop": 352.068,
+          "ndcCrop": [
+            0.358967,
+            -0.44884,
+            0.258199
+          ],
+          "reprojErrPx": 0.00015,
+          "inCrop": true
+        },
+        {
+          "id": "z06_pier_mid_top",
+          "world": [
+            16.9,
+            4.84,
+            -25.55
+          ],
+          "pxCrop": 518.836,
+          "pyCrop": 456.738,
+          "ndcCrop": [
+            0.303608,
+            -0.879581,
+            0.161275
+          ],
+          "reprojErrPx": 0.0002,
+          "inCrop": true
+        },
+        {
+          "id": "z06_bridge_s_abut",
+          "world": [
+            16.9,
+            5.2,
+            -15.95
+          ],
+          "pxCrop": 518.836,
+          "pyCrop": 587.391,
+          "ndcCrop": [
+            0.303608,
+            -1.417246,
+            0.138078
+          ],
+          "reprojErrPx": 0.00023,
+          "inCrop": false
+        },
+        {
+          "id": "z06_jetty_n_tip",
+          "world": [
+            28.85,
+            -1.28,
+            -24.72
+          ],
+          "pxCrop": 683.393,
+          "pyCrop": 478.174,
+          "ndcCrop": [
+            0.717069,
+            -0.967795,
+            0.253294
+          ],
+          "reprojErrPx": 0.00054,
+          "inCrop": true
+        },
+        {
+          "id": "z06_jetty_shore",
+          "world": [
+            28.85,
+            -0.32,
+            -17.15
+          ],
+          "pxCrop": 683.393,
+          "pyCrop": 580.085,
+          "ndcCrop": [
+            0.717069,
+            -1.38718,
+            0.224667
+          ],
+          "reprojErrPx": 0.00052,
+          "inCrop": false
+        },
+        {
+          "id": "z06_east_corner_n",
+          "world": [
+            35.5,
+            -4.08,
+            -34.2
+          ],
+          "pxCrop": 774.967,
+          "pyCrop": 353.185,
+          "ndcCrop": [
+            0.947154,
+            -0.453435,
+            0.313567
+          ],
+          "reprojErrPx": 0.00044,
+          "inCrop": true
+        },
+        {
+          "id": "z06_west_corner_n",
+          "world": [
+            -19.25,
+            -4.111,
+            -34.75
+          ],
+          "pxCrop": 21.033,
+          "pyCrop": 345.716,
+          "ndcCrop": [
+            -0.947154,
+            -0.422701,
+            0.315055
+          ],
+          "reprojErrPx": 0.00047,
+          "inCrop": true
+        },
+        {
+          "id": "z06_center_bed_n",
+          "world": [
+            0,
+            -4.035,
+            -34.75
+          ],
+          "pxCrop": 286.115,
+          "pyCrop": 345.591,
+          "ndcCrop": [
+            -0.281119,
+            -0.422186,
+            0.313893
+          ],
+          "reprojErrPx": 0.00028,
+          "inCrop": true
+        },
+        {
+          "id": "z06_stair_west_toe",
+          "world": [
+            -5.88,
+            -3.05,
+            -19.4
+          ],
+          "pxCrop": 205.144,
+          "pyCrop": 553.824,
+          "ndcCrop": [
+            -0.484562,
+            -1.279112,
+            0.270544
+          ],
+          "reprojErrPx": 0.00042,
+          "inCrop": false
+        },
+        {
+          "id": "z06_road_north_mid",
+          "world": [
+            6,
+            0.055,
+            -14.8
+          ],
+          "pxCrop": 368.738,
+          "pyCrop": 611.594,
+          "ndcCrop": [
+            -0.073523,
+            -1.51685,
+            0.214604
+          ],
+          "reprojErrPx": 0.00056,
+          "inCrop": false
+        },
+        {
+          "id": "plinth_sw",
+          "world": [
+            -19.25,
+            -4.4,
+            -34.75
+          ],
+          "pxCrop": 21.033,
+          "pyCrop": 346.193,
+          "ndcCrop": [
+            -0.947154,
+            -0.424662,
+            0.319472
+          ],
+          "reprojErrPx": 0.00027,
+          "inCrop": true
+        },
+        {
+          "id": "plinth_se",
+          "world": [
+            35.5,
+            -4.4,
+            -34.75
+          ],
+          "pxCrop": 774.967,
+          "pyCrop": 346.193,
+          "ndcCrop": [
+            0.947154,
+            -0.424662,
+            0.319472
+          ],
+          "reprojErrPx": 0.00027,
+          "inCrop": true
+        },
+        {
+          "id": "plinth_nw",
+          "world": [
+            -19.25,
+            -4.4,
+            -58.75
+          ],
+          "pxCrop": 21.033,
+          "pyCrop": 18.078,
+          "ndcCrop": [
+            -0.947154,
+            0.925606,
+            0.363708
+          ],
+          "reprojErrPx": 0.00036,
+          "inCrop": true
+        },
+        {
+          "id": "plinth_ne",
+          "world": [
+            35.5,
+            -4.4,
+            -58.75
+          ],
+          "pxCrop": 774.967,
+          "pyCrop": 18.078,
+          "ndcCrop": [
+            0.947154,
+            0.925606,
+            0.363708
+          ],
+          "reprojErrPx": 0.00036,
+          "inCrop": true
+        },
+        {
+          "id": "plinth_mid_s",
+          "world": [
+            8.125,
+            -4.4,
+            -34.75
+          ],
+          "pxCrop": 398.0,
+          "pyCrop": 346.193,
+          "ndcCrop": [
+            0.0,
+            -0.424662,
+            0.319472
+          ],
+          "reprojErrPx": 0.00017,
+          "inCrop": true
+        },
+        {
+          "id": "plinth_mid_n",
+          "world": [
+            8.125,
+            -4.4,
+            -58.75
+          ],
+          "pxCrop": 398.0,
+          "pyCrop": 18.078,
+          "ndcCrop": [
+            0.0,
+            0.925606,
+            0.363708
+          ],
+          "reprojErrPx": 0.00028,
+          "inCrop": true
+        },
+        {
+          "id": "plinth_mid_w",
+          "world": [
+            -19.25,
+            -4.4,
+            -46.75
+          ],
+          "pxCrop": 21.033,
+          "pyCrop": 182.135,
+          "ndcCrop": [
+            -0.947154,
+            0.250472,
+            0.34159
+          ],
+          "reprojErrPx": 0.00035,
+          "inCrop": true
+        },
+        {
+          "id": "plinth_mid_e",
+          "world": [
+            35.5,
+            -4.4,
+            -46.75
+          ],
+          "pxCrop": 774.967,
+          "pyCrop": 182.135,
+          "ndcCrop": [
+            0.947154,
+            0.250472,
+            0.34159
+          ],
+          "reprojErrPx": 0.00035,
+          "inCrop": true
+        },
+        {
+          "id": "vol_top_sw",
+          "world": [
+            -19.25,
+            4,
+            -34.75
+          ],
+          "pxCrop": 21.033,
+          "pyCrop": 332.345,
+          "ndcCrop": [
+            -0.947154,
+            -0.367677,
+            0.191072
+          ],
+          "reprojErrPx": 0.00051,
+          "inCrop": true
+        },
+        {
+          "id": "vol_top_se",
+          "world": [
+            35.5,
+            4,
+            -34.75
+          ],
+          "pxCrop": 774.967,
+          "pyCrop": 332.345,
+          "ndcCrop": [
+            0.947154,
+            -0.367677,
+            0.191072
+          ],
+          "reprojErrPx": 0.00051,
+          "inCrop": true
+        },
+        {
+          "id": "vol_top_nw",
+          "world": [
+            -19.25,
+            4,
+            -58.75
+          ],
+          "pxCrop": 21.033,
+          "pyCrop": 4.23,
+          "ndcCrop": [
+            -0.947154,
+            0.982591,
+            0.235308
+          ],
+          "reprojErrPx": 0.00041,
+          "inCrop": true
+        },
+        {
+          "id": "vol_top_ne",
+          "world": [
+            35.5,
+            4,
+            -58.75
+          ],
+          "pxCrop": 774.967,
+          "pyCrop": 4.23,
+          "ndcCrop": [
+            0.947154,
+            0.982591,
+            0.235308
+          ],
+          "reprojErrPx": 0.00041,
+          "inCrop": true
+        }
+      ]
+    }
+  }
+}

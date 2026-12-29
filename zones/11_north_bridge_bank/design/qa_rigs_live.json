@@ -1,0 +1,33 @@
+{
+  "zoneId": "11_north_bridge_bank",
+  "rigs": [
+    {
+      "key": "live_view1_hero",
+      "label": "View 1 · 06+11 完整英雄主视角（与标定图同机位）",
+      "pos": [4.0, 38.0, 12.0],
+      "target": [8.125, -0.5, -39.5],
+      "zoom": 0.42
+    },
+    {
+      "key": "live_seam_closeup",
+      "label": "Seam Close-up · 06 ↔ 11 跨河桥墩/河道/护岸接缝特写",
+      "pos": [24.0, 14.0, -18.0],
+      "target": [10.0, -1.5, -35.5],
+      "zoom": 1.05
+    },
+    {
+      "key": "live_view3_north",
+      "label": "View 3 · 北向南回望（对应用户截图角度）",
+      "pos": [8.125, 34.0, -104.0],
+      "target": [8.125, -0.5, -39.5],
+      "zoom": 0.42
+    },
+    {
+      "key": "live_oblique_3d",
+      "label": "Oblique 3D · 东北高角度斜视（与 Blender 对比图同角度）",
+      "pos": [58.0, 26.0, -58.0],
+      "target": [4.0, -0.5, -38.0],
+      "zoom": 0.52
+    }
+  ]
+}

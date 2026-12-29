@@ -1,0 +1,58 @@
+{
+  "id": "11_north_bridge_bank",
+  "num": 11,
+  "name": "跨河大桥北岸・渡口小镇台地与西侧山体（DA2 标定 3D 地形预览）",
+  "bounds": {
+    "x": [
+      -19.25,
+      35.5
+    ],
+    "z": [
+      -58.75,
+      -34.75
+    ],
+    "baseY": -4.75,
+    "streetY": 0.055,
+    "waterY": -2.15
+  },
+  "uses": [
+    "water_spec"
+  ],
+  "defaultCamera": {
+    "pos": [
+      4.0,
+      38.0,
+      12.0
+    ],
+    "target": [
+      8.125,
+      -0.5,
+      -39.5
+    ],
+    "zoom": 0.42
+  },
+  "seams": {
+    "south": {
+      "neighbor": "06_north_river_east_wetland",
+      "edgeZ": -34.75,
+      "xRange": [
+        -19.25,
+        35.5
+      ],
+      "elevation": -2.15
+    }
+  },
+  "color": "#6f8d6b",
+  "status": "stage4_terrain_preview",
+  "assetsDir": "assets/",
+  "assetsManifest": "assets.manifest.json",
+  "entry": "layout.js",
+  "wildlifeSpawns": [],
+  "spawnPoint": {
+    "x": 16.9,
+    "y": 5.4,
+    "z": -38.0,
+    "yaw": 0.0
+  },
+  "propPacks": []
+}
