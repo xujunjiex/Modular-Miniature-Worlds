@@ -53,7 +53,9 @@ def main() -> int:
         url = (DIST / "prop_studio_all.html").resolve().as_uri() + "?tab=wildlife"
 
     port = _free_port()
-    profile = Path(tempfile.mkdtemp(prefix="hk_wl_studio_"))
+    _chrome_tmp_root = Path(__file__).resolve().parent.parent / "tmp" / "chrome-profiles"
+    _chrome_tmp_root.mkdir(parents=True, exist_ok=True)
+    profile = Path(tempfile.mkdtemp(prefix="hk_wl_studio_", dir=str(_chrome_tmp_root)))
     proc = subprocess.Popen(
         [
             str(chrome),

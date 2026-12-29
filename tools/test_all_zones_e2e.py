@@ -312,7 +312,9 @@ def main():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         cdp_port = s.getsockname()[1]
-    user_data = tempfile.mkdtemp(prefix="hk_all_zones_e2e_")
+    _chrome_tmp_root = Path(__file__).resolve().parent.parent / "tmp" / "chrome-profiles"
+    _chrome_tmp_root.mkdir(parents=True, exist_ok=True)
+    user_data = tempfile.mkdtemp(prefix="hk_all_zones_e2e_", dir=str(_chrome_tmp_root))
     proc = subprocess.Popen([
         chrome_bin,
         "--headless=new",

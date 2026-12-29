@@ -237,7 +237,9 @@ async function evaluate(cdp, expression, timeoutMs = 120000) {
 
 async function launchBrowser(headless) {
   const browserPath = findBrowser();
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hk-qa-chrome-'));
+  const chromeTmpRoot = path.resolve(__dirname, '..', 'tmp', 'chrome-profiles');
+  fs.mkdirSync(chromeTmpRoot, { recursive: true });
+  const userDataDir = fs.mkdtempSync(path.join(chromeTmpRoot, 'hk-qa-chrome-'));
   const errLog = path.join(userDataDir, 'chrome-stderr.log');
   const args = [
     '--remote-debugging-port=0',

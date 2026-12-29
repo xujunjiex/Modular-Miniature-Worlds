@@ -117,7 +117,9 @@ async function main() {
   try {
     await waitForUrl(`http://127.0.0.1:${HTTP_PORT}/`, 15000);
 
-    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hk-audit-chrome-'));
+    const chromeTmpRoot = path.resolve(__dirname, '..', 'tmp', 'chrome-profiles');
+    fs.mkdirSync(chromeTmpRoot, { recursive: true });
+    const userDataDir = fs.mkdtempSync(path.join(chromeTmpRoot, 'hk-audit-chrome-'));
     let chromeErr = '';
     chromeProc = spawn(browserPath, [
       '--headless=new',

@@ -222,7 +222,19 @@ async function startTempServer(port) {
 
 async function launchBrowser() {
   const browserPath = findBrowser();
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hk-ctx-chrome-'));
+  const chromeTmpRoot = path.resolve(__dirname, '..', 'tmp', 'chrome-profiles');
+  fs.mkdirSync(chromeTmpRoot, { recursive: true });
+  try {
+    const cutoff = Date.now() - 2 * 60 * 60 * 1000;
+    for (const name of fs.readdirSync(chromeTmpRoot)) {
+      if (!name.startsWith('hk-ctx-chrome-')) continue;
+      const p = path.join(chromeTmpRoot, name);
+      try {
+        if (fs.statSync(p).mtimeMs < cutoff) fs.rmSync(p, { recursive: true, force: true });
+      } catch (_) {}
+    }
+  } catch (_) {}
+  const userDataDir = fs.mkdtempSync(path.join(chromeTmpRoot, 'hk-ctx-chrome-'));
   const errLog = path.join(userDataDir, 'stderr.log');
   const args = [
     '--headless=new',
@@ -603,7 +615,13 @@ async function main() {
     if (browser) {
       try { browser.cdp.close(); } catch (_) {}
       if (browser.child && browser.child.pid) killTree(browser.child.pid);
-      try { fs.rmSync(browser.userDataDir, { recursive: true, force: true }); } catch (_) {}
+      for (let attempt = 0; attempt < 5; attempt++) {
+        try {
+          fs.rmSync(browser.userDataDir, { recursive: true, force: true });
+          if (!fs.existsSync(browser.userDataDir)) break;
+        } catch (_) {}
+        await sleep(200);
+      }
     }
     if (server && server.child && server.child.pid) {
       killTree(server.child.pid);

@@ -152,7 +152,9 @@ process.on('exit', () => { for (const b of [...activeBrowsers]) cleanupBrowser(b
 
 async function launchBrowser(headless) {
   const browserPath = findBrowser();
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hk-profile-chrome-'));
+  const chromeTmpRoot = path.resolve(__dirname, '..', 'tmp', 'chrome-profiles');
+  fs.mkdirSync(chromeTmpRoot, { recursive: true });
+  const userDataDir = fs.mkdtempSync(path.join(chromeTmpRoot, 'hk-profile-chrome-'));
   const errLog = path.join(userDataDir, 'chrome-stderr.log');
   const args = [
     '--remote-debugging-port=0',

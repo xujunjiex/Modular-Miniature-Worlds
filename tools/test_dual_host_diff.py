@@ -1092,7 +1092,9 @@ def run_host(host_name: str, html_path: Path, items: list):
             "No Chrome/Chromium/Edge binary found (checked google-chrome/chromium/chrome/msedge and Windows standard paths)"
         )
 
-    user_data = tempfile.mkdtemp(prefix=f"hk_dhd_{host_name}_")
+    _chrome_tmp_root = Path(__file__).resolve().parent.parent / "tmp" / "chrome-profiles"
+    _chrome_tmp_root.mkdir(parents=True, exist_ok=True)
+    user_data = tempfile.mkdtemp(prefix=f"hk_dhd_{host_name}_", dir=str(_chrome_tmp_root))
     t0 = time.perf_counter()
     proc = subprocess.Popen([
         chrome_bin,
